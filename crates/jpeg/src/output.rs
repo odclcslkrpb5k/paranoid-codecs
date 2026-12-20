@@ -33,10 +33,10 @@ struct Source<'a> {
     method: Method,
 }
 
-impl Source<'_> {
+impl<'a> Source<'a> {
     /// Input row `y`, clamped to the rows that hold data (libjpeg's context rows repeat the
     /// first and last).
-    fn row(&self, y: usize) -> &[u8] {
+    fn row(&self, y: usize) -> &'a [u8] {
         let y = y.min(self.height.saturating_sub(1));
         let start = y.saturating_mul(self.plane.stride);
         self.plane.samples.get(start..start.saturating_add(self.width)).unwrap_or_default()
@@ -68,6 +68,21 @@ fn method(decoded: &Decoded, plane: &Plane, width: usize, fancy: bool) -> Result
 }
 
 /// Output row `y` of `src`, `width` samples, into `out`.
+/// Output row `y` of `src`: the plane's own row where it is full size, else upsampled into
+/// `buf`.
+fn upsampled<'a>(
+    src: &Source<'a>,
+    y: usize,
+    buf: &'a mut [u8],
+    scratch: &mut Vec<u32>,
+) -> &'a [u8] {
+    if src.method == Method::Full {
+        return src.row(y);
+    }
+    upsample(src, y, buf, scratch);
+    buf
+}
+
 fn upsample(src: &Source<'_>, y: usize, out: &mut [u8], scratch: &mut Vec<u32>) {
     match src.method {
         Method::Full => copy_row(src.row(y), out),
@@ -282,18 +297,19 @@ pub(crate) fn assemble(
     let mut scratch = Vec::with_capacity(width);
     let row_len = width.saturating_mul(components).max(1);
     for (y, out) in (0..height).zip(samples.chunks_exact_mut(row_len)) {
-        for (src, row) in sources.iter().zip(rows.iter_mut()) {
-            upsample(src, y, row, &mut scratch);
+        let mut views: [&[u8]; 4] = [&[]; 4];
+        for ((src, buf), view) in sources.iter().zip(rows.iter_mut()).zip(views.iter_mut()) {
+            *view = upsampled(src, y, buf, &mut scratch);
         }
-        match (space, rows.as_slice()) {
-            (Some(ColorSpace::YCbCr), [r0, r1, r2]) => {
+        match (space, views.get(..components).unwrap_or_default()) {
+            (Some(ColorSpace::YCbCr), &[r0, r1, r2]) => {
                 for (px, ((&l, &cb), &cr)) in
                     out.as_chunks_mut::<3>().0.iter_mut().zip(r0.iter().zip(r1).zip(r2))
                 {
                     *px = ycc.rgb(l, cb, cr);
                 }
             }
-            (Some(ColorSpace::Ycck), [r0, r1, r2, r3]) => {
+            (Some(ColorSpace::Ycck), &[r0, r1, r2, r3]) => {
                 // jdcolor.c `ycck_cmyk_convert`: CMY = 255 - RGB, K as stored.
                 let pixels = r0.iter().zip(r1).zip(r2).zip(r3);
                 for (px, (((&l, &cb), &cr), &k)) in
@@ -303,14 +319,16 @@ pub(crate) fn assemble(
                     *px = [!r, !g, !b, k];
                 }
             }
-            (_, [r0]) => {
+            (_, &[r0]) => {
                 for (px, &v) in out.iter_mut().zip(r0) {
                     *px = v;
                 }
             }
             (_, all) => {
                 for (c, row) in (0..components).zip(all) {
-                    for (px, &v) in out.iter_mut().skip(c).step_by(components).zip(row) {
+                    for (px, &v) in
+                        out.iter_mut().skip(c).step_by(components.max(1)).zip(row.iter())
+                    {
                         *px = v;
                     }
                 }

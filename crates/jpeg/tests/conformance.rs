@@ -51,6 +51,12 @@ fn synthetic(width: u32, height: u32, channels: u32, seed: u32) -> Vec<u8> {
 
 /// Runs `tool` with `args`, feeding it `input`; its standard output.
 fn pipe(tool: &str, args: &[&str], input: &[u8]) -> Vec<u8> {
+    pipe_allowing(tool, args, input, &[0])
+}
+
+/// As [`pipe`], accepting the exit statuses in `ok` (djpeg exits 2 after a warning, such as a
+/// premature end of data).
+fn pipe_allowing(tool: &str, args: &[&str], input: &[u8], ok: &[i32]) -> Vec<u8> {
     let mut child = Command::new(tool)
         .args(args)
         .stdin(Stdio::piped())
@@ -63,7 +69,11 @@ fn pipe(tool: &str, args: &[&str], input: &[u8]) -> Vec<u8> {
     let writer = std::thread::spawn(move || stdin.write_all(&input));
     let out = child.wait_with_output().unwrap();
     writer.join().unwrap().unwrap();
-    assert!(out.status.success(), "{tool} {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.code().is_some_and(|c| ok.contains(&c)),
+        "{tool} {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     out.stdout
 }
 
@@ -202,5 +212,42 @@ fn a_real_photo_decodes_as_libjpeg_turbo_does_at_every_scale() {
         let differing = ours.raster.samples().iter().zip(&expected).filter(|(a, b)| a != b).count();
         assert_eq!(differing, 0, "at {ratio}: {differing} samples differ");
         assert_eq!(ours.raster.samples().len(), expected.len());
+    }
+}
+
+/// A sequential JPEG cut short decodes as libjpeg-turbo decodes it: what the data reached, and
+/// mid-grey from the MCU after the one it ran out in. (Progressive is not compared: libjpeg
+/// smooths blocks whose coefficients are incomplete, which this decoder does not.)
+#[test]
+fn a_truncated_sequential_jpeg_decodes_as_libjpeg_turbo_does() {
+    let configs: &[&[&str]] =
+        &[&["-sample", "2x2"], &["-sample", "2x1", "-restart", "2b"], &["-grayscale"]];
+    for (i, args) in configs.iter().enumerate() {
+        let image = synthetic(96, 64, 3, u32::try_from(i).unwrap() + 100);
+        let jpeg = pipe("cjpeg", args, &pnm(96, 64, 3, &image));
+        // Cut at a third and two thirds of the file, with and without an EOI appended.
+        for cut in [jpeg.len() / 3, jpeg.len() * 2 / 3] {
+            for eoi in [false, true] {
+                let mut data = jpeg[..cut].to_vec();
+                if eoi {
+                    data.extend_from_slice(&[0xFF, 0xD9]);
+                }
+                for scale in [Scale::Eighth, Scale::Half, Scale::Full] {
+                    let ratio = format!("{}/8", scale.eighths());
+                    let reference =
+                        pipe_allowing("djpeg", &["-scale", &ratio, "-pnm"], &data, &[0, 2]);
+                    let (_, _, expected) = parse_pnm(&reference);
+                    let ours =
+                        decode(&data, scale, Transform::Auto, false, Limits::default()).unwrap();
+                    assert!(!ours.complete);
+                    let differing =
+                        ours.raster.samples().iter().zip(&expected).filter(|(a, b)| a != b).count();
+                    assert_eq!(
+                        differing, 0,
+                        "{args:?} cut at {cut}, EOI {eoi}, at {ratio}: {differing} samples differ"
+                    );
+                }
+            }
+        }
     }
 }

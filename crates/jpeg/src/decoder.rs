@@ -247,13 +247,26 @@ fn planes(
 fn put_block(plane: &mut Plane, block: &[i32; 64], bx: usize, by: usize) {
     let s = plane.block_size;
     let (x, y) = (bx.saturating_mul(s), by.saturating_mul(s));
-    let idct = match s {
-        8 => idct::islow,
-        4 => idct::reduced4,
-        2 => idct::reduced2,
-        _ => idct::reduced1,
-    };
-    idct(block, &mut plane.samples, plane.stride, x, y);
+    // Direct calls, so each IDCT can be inlined here.
+    match s {
+        8 => idct::islow(block, &mut plane.samples, plane.stride, x, y),
+        4 => idct::reduced4(block, &mut plane.samples, plane.stride, x, y),
+        2 => idct::reduced2(block, &mut plane.samples, plane.stride, x, y),
+        _ => idct::reduced1(block, &mut plane.samples, plane.stride, x, y),
+    }
+}
+
+/// Fills block (`bx`, `by`) of `plane` with mid-grey (128), as libjpeg shows a block no data
+/// reached.
+fn grey_block(plane: &mut Plane, bx: usize, by: usize) {
+    let s = plane.block_size;
+    let (x, y) = (bx.saturating_mul(s), by.saturating_mul(s));
+    for row in 0..s {
+        let at = y.saturating_add(row).saturating_mul(plane.stride).saturating_add(x);
+        if let Some(dst) = plane.samples.get_mut(at..at.saturating_add(s)) {
+            dst.fill(128);
+        }
+    }
 }
 
 /// Writes `value × quant` at zigzag position `k` of `block`, if `k` is within the block (a
@@ -569,9 +582,19 @@ fn decode_scan(
                 }
             }
         }
-        // Past the data: the rest of the scan stays as it is (grey, or the last scans' data),
-        // as libjpeg leaves it.
+        // Past the data: the rest of the scan's blocks are mid-grey, as libjpeg leaves them
+        // (a progressive image's blocks keep what earlier scans gave them).
         if bits.insufficient {
+            if !progressive {
+                for rest in mcu..total {
+                    mcu_blocks(scan, planes, rest, mcus_x, &mut blocks);
+                    for &(slot, bx, by) in &blocks {
+                        if let Some(plane) = parts.get(slot).and_then(|p| planes.get_mut(p.index)) {
+                            grey_block(plane, bx, by);
+                        }
+                    }
+                }
+            }
             break;
         }
         mcu_blocks(scan, planes, mcu, mcus_x, &mut blocks);
@@ -615,8 +638,9 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
     let progressive = info.progressive;
     for p in &mut planes {
         let len = p.stride.saturating_mul(p.blocks_y.saturating_mul(p.block_size));
-        // Mid-grey: what libjpeg shows where a scan never reached.
-        p.samples = vec![128; len];
+        // Zeroed, which costs nothing to allocate: every block is then written, by the IDCT, or
+        // mid-grey where no scan reached it (`grey_block`).
+        p.samples = vec![0; len];
         if progressive {
             p.coefficients = vec![[0i16; 64]; p.blocks_x.saturating_mul(p.blocks_y)];
         }
@@ -690,6 +714,10 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
                 );
             }
         }
+    }
+    // A component no scan coded is mid-grey, as libjpeg leaves it.
+    for p in planes.iter_mut().filter(|p| !p.seen) {
+        p.samples.fill(128);
     }
     complete &= planes.iter().all(|p| p.seen);
     Ok(Decoded { info, planes, max_h, max_v, min_size, complete })

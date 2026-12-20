@@ -117,18 +117,6 @@ fn ix(row: usize, col: usize) -> usize {
     row.wrapping_mul(8).wrapping_add(col) & 63
 }
 
-#[inline]
-#[expect(clippy::indexing_slicing, reason = "i < 64: see above")]
-fn ws_get(ws: &[W; 64], i: usize) -> W {
-    ws[i]
-}
-
-#[inline]
-#[expect(clippy::indexing_slicing, reason = "i < 64: see above")]
-fn ws_set(ws: &mut [W; 64], i: usize, v: W) {
-    ws[i] = v;
-}
-
 /// Writes `values` to row `y` of `out` (stride `stride`) from column `x`.
 fn put_row(out: &mut [u8], stride: usize, x: usize, y: usize, values: &[u8]) {
     let at = y.saturating_mul(stride).saturating_add(x);
@@ -140,47 +128,12 @@ fn put_row(out: &mut [u8], stride: usize, x: usize, y: usize, values: &[u8]) {
 /// The 8×8 accurate integer IDCT (jidctint.c, `jpeg_idct_islow`): `block` in natural order,
 /// written to `out` at (`x`, `y`) with row stride `stride`.
 pub(crate) fn islow(block: &[i32; 64], out: &mut [u8], stride: usize, x: usize, y: usize) {
-    let mut ws = [w(0); 64];
-    // Pass 1: columns, into the workspace, scaled up by 2^PASS1_BITS.
-    for col in 0..8 {
-        let at = |row: usize| ix(row, col);
-        let c = |row: usize| block.get(at(row)).copied().unwrap_or(0);
-        if (c(1) | c(2) | c(3) | c(4) | c(5) | c(6) | c(7)) == 0 {
-            let dc = to_int(dq(block, at(0)) << PASS1_BITS);
-            for row in 0..8 {
-                ws_set(&mut ws, at(row), dc);
-            }
-            continue;
-        }
-        // Even part.
-        let z2 = dq(block, at(2));
-        let z3 = dq(block, at(6));
-        let z1 = (z2 + z3) * w(FIX_0_541196100);
-        let tmp2 = z1 + z3 * w(-FIX_1_847759065);
-        let tmp3 = z1 + z2 * w(FIX_0_765366865);
-        let z2 = dq(block, at(0));
-        let z3 = dq(block, at(4));
-        let tmp0 = (z2 + z3) << CONST_BITS;
-        let tmp1 = (z2 - z3) << CONST_BITS;
-        let (tmp10, tmp13, tmp11, tmp12) = (tmp0 + tmp3, tmp0 - tmp3, tmp1 + tmp2, tmp1 - tmp2);
-        // Odd part.
-        let (tmp0, tmp1, tmp2, tmp3) =
-            odd(dq(block, at(7)), dq(block, at(5)), dq(block, at(3)), dq(block, at(1)));
-        let n = CONST_BITS - PASS1_BITS;
-        ws_set(&mut ws, at(0), to_int(descale(tmp10 + tmp3, n)));
-        ws_set(&mut ws, at(7), to_int(descale(tmp10 - tmp3, n)));
-        ws_set(&mut ws, at(1), to_int(descale(tmp11 + tmp2, n)));
-        ws_set(&mut ws, at(6), to_int(descale(tmp11 - tmp2, n)));
-        ws_set(&mut ws, at(2), to_int(descale(tmp12 + tmp1, n)));
-        ws_set(&mut ws, at(5), to_int(descale(tmp12 - tmp1, n)));
-        ws_set(&mut ws, at(3), to_int(descale(tmp13 + tmp0, n)));
-        ws_set(&mut ws, at(4), to_int(descale(tmp13 - tmp0, n)));
-    }
+    // Pass 1, column by column, each returned whole: nothing to clear first.
+    let cols: [[i32; 8]; 8] = std::array::from_fn(|col| islow_column(block, col));
     // Pass 2: rows, to samples.
     let n = CONST_BITS + PASS1_BITS + 3;
     for row in 0..8 {
-        let at = |col: usize| ix(row, col);
-        let r = |col: usize| ws_get(&ws, at(col));
+        let r = |col: usize| w(i64::from(cell(&cols, col, row)));
         if (r(1).0 | r(2).0 | r(3).0 | r(4).0 | r(5).0 | r(6).0 | r(7).0) == 0 {
             let v = range_limit(descale(r(0), PASS1_BITS + 3));
             put_row(out, stride, x, y.wrapping_add(row), &[v; 8]);
@@ -209,6 +162,59 @@ pub(crate) fn islow(block: &[i32; 64], out: &mut [u8], stride: usize, x: usize, 
     }
 }
 
+/// Workspace entry (`col`, `row`), from columns of `R` rows.
+#[inline]
+fn cell<const R: usize>(cols: &[[i32; R]; 8], col: usize, row: usize) -> i32 {
+    cols.get(col & 7).and_then(|c| c.get(row)).copied().unwrap_or(0)
+}
+
+/// C's `(int)` of a long, as the workspace stores it.
+#[inline]
+fn int(x: W) -> i32 {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "C's (int) cast of a long, which libjpeg's workspace stores: wraps the same"
+    )]
+    let v = x.0 as i32;
+    v
+}
+
+/// jidctint.c's pass 1 for column `col`: eight workspace values, scaled up by `2^PASS1_BITS`.
+#[inline]
+fn islow_column(block: &[i32; 64], col: usize) -> [i32; 8] {
+    let at = |row: usize| ix(row, col);
+    let c = |row: usize| block.get(at(row)).copied().unwrap_or(0);
+    if (c(1) | c(2) | c(3) | c(4) | c(5) | c(6) | c(7)) == 0 {
+        return [int(dq(block, at(0)) << PASS1_BITS); 8];
+    }
+    // Even part.
+    let z2 = dq(block, at(2));
+    let z3 = dq(block, at(6));
+    let z1 = (z2 + z3) * w(FIX_0_541196100);
+    let tmp2 = z1 + z3 * w(-FIX_1_847759065);
+    let tmp3 = z1 + z2 * w(FIX_0_765366865);
+    let z2 = dq(block, at(0));
+    let z3 = dq(block, at(4));
+    let tmp0 = (z2 + z3) << CONST_BITS;
+    let tmp1 = (z2 - z3) << CONST_BITS;
+    let (tmp10, tmp13, tmp11, tmp12) = (tmp0 + tmp3, tmp0 - tmp3, tmp1 + tmp2, tmp1 - tmp2);
+    // Odd part.
+    let (tmp0, tmp1, tmp2, tmp3) =
+        odd(dq(block, at(7)), dq(block, at(5)), dq(block, at(3)), dq(block, at(1)));
+    let d = |v: W| int(descale(v, CONST_BITS - PASS1_BITS));
+    [
+        d(tmp10 + tmp3),
+        d(tmp11 + tmp2),
+        d(tmp12 + tmp1),
+        d(tmp13 + tmp0),
+        d(tmp13 - tmp0),
+        d(tmp12 - tmp1),
+        d(tmp11 - tmp2),
+        d(tmp10 - tmp3),
+    ]
+}
+
 /// The 8-point IDCT's odd part (jidctint.c), from inputs 7, 5, 3, 1.
 fn odd(t0: W, t1: W, t2: W, t3: W) -> (W, W, W, W) {
     let z1 = t0 + t3;
@@ -230,35 +236,12 @@ fn odd(t0: W, t1: W, t2: W, t3: W) -> (W, W, W, W) {
 /// The 4×4 reduced IDCT (jidctred.c, `jpeg_idct_4x4`): the 8×8 block's low frequencies to a
 /// 4×4 output, half scale.
 pub(crate) fn reduced4(block: &[i32; 64], out: &mut [u8], stride: usize, x: usize, y: usize) {
-    let mut ws = [w(0); 64];
-    let n1 = CONST_BITS - PASS1_BITS + 1;
-    for col in 0..8 {
-        // Column 4 is never used by the second pass.
-        if col == 4 {
-            continue;
-        }
-        let at = |row: usize| ix(row, col);
-        let c = |row: usize| block.get(at(row)).copied().unwrap_or(0);
-        if (c(1) | c(2) | c(3) | c(5) | c(6) | c(7)) == 0 {
-            let dc = to_int(dq(block, at(0)) << PASS1_BITS);
-            for row in 0..4 {
-                ws_set(&mut ws, at(row), dc);
-            }
-            continue;
-        }
-        let tmp0 = dq(block, at(0)) << (CONST_BITS + 1);
-        let tmp2 = dq(block, at(2)) * w(FIX_1_847759065) + dq(block, at(6)) * w(-FIX_0_765366865);
-        let (tmp10, tmp12) = (tmp0 + tmp2, tmp0 - tmp2);
-        let (tmp0, tmp2) =
-            odd4(dq(block, at(7)), dq(block, at(5)), dq(block, at(3)), dq(block, at(1)));
-        ws_set(&mut ws, at(0), to_int(descale(tmp10 + tmp2, n1)));
-        ws_set(&mut ws, at(3), to_int(descale(tmp10 - tmp2, n1)));
-        ws_set(&mut ws, at(1), to_int(descale(tmp12 + tmp0, n1)));
-        ws_set(&mut ws, at(2), to_int(descale(tmp12 - tmp0, n1)));
-    }
+    // Pass 1, column by column (column 4 is never used by the second pass).
+    let cols: [[i32; 4]; 8] =
+        std::array::from_fn(|col| if col == 4 { [0; 4] } else { reduced4_column(block, col) });
     let n2 = CONST_BITS + PASS1_BITS + 3 + 1;
     for row in 0..4 {
-        let r = |col: usize| ws_get(&ws, ix(row, col));
+        let r = |col: usize| w(i64::from(cell(&cols, col, row)));
         if (r(1).0 | r(2).0 | r(3).0 | r(5).0 | r(6).0 | r(7).0) == 0 {
             let v = range_limit(descale(r(0), PASS1_BITS + 3));
             put_row(out, stride, x, y.wrapping_add(row), &[v; 4]);
@@ -279,6 +262,22 @@ pub(crate) fn reduced4(block: &[i32; 64], out: &mut [u8], stride: usize, x: usiz
     }
 }
 
+/// jidctred.c's 4×4 pass 1 for column `col`: four workspace values.
+#[inline]
+fn reduced4_column(block: &[i32; 64], col: usize) -> [i32; 4] {
+    let at = |row: usize| ix(row, col);
+    let c = |row: usize| block.get(at(row)).copied().unwrap_or(0);
+    if (c(1) | c(2) | c(3) | c(5) | c(6) | c(7)) == 0 {
+        return [int(dq(block, at(0)) << PASS1_BITS); 4];
+    }
+    let tmp0 = dq(block, at(0)) << (CONST_BITS + 1);
+    let tmp2 = dq(block, at(2)) * w(FIX_1_847759065) + dq(block, at(6)) * w(-FIX_0_765366865);
+    let (tmp10, tmp12) = (tmp0 + tmp2, tmp0 - tmp2);
+    let (tmp0, tmp2) = odd4(dq(block, at(7)), dq(block, at(5)), dq(block, at(3)), dq(block, at(1)));
+    let d = |v: W| int(descale(v, CONST_BITS - PASS1_BITS + 1));
+    [d(tmp10 + tmp2), d(tmp12 + tmp0), d(tmp12 - tmp0), d(tmp10 - tmp2)]
+}
+
 /// The 4-point reduced IDCT's odd part (jidctred.c), from inputs 7, 5, 3, 1.
 fn odd4(z1: W, z2: W, z3: W, z4: W) -> (W, W) {
     let tmp0 = z1 * w(-FIX_0_211164243)
@@ -294,25 +293,13 @@ fn odd4(z1: W, z2: W, z3: W, z4: W) -> (W, W) {
 
 /// The 2×2 reduced IDCT (jidctred.c, `jpeg_idct_2x2`): quarter scale.
 pub(crate) fn reduced2(block: &[i32; 64], out: &mut [u8], stride: usize, x: usize, y: usize) {
-    let mut ws = [w(0); 64];
-    let n1 = CONST_BITS - PASS1_BITS + 2;
-    for col in [0usize, 1, 3, 5, 7] {
-        let at = |row: usize| ix(row, col);
-        let c = |row: usize| block.get(at(row)).copied().unwrap_or(0);
-        if (c(1) | c(3) | c(5) | c(7)) == 0 {
-            let dc = to_int(dq(block, at(0)) << PASS1_BITS);
-            ws_set(&mut ws, at(0), dc);
-            ws_set(&mut ws, at(1), dc);
-            continue;
-        }
-        let tmp10 = dq(block, at(0)) << (CONST_BITS + 2);
-        let tmp0 = odd2(dq(block, at(7)), dq(block, at(5)), dq(block, at(3)), dq(block, at(1)));
-        ws_set(&mut ws, at(0), to_int(descale(tmp10 + tmp0, n1)));
-        ws_set(&mut ws, at(1), to_int(descale(tmp10 - tmp0, n1)));
-    }
+    // Pass 1 for columns 0, 1, 3, 5 and 7, the only ones the second pass reads.
+    let cols: [[i32; 2]; 8] = std::array::from_fn(|col| {
+        if matches!(col, 0 | 1 | 3 | 5 | 7) { reduced2_column(block, col) } else { [0; 2] }
+    });
     let n2 = CONST_BITS + PASS1_BITS + 3 + 2;
     for row in 0..2 {
-        let r = |col: usize| ws_get(&ws, ix(row, col));
+        let r = |col: usize| w(i64::from(cell(&cols, col, row)));
         if (r(1).0 | r(3).0 | r(5).0 | r(7).0) == 0 {
             let v = range_limit(descale(r(0), PASS1_BITS + 3));
             put_row(out, stride, x, y.wrapping_add(row), &[v; 2]);
@@ -323,6 +310,20 @@ pub(crate) fn reduced2(block: &[i32; 64], out: &mut [u8], stride: usize, x: usiz
         let o = |v: W| range_limit(descale(v, n2));
         put_row(out, stride, x, y.wrapping_add(row), &[o(tmp10 + tmp0), o(tmp10 - tmp0)]);
     }
+}
+
+/// jidctred.c's 2×2 pass 1 for column `col`: two workspace values.
+#[inline]
+fn reduced2_column(block: &[i32; 64], col: usize) -> [i32; 2] {
+    let at = |row: usize| ix(row, col);
+    let c = |row: usize| block.get(at(row)).copied().unwrap_or(0);
+    if (c(1) | c(3) | c(5) | c(7)) == 0 {
+        return [int(dq(block, at(0)) << PASS1_BITS); 2];
+    }
+    let tmp10 = dq(block, at(0)) << (CONST_BITS + 2);
+    let tmp0 = odd2(dq(block, at(7)), dq(block, at(5)), dq(block, at(3)), dq(block, at(1)));
+    let d = |v: W| int(descale(v, CONST_BITS - PASS1_BITS + 2));
+    [d(tmp10 + tmp0), d(tmp10 - tmp0)]
 }
 
 /// The 2-point reduced IDCT's odd part (jidctred.c), from inputs 7, 5, 3, 1.
