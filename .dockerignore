@@ -1,0 +1,7 @@
+.git/
+claude-notes/
+.cache/
+target/
+mutants.out*/
+**/fuzz/artifacts/
+**/fuzz/corpus/

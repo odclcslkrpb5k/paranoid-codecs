@@ -1,0 +1,6 @@
+[toolchain]
+# The lower of the consumers' pins (Cartouche 1.99.1, Mainsheet 1.100.1): every crate here must
+# build for both (docs/plan.md §2).
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

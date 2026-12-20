@@ -1,0 +1,8 @@
+# Panic sites the release build leaves in the codec crates (tools/panic-sites). Each new line
+# is reviewed: removed, or recorded here with its reason.
+#
+# Reviewed 2026-12-20, C0: none. Found and eliminated on the way: an ICC chunk counter that
+# overflowed past 255 chunks (a real panic), enumerate's inherited overflow checks, std's sort
+# and concat in the ICC assembly, a computed div_ceil divisor, and overflow checks in the
+# upsampling filters (now wrapping, which cannot differ for 8-bit sums).
+

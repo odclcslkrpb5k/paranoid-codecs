@@ -1,0 +1,32 @@
+# These exempt only #[test] functions and #[cfg(test)] modules.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# A codec is a pure function of its input bytes: no ambient input or output, no randomness and
+# no clock (docs/plan.md §3). Its consumers run it in sandboxes where these calls are refused
+# (Mainsheet's render helper is under a seccomp filter). A test or bench that needs one carries
+# an #[expect] with its reason.
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "RandomState calls getrandom; use BTreeMap" },
+    { path = "std::collections::HashSet", reason = "RandomState calls getrandom; use BTreeSet" },
+    { path = "std::hash::RandomState", reason = "calls getrandom" },
+    { path = "std::time::Instant", reason = "a codec reads no clock" },
+    { path = "std::time::SystemTime", reason = "a codec reads no clock" },
+]
+
+disallowed-methods = [
+    { path = "std::io::stdout", reason = "a codec writes nothing" },
+    { path = "std::io::stderr", reason = "a codec writes nothing" },
+    { path = "std::process::exit", reason = "a codec returns an error" },
+    { path = "std::process::abort", reason = "a codec returns an error" },
+    { path = "std::env::var", reason = "ambient input" },
+    { path = "std::env::var_os", reason = "ambient input" },
+    { path = "std::env::vars", reason = "ambient input" },
+    { path = "std::fs::read", reason = "a codec reads only the bytes it is given" },
+    { path = "std::fs::read_to_string", reason = "a codec reads only the bytes it is given" },
+    { path = "std::fs::File::open", reason = "a codec reads only the bytes it is given" },
+    { path = "std::fs::OpenOptions::open", reason = "a codec reads only the bytes it is given" },
+    { path = "std::thread::spawn", reason = "a codec runs on its caller's thread" },
+]

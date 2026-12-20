@@ -1,0 +1,36 @@
+# Fuzz targets (TS-16): outside the workspace with their own lockfile, built by cargo-fuzz on the
+# pinned nightly (FUZZ_NIGHTLY). The gate checks and denies this crate on stable; `cargo fuzz run`
+# runs it (docs/plan.md §5). Each target's committed seeds are in fuzz/seeds/<target>.
+[workspace]
+
+[package]
+name = "paranoid-codecs-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "=0.4.13"
+paranoid-jpeg = { path = "../crates/jpeg" }
+paranoid-pixels = { path = "../crates/pixels" }
+
+[[bin]]
+name = "jpeg"
+path = "fuzz_targets/jpeg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "halve"
+path = "fuzz_targets/halve.rs"
+test = false
+doc = false
+bench = false
+
+[lints.rust]
+unsafe_code = "forbid"

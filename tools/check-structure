@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Structural rules no compiler checks (docs/plan.md §2-§5). Runs inside the build container.
+# Each rule names what it enforces; tools/prove-checks plants a breach of each. Adapted from
+# Mainsheet's tools/check-structure.
+set -euo pipefail
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+fail=0
+bad() { printf 'structure: %s\n' "$*"; fail=1; }
+
+# Code lines only: drop comment lines, which may name a thing ("no x11rb here").
+code_grep() { # pattern, paths...
+  local pattern=$1 status=0 out
+  shift
+  out=$(grep -rnE --include='*.rs' -- "$pattern" "$@" 2>/dev/null) || status=$?
+  if ((status > 1)); then printf 'structure: grep failed (%s)\n' "$status"; exit 1; fi
+  grep -vE '^[^:]+:[0-9]+:[[:space:]]*//' <<<"$out" || true
+}
+
+# Crates that are test fixtures or tooling, not product code: exempt from the no-panic block.
+fixtures=(crates/lint-canary crates/bench)
+is_fixture() { local f; for f in "${fixtures[@]}"; do [[ "$1" == "$f" ]] && return 0; done; return 1; }
+
+# 1. [workspace.lints] reaches only members that opt in; one that does not is silently unlinted
+#    (Rust appendix). A member's [profile] is ignored with only a warning. Versions live in
+#    [workspace.dependencies], exactly pinned; members only inherit them.
+for manifest in crates/*/Cargo.toml; do
+  if ! awk '/^\[lints\]$/ { in_lints = 1; next } /^\[/ { in_lints = 0 }
+            in_lints && /^workspace = true$/ { found = 1 } END { exit !found }' "$manifest"; then
+    bad "$manifest: missing \"[lints] workspace = true\""
+  fi
+  if grep -qE '^\[profile' "$manifest"; then
+    bad "$manifest: [profile] belongs in the root manifest only"
+  fi
+  awk -v m="$manifest" '
+    /^\[(dependencies|dev-dependencies|build-dependencies|target\..*dependencies)\]$/ { deps = 1; next }
+    /^\[/ { deps = 0 }
+    deps && /^[a-zA-Z0-9_-]+(\.workspace)? *=/ && !/workspace *= *true/ {
+      printf "structure: %s: dependency not inherited from the workspace: %s\n", m, $0; bad = 1 }
+    END { exit bad }' "$manifest" || fail=1
+done
+
+# 1b. default-members lists every crate but the lint canary: a crate missing from it is never
+#     built, linted with its tests, or tested by the gate.
+members=$(awk '/^default-members = \[/,/^\]/' Cargo.toml | grep -oE '"crates/[^"]+"' | tr -d '"' | sort)
+for dir in crates/*/; do
+  dir=${dir%/}
+  [[ "$dir" == crates/lint-canary ]] && continue
+  grep -qxF "$dir" <<<"$members" || bad "Cargo.toml: $dir is not in default-members"
+done
+
+# 2. Every external requirement is an exact `=` pin (TC-3).
+awk '
+  /^\[workspace\.dependencies\]$/ { deps = 1; next }
+  /^\[/ { deps = 0 }
+  deps && /^[a-zA-Z0-9_-]+ *=/ && !/path *=/ {
+    if ($0 !~ /version *= *"=/ && $0 !~ /^[a-zA-Z0-9_-]+ *= *"=/) {
+      printf "structure: Cargo.toml: not an exact pin: %s\n", $0; bad = 1 } }
+  END { exit bad }' Cargo.toml || fail=1
+
+# 3. The no-panic lint block, verbatim, at the top of every product crate: a crate is held to it
+#    unless it is listed as a fixture above, so a new crate cannot forget it (docs/plan.md §3).
+block=tools/no-panic-block.rs
+product_crates=()
+for dir in crates/*/; do
+  dir=${dir%/}
+  is_fixture "$dir" && continue
+  product_crates+=("$dir")
+  root=$dir/src/lib.rs
+  [[ -e "$root" ]] || root=$dir/src/main.rs
+  if ! perl -0777 -e 'open my $b, "<", $ARGV[0] or die; local $/; my $want = <$b>;
+                      open my $f, "<", $ARGV[1] or die; my $have = <$f>;
+                      exit(index($have, $want) == 0 ? 0 : 1)' "$block" "$root"; then
+    bad "$root: does not start with the no-panic block in $block, verbatim"
+  fi
+done
+
+# 4. No unsafe code at all (docs/plan.md §3): `unsafe_code` is deny, and no exception is allowed,
+#    so there is no #[expect(unsafe_code)] and no unsafe block, function, impl or trait.
+# Only the source directories that exist: grep fails on a missing one.
+mapfile -t sources < <(compgen -G 'crates/*/src'; compgen -G 'crates/*/tests'; compgen -G 'crates/*/benches'
+  compgen -G 'fuzz/fuzz_targets' || true)
+exceptions=$(code_grep '\bunsafe_code\b' "${sources[@]}" |
+  grep -v '^crates/lint-canary/' || true)
+[[ -z "$exceptions" ]] || bad "an unsafe_code exception: $exceptions"
+uses=$(code_grep '\bunsafe[[:space:]]*(\{|fn|impl|trait|extern)' "${sources[@]}" |
+  grep -v '^crates/lint-canary/' || true)
+[[ -z "$uses" ]] || bad "unsafe code: $uses"
+
+# 5. Codec crates have no dependencies at all at run time (docs/plan.md §2): their normal
+#    dependency tree holds workspace crates only.
+cargo fetch --locked --quiet
+for dir in "${product_crates[@]}"; do
+  name=$(sed -nE 's/^name = "([^"]+)"/\1/p' "$dir/Cargo.toml" | head -n1)
+  tree=$(cargo tree --locked -e normal --target x86_64-unknown-linux-gnu -p "$name" \
+    --prefix none --format '{p}' | sed -E 's/ \(\*\)$//')
+  foreign=$(grep -v -e ' (/' -e '^$' <<<"$tree" || true)
+  [[ -z "$foreign" ]] || bad "$name depends on third-party crates at run time: $(paste -sd ' ' <<<"$foreign")"
+done
+
+# 6. Advisory waivers expire within 90 days (TC-10): each is
+#    { id = "RUSTSEC-...", reason = "expires YYYY-MM-DD: why" }
+today=$(date -u +%Y-%m-%d)
+limit=$(date -u -d '+90 days' +%Y-%m-%d)
+while IFS= read -r waiver; do
+  [[ -n "$waiver" ]] || continue
+  if ! [[ "$waiver" =~ reason\ *=\ *\"expires\ ([0-9]{4}-[0-9]{2}-[0-9]{2}): ]]; then
+    bad "deny.toml: waiver without \"expires YYYY-MM-DD:\": $waiver"
+  elif [[ "${BASH_REMATCH[1]}" < "$today" || "${BASH_REMATCH[1]}" > "$limit" ]]; then
+    bad "deny.toml: waiver expired or more than 90 days out: $waiver"
+  fi
+done <<<"$(sed -n '/^ignore = \[/,/^\]/p' deny.toml | grep -E '^[[:space:]]*\{' || true)"
+
+# 8. CD-9: a constant initialised from a literal says what the value is and why, in a comment
+#    above it; one comment may cover a run of consecutive constants (a header's flags). Only
+#    the comment's presence is checked: whether it explains is review's (CD-9).
+# shellcheck disable=SC2016 # $0 is awk's, inside its program
+undocumented=$(git ls-files -z 'crates/*.rs' 'fuzz/*.rs' | grep -zv '^crates/lint-canary/' | xargs -0 awk '
+  FNR == 1 { prev = ""; prevconst = 0; covered = 0 }
+  {
+    isconst = ($0 ~ /^[[:space:]]*(pub(\([a-z]+\))? )?(const|static) [A-Z_0-9]+ *:/)
+    if (isconst) {
+      if (prev ~ /^[[:space:]]*(\/\/|#\[)/) covered = 1
+      else if (!prevconst) covered = 0
+      if (!covered && $0 ~ /= *[-0-9."b]/) print FILENAME ":" FNR ": " $0
+    }
+    prevconst = isconst
+    if ($0 !~ /^[[:space:]]*$/) prev = $0
+  }')
+[[ -z "$undocumented" ]] || bad "a constant from a literal with no comment saying what it is and why (CD-9):
+$undocumented"
+
+# 9. Copied code says where it came from (docs/plan.md §6): a file with a "Copied from" header
+#    names a repository and a full commit, and is listed in docs/provenance.md.
+while IFS= read -r -d '' f; do
+  header=$(grep -m1 -E '^//! Copied from ' "$f" || true)
+  [[ -n "$header" ]] || continue
+  [[ "$header" =~ github\.com/[a-z0-9-]+/[a-z0-9-]+/blob/[0-9a-f]{40}/ ]] ||
+    bad "$f: its \"Copied from\" header names no repository at a full commit"
+  grep -qF "$f" docs/provenance.md || bad "$f: copied code not listed in docs/provenance.md"
+done < <(git ls-files -z 'crates/*.rs')
+
+if ((fail)); then exit 1; fi
+printf 'structure: ok (%s codec crates, no dependencies, no unsafe)\n' "${#product_crates[@]}"

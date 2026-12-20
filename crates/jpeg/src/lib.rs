@@ -1,0 +1,375 @@
+#![deny(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::string_slice,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented
+)]
+//! A JPEG decoder held to the Paranoid standard (docs/plan.md): no dependencies, no `unsafe`, no
+//! panics, every length checked, every limit enforced before allocating.
+//!
+//! [`probe`] reads the markers only: size, components, colour transform, EXIF and ICC.
+//! [`decode`] works at an explicit DCT [`Scale`] of 1/8, 1/4, 1/2 or 1/1, whose output is
+//! `ceil(side × eighths / 8)` on each axis, and returns the component samples, converted to RGB
+//! (or CMYK from YCCK) only if asked. Sequential and progressive Huffman JPEGs are decoded;
+//! arithmetic coding, lossless and hierarchical JPEG, and 12-bit samples are refused.
+//!
+//! The output is libjpeg-turbo's, sample for sample (its accurate integer IDCT, its reduced
+//! IDCTs, its upsampling and its colour conversion), checked against `djpeg` in the gate.
+
+mod decoder;
+mod huffman;
+mod idct;
+mod markers;
+mod output;
+
+use markers::{Reader, code, u16_at};
+pub use paranoid_pixels::{Channels, Raster, Size};
+use std::fmt;
+
+/// Why a JPEG could not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The data ended before the image did.
+    Truncated,
+    /// A valid JPEG this decoder does not handle (arithmetic coding, 12-bit samples, ...).
+    Unsupported(&'static str),
+    /// Not a valid JPEG.
+    Corrupt(&'static str),
+    /// Larger than the [`Limits`] allow; refused before anything was allocated.
+    TooLarge { width: u32, height: u32 },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Truncated => f.write_str("the JPEG data is truncated"),
+            Self::Unsupported(what) => write!(f, "unsupported JPEG: {what}"),
+            Self::Corrupt(what) => write!(f, "corrupt JPEG: {what}"),
+            Self::TooLarge { width, height } => {
+                write!(f, "a {width}×{height} JPEG is larger than the limits allow")
+            }
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Caps applied before anything is allocated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limits {
+    /// The largest width or height.
+    pub max_side: u32,
+    /// The most pixels (width × height of the frame, before any scaling).
+    pub max_pixels: u64,
+}
+
+impl Default for Limits {
+    /// JPEG's own limit per side (65 535: its fields are 16 bits) and 200 MP, the same default as
+    /// Cartouche's.
+    fn default() -> Self {
+        Self { max_side: 65_535, max_pixels: 200_000_000 }
+    }
+}
+
+/// One component of the frame (T.81 B.2.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Component {
+    /// Its identifier, as scans name it.
+    pub id: u8,
+    /// Horizontal and vertical sampling factors, 1 to 4.
+    pub h: u8,
+    pub v: u8,
+    /// Its quantisation table, 0 to 3.
+    pub table: u8,
+}
+
+/// What the components mean, as libjpeg decides it (jdapimin.c, `default_decompress_parms`):
+/// from the component count, the Adobe transform flag, JFIF, and the component identifiers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorSpace {
+    Grey,
+    YCbCr,
+    Rgb,
+    Cmyk,
+    Ycck,
+}
+
+/// What [`probe`] learns from the markers alone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Info {
+    pub width: u32,
+    pub height: u32,
+    pub components: Vec<Component>,
+    /// A progressive frame (SOF2) rather than a sequential one (SOF0, SOF1).
+    pub progressive: bool,
+    /// The Adobe APP14 transform flag: 0 none, 1 YCbCr, 2 YCCK; `None` without an Adobe segment.
+    pub adobe_transform: Option<u8>,
+    /// A JFIF APP0 segment was present.
+    pub jfif: bool,
+    /// The first EXIF segment's TIFF data (after the `Exif\0\0` header), as stored.
+    pub exif: Option<Vec<u8>>,
+    /// The ICC profile, reassembled from its APP2 chunks in sequence order; `None` without one, or
+    /// when its chunks are inconsistent (missing, repeated or disagreeing about their count).
+    pub icc: Option<Vec<u8>>,
+}
+
+impl Info {
+    /// The colour space of the components, as libjpeg decides it.
+    #[must_use]
+    pub fn color_space(&self) -> ColorSpace {
+        let ids: Vec<u8> = self.components.iter().map(|c| c.id).collect();
+        // Three components are YCbCr unless Adobe says no transform, or there is no JFIF and no
+        // Adobe segment and the components are named R, G, B.
+        match (self.components.len(), self.adobe_transform) {
+            (1, _) => ColorSpace::Grey,
+            (3, Some(0)) => ColorSpace::Rgb,
+            (3, None) if !self.jfif && ids == b"RGB" => ColorSpace::Rgb,
+            (4, Some(2)) => ColorSpace::Ycck,
+            (4, _) => ColorSpace::Cmyk,
+            _ => ColorSpace::YCbCr,
+        }
+    }
+}
+
+/// The largest component count decoded: 4 (CMYK, YCCK). T.81 allows 255.
+const MAX_COMPONENTS: usize = 4;
+
+/// The ICC chunk header (ICC.1, B.4): `ICC_PROFILE\0`, then a 1-based sequence number and count.
+const ICC_HEADER: &[u8] = b"ICC_PROFILE\0";
+
+/// The EXIF segment header (CIPA DC-008, 4.7.2).
+const EXIF_HEADER: &[u8] = b"Exif\0\0";
+
+/// Reads a frame header (T.81 B.2.2).
+fn read_frame(payload: &[u8], limits: Limits) -> Result<(u32, u32, Vec<Component>), Error> {
+    let (&precision, rest) = payload.split_first().ok_or(Error::Truncated)?;
+    if precision != 8 {
+        return Err(Error::Unsupported("samples of other than 8 bits"));
+    }
+    let height = u32::from(u16_at(rest, 0).ok_or(Error::Truncated)?);
+    let width = u32::from(u16_at(rest, 2).ok_or(Error::Truncated)?);
+    let count = usize::from(*rest.get(4).ok_or(Error::Truncated)?);
+    if height == 0 {
+        return Err(Error::Unsupported("a height given later, by a DNL marker"));
+    }
+    if width == 0 {
+        return Err(Error::Corrupt("a frame of width 0"));
+    }
+    if width > limits.max_side
+        || height > limits.max_side
+        || u64::from(width).saturating_mul(u64::from(height)) > limits.max_pixels
+    {
+        return Err(Error::TooLarge { width, height });
+    }
+    if count == 0 || count > MAX_COMPONENTS {
+        return Err(Error::Unsupported("other than 1 to 4 components"));
+    }
+    let specs = rest.get(5..).ok_or(Error::Truncated)?;
+    let mut components = Vec::with_capacity(count);
+    for &[id, sampling, table] in specs.as_chunks::<3>().0.iter().take(count) {
+        let (h, v) = (sampling >> 4, sampling & 0x0F);
+        if !(1..=4).contains(&h) || !(1..=4).contains(&v) {
+            return Err(Error::Corrupt("a sampling factor outside 1 to 4"));
+        }
+        if table > 3 {
+            return Err(Error::Corrupt("a quantisation table number above 3"));
+        }
+        if components.iter().any(|c: &Component| c.id == id) {
+            return Err(Error::Corrupt("two components with one identifier"));
+        }
+        components.push(Component { id, h, v, table });
+    }
+    if components.len() != count {
+        return Err(Error::Truncated);
+    }
+    // B.2.3: an interleaved MCU holds at most 10 blocks.
+    let blocks = components
+        .iter()
+        .map(|c| u32::from(c.h).saturating_mul(u32::from(c.v)))
+        .fold(0, u32::saturating_add);
+    if count > 1 && blocks > 10 {
+        return Err(Error::Corrupt("more than 10 blocks in an MCU"));
+    }
+    Ok((width, height, components))
+}
+
+/// ICC chunks as (sequence number, count, data), reassembled when they are consistent: as many
+/// as each says there are, numbered 1 to that count, none repeated. Placed by number into a
+/// table of slots, so no sorting is needed.
+fn assemble_icc(chunks: &[(u8, u8, &[u8])]) -> Option<Vec<u8>> {
+    let count = chunks.first()?.1;
+    if chunks.len() != usize::from(count) {
+        return None;
+    }
+    let mut slots: Vec<Option<&[u8]>> = vec![None; usize::from(count)];
+    for &(seq, of, data) in chunks {
+        let slot = usize::from(seq).checked_sub(1).and_then(|i| slots.get_mut(i))?;
+        if of != count || slot.is_some() {
+            return None;
+        }
+        *slot = Some(data);
+    }
+    let parts: Vec<&[u8]> = slots.into_iter().collect::<Option<_>>()?;
+    let mut profile =
+        Vec::with_capacity(parts.iter().map(|p| p.len()).fold(0, usize::saturating_add));
+    for part in parts {
+        profile.extend_from_slice(part);
+    }
+    Some(profile)
+}
+
+/// Reads the markers up to the first scan.
+///
+/// # Errors
+/// [`Error::Corrupt`] for what is not a JPEG; [`Error::Unsupported`] for arithmetic coding,
+/// lossless or hierarchical frames, and samples of other than 8 bits; [`Error::TooLarge`] past
+/// `limits`; [`Error::Truncated`] when the data ends first.
+pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
+    let mut reader = Reader::new(data)?;
+    let mut frame = None;
+    let (mut adobe_transform, mut jfif, mut exif) = (None, false, None);
+    let mut icc_chunks = Vec::new();
+    loop {
+        let segment = reader.next_segment()?;
+        match segment.marker {
+            code::SOF0 | code::SOF1 | code::SOF2 => {
+                if frame.is_some() {
+                    return Err(Error::Corrupt("a second frame header"));
+                }
+                frame = Some((read_frame(segment.payload, limits)?, segment.marker == code::SOF2));
+            }
+            // SOF3 and SOF5..SOF15 but DHT, JPG and DAC: lossless, hierarchical, arithmetic.
+            0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF | code::DAC => {
+                return Err(Error::Unsupported(
+                    "arithmetic coding, lossless or hierarchical frames",
+                ));
+            }
+            0xE0 => jfif |= segment.payload.starts_with(b"JFIF\0"),
+            code::APP1 if exif.is_none() => {
+                exif = segment.payload.strip_prefix(EXIF_HEADER).map(<[u8]>::to_vec);
+            }
+            code::APP2 => {
+                if let Some(rest) = segment.payload.strip_prefix(ICC_HEADER)
+                    && let [seq, count, data @ ..] = rest
+                {
+                    icc_chunks.push((*seq, *count, data));
+                }
+            }
+            code::APP14 => {
+                if let [b'A', b'd', b'o', b'b', b'e', _, _, _, _, _, _, transform, ..] =
+                    segment.payload
+                {
+                    adobe_transform = Some(*transform);
+                }
+            }
+            code::SOS => break,
+            code::EOI => return Err(Error::Corrupt("an image with no scan")),
+            code::DNL => return Err(Error::Unsupported("a height given later, by a DNL marker")),
+            _ => {}
+        }
+    }
+    let Some(((width, height, components), progressive)) = frame else {
+        return Err(Error::Corrupt("a scan before the frame header"));
+    };
+    Ok(Info {
+        width,
+        height,
+        components,
+        progressive,
+        adobe_transform,
+        jfif,
+        exif,
+        icc: assemble_icc(&icc_chunks),
+    })
+}
+
+/// The DCT scale a JPEG is decoded at: its output is `ceil(side × eighths / 8)` on each axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Scale {
+    Eighth,
+    Quarter,
+    Half,
+    Full,
+}
+
+impl Scale {
+    /// The scale in eighths: 1, 2, 4 or 8.
+    #[must_use]
+    pub fn eighths(self) -> usize {
+        match self {
+            Self::Eighth => 1,
+            Self::Quarter => 2,
+            Self::Half => 4,
+            Self::Full => 8,
+        }
+    }
+
+    /// The output size of a `width × height` image at this scale.
+    #[must_use]
+    pub fn output_size(self, width: u32, height: u32) -> (u32, u32) {
+        let e = u32::try_from(self.eighths()).unwrap_or(8);
+        let side = |n: u32| {
+            u32::try_from(u64::from(n).saturating_mul(u64::from(e)).div_ceil(8)).unwrap_or(u32::MAX)
+        };
+        (side(width), side(height))
+    }
+
+    /// The smallest scale whose output covers `width × height` on both axes for an image of
+    /// `image` size; [`Scale::Full`] when none smaller does.
+    #[must_use]
+    pub fn covering(image: (u32, u32), width: u32, height: u32) -> Self {
+        [Self::Eighth, Self::Quarter, Self::Half]
+            .into_iter()
+            .find(|s| {
+                let (w, h) = s.output_size(image.0, image.1);
+                w >= width && h >= height
+            })
+            .unwrap_or(Self::Full)
+    }
+}
+
+/// What to do with the components' colour transform.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transform {
+    /// Return the components as coded (YCbCr stays YCbCr).
+    None,
+    /// Convert as libjpeg would: YCbCr to RGB and YCCK to CMYK, by [`Info::color_space`].
+    Auto,
+    /// Convert three components as YCbCr and four as YCCK whatever the markers say (PDF's
+    /// `/ColorTransform 1`).
+    Force,
+}
+
+/// A decoded image.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    /// The samples at the decoded scale.
+    pub raster: Raster,
+    /// What the raster's components are.
+    pub color_space: ColorSpace,
+    /// False when the data ended early or a component was never coded: what is missing is
+    /// mid-grey, as libjpeg leaves it.
+    pub complete: bool,
+}
+
+/// Decodes `data` at `scale`. `invert` inverts four-component output (Adobe's CMYK JPEGs store
+/// it inverted).
+///
+/// # Errors
+/// As [`probe`], and [`Error::Corrupt`] for entropy-coded data that cannot be decoded. Data that
+/// simply ends early is not an error: the image comes back with [`Image::complete`] false.
+pub fn decode(
+    data: &[u8],
+    scale: Scale,
+    transform: Transform,
+    invert: bool,
+    limits: Limits,
+) -> Result<Image, Error> {
+    let decoded = decoder::decode(data, scale, limits)?;
+    output::assemble(&decoded, scale, transform, invert)
+}

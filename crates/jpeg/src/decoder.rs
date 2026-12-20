@@ -1,0 +1,625 @@
+//! Decoding a JPEG's scans into component planes (T.81 Annex F for sequential, Annex G for
+//! progressive), each at its DCT-scaled size.
+//!
+//! A sequential block is complete once decoded, so it goes straight through the scaled IDCT into
+//! its plane. A progressive image's coefficients are kept until every scan is read, then go
+//! through the IDCT. Each component's IDCT size follows libjpeg's rule (jdmaster.c): the scale's
+//! size for the largest components, doubled for smaller ones while that removes upsampling, up
+//! to 8, so that our planes are libjpeg-turbo's.
+
+use crate::huffman::{Bits, Table};
+use crate::idct;
+use crate::markers::{Reader, Segment, code, u16_at};
+use crate::{Error, Info, Limits, Scale, probe};
+
+/// The zigzag order (T.81 Figure A.6): the natural-order index of each coefficient as coded.
+const ZIGZAG: [u8; 64] = [
+    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20,
+    13, 6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
+    52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+];
+
+/// The natural-order index of zigzag position `k` (`None` past 63).
+fn natural(k: usize) -> Option<usize> {
+    ZIGZAG.get(k).map(|&n| usize::from(n))
+}
+
+/// `a / b` rounded up; 0 for a divisor of 0 (none occurs: the factors are at least 1), so no
+/// division by zero is left for the build to check.
+pub(crate) fn ceil_div(a: usize, b: usize) -> usize {
+    match (a.checked_div(b), a.checked_rem(b)) {
+        (Some(q), Some(r)) => q.saturating_add(usize::from(r > 0)),
+        _ => 0,
+    }
+}
+
+/// [`ceil_div`] for `u64`.
+pub(crate) fn ceil_u64(a: u64, b: u64) -> u64 {
+    match (a.checked_div(b), a.checked_rem(b)) {
+        (Some(q), Some(r)) => q.saturating_add(u64::from(r > 0)),
+        _ => 0,
+    }
+}
+
+/// A component as decoded: its frame parameters and its plane.
+#[derive(Debug)]
+pub(crate) struct Plane {
+    pub(crate) h: usize,
+    pub(crate) v: usize,
+    table: usize,
+    /// The IDCT output size of one block, 1, 2, 4 or 8.
+    pub(crate) block_size: usize,
+    /// Blocks per row and rows of blocks, padded to whole MCUs.
+    blocks_x: usize,
+    blocks_y: usize,
+    /// Blocks per row and rows that hold image data (a non-interleaved scan codes only these).
+    used_x: usize,
+    used_y: usize,
+    /// Samples: `blocks_x × block_size` wide, `blocks_y × block_size` high.
+    pub(crate) samples: Vec<u8>,
+    pub(crate) stride: usize,
+    /// The progressive coefficients, block by block (empty for a sequential image).
+    coefficients: Vec<[i16; 64]>,
+    /// The DC prediction for the scan in progress.
+    pred: i32,
+    /// Whether any scan coded this component.
+    pub(crate) seen: bool,
+}
+
+/// What the scans gave: the planes, and whether every scan's data was there.
+#[derive(Debug)]
+pub(crate) struct Decoded {
+    pub(crate) info: Info,
+    pub(crate) planes: Vec<Plane>,
+    pub(crate) max_h: usize,
+    pub(crate) max_v: usize,
+    /// The scale's block size (the largest components'), 1, 2, 4 or 8.
+    pub(crate) min_size: usize,
+    pub(crate) complete: bool,
+}
+
+/// The decoder's tables, as DHT, DQT and DRI segments set them.
+#[derive(Debug, Default)]
+struct Tables {
+    quant: [Option<[u16; 64]>; 4],
+    dc: [Option<Table>; 4],
+    ac: [Option<Table>; 4],
+    restart_interval: usize,
+}
+
+fn read_dqt(payload: &[u8], tables: &mut Tables) -> Result<(), Error> {
+    let mut rest = payload;
+    while let Some((&pq_tq, after)) = rest.split_first() {
+        let (precision, id) = (pq_tq >> 4, usize::from(pq_tq & 0x0F));
+        let len = if precision == 0 { 64 } else { 128 };
+        let values = after.get(..len).ok_or(Error::Truncated)?;
+        let mut table = [0u16; 64];
+        for k in 0..64 {
+            let v = if precision == 0 {
+                values.get(k).map(|&b| u16::from(b))
+            } else {
+                u16_at(values, k.saturating_mul(2))
+            };
+            let slot = natural(k).and_then(|n| table.get_mut(n)).ok_or(Error::Corrupt("table"))?;
+            *slot = v.ok_or(Error::Truncated)?;
+        }
+        *tables.quant.get_mut(id).ok_or(Error::Corrupt("a quantisation table number above 3"))? =
+            Some(table);
+        rest = after.get(len..).unwrap_or_default();
+    }
+    Ok(())
+}
+
+fn read_dht(payload: &[u8], tables: &mut Tables) -> Result<(), Error> {
+    let mut rest = payload;
+    while let Some((&tc_th, after)) = rest.split_first() {
+        let (class, id) = (tc_th >> 4, usize::from(tc_th & 0x0F));
+        let counts: &[u8; 16] = after.first_chunk().ok_or(Error::Truncated)?;
+        let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
+        let values = after.get(16..16usize.saturating_add(total)).ok_or(Error::Truncated)?;
+        let table = Table::new(counts, values)?;
+        let slot = match class {
+            0 => tables.dc.get_mut(id),
+            1 => tables.ac.get_mut(id),
+            _ => None,
+        };
+        *slot.ok_or(Error::Corrupt("a Huffman table class or number out of range"))? = Some(table);
+        rest = after.get(16usize.saturating_add(total)..).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// A scan header (T.81 B.2.3): its components (plane index, DC table, AC table) and the
+/// progressive parameters.
+#[derive(Debug)]
+struct Scan {
+    components: Vec<(usize, usize, usize)>,
+    ss: usize,
+    se: usize,
+    ah: u32,
+    al: u32,
+}
+
+fn read_scan(payload: &[u8], info: &Info, progressive: bool) -> Result<Scan, Error> {
+    let (&count, rest) = payload.split_first().ok_or(Error::Truncated)?;
+    let count = usize::from(count);
+    if count == 0 || count > 4 {
+        return Err(Error::Corrupt("a scan of other than 1 to 4 components"));
+    }
+    let specs = rest.get(..count.saturating_mul(2)).ok_or(Error::Truncated)?;
+    let mut components = Vec::with_capacity(count);
+    for &[id, tables] in specs.as_chunks::<2>().0 {
+        let index = info
+            .components
+            .iter()
+            .position(|c| c.id == id)
+            .ok_or(Error::Corrupt("a scan names a component the frame does not have"))?;
+        if components.iter().any(|&(i, _, _)| i == index) {
+            return Err(Error::Corrupt("a scan names a component twice"));
+        }
+        components.push((index, usize::from(tables >> 4), usize::from(tables & 0x0F)));
+    }
+    let params = rest.get(count.saturating_mul(2)..).unwrap_or_default();
+    let [ss, se, a, ..] = params else { return Err(Error::Truncated) };
+    let (ss, se) = (usize::from(*ss), usize::from(*se));
+    let (ah, al) = (u32::from(a >> 4), u32::from(a & 0x0F));
+    if progressive {
+        // G.1.1.1.1: DC scans are 0..0; AC scans are one component, within 1..63.
+        let dc = ss == 0 && se == 0;
+        let ac = ss >= 1 && se >= ss && se <= 63 && components.len() == 1;
+        if !(dc || ac) || al > 13 || ah > 13 {
+            return Err(Error::Corrupt("a progressive scan's parameters are out of range"));
+        }
+    } else if ss != 0 || se != 63 || ah != 0 || al != 0 {
+        return Err(Error::Corrupt("a sequential scan's spectral selection is not 0..63"));
+    }
+    Ok(Scan { components, ss, se, ah, al })
+}
+
+/// Each component's IDCT size at `min` (the scale's), libjpeg's rule (jdmaster.c,
+/// `jpeg_core_output_dimensions`).
+fn block_size(min: usize, h: usize, v: usize, max_h: usize, max_v: usize) -> usize {
+    let mut size = min;
+    while size < 8
+        && max_h.saturating_mul(min).is_multiple_of(h.saturating_mul(size).saturating_mul(2).max(1))
+        && max_v.saturating_mul(min).is_multiple_of(v.saturating_mul(size).saturating_mul(2).max(1))
+    {
+        size = size.saturating_mul(2);
+    }
+    size
+}
+
+/// The planes for `info` at `scale`, sized before anything is decoded.
+fn planes(
+    info: &Info,
+    scale: Scale,
+    limits: Limits,
+) -> Result<(Vec<Plane>, usize, usize, usize), Error> {
+    let max_h = info.components.iter().map(|c| usize::from(c.h)).max().unwrap_or(1);
+    let max_v = info.components.iter().map(|c| usize::from(c.v)).max().unwrap_or(1);
+    let (width, height) =
+        (usize::try_from(info.width).unwrap_or(0), usize::try_from(info.height).unwrap_or(0));
+    // MCUs across and down (A.2.4): of 8·max_h × 8·max_v pixels each.
+    let mcus_x = ceil_div(width, max_h.saturating_mul(8));
+    let mcus_y = ceil_div(height, max_v.saturating_mul(8));
+    let min = scale.eighths();
+    let too_large = Error::TooLarge { width: info.width, height: info.height };
+    let mut planes = Vec::with_capacity(info.components.len());
+    let mut total = 0usize;
+    for c in &info.components {
+        let (h, v) = (usize::from(c.h), usize::from(c.v));
+        let size = block_size(min, h, v, max_h, max_v);
+        let (blocks_x, blocks_y) = (mcus_x.saturating_mul(h), mcus_y.saturating_mul(v));
+        // A component's own size (A.1.1), and its blocks.
+        let used_x = ceil_div(ceil_div(width.saturating_mul(h), max_h), 8);
+        let used_y = ceil_div(ceil_div(height.saturating_mul(v), max_v), 8);
+        let stride = blocks_x.checked_mul(size).ok_or(too_large)?;
+        let len =
+            stride.checked_mul(blocks_y.checked_mul(size).ok_or(too_large)?).ok_or(too_large)?;
+        total = total.saturating_add(len);
+        planes.push(Plane {
+            h,
+            v,
+            table: usize::from(c.table),
+            block_size: size,
+            blocks_x,
+            blocks_y,
+            used_x,
+            used_y,
+            samples: Vec::new(),
+            stride,
+            coefficients: Vec::new(),
+            pred: 0,
+            seen: false,
+        });
+    }
+    // Every plane together is at most a few times the image: refused past the pixel limit's
+    // worth of samples for four components (the padding to whole MCUs adds a little).
+    let cap = usize::try_from(limits.max_pixels.saturating_mul(4).saturating_add(1 << 20))
+        .unwrap_or(usize::MAX);
+    if total > cap {
+        return Err(too_large);
+    }
+    Ok((planes, max_h, max_v, min))
+}
+
+/// Writes a block through the IDCT of `plane`'s size at block (`bx`, `by`).
+fn put_block(plane: &mut Plane, block: &[i16; 64], quant: &[u16; 64], bx: usize, by: usize) {
+    let s = plane.block_size;
+    let (x, y) = (bx.saturating_mul(s), by.saturating_mul(s));
+    let idct = match s {
+        8 => idct::islow,
+        4 => idct::reduced4,
+        2 => idct::reduced2,
+        _ => idct::reduced1,
+    };
+    idct(block, quant, &mut plane.samples, plane.stride, x, y);
+}
+
+/// One block of a sequential scan (F.2.2): DC difference, then AC run/size pairs.
+fn sequential_block(
+    bits: &mut Bits<'_>,
+    dc: &Table,
+    ac: &Table,
+    pred: &mut i32,
+) -> Result<[i16; 64], Error> {
+    let mut block = [0i16; 64];
+    let s = bits.symbol(dc)?;
+    if s > 11 {
+        return Err(Error::Corrupt("a DC difference of more than 11 bits"));
+    }
+    *pred = pred.wrapping_add(bits.receive_extend(s));
+    block[0] = clamp16(*pred);
+    let mut k = 1usize;
+    while k < 64 {
+        let rs = bits.symbol(ac)?;
+        let (r, s) = (usize::from(rs >> 4), rs & 0x0F);
+        if s == 0 {
+            if r != 15 {
+                break;
+            }
+            k = k.saturating_add(16);
+            continue;
+        }
+        k = k.saturating_add(r);
+        let value = clamp16(bits.receive_extend(s));
+        if let Some(slot) = natural(k).and_then(|n| block.get_mut(n)) {
+            *slot = value;
+        }
+        k = k.saturating_add(1);
+    }
+    Ok(block)
+}
+
+/// An i32 as a coefficient: valid streams never exceed i16; a hostile one is clamped.
+fn clamp16(v: i32) -> i16 {
+    i16::try_from(v.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).unwrap_or(0)
+}
+
+/// The blocks a scan visits, in order, as (plane index, block x, block y), MCU by MCU: an
+/// interleaved scan's MCU holds h×v blocks of each component; a single-component scan's holds
+/// one block, over the component's own blocks only (A.2.2).
+fn mcu_blocks(
+    scan: &Scan,
+    planes: &[Plane],
+    mcu: usize,
+    mcus_x: usize,
+    out: &mut Vec<(usize, usize, usize)>,
+) {
+    out.clear();
+    if let [(index, _, _)] = scan.components.as_slice() {
+        if let Some(p) = planes.get(*index) {
+            let per_row = p.used_x.max(1);
+            out.push((
+                *index,
+                mcu.checked_rem(per_row).unwrap_or(0),
+                mcu.checked_div(per_row).unwrap_or(0),
+            ));
+        }
+        return;
+    }
+    let (mx, my) = (mcu.checked_rem(mcus_x).unwrap_or(0), mcu.checked_div(mcus_x).unwrap_or(0));
+    for &(index, _, _) in &scan.components {
+        let Some(p) = planes.get(index) else { continue };
+        for by in 0..p.v {
+            for bx in 0..p.h {
+                out.push((
+                    index,
+                    mx.saturating_mul(p.h).saturating_add(bx),
+                    my.saturating_mul(p.v).saturating_add(by),
+                ));
+            }
+        }
+    }
+}
+
+/// The MCUs a scan holds.
+fn mcu_count(scan: &Scan, planes: &[Plane], mcus_x: usize, mcus_y: usize) -> usize {
+    if let [(index, _, _)] = scan.components.as_slice() {
+        planes.get(*index).map_or(0, |p| p.used_x.saturating_mul(p.used_y))
+    } else {
+        mcus_x.saturating_mul(mcus_y)
+    }
+}
+
+/// The progressive state carried between blocks of a scan.
+struct Progress {
+    eobrun: u32,
+}
+
+/// One block of a progressive scan (G.1.2), updating its coefficients.
+fn progressive_block(
+    bits: &mut Bits<'_>,
+    scan: &Scan,
+    dc: Option<&Table>,
+    ac: Option<&Table>,
+    coef: &mut [i16; 64],
+    pred: &mut i32,
+    state: &mut Progress,
+) -> Result<(), Error> {
+    let al = scan.al;
+    if scan.ss == 0 {
+        // DC: the first scan codes the difference, a refinement one more bit (G.1.2.1).
+        if scan.ah == 0 {
+            let dc = dc.ok_or(Error::Corrupt("a scan uses a Huffman table never defined"))?;
+            let s = bits.symbol(dc)?;
+            if s > 11 {
+                return Err(Error::Corrupt("a DC difference of more than 11 bits"));
+            }
+            *pred = pred.wrapping_add(bits.receive_extend(s));
+            coef[0] = clamp16(pred.wrapping_shl(al));
+        } else if bits.bit() == 1 {
+            coef[0] = clamp16(i32::from(coef[0]) | 1i32.wrapping_shl(al));
+        }
+        return Ok(());
+    }
+    let ac = ac.ok_or(Error::Corrupt("a scan uses a Huffman table never defined"))?;
+    if scan.ah == 0 {
+        ac_first(bits, scan, ac, coef, state)
+    } else {
+        ac_refine(bits, scan, ac, coef, state)
+    }
+}
+
+/// The first AC scan of a band (G.1.2.2): run/size pairs, and end-of-band runs across blocks.
+fn ac_first(
+    bits: &mut Bits<'_>,
+    scan: &Scan,
+    ac: &Table,
+    coef: &mut [i16; 64],
+    state: &mut Progress,
+) -> Result<(), Error> {
+    if state.eobrun > 0 {
+        state.eobrun = state.eobrun.saturating_sub(1);
+        return Ok(());
+    }
+    let mut k = scan.ss;
+    while k <= scan.se {
+        let rs = bits.symbol(ac)?;
+        let (r, s) = (u32::from(rs >> 4), rs & 0x0F);
+        if s == 0 {
+            if r < 15 {
+                // EOBr: this block and the next 2^r + extra - 1 end here.
+                state.eobrun = 1u32.wrapping_shl(r).wrapping_add(bits.bits(r)).wrapping_sub(1);
+                break;
+            }
+            k = k.saturating_add(16);
+            continue;
+        }
+        k = k.saturating_add(usize::try_from(r).unwrap_or(0));
+        let value = clamp16(bits.receive_extend(s).wrapping_shl(scan.al));
+        if let Some(slot) = natural(k).and_then(|n| coef.get_mut(n)) {
+            *slot = value;
+        }
+        k = k.saturating_add(1);
+    }
+    Ok(())
+}
+
+/// A refinement bit for a coefficient already non-zero (G.1.2.3): away from zero by 2^al.
+fn refine(bits: &mut Bits<'_>, coef: &mut i16, p1: i32) {
+    if *coef != 0 && bits.bit() == 1 {
+        let c = i32::from(*coef);
+        if c & p1 == 0 {
+            *coef = clamp16(if c >= 0 { c.wrapping_add(p1) } else { c.wrapping_sub(p1) });
+        }
+    }
+}
+
+/// An AC refinement scan (G.1.2.3), as libjpeg's `decode_mcu_AC_refine`.
+fn ac_refine(
+    bits: &mut Bits<'_>,
+    scan: &Scan,
+    ac: &Table,
+    coef: &mut [i16; 64],
+    state: &mut Progress,
+) -> Result<(), Error> {
+    let p1 = 1i32.wrapping_shl(scan.al);
+    let mut k = scan.ss;
+    let at = |k: usize| natural(k).unwrap_or(0);
+    if state.eobrun == 0 {
+        while k <= scan.se {
+            let rs = bits.symbol(ac)?;
+            let (mut r, s) = (i32::from(rs >> 4), rs & 0x0F);
+            let mut value = 0i32;
+            if s != 0 {
+                // A newly non-zero coefficient is ±2^al (its size must be 1).
+                value = if bits.bit() == 1 { p1 } else { p1.wrapping_neg() };
+            } else if r != 15 {
+                state.eobrun = 1u32
+                    .wrapping_shl(u32::try_from(r).unwrap_or(0))
+                    .wrapping_add(bits.bits(u32::try_from(r).unwrap_or(0)));
+                break;
+            }
+            // Past r zero coefficients, refining the non-zero ones on the way.
+            while k <= scan.se {
+                let Some(c) = coef.get_mut(at(k)) else { break };
+                if *c != 0 {
+                    refine(bits, c, p1);
+                } else {
+                    if r == 0 {
+                        break;
+                    }
+                    r = r.saturating_sub(1);
+                }
+                k = k.saturating_add(1);
+            }
+            if value != 0
+                && k <= scan.se
+                && let Some(c) = coef.get_mut(at(k))
+            {
+                *c = clamp16(value);
+            }
+            k = k.saturating_add(1);
+        }
+    }
+    if state.eobrun > 0 {
+        // Within an end-of-band run: only refinement bits for the non-zero coefficients.
+        while k <= scan.se {
+            if let Some(c) = coef.get_mut(at(k)) {
+                refine(bits, c, p1);
+            }
+            k = k.saturating_add(1);
+        }
+        state.eobrun = state.eobrun.saturating_sub(1);
+    }
+    Ok(())
+}
+
+/// Decodes one scan's entropy-coded data.
+fn decode_scan(
+    data: &[u8],
+    scan: &Scan,
+    tables: &Tables,
+    planes: &mut [Plane],
+    mcus: (usize, usize),
+    progressive: bool,
+) -> Result<bool, Error> {
+    let (mcus_x, mcus_y) = mcus;
+    let total = mcu_count(scan, planes, mcus_x, mcus_y);
+    let mut bits = Bits::new(data);
+    let mut state = Progress { eobrun: 0 };
+    for &(index, _, _) in &scan.components {
+        if let Some(p) = planes.get_mut(index) {
+            p.pred = 0;
+            p.seen = true;
+        }
+    }
+    let mut blocks = Vec::with_capacity(10);
+    let interval = tables.restart_interval;
+    for mcu in 0..total {
+        if mcu > 0 && mcu.checked_rem(interval) == Some(0) {
+            bits.restart();
+            state.eobrun = 0;
+            for &(index, _, _) in &scan.components {
+                if let Some(p) = planes.get_mut(index) {
+                    p.pred = 0;
+                }
+            }
+        }
+        // Past the data: the rest of the scan stays as it is (grey, or the last scans' data),
+        // as libjpeg leaves it.
+        if bits.insufficient {
+            break;
+        }
+        mcu_blocks(scan, planes, mcu, mcus_x, &mut blocks);
+        for &(index, bx, by) in &blocks {
+            let Some(&(_, dc_id, ac_id)) = scan.components.iter().find(|c| c.0 == index) else {
+                continue;
+            };
+            let Some(plane) = planes.get_mut(index) else { continue };
+            let dc = tables.dc.get(dc_id).and_then(Option::as_ref);
+            let ac = tables.ac.get(ac_id).and_then(Option::as_ref);
+            if progressive {
+                let at = by.saturating_mul(plane.blocks_x).saturating_add(bx);
+                let Some(coef) = plane.coefficients.get_mut(at) else { continue };
+                progressive_block(&mut bits, scan, dc, ac, coef, &mut plane.pred, &mut state)?;
+            } else {
+                let (Some(dc), Some(ac)) = (dc, ac) else {
+                    return Err(Error::Corrupt("a scan uses a Huffman table never defined"));
+                };
+                let block = sequential_block(&mut bits, dc, ac, &mut plane.pred)?;
+                let quant =
+                    tables.quant.get(plane.table).and_then(Option::as_ref).ok_or(
+                        Error::Corrupt("a component uses a quantisation table never defined"),
+                    )?;
+                if bx < plane.blocks_x && by < plane.blocks_y {
+                    put_block(plane, &block, quant, bx, by);
+                }
+            }
+        }
+    }
+    Ok(!bits.insufficient)
+}
+
+/// Decodes every scan of `data` into planes at `scale`.
+pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decoded, Error> {
+    let info = probe(data, limits)?;
+    let (mut planes, max_h, max_v, min_size) = planes(&info, scale, limits)?;
+    let progressive = info.progressive;
+    for p in &mut planes {
+        let len = p.stride.saturating_mul(p.blocks_y.saturating_mul(p.block_size));
+        // Mid-grey: what libjpeg shows where a scan never reached.
+        p.samples = vec![128; len];
+        if progressive {
+            p.coefficients = vec![[0i16; 64]; p.blocks_x.saturating_mul(p.blocks_y)];
+        }
+    }
+    let width = usize::try_from(info.width).unwrap_or(0);
+    let height = usize::try_from(info.height).unwrap_or(0);
+    let mcus =
+        (ceil_div(width, max_h.saturating_mul(8)), ceil_div(height, max_v.saturating_mul(8)));
+    let mut reader = Reader::new(data)?;
+    let mut tables = Tables::default();
+    let mut complete = true;
+    let mut scans = 0usize;
+    loop {
+        let segment = match reader.next_segment() {
+            Ok(s) => s,
+            // Data ending without EOI: what was decoded stands.
+            Err(Error::Truncated) => {
+                complete = false;
+                break;
+            }
+            Err(e) => return Err(e),
+        };
+        let Segment { marker, payload } = segment;
+        match marker {
+            code::DQT => read_dqt(payload, &mut tables)?,
+            code::DHT => read_dht(payload, &mut tables)?,
+            code::DRI => {
+                tables.restart_interval = usize::from(u16_at(payload, 0).ok_or(Error::Truncated)?);
+            }
+            code::SOS => {
+                let scan = read_scan(payload, &info, progressive)?;
+                let entropy = reader.skip_entropy();
+                complete &= decode_scan(entropy, &scan, &tables, &mut planes, mcus, progressive)?;
+                scans = scans.saturating_add(1);
+            }
+            code::EOI => break,
+            _ => {}
+        }
+    }
+    if scans == 0 {
+        return Err(Error::Corrupt("an image with no scan"));
+    }
+    if progressive {
+        for p in &mut planes {
+            let quant =
+                tables.quant.get(p.table).and_then(Option::as_ref).copied().unwrap_or([1; 64]);
+            let coefficients = std::mem::take(&mut p.coefficients);
+            let blocks_x = p.blocks_x.max(1);
+            for (i, block) in (0..coefficients.len()).zip(coefficients.iter()) {
+                put_block(
+                    p,
+                    block,
+                    &quant,
+                    i.checked_rem(blocks_x).unwrap_or(0),
+                    i.checked_div(blocks_x).unwrap_or(0),
+                );
+            }
+        }
+    }
+    complete &= planes.iter().all(|p| p.seen);
+    Ok(Decoded { info, planes, max_h, max_v, min_size, complete })
+}

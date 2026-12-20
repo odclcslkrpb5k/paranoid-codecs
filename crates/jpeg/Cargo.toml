@@ -1,0 +1,22 @@
+[package]
+name = "paranoid-jpeg"
+description = "A JPEG decoder held to the Paranoid standard: no dependencies, no unsafe, no panics, decoding at 1/8, 1/4, 1/2 or full scale."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# Tested from tests/, which have floors (tools/test-floor.txt); no unit tests here.
+test = false
+
+[dependencies]
+paranoid-pixels.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

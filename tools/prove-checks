@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# Proves each gate control still bites (TS-5 for checkers): plants one bug per control in a copy
+# of the tree and asserts that ./check fails, at that control's step, for that reason.
+#   ./dev tools/prove-checks [--applies-only] [--shard K/N] [plant-name...]
+#
+# --applies-only checks only that each plant still changes the code, without running the gate:
+# seconds, so the gate runs it.
+#
+# One copy serves every plant in turn: before each, only files that differ from the tree are
+# rewritten (and whatever a plant added is removed), so cargo rebuilds only what changed. The copy
+# and its build cache stay under .cache/plants (TS-8). Framework adapted from Mainsheet's
+# tools/prove-checks.
+# shellcheck disable=SC2329 # each plant_* function is called by name, below
+set -euo pipefail
+IFS=$'\n\t'
+
+cd "$(dirname "$0")/.."
+root=$PWD
+work=.cache/plants
+
+# --- structure -----------------------------------------------------------------------------
+plant_unsafe_call() {
+  printf '\n/// # Safety\n/// None.\npub unsafe fn raw() {}\npub fn planted() {\n    // SAFETY: none needed.\n    unsafe { raw() }\n}\n' \
+    >> crates/pixels/src/lib.rs
+}
+plant_unsafe_exception() {
+  printf '\n#[expect(unsafe_code, reason = "planted")]\npub fn planted() {}\n' >> crates/pixels/src/lib.rs
+}
+plant_constant_unexplained() {
+  printf '\npub const PLANTED_SEED: u64 = 0x9e37_79b9_7f4a_7c15;\n' >> crates/pixels/src/lib.rs
+}
+plant_no_panic_block_weakened() {
+  sed -i '/^    clippy::arithmetic_side_effects,$/d' crates/jpeg/src/lib.rs
+}
+plant_crate_without_workspace_lints() {
+  mkdir -p crates/planted/src
+  printf '[package]\nname = "planted"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n' \
+    > crates/planted/Cargo.toml
+  printf 'pub fn planted() {}\n' > crates/planted/src/lib.rs
+}
+plant_crate_not_in_default_members() {
+  sed -i '/^    "crates\/pixels",$/d' Cargo.toml
+}
+plant_member_profile() {
+  printf '\n[profile.release]\noverflow-checks = false\n' >> crates/pixels/Cargo.toml
+}
+plant_inexact_pin() {
+  sed -i 's/^proptest = { version = "=1.12.0"/proptest = { version = "1.12.0"/' Cargo.toml
+}
+plant_member_own_version() {
+  sed -i 's/^proptest.workspace = true$/proptest = "1"/' crates/pixels/Cargo.toml
+}
+# proptest is in the lockfile as a dev-dependency; as a normal one it would ship.
+plant_runtime_dependency() {
+  sed -i 's/^\[dev-dependencies\]$/[dependencies]/' crates/pixels/Cargo.toml
+}
+plant_expired_waiver() {
+  sed -i 's/^ignore = \[\]$/ignore = [\n    { id = "RUSTSEC-2020-0071", reason = "expires 2020-01-01: planted" },\n]/' deny.toml
+}
+plant_copied_without_provenance() {
+  sed -i '/^| crates\/pixels\/src\/pyramid.rs /d' docs/provenance.md
+}
+plant_lockfile_drift() {
+  sed -i 's/^proptest = { version = "=1.12.0"/proptest = { version = "=1.11.0"/' Cargo.toml
+}
+
+# --- text and scripts ----------------------------------------------------------------------
+plant_hidden_character() {
+  printf '\n// planted\xe2\x80\x8b here\n' >> crates/pixels/src/lib.rs
+}
+# Spelled in two parts here, so this file does not itself hold the shape the scan looks for.
+plant_private_key_committed() {
+  printf -- '-----BEGIN OPENSSH %s KEY-----\nb3BlbnNzaC1rZXktdjEAAAAA\n' PRIVATE > docs/planted-key.txt
+}
+plant_unquoted_shell_variable() {
+  printf '\nplanted() { ls %s1; }\n' '$' >> tools/mutants
+}
+plant_script_not_executable() {
+  chmod -x tools/mutants
+}
+
+# --- format and lints ----------------------------------------------------------------------
+plant_unformatted() {
+  printf '\npub fn   planted( ) {}\n' >> crates/pixels/src/lib.rs
+}
+plant_indexing_in_jpeg() {
+  printf '\n#[must_use]\npub fn planted(v: &[u32]) -> u32 {\n    v[0]\n}\n' >> crates/jpeg/src/lib.rs
+}
+plant_arithmetic_in_jpeg() {
+  printf '\n#[must_use]\npub fn planted(a: u32, b: u32) -> u32 {\n    a + b\n}\n' >> crates/jpeg/src/lib.rs
+}
+plant_unwrap_in_pixels() {
+  printf '\n#[must_use]\npub fn planted(v: Option<u32>) -> u32 {\n    v.unwrap()\n}\n' >> crates/pixels/src/lib.rs
+}
+plant_thread_in_jpeg() {
+  printf '\npub fn planted() {\n    let _ = std::thread::spawn(|| ());\n}\n' >> crates/jpeg/src/lib.rs
+}
+plant_misspelled_lint() {
+  sed -i 's/^dbg_macro = "deny"$/dbg_macroo = "deny"/' Cargo.toml
+}
+plant_lint_without_canary() {
+  sed -i 's/^dbg_macro = "deny"$/dbg_macro = "deny"\nmem_forget = "deny"/' Cargo.toml
+}
+plant_lint_group_without_priority() {
+  sed -i 's/^pedantic = { level = "deny", priority = -1 }$/pedantic = "deny"/' Cargo.toml
+}
+
+# --- dependencies --------------------------------------------------------------------------
+# option-ext is MPL-2.0, not allowed; a plain cargo-deny passes it as a dev-dependency.
+plant_disallowed_license_in_dev_dependency() {
+  sed -i 's/^proptest = { version = "=1.12.0", default-features = false, features = \["std"\] }$/&\noption-ext = "=0.2.0"/' Cargo.toml
+  sed -i 's/^proptest.workspace = true$/proptest.workspace = true\noption-ext.workspace = true/' crates/pixels/Cargo.toml
+  cargo generate-lockfile --quiet
+}
+
+# --- behaviour -----------------------------------------------------------------------------
+plant_failing_test() {
+  printf '\n#[test]\nfn planted() {\n    assert_eq!(1, 2, "planted");\n}\n' >> crates/pixels/tests/pyramid.rs
+}
+plant_deleted_test() {
+  perl -0pi -e 's/\n#\[test\]\nfn rasters_hold_exactly_their_samples\(\) \{.*?\n\}\n//s' crates/pixels/tests/pyramid.rs
+}
+plant_rounding_differs_from_libjpeg() {
+  sed -i '0,/put(blend(this, 3, n, 7, 4));/s//put(blend(this, 3, n, 8, 4));/' crates/jpeg/src/output.rs
+}
+plant_chroma_always_upsampled() {
+  sed -i 's/^    while size < 8$/    while size < 8 \&\& size == 0/' crates/jpeg/src/decoder.rs
+}
+plant_limits_ignored() {
+  sed -i 's/^    if width > limits.max_side$/    if width > limits.max_side.saturating_add(u32::MAX)/' crates/jpeg/src/lib.rs
+  sed -i 's/^        || u64::from(width).saturating_mul(u64::from(height)) > limits.max_pixels$/        || u64::from(width).saturating_mul(u64::from(height)) > limits.max_pixels.saturating_add(u64::MAX)/' crates/jpeg/src/lib.rs
+}
+plant_truncation_unreported() {
+  sed -i 's/^            self.insufficient = true;$/            self.insufficient = false;/' crates/jpeg/src/huffman.rs
+}
+plant_alpha_bleeds() {
+  sed -i 's/^    if !channels.alpha() {$/    if channels.count() > 0 {/' crates/pixels/src/pyramid.rs
+}
+plant_new_panic_site() {
+  printf '\n#[must_use]\npub fn planted(v: &std::cell::RefCell<u8>) -> u8 {\n    let a = v.borrow_mut();\n    let b = v.borrow_mut();\n    a.wrapping_add(*b)\n}\n' >> crates/pixels/src/lib.rs
+}
+
+plants=(
+  "unsafe_call|structure|unsafe code: crates/pixels/src/lib.rs"
+  "unsafe_exception|structure|an unsafe_code exception"
+  "constant_unexplained|structure|PLANTED_SEED"
+  "no_panic_block_weakened|structure|crates/jpeg/src/lib.rs: does not start with the no-panic block"
+  "crate_without_workspace_lints|structure|crates/planted/Cargo.toml: missing"
+  "crate_not_in_default_members|structure|crates/pixels is not in default-members"
+  "member_profile|structure|crates/pixels/Cargo.toml: \[profile\] belongs in the root manifest"
+  "inexact_pin|structure|not an exact pin: proptest"
+  "member_own_version|structure|crates/pixels/Cargo.toml: dependency not inherited"
+  "runtime_dependency|structure|paranoid-pixels depends on third-party crates at run time"
+  "expired_waiver|structure|waiver expired"
+  "copied_without_provenance|structure|copied code not listed in docs/provenance.md"
+  "lockfile_drift|structure|cannot update the lock file .* because --locked was passed"
+  "hidden_character|hidden characters|crates/pixels/src/lib.rs:[0-9]+: hidden character"
+  "private_key_committed|secrets|docs/planted-key.txt:1:"
+  "unquoted_shell_variable|shell scripts \(shellcheck\)|SC2086"
+  "script_not_executable|shell scripts \(shellcheck\)|tools/mutants: committed as 100644, not executable"
+  "unformatted|format|^Diff in .*/crates/pixels/src/lib.rs"
+  "indexing_in_jpeg|clippy|indexing may panic"
+  "arithmetic_in_jpeg|clippy|arithmetic operation that can potentially result in unexpected side-effects"
+  "unwrap_in_pixels|clippy|used .unwrap\(\). on an .Option. value"
+  "thread_in_jpeg|clippy|use of a disallowed method .std::thread::spawn."
+  "misspelled_lint|clippy|unknown lint: .clippy::dbg_macroo."
+  "lint_without_canary|lint canary|configured lints \(<\) and canary markers \(>\) differ"
+  "lint_group_without_priority|lint canary|lint groups need a negative priority"
+  "disallowed_license_in_dev_dependency|dependencies \(cargo-deny, whole graph\)|MPL-2.0"
+  "new_panic_site|panic sites \(reviewed inventory\)|pixels: paranoid_pixels::planted -> core::cell::panic_already"
+  "failing_test|tests|planted"
+  "deleted_test|tests|has [0-9]+ tests, floor is [0-9]+"
+  "rounding_differs_from_libjpeg|tests|samples differ"
+  "chroma_always_upsampled|tests|samples differ"
+  "limits_ignored|tests|limits_refuse_before_decoding"
+  "truncation_unreported|tests|a_truncated_image_decodes_to_where_it_ends_and_says_so"
+  "alpha_bleeds|tests|a_transparent_pixels_colour_never_bleeds"
+)
+
+# Plants that rewrite what another plant matches: with the first in place, the gate's "plants
+# still apply" step skips the second (it would be stranded by the plant, not by a code change).
+strands=(
+  "misspelled_lint:lint_without_canary"
+)
+is_stranded() {
+  local pair
+  for pair in "${strands[@]}"; do
+    [[ "$pair" == "${CODECS_PLANTED:-}:$1" ]] && return 0
+  done
+  return 1
+}
+applies_only=0
+if [[ "${1:-}" == --applies-only ]]; then
+  applies_only=1
+  shift
+fi
+shard=""
+if [[ "${1:-}" == --shard ]]; then
+  shard=${2:?--shard needs K/N}
+  shift 2
+  if ! [[ "$shard" =~ ^([0-9]+)/([0-9]+)$ ]] ||
+    ((BASH_REMATCH[1] < 1 || BASH_REMATCH[1] > BASH_REMATCH[2])); then
+    printf 'bad shard: %s\n' "$shard"
+    exit 2
+  fi
+fi
+selected=("$@")
+in_shard() {
+  [[ -z "$shard" ]] && return 0
+  local k=${shard%/*} n=${shard#*/}
+  (($1 % n == k - 1))
+}
+
+copy="$work/tree"
+((applies_only)) && copy="$work/applies"
+# Makes the copy hold exactly the tree's tracked files, as a repository with all of them staged.
+# A file is rewritten only if it differs, so it keeps its time otherwise and cargo sees no change.
+# The mode is copied too: a plant may change it, and the next plant must start from the tree's.
+sync_copy() {
+  local f
+  local -A tracked=()
+  mkdir -p "$copy"
+  [[ -d "$copy/.git" ]] || git -C "$copy" init --quiet
+  git -C "$copy" clean -fdq
+  while IFS= read -r -d '' f; do
+    tracked[$f]=1
+    if ! cmp -s -- "$f" "$copy/$f"; then
+      mkdir -p -- "$copy/$(dirname -- "$f")"
+      cp -- "$f" "$copy/$f"
+    fi
+    chmod --reference="$f" -- "$copy/$f"
+  done < <(git ls-files -z)
+  while IFS= read -r -d '' f; do
+    [[ -n "${tracked[$f]:-}" ]] || rm -f -- "$copy/$f"
+  done < <(git -C "$copy" ls-files -z)
+  find "$copy" -mindepth 1 \( -path "$copy/.git" -o -path "$copy/.cache" \) -prune \
+    -o -type d -empty -print0 | xargs -0 -r rmdir -p --ignore-fail-on-non-empty 2>/dev/null || true
+  git -C "$copy" add --all
+}
+is_selected() {
+  local s
+  ((${#selected[@]} == 0)) && return 0
+  for s in "${selected[@]}"; do [[ "$s" == "$1" ]] && return 0; done
+  return 1
+}
+for s in "${selected[@]}"; do
+  known=0
+  for entry in "${plants[@]}"; do [[ "${entry%%|*}" == "$s" ]] && known=1; done
+  if ((!known)); then printf 'unknown plant: %s\n' "$s"; exit 2; fi
+done
+
+failures=0
+ran=0
+index=-1
+for entry in "${plants[@]}"; do
+  index=$((index + 1))
+  name=${entry%%|*}
+  rest=${entry#*|}
+  want=${rest%%|*}
+  reason=${rest#*|}
+  if ! is_selected "$name" || ! in_shard "$index"; then continue; fi
+  if ((applies_only)) && [[ "$name" == "${CODECS_PLANTED:-}" ]]; then continue; fi
+  if ((applies_only)) && is_stranded "$name"; then continue; fi
+  ran=$((ran + 1))
+  log="$work/$name.log"
+  sync_copy
+  before=$(git -C "$copy" write-tree)
+  (cd "$copy" && "plant_$name")
+  git -C "$copy" add --all
+  # A plant whose pattern no longer matches the code changes nothing, and would "fail" only
+  # because the gate passed: say so plainly.
+  if [[ "$(git -C "$copy" write-tree)" == "$before" ]]; then
+    printf 'FAIL  %-38s the plant changed nothing: its pattern no longer matches the code\n' "$name"
+    failures=1
+    continue
+  fi
+  ((applies_only)) && continue
+  set +e
+  # The gate's own "plants still apply" step skips the plant already in place (it cannot apply
+  # twice).
+  # A ceiling per run: a plant that makes the gate hang must show as a failure, not stall here.
+  (cd "$copy" && CODECS_PLANTED="$name" timeout 1200 ./check) >"$log" 2>&1
+  status=$?
+  set -e
+  got=$(grep '^== ' "$log" | tail -1 | sed 's/^== //' || true)
+  want_plain=${want//\\/}
+  if ((status != 0)) && [[ "$got" == "$want_plain" ]] && grep -Eq "$reason" "$log"; then
+    printf 'ok    %-38s exit %d at "%s"\n' "$name" "$status" "$got"
+  else
+    printf 'FAIL  %-38s exit %d at "%s", wanted a failure at "%s" matching /%s/ (log: %s)\n' \
+      "$name" "$status" "$got" "$want_plain" "$reason" "$log"
+    grep -E 'panicked at|FAILED|FAIL |^error|structure:' "$log" | head -12 | sed 's/^/      /' || true
+    failures=1
+  fi
+done
+cd "$root"
+sync_copy
+if ((ran == 0)); then printf 'no plants ran\n'; exit 2; fi
+((applies_only)) && ((failures == 0)) && printf 'every one of %d plants still applies\n' "$ran"
+exit "$failures"

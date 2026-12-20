@@ -1,0 +1,6 @@
+# cargo-mutants configuration (TS-5). Exclusions are equivalent mutants, each with its reason:
+# a mutant that changes no observable behaviour cannot be caught by any test.
+exclude_re = [
+  # Debug output, never part of a result.
+  'impl Debug for',
+]
