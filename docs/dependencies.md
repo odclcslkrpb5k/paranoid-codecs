@@ -17,4 +17,7 @@ These are never linked into a consumer.
 
 Pinned as Mainsheet's are (base image by digest, apt snapshot, rustup and prebuilt tools by
 sha256), plus `libjpeg-turbo-progs` (`cjpeg`, `djpeg`, `jpegtran`: the conformance reference and
-the fixture encoder) and `valgrind` (instruction counts for the speed gate).
+the fixture encoder), `valgrind` (instruction counts for the speed gate), and `libpng-dev` and
+`libgif-dev`: libpng 1.6.57 and giflib 5.2.2, which the PNG and GIF conformance tests compile
+`tools/reference/*.c` against, the reference decoders run only on images the tests write and on
+committed fixtures.

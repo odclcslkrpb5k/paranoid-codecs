@@ -221,3 +221,18 @@ fn early_change_decides_when_codes_widen() {
     assert_ne!(decode(&early, Variant::pdf(false), BIG).data, data);
     assert_ne!(decode(&late, Variant::pdf(true), BIG).data, data);
 }
+
+#[test]
+fn every_error_has_a_message() {
+    let errors = [
+        Error::MissingEnd,
+        Error::BadCode { at: 77 },
+        Error::OutputLimit { limit: 5 },
+        Error::AllocationFailed,
+    ];
+    let messages: std::collections::BTreeSet<String> =
+        errors.iter().map(ToString::to_string).collect();
+    assert_eq!(messages.len(), errors.len(), "each error says something different");
+    assert!(Error::BadCode { at: 77 }.to_string().contains("77"));
+    assert!(Error::OutputLimit { limit: 5 }.to_string().contains('5'));
+}

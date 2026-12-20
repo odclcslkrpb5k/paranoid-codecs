@@ -107,6 +107,15 @@ name = "paranoid-codecs-lint-canary"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-gif"
+version = "0.1.0"
+dependencies = [
+ "paranoid-lzw",
+ "paranoid-pixels",
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-inflate"
 version = "0.1.0"
 dependencies = [
@@ -133,6 +142,16 @@ dependencies = [
 name = "paranoid-pixels"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+]
+
+[[package]]
+name = "paranoid-png"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide",
+ "paranoid-inflate",
+ "paranoid-pixels",
  "proptest",
 ]
 

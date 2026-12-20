@@ -120,6 +120,13 @@ tests() {
   cargo nextest run --locked --no-fail-fast -p paranoid-jpeg --features threads
 }
 
+# The work meters against the clock (docs/plan.md §3): every class of input, ordinary and hostile,
+# must cost about the same time per unit charged. Timing needs a release build, so these run here
+# and not in the debug test run (where they return at once).
+work_meters() {
+  cargo test --release --locked -p paranoid-png -p paranoid-gif --test meter
+}
+
 # The fuzz crate: outside the workspace, its own lockfile; checked on stable and denied here, run
 # by tools/fuzz (not in the gate: it takes minutes).
 fuzz_checks() {
@@ -149,6 +156,7 @@ step "dependencies (cargo-deny, whole graph)" tools/deny
 step "panic sites (reviewed inventory)" tools/panic-sites --check
 step "tests" tests
 step "release build" release_build
+step "work meters (release timing)" work_meters
 step "speed (instructions, against docs/speed.txt)" tools/speed --check
 step "fuzz targets (check, cargo-deny)" fuzz_checks
 printf '\n== all checks passed\n'

@@ -54,6 +54,8 @@ pub enum Error {
     PresetDictionary,
     /// The zlib checksum of the output does not match the stream's.
     ChecksumMismatch { expected: u32, computed: u32 },
+    /// The blocks read cost more than the caller's allowance ([`inflate_metered`]).
+    WorkLimit,
 }
 
 impl fmt::Display for Error {
@@ -74,6 +76,7 @@ impl fmt::Display for Error {
             Self::ChecksumMismatch { expected, computed } => {
                 write!(f, "the Adler-32 checksum is {computed:08x}, not {expected:08x}")
             }
+            Self::WorkLimit => f.write_str("the blocks cost more work than allowed"),
         }
     }
 }
@@ -87,11 +90,30 @@ pub struct Decoded {
     pub problem: Option<Error>,
 }
 
+/// Units of work charged for each stored or fixed-Huffman block, before it is read: its header.
+pub const BLOCK_WORK: u64 = 16;
+/// Units of work charged for each dynamic-Huffman block, before its tables are built: three
+/// tables of up to 512 fast entries each, about a microsecond. A stream of nothing but empty
+/// dynamic blocks spends about 11 bytes on each, so the per-block charge, not one per byte, is
+/// what keeps such a stream's cost in proportion to what it is charged.
+pub const DYNAMIC_BLOCK_WORK: u64 = 1024;
+
 /// Inflates a raw deflate stream (no zlib header), keeping at most `limit` bytes of output.
 #[must_use]
 pub fn inflate(input: &[u8], limit: usize) -> Decoded {
-    let mut inflater = Inflater::new(input, limit);
+    inflate_metered(input, limit, u64::MAX, &mut 0)
+}
+
+/// [`inflate`], charging each block before it is read ([`BLOCK_WORK`], [`DYNAMIC_BLOCK_WORK`])
+/// against `max_work`, and adding what was charged to `work` whatever the outcome. Past the
+/// allowance it stops with [`Error::WorkLimit`], keeping what it decoded. The output itself is
+/// the caller's to pay for: it is bounded by `limit`, and costs about as much a byte whatever the
+/// stream.
+#[must_use]
+pub fn inflate_metered(input: &[u8], limit: usize, max_work: u64, work: &mut u64) -> Decoded {
+    let mut inflater = Inflater::new(input, limit, max_work);
     let problem = inflater.run().err();
+    *work = work.saturating_add(inflater.spent);
     Decoded { data: inflater.out, problem }
 }
 
@@ -101,6 +123,12 @@ pub fn inflate(input: &[u8], limit: usize) -> Decoded {
 /// PDF readers do; if that fails too, the problem reported is [`Error::BadZlibHeader`].
 #[must_use]
 pub fn zlib(input: &[u8], limit: usize) -> Decoded {
+    zlib_metered(input, limit, u64::MAX, &mut 0)
+}
+
+/// [`zlib`], metered as [`inflate_metered`] is.
+#[must_use]
+pub fn zlib_metered(input: &[u8], limit: usize, max_work: u64, work: &mut u64) -> Decoded {
     let header = input.get(..2).and_then(|h| <[u8; 2]>::try_from(h).ok());
     let Some([cmf, flg]) = header else {
         return Decoded { data: Vec::new(), problem: Some(Error::Truncated) };
@@ -108,7 +136,7 @@ pub fn zlib(input: &[u8], limit: usize) -> Decoded {
     let check = u16::from(cmf).wrapping_mul(256).wrapping_add(u16::from(flg));
     let is_zlib = cmf & 0x0f == 8 && cmf >> 4 <= 7 && check % 31 == 0;
     if !is_zlib {
-        let raw = inflate(input, limit);
+        let raw = inflate_metered(input, limit, max_work, work);
         return match raw.problem {
             None => raw,
             Some(_) => Decoded { data: raw.data, problem: Some(Error::BadZlibHeader) },
@@ -118,8 +146,10 @@ pub fn zlib(input: &[u8], limit: usize) -> Decoded {
         return Decoded { data: Vec::new(), problem: Some(Error::PresetDictionary) };
     }
     let body = input.get(2..).unwrap_or_default();
-    let mut inflater = Inflater::new(body, limit);
-    if let Err(problem) = inflater.run() {
+    let mut inflater = Inflater::new(body, limit, max_work);
+    let ran = inflater.run();
+    *work = work.saturating_add(inflater.spent);
+    if let Err(problem) = ran {
         return Decoded { data: inflater.out, problem: Some(problem) };
     }
     let end = inflater.bits.byte_position();
@@ -229,15 +259,21 @@ impl<'a> Bits<'a> {
 /// `(symbol << 4) | length`, or 0 for a longer code or no code. Longer codes, rare in practice,
 /// are decoded canonically, one bit at a time, from the counts of codes per length.
 ///
-/// Building a table costs about 800 steps however the lengths are chosen, so a stream that is
-/// nothing but empty dynamic blocks costs work in proportion to its size, never more.
+/// Building a table costs about 800 steps however the lengths are chosen, and allocates nothing.
+/// A stream of nothing but empty dynamic blocks still costs some 50 times more a byte than an
+/// ordinary one: [`DYNAMIC_BLOCK_WORK`] charges each block for that.
 struct Table {
     fast: [u16; FAST_SIZE],
     /// How many codes have each length, 0..=15.
     count: [u16; 16],
-    /// Symbols in canonical order: by code length, then by symbol.
-    symbols: Vec<u16>,
+    /// Symbols in canonical order: by code length, then by symbol. At most 288 (the fixed
+    /// literal/length code's); a table holds no heap memory, so building one allocates nothing.
+    symbols: [u16; MAX_SYMBOLS],
 }
+
+/// The most symbols a code has: the literal/length alphabet, 288 with its two unused codes
+/// (RFC 1951 §3.2.6).
+const MAX_SYMBOLS: usize = 288;
 
 // Codes of up to 9 bits decode in one table step (zlib uses the same root size): the commonest
 // literal and length codes are the short ones, and 512 two-byte entries stay in L1 cache.
@@ -289,9 +325,10 @@ impl Table {
             }
             offset = offset.saturating_add(usize::from(count.get(len).copied().unwrap_or(0)));
         }
-        let mut symbols = Vec::new();
-        symbols.try_reserve_exact(offset).map_err(|_ignored| Error::AllocationFailed)?;
-        symbols.resize(offset, 0u16);
+        if offset > MAX_SYMBOLS {
+            return Err(Error::BadCodeLengths);
+        }
+        let mut symbols = [0u16; MAX_SYMBOLS];
         let mut fast = [0u16; FAST_SIZE];
         for (symbol, &len) in lengths.iter().enumerate() {
             if len == 0 {
@@ -381,20 +418,38 @@ struct Inflater<'a> {
     limit: usize,
     /// The fixed-code tables, built at most once per stream.
     fixed: Option<(Table, Table)>,
+    /// Work charged for blocks, and the allowance.
+    spent: u64,
+    max_work: u64,
 }
 
 impl<'a> Inflater<'a> {
-    fn new(input: &'a [u8], limit: usize) -> Self {
-        Self { bits: Bits::new(input), out: Vec::new(), limit, fixed: None }
+    fn new(input: &'a [u8], limit: usize, max_work: u64) -> Self {
+        Self { bits: Bits::new(input), out: Vec::new(), limit, fixed: None, spent: 0, max_work }
+    }
+
+    /// Charges `units` before the step they pay for.
+    fn spend(&mut self, units: u64) -> Result<(), Error> {
+        self.spent = self.spent.saturating_add(units);
+        if self.spent > self.max_work { Err(Error::WorkLimit) } else { Ok(()) }
     }
 
     fn run(&mut self) -> Result<(), Error> {
         loop {
             let last = self.bits.take(1)? == 1;
             match self.bits.take(2)? {
-                0 => self.stored()?,
-                1 => self.fixed()?,
-                2 => self.dynamic()?,
+                0 => {
+                    self.spend(BLOCK_WORK)?;
+                    self.stored()?;
+                }
+                1 => {
+                    self.spend(BLOCK_WORK)?;
+                    self.fixed()?;
+                }
+                2 => {
+                    self.spend(DYNAMIC_BLOCK_WORK)?;
+                    self.dynamic()?;
+                }
                 _ => return Err(Error::BadBlockType),
             }
             if last {
@@ -482,13 +537,18 @@ impl<'a> Inflater<'a> {
         let code_length_table = Table::build(&code_lengths)?;
 
         let total = literal_count.saturating_add(distance_count);
-        let mut lengths: Vec<u8> = Vec::with_capacity(total);
-        while lengths.len() < total {
+        // At most 286 + 30 lengths, on the stack: an empty block allocates nothing.
+        let mut all = [0u8; 316];
+        let mut filled = 0usize;
+        while filled < total {
             let symbol = code_length_table.decode(&mut self.bits)?;
             let (value, repeat) = match symbol {
                 0..=15 => (u8::try_from(symbol).map_err(|_ignored| Error::BadSymbol)?, 1),
                 16 => {
-                    let previous = *lengths.last().ok_or(Error::BadCodeLengths)?;
+                    let previous = filled
+                        .checked_sub(1)
+                        .and_then(|i| all.get(i).copied())
+                        .ok_or(Error::BadCodeLengths)?;
                     (
                         previous,
                         3usize.saturating_add(usize::try_from(self.bits.take(2)?).unwrap_or(0)),
@@ -498,11 +558,14 @@ impl<'a> Inflater<'a> {
                 18 => (0, 11usize.saturating_add(usize::try_from(self.bits.take(7)?).unwrap_or(0))),
                 _ => return Err(Error::BadSymbol),
             };
-            if lengths.len().saturating_add(repeat) > total {
+            let end = filled.saturating_add(repeat);
+            if end > total {
                 return Err(Error::BadCodeLengths);
             }
-            lengths.extend(std::iter::repeat_n(value, repeat));
+            all.get_mut(filled..end).ok_or(Error::BadCodeLengths)?.fill(value);
+            filled = end;
         }
+        let lengths = all.get(..total).ok_or(Error::BadCodeLengths)?;
         let (literal_lengths, distance_lengths) = lengths.split_at(literal_count);
         // The end-of-block symbol must have a code, or the block could never end.
         if literal_lengths.get(256).copied().unwrap_or(0) == 0 {

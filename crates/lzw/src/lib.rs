@@ -23,8 +23,9 @@
 //! - Output is capped by the caller's `limit`; data that would exceed it stops there.
 //! - Broken data keeps everything decoded before the break, and [`Decoded::problem`] says why.
 //! - Memory is reserved with `try_reserve`, so an allocation failure is an error, not an abort.
-//! - Work is linear in the input and output: each code costs at most one string of at most
-//!   4096 bytes (a longer chain would mean a cycle, and is refused), written to the output.
+//! - Work is linear in the input and output: each code writes one string of at most 4096 bytes
+//!   straight into the output, back to front along its chain (each entry knows its length and
+//!   first byte, and extends an earlier one, so chains are short and never loop).
 
 use std::fmt;
 
@@ -99,42 +100,14 @@ pub struct Decoded {
     pub problem: Option<Error>,
 }
 
-/// Output capped at a limit, grown fallibly.
-struct Output {
-    data: Vec<u8>,
-    limit: usize,
-}
-
-impl Output {
-    /// Appends as much of `bytes` as the limit allows; an error if not all of it fit.
-    fn extend(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        let room = self.limit.saturating_sub(self.data.len());
-        let fits = bytes.get(..room).unwrap_or(bytes);
-        let wanted = self.data.len().saturating_add(fits.len());
-        if wanted > self.data.capacity() {
-            let target =
-                wanted.max(self.data.capacity().saturating_mul(2)).max(1024).min(self.limit);
-            let extra = target.saturating_sub(self.data.len());
-            self.data.try_reserve(extra).map_err(|_ignored| Error::AllocationFailed)?;
-        }
-        self.data.extend_from_slice(fits);
-        if fits.len() < bytes.len() {
-            Err(Error::OutputLimit { limit: self.limit })
-        } else {
-            Ok(())
-        }
-    }
-
-    fn finish(self, problem: Option<Error>) -> Decoded {
-        Decoded { data: self.data, problem }
-    }
-}
-
-/// One table entry: the code of the string it extends (none for literals) and its last byte.
+/// One table entry: the code of the string it extends (none for literals), its last byte, its
+/// first byte, and its length (0 for the clear and end codes, which have no string).
 #[derive(Clone, Copy)]
 struct Entry {
     prefix: Option<u16>,
     last: u8,
+    first: u8,
+    len: u16,
 }
 
 struct Table {
@@ -146,21 +119,24 @@ struct Table {
 }
 
 impl Table {
-    fn new(variant: Variant) -> Self {
+    fn new(variant: Variant) -> Result<Self, Error> {
         let clear = variant.clear();
-        let mut entries = Vec::with_capacity(MAX_CODES);
-        entries
-            .extend((0..clear).map(|c| Entry { prefix: None, last: u8::try_from(c).unwrap_or(0) }));
+        let mut entries = Vec::new();
+        entries.try_reserve_exact(MAX_CODES).map_err(|_ignored| Error::AllocationFailed)?;
+        entries.extend((0..clear).map(|c| {
+            let byte = u8::try_from(c).unwrap_or(0);
+            Entry { prefix: None, last: byte, first: byte, len: 1 }
+        }));
         // Placeholders for the clear and end codes: never valid string codes.
-        entries.extend([Entry { prefix: None, last: 0 }; 2]);
+        entries.extend([Entry { prefix: None, last: 0, first: 0, len: 0 }; 2]);
         let initial_width = u32::from(variant.literal_bits.clamp(2, 8)).saturating_add(1);
-        Self {
+        Ok(Self {
             entries,
             width: initial_width,
             early: u16::from(variant.early_change),
             clear,
             initial_width,
-        }
+        })
     }
 
     fn end(&self) -> u16 {
@@ -176,9 +152,15 @@ impl Table {
         u16::try_from(self.entries.len()).unwrap_or(u16::MAX)
     }
 
+    /// Adds the string of `prefix` extended by `last`, and widens codes when the next one needs
+    /// it. A string is at most one byte longer than its prefix, and the prefix is an earlier
+    /// entry: no chain is longer than the table, and none loops.
     fn add(&mut self, prefix: u16, last: u8) {
-        if self.entries.len() < MAX_CODES {
-            self.entries.push(Entry { prefix: Some(prefix), last });
+        if self.entries.len() < MAX_CODES
+            && let Some(&p) = self.entries.get(usize::from(prefix))
+        {
+            let len = p.len.saturating_add(1);
+            self.entries.push(Entry { prefix: Some(prefix), last, first: p.first, len });
         }
         let threshold = 1u32.wrapping_shl(self.width);
         if u32::from(self.next().saturating_add(self.early)) >= threshold && self.width < MAX_WIDTH
@@ -186,25 +168,51 @@ impl Table {
             self.width = self.width.saturating_add(1);
         }
     }
+}
 
-    /// Writes the string for `code` into `scratch`, in order. None for a code with no string.
-    fn string(&self, code: u16, scratch: &mut Vec<u8>) -> Option<()> {
-        scratch.clear();
-        let mut at = Some(code);
-        while let Some(c) = at {
-            if c == self.clear || c == self.end() {
-                return None;
-            }
-            let entry = self.entries.get(usize::from(c))?;
-            scratch.push(entry.last);
-            // A chain never exceeds the table size; a longer one would mean a cycle.
-            if scratch.len() > MAX_CODES {
-                return None;
-            }
-            at = entry.prefix;
+/// Output capped at a limit, grown fallibly.
+struct Output {
+    data: Vec<u8>,
+    limit: usize,
+}
+
+impl Output {
+    /// Appends the string of `code`, written from its last byte back along its chain, as much
+    /// of it as the limit allows; an error if not all of it fit, or if `code` has no string.
+    fn string(&mut self, table: &Table, code: u16, at: usize) -> Result<(), Error> {
+        let entry = table.entries.get(usize::from(code)).ok_or(Error::BadCode { at })?;
+        if entry.len == 0 {
+            return Err(Error::BadCode { at });
         }
-        scratch.reverse();
-        Some(())
+        let len = usize::from(entry.len);
+        let room = self.limit.saturating_sub(self.data.len());
+        let fits = len.min(room);
+        let start = self.data.len();
+        let wanted = start.saturating_add(fits);
+        if wanted > self.data.capacity() {
+            let target =
+                wanted.max(self.data.capacity().saturating_mul(2)).max(1024).min(self.limit);
+            let extra = target.saturating_sub(start);
+            self.data.try_reserve(extra).map_err(|_ignored| Error::AllocationFailed)?;
+        }
+        self.data.resize(wanted, 0);
+        let written = self.data.get_mut(start..).unwrap_or_default();
+        // Positions len - 1 down to 0; those past what fits are walked, not written.
+        let mut position = len;
+        let mut walk = Some(code);
+        while let Some(c) = walk {
+            let Some(e) = table.entries.get(usize::from(c)) else { break };
+            position = position.saturating_sub(1);
+            if let Some(slot) = written.get_mut(position) {
+                *slot = e.last;
+            }
+            walk = e.prefix;
+        }
+        if fits < len { Err(Error::OutputLimit { limit: self.limit }) } else { Ok(()) }
+    }
+
+    fn finish(self, problem: Option<Error>) -> Decoded {
+        Decoded { data: self.data, problem }
     }
 }
 
@@ -252,12 +260,13 @@ impl Codes<'_> {
 #[must_use]
 pub fn decode(input: &[u8], variant: Variant, limit: usize) -> Decoded {
     let mut out = Output { data: Vec::new(), limit };
-    let mut table = Table::new(variant);
+    let mut table = match Table::new(variant) {
+        Ok(table) => table,
+        Err(e) => return out.finish(Some(e)),
+    };
     let mut codes =
         Codes { input, msb_first: variant.msb_first, pos: 0, buf: 0, count: 0, consumed: 0 };
     let mut previous: Option<u16> = None;
-    let mut string = Vec::with_capacity(MAX_CODES);
-    let mut prior = Vec::with_capacity(MAX_CODES);
     loop {
         let at = codes.consumed;
         let Some(code) = codes.read(table.width) else {
@@ -276,29 +285,24 @@ pub fn decode(input: &[u8], variant: Variant, limit: usize) -> Decoded {
             return out.finish(Some(Error::BadCode { at }));
         }
         if code < next {
-            if table.string(code, &mut string).is_none() {
-                return out.finish(Some(Error::BadCode { at }));
+            let first = table.entries.get(usize::from(code)).map(|e| e.first);
+            if let Err(e) = out.string(&table, code, at) {
+                return out.finish(Some(e));
             }
-            if let (Some(p), Some(&first)) = (previous, string.first()) {
+            if let (Some(p), Some(first)) = (previous, first) {
                 table.add(p, first);
             }
         } else {
             // The code being defined (the KwKwK case): the previous string plus its own first
-            // byte.
+            // byte, added first and then written like any other.
             let Some(p) = previous else { return out.finish(Some(Error::BadCode { at })) };
-            if table.string(p, &mut prior).is_none() {
-                return out.finish(Some(Error::BadCode { at }));
-            }
-            let Some(&first) = prior.first() else {
+            let Some(first) = table.entries.get(usize::from(p)).map(|e| e.first) else {
                 return out.finish(Some(Error::BadCode { at }));
             };
-            string.clear();
-            string.extend_from_slice(&prior);
-            string.push(first);
             table.add(p, first);
-        }
-        if let Err(e) = out.extend(&string) {
-            return out.finish(Some(e));
+            if let Err(e) = out.string(&table, code, at) {
+                return out.finish(Some(e));
+            }
         }
         previous = Some(code);
     }

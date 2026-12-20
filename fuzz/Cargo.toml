@@ -19,6 +19,8 @@ paranoid-jpeg = { path = "../crates/jpeg" }
 paranoid-pixels = { path = "../crates/pixels" }
 paranoid-inflate = { path = "../crates/inflate" }
 paranoid-lzw = { path = "../crates/lzw" }
+paranoid-png = { path = "../crates/png" }
+paranoid-gif = { path = "../crates/gif" }
 # The inflate target's reference (as in paranoid-inflate's tests).
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 
@@ -40,6 +42,20 @@ name = "lzw"
 path = "fuzz_targets/lzw.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "png"
+path = "fuzz_targets/png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gif"
+path = "fuzz_targets/gif.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "halve"

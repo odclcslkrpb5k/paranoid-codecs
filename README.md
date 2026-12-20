@@ -18,10 +18,20 @@ proves faster than what it uses now, [Cartouche](https://github.com/odclcslkrpb5
   partial results kept; differentially tested and fuzzed against `miniz_oxide` (from Mainsheet).
 - **`paranoid-lzw`**: LZW in PDF's, TIFF's and GIF's variants (bit order, literal width, early
   change), with bounded output and partial results kept (from Mainsheet, generalised).
+- **`paranoid-png`**: PNG and APNG, equal to libpng's output (with `png_set_expand` and
+  `png_set_strip_16`) on PngSuite and on 1470 generated images; ICC, EXIF, XMP and colour
+  chunks; APNG frames with their placement, delay, dispose and blend.
+- **`paranoid-gif`**: GIF images with their graphic control, indices equal to giflib's; RGBA
+  on request.
+
+Every decode's work is charged before it is done, against a caller's allowance (`max_work`, in
+units of about a nanosecond), and a test holds every kind of input, hostile included, to about
+the same time per unit.
 
 ## Status
 
-Pre-release (milestone C0). See [docs/plan.md](docs/plan.md).
+Pre-release: JPEG, PNG, GIF, inflate and LZW done (milestones C0–C5); Mainsheet uses JPEG,
+inflate and LZW. See [docs/plan.md](docs/plan.md).
 
 ## Use
 

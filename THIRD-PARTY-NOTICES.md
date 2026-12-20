@@ -10,3 +10,13 @@ algorithms are those the Independent JPEG Group implemented in libjpeg, which li
 continues:
 
 > This software is based in part on the work of the Independent JPEG Group.
+
+## Test fixtures
+
+`crates/png/tests/fixtures/pngsuite/` is PngSuite (2017-07-19) by Willem van Schaik, test data
+only, never linked or shipped:
+
+> Permission to use, copy, modify and distribute these images for any purpose and without fee
+> is hereby granted.
+>
+> (c) Willem van Schaik, 1996, 2011

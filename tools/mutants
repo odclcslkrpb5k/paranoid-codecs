@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 unset CARGO_TARGET_DIR
 packages=("$@")
 if ((${#packages[@]} == 0)); then
-  packages=(paranoid-pixels paranoid-jpeg paranoid-inflate paranoid-lzw)
+  packages=(paranoid-pixels paranoid-jpeg paranoid-inflate paranoid-lzw paranoid-png paranoid-gif)
 fi
 args=()
 for p in "${packages[@]}"; do args+=(--package "$p"); done

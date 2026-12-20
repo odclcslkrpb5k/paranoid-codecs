@@ -90,8 +90,18 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "miniz_oxide",
+ "paranoid-gif",
  "paranoid-inflate",
  "paranoid-jpeg",
+ "paranoid-lzw",
+ "paranoid-pixels",
+ "paranoid-png",
+]
+
+[[package]]
+name = "paranoid-gif"
+version = "0.1.0"
+dependencies = [
  "paranoid-lzw",
  "paranoid-pixels",
 ]
@@ -114,6 +124,14 @@ version = "0.1.0"
 [[package]]
 name = "paranoid-pixels"
 version = "0.1.0"
+
+[[package]]
+name = "paranoid-png"
+version = "0.1.0"
+dependencies = [
+ "paranoid-inflate",
+ "paranoid-pixels",
+]
 
 [[package]]
 name = "r-efi"

@@ -3,8 +3,8 @@
 # Every input is pinned: the base image by digest, apt by a dated snapshot, rustup and the
 # prebuilt check tools by sha256. The base, snapshot, rustup and tool pins are the ones Mainsheet,
 # Cartouche and Jackstay verified on this host. ./dev tags the image by a hash of this file and
-# rust-toolchain.toml. The conformance reference (libjpeg-turbo's djpeg) runs here, on the
-# committed fixtures only: never on fuzz output or untrusted files.
+# rust-toolchain.toml. The conformance references (libjpeg-turbo's djpeg, libpng, giflib) run here,
+# on images the tests make and committed fixtures only: never on fuzz output or untrusted files.
 FROM ubuntu:26.04@sha256:c098726dd9b9733f3e885f8de0ef375206a311b0a317eadc40d347b1115fb944
 
 # Every artifact of this image is this project's: the label marks the image (and its containers),
@@ -21,7 +21,8 @@ ARG RUSTUP_SHA256=5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24
 # - build: build-essential pkg-config curl git jq
 # - gate: shellcheck
 # - conformance: libjpeg-turbo-progs (djpeg, cjpeg, jpegtran: the reference decoder, and the
-#   encoder that makes the fixtures)
+#   encoder that makes the fixtures); libpng-dev and libgif-dev (libpng and giflib, which the PNG
+#   and GIF conformance tests compile small reference programs against: tools/reference)
 # - speed: valgrind (callgrind counts instructions exactly, in a container, with no perf access)
 RUN : paranoid-codecs-dev \
  && apt-get update --error-on=any \
@@ -29,6 +30,7 @@ RUN : paranoid-codecs-dev \
  && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
  && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" \
       build-essential pkg-config curl git jq shellcheck libjpeg-turbo-progs valgrind \
+      libpng-dev libgif-dev \
  && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH

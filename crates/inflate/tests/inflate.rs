@@ -5,7 +5,9 @@
 //! (test-only) over random data at every compression level.
 
 use miniz_oxide::deflate::{compress_to_vec, compress_to_vec_zlib};
-use paranoid_inflate::{Error, adler32, inflate, zlib};
+use paranoid_inflate::{
+    BLOCK_WORK, DYNAMIC_BLOCK_WORK, Error, adler32, inflate, inflate_metered, zlib, zlib_metered,
+};
 use proptest::prelude::*;
 
 // An output limit (16 MiB) no test input comes near: the tests here are not about limits.
@@ -316,10 +318,80 @@ fn every_error_has_a_message() {
         Error::BadZlibHeader,
         Error::PresetDictionary,
         Error::ChecksumMismatch { expected: 1, computed: 2 },
+        Error::WorkLimit,
     ];
     let messages: std::collections::BTreeSet<String> =
         errors.iter().map(ToString::to_string).collect();
     assert_eq!(messages.len(), errors.len(), "each error says something different");
     assert!(messages.iter().all(|m| !m.is_empty()));
     assert!(Error::DistanceTooFar { distance: 9, available: 2 }.to_string().contains('9'));
+}
+
+/// `blocks` empty dynamic-Huffman blocks (literal 0 and end-of-block with 1-bit codes, one
+/// distance code), then an empty final fixed block: raw deflate, packed least significant bit
+/// first.
+fn empty_dynamic_blocks(blocks: usize) -> Vec<u8> {
+    // The order code-length code lengths are sent in (RFC 1951 §3.2.7).
+    const ORDER: [usize; 18] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1];
+    let mut bits: Vec<bool> = Vec::new();
+    let mut put = |value: u32, count: u32| {
+        for i in 0..count {
+            bits.push((value >> i) & 1 == 1);
+        }
+    };
+    for _ in 0..blocks {
+        put(0, 1); // not final
+        put(2, 2); // dynamic
+        put(0, 5); // 257 literal/length codes
+        put(0, 5); // 1 distance code
+        put(14, 4); // 18 code-length code lengths
+        for symbol in ORDER {
+            // Code-length symbols 1 and 18 get 1-bit codes: 1 is "0", 18 is "1".
+            put(u32::from(symbol == 1 || symbol == 18), 3);
+        }
+        put(0, 1); // literal 0: length 1
+        put(1, 1); // 18: 138 zeros
+        put(127, 7);
+        put(1, 1); // 18: 117 zeros
+        put(106, 7);
+        put(0, 1); // end of block: length 1
+        put(0, 1); // the distance code: length 1
+        put(1, 1); // end of block
+    }
+    put(1, 1); // final
+    put(1, 2); // fixed
+    put(0, 7); // end of block
+    bits.chunks(8)
+        .map(|byte| byte.iter().rev().fold(0u8, |b, &bit| (b << 1) | u8::from(bit)))
+        .collect()
+}
+
+#[test]
+fn every_block_is_charged_before_it_is_read() {
+    let stream = empty_dynamic_blocks(1000);
+    let plain = inflate(&stream, BIG);
+    assert_eq!(plain, paranoid_inflate::Decoded { data: Vec::new(), problem: None });
+    let mut work = 0;
+    assert_eq!(inflate_metered(&stream, BIG, u64::MAX, &mut work), plain);
+    assert_eq!(work, 1000 * DYNAMIC_BLOCK_WORK + BLOCK_WORK);
+    // One unit short: the last block is refused, and what was charged is reported.
+    let mut work = 0;
+    let short =
+        inflate_metered(&stream, BIG, 1000 * DYNAMIC_BLOCK_WORK + BLOCK_WORK - 1, &mut work);
+    assert_eq!(short.problem, Some(Error::WorkLimit));
+    assert_eq!(work, 1000 * DYNAMIC_BLOCK_WORK + BLOCK_WORK);
+    // Stopped part way, output kept: a stream of data then a flood.
+    let data: Vec<u8> = (0..5000u32).map(|i| u8::try_from(i * 7 % 251).unwrap()).collect();
+    let mut both = compress_to_vec_zlib(&data, 6);
+    let decoded = zlib(&both, BIG);
+    assert_eq!(decoded.data, data);
+    let mut work = 0;
+    assert_eq!(zlib_metered(&both, BIG, u64::MAX, &mut work), decoded);
+    assert!(work >= BLOCK_WORK, "{work}");
+    both.truncate(2);
+    both.extend(empty_dynamic_blocks(10));
+    let mut work = 0;
+    let stopped = zlib_metered(&both, BIG, 5 * DYNAMIC_BLOCK_WORK, &mut work);
+    assert_eq!(stopped.problem, Some(Error::WorkLimit));
+    assert_eq!(work, 6 * DYNAMIC_BLOCK_WORK);
 }

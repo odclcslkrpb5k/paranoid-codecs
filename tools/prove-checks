@@ -163,6 +163,45 @@ plant_lzw_bit_order_flipped() {
 plant_alpha_bleeds() {
   sed -i 's/^    if !channels.alpha() {$/    if channels.count() > 0 {/' crates/pixels/src/pyramid.rs
 }
+# PNG and GIF (docs/plan.md §4.3, §4.4).
+# A tie between the left and upper predictors can never change the result (when they differ,
+# the corner wins), so the plant breaks the upper-versus-corner tie, which can.
+plant_png_paeth_tie() {
+  sed -i 's/^    } else if pb <= pc {$/    } else if pb < pc {/' crates/png/src/pixels.rs
+}
+plant_png_key_ignored() {
+  sed -i 's/\.all(|(k, v)| \*k == v))$/.all(|(k, v)| *k == !v))/' crates/png/src/pixels.rs
+}
+plant_png_crc_unchecked() {
+  sed -i 's/^        let crc_ok = crc32(&\[kind, data\]) == u32::from_be_bytes(\*crc);$/        let crc_ok = crc32(\&[kind, data]) != u32::from_be_bytes(*crc).wrapping_add(1);/' crates/png/src/chunks.rs
+}
+plant_png_sequence_unchecked() {
+  sed -i 's/^                if u32_at(chunk\.data, 0) != Some(sequence) {$/                if u32_at(chunk.data, 0) == Some(sequence.wrapping_add(1 << 31)) {/' crates/png/src/lib.rs
+}
+plant_png_frame_unpaid() {
+  sed -i 's/^const FRAME_WORK: u64 = 4096;$/const FRAME_WORK: u64 = 4096 >> 12;/' crates/png/src/lib.rs
+}
+plant_png_metadata_unbounded() {
+  sed -i 's/^const MAX_METADATA: usize = 16 << 20;$/const MAX_METADATA: usize = 16 << 30;/' crates/png/src/lib.rs
+}
+plant_inflate_blocks_free() {
+  sed -i 's/^                    self\.spend(DYNAMIC_BLOCK_WORK)?;$/                    self.spend(DYNAMIC_BLOCK_WORK >> 10)?;/' crates/inflate/src/lib.rs
+}
+plant_lzw_string_shifted() {
+  sed -i 's/^            position = position\.saturating_sub(1);$/            position = position.saturating_sub(1).max(1);/' crates/lzw/src/lib.rs
+}
+plant_gif_interlace_misordered() {
+  sed -i 's/&\[(0, 8), (4, 8), (2, 4), (1, 2)\]/\&[(0, 8), (2, 4), (4, 8), (1, 2)]/' crates/gif/src/lib.rs
+}
+plant_gif_surplus_data_damages() {
+  sed -i 's/^                paranoid_lzw::decode(&data, variant, count)$/                paranoid_lzw::decode(\&data, variant, count.saturating_add(1))/' crates/gif/src/lib.rs
+}
+plant_gif_pixels_unpaid() {
+  sed -i 's/^const PIXEL_WORK: u64 = 6;$/const PIXEL_WORK: u64 = 6 >> 3;/' crates/gif/src/lib.rs
+}
+plant_gif_transparency_ignored() {
+  sed -i 's/^            let px = if Some(index) == self\.transparent {$/            let px = if Some(index) == self.transparent.map(|t| !t) {/' crates/gif/src/lib.rs
+}
 plant_new_panic_site() {
   printf '\n#[must_use]\npub fn planted(v: &std::cell::RefCell<u8>) -> u8 {\n    let a = v.borrow_mut();\n    let b = v.borrow_mut();\n    a.wrapping_add(*b)\n}\n' >> crates/pixels/src/lib.rs
 }
@@ -210,6 +249,18 @@ plants=(
   "lzw_bit_order_flipped|tests|gif_decodes_a_tutorials_frame"
   "threads_outside_their_module|clippy|threads only in crates/jpeg/src/parallel.rs"
   "alpha_bleeds|tests|a_transparent_pixels_colour_never_bleeds"
+  "png_paeth_tie|tests|samples differ"
+  "png_key_ignored|tests|samples differ"
+  "png_crc_unchecked|tests|libpng refuses it, we call it whole"
+  "png_sequence_unchecked|tests|an_invalid_animation_leaves_the_default_image"
+  "png_frame_unpaid|work meters \(release timing\)|20 000 one-pixel APNG frames: "
+  "png_metadata_unbounded|tests|past 16 MiB: left out"
+  "inflate_blocks_free|tests|every_block_is_charged_before_it_is_read"
+  "lzw_string_shifted|tests|gif_decodes_a_tutorials_frame"
+  "gif_interlace_misordered|tests|indices differ"
+  "gif_surplus_data_damages|tests|damaged_data_decodes_to_where_it_breaks_and_says_so"
+  "gif_pixels_unpaid|tests|work_is_charged_before_each_image"
+  "gif_transparency_ignored|tests|rgba_shows_palette_colours_and_transparency"
 )
 
 # Plants that rewrite what another plant matches: with the first in place, the gate's "plants
@@ -283,6 +334,17 @@ for s in "${selected[@]}"; do
   for entry in "${plants[@]}"; do [[ "${entry%%|*}" == "$s" ]] && known=1; done
   if ((!known)); then printf 'unknown plant: %s\n' "$s"; exit 2; fi
 done
+
+# The unplanted tree must pass the first step: if it does not, every plant would fail there, for
+# the tree's fault, not the plant's (2026-12-20: 12 plants stopped at one uncommented constant).
+if ((!applies_only)); then
+  sync_copy
+  if ! (cd "$copy" && tools/check-structure) >"$work/base-structure.log" 2>&1; then
+    printf 'the tree itself fails the structure step; fix that first:\n'
+    sed 's/^/  /' "$work/base-structure.log"
+    exit 2
+  fi
+fi
 
 failures=0
 ran=0

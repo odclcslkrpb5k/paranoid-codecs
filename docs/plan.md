@@ -71,14 +71,80 @@ target), copied from Cartouche (§6).
 The building blocks for PNG, GIF and TIFF here, and Mainsheet's `FlateDecode` and `LZWDecode`
 (owner, 2026-12-20: the order that serves both consumers). `inflate`/`zlib`: output capped by
 the caller's limit, everything before a break kept, the reason given, memory reserved
-fallibly; its work is linear in input and output (a 512-entry fast table, fixed-cost table
-builds). `paranoid-lzw::decode` with a `Variant`: PDF and TIFF (most significant bit first,
-8-bit literals, early change by parameter) and GIF (least significant bit first, 2 to 8 literal
-bits, no early change); a full table stays at 12 bits until cleared; chains longer than the
-table (a cycle) are refused. Tests: `inflate`'s edge cases and a differential property test
+fallibly; its work is linear in input and output (a 512-entry fast table, table builds of fixed
+cost that allocate nothing). Linear is not enough for a meter, though: a stream of nothing but
+empty dynamic-Huffman blocks (about 11 bytes and three table builds each) costs some 50 times
+more a byte than an ordinary one, so `inflate_metered`/`zlib_metered` charge every block before
+reading it (`DYNAMIC_BLOCK_WORK`, `BLOCK_WORK`) against the caller's allowance, and stop with
+`WorkLimit` past it (C5, 2026-12-20; Mainsheet's `FlateDecode` should adopt it).
+`paranoid-lzw::decode` with a `Variant`: PDF and TIFF (most significant bit first, 8-bit
+literals, early change by parameter) and GIF (least significant bit first, 2 to 8 literal bits,
+no early change); a full table stays at 12 bits until cleared. Each table entry knows its length
+and first byte and extends an earlier entry, so a code's string is written straight into the
+output, back to front along its chain (C5: about twice as fast on long strings as building it
+in a scratch buffer and reversing it). Tests: `inflate`'s edge cases and a differential property test
 against `miniz_oxide` (test-only); `lzw`'s round trips through a reference encoder in every
 variant, the PDF specification's example and a GIF tutorial's frame (independent data for the
 GIF variant). Both fuzzed.
+
+### 4.1b paranoid-png (C5, 2026-12-20)
+
+`probe` walks the chunks (CRC-checked): `IHDR` checked against the specification and the
+limits, `PLTE`, `tRNS`, ICC (`iCCP`, inflated, at most 16 MiB), EXIF (`eXIf`), XMP (`iTXt`
+`XML:com.adobe.xmp`, inflated if compressed), `gAMA`, `sRGB`, `cHRM`, `cICP`, and APNG's
+`acTL`/`fcTL`/`fdAT` with their sequence numbers. `decode` gives what libpng gives with
+`png_set_expand` and `png_set_strip_16`: palettes to RGB(A), grey below 8 bits scaled to 8,
+`tRNS` to alpha, 16-bit samples to their high byte; an index past the palette is opaque black,
+as libpng leaves it. `Frames` gives an APNG's frames, each decoded the same way, with offset,
+delay, dispose and blend; composing them is the caller's (Cartouche has it). An APNG whose
+frame controls are invalid (sequence, bounds, ops, a first frame that is not the canvas) has no
+animation: viewers show the default image, as browsers do.
+
+Policies, libpng's where it has one: a critical chunk failing its CRC is an error (in the image
+data, damage: the data stops there); an ancillary one is passed over; an unknown critical chunk
+is refused by name (as is Apple's `CgBI`). Data that ends early, or a bad filter type, decodes
+to where it breaks, zero beyond, `complete` false. A wrong zlib checksum on whole data is not
+damage.
+
+Work is known from the header and chunk lengths, so it is charged before anything is decoded:
+chunk bytes walked and CRC-checked, compressed bytes, bytes inflated and unfiltered, samples
+and pixels written, a fixed cost per image or frame; the deflate blocks as they are read
+(paranoid-inflate's meter). An ancillary chunk is charged for the most it could inflate to
+(1032 times its size, capped at 16 MiB) before it is inflated.
+
+Conformance (`tests/conformance.rs`): PngSuite (176 images, committed, free for any use: 162
+equal to libpng sample for sample, the 14 broken ones refused by both or reported incomplete
+by us) and 1470 PNGs written by the test in every colour type, depth, size (Adam7 passes empty
+and not), filter (each alone, and mixed), `tRNS` and chunk split, decoded by libpng through
+`tools/reference/png-decode.c` (compiled by the test). The libpng in the image (1.6.57) reads no
+APNG, so each APNG frame is checked against libpng's decode of the same data packaged as a PNG
+of its own.
+
+### 4.1c paranoid-gif (C5, 2026-12-20)
+
+`probe` walks the blocks: the logical screen, global palette, background index, image count,
+first image's rectangle, and the NETSCAPE2.0/ANIMEXTS1.0 loop count. `Frames` decodes each
+image with the graphic control before it: palette indices de-interlaced, the palette they use
+(local, else global), transparent index, delay, disposal, user input. `Frame::rgba` makes RGBA
+(transparent index and undecoded pixels transparent black, an index past the palette opaque
+black). Data that ends early, or a code that names nothing, decodes to where it breaks
+(`Frame::decoded`); data past the image's pixels is ignored, as giflib does; LZW code sizes
+outside 2 to 8 are refused by name. Work: bytes walked and sub-blocks, then each image's data
+bytes and pixels and a fixed cost, charged before it is decoded.
+
+Conformance (`tests/conformance.rs`): 336 GIFs written by the test (every LZW code size, sizes
+from 1×1 to 300×200, interlaced or not, sub-blocks of 1 to 255 bytes, tables reset when full or
+left full at 12 bits, global and local palettes, graphic controls) and two animations, read by
+giflib's `DGifSlurp` through `tools/reference/gif-decode.c`: every field and index equal.
+
+### 4.1d Work meters (C5)
+
+`tests/meter.rs` in paranoid-png and paranoid-gif times every class of input, ordinary and
+hostile (large images of each kind, one-byte chunks or sub-blocks, floods of empty deflate
+blocks, ancillary chunks, extensions or clear codes, metadata bombs, 20 000 one-pixel frames)
+in a release build, and requires the dearest within 16 times the cheapest in nanoseconds per
+unit, and none above 4. Measured 2026-12-20: PNG 0.34–1.36 ns/unit, GIF 0.26–1.22. The gate's
+"work meters" step runs them.
 
 ### 4.2 paranoid-jpeg
 
@@ -145,5 +211,5 @@ safety for speed: paranoid-codecs stays free of `unsafe`, and its bar is the lik
 | C1 | Speed harness and gate against jpeg-decoder (§7); Huffman lookahead and AC refinement tuned | done: fewer instructions than jpeg-decoder's scalar build on every fixture and scale (0.24–0.82×, docs/speed.txt) |
 | C2 | Mainsheet adopts `paranoid-jpeg` (its M5) | |
 | C3 | Cartouche's adoption decision, on the C1 numbers | measured by Cartouche with threads: meets its bar; the owner's call |
-| C4 | `paranoid-inflate` and `paranoid-lzw` from Mainsheet; Mainsheet uses them | in progress |
-| C5 | PNG and GIF, equal to libpng and giflib (Cartouche's first) | |
+| C4 | `paranoid-inflate` and `paranoid-lzw` from Mainsheet; Mainsheet uses them | done (2026-12-20) |
+| C5 | PNG and GIF, equal to libpng and giflib (Cartouche's first) | done (2026-12-20): §4.1b–4.1d |

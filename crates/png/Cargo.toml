@@ -1,0 +1,25 @@
+[package]
+name = "paranoid-png"
+description = "PNG and APNG decoding held to the Paranoid standard: libpng's output, metered work, no panics, no dependencies outside this workspace."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# Tested from tests/, which have floors (tools/test-floor.txt); no unit tests here.
+test = false
+
+[dependencies]
+paranoid-pixels.workspace = true
+paranoid-inflate.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+# Tests only: compresses the PNGs the tests write (paranoid-inflate only decompresses).
+miniz_oxide.workspace = true
+
+[lints]
+workspace = true

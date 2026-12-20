@@ -1,0 +1,412 @@
+//! Image data to samples: inflate, unfilter (§7.3, §9), Adam7 (§8.2), and the expansion libpng's
+//! `png_set_expand` and `png_set_strip_16` make.
+
+use crate::{
+    Channels, ColourType, Error, FRAME_WORK, Header, Image, Meter, PIXEL_WORK, Parsed, Raster,
+    SAMPLE_WORK, Size, UNFILTER_WORK, output_channels,
+};
+use std::borrow::Cow;
+use std::num::NonZeroUsize;
+
+/// Adam7's passes (§8.2): the first column and row of each, and its steps across and down.
+const ADAM7: [(u32, u32, u32, u32); 7] = [
+    (0, 0, 8, 8),
+    (4, 0, 8, 8),
+    (0, 4, 4, 8),
+    (2, 0, 4, 4),
+    (0, 2, 2, 4),
+    (1, 0, 2, 2),
+    (0, 1, 1, 2),
+];
+
+/// One pass of the image (the whole image when not interlaced).
+#[derive(Clone, Copy, Debug)]
+struct Pass {
+    x0: usize,
+    y0: usize,
+    dx: usize,
+    dy: usize,
+    /// Its pixels across and down; either may be 0, and then the pass is empty.
+    width: u32,
+    height: u32,
+}
+
+/// Pixels of a pass across one axis: those of `0..side` at `first`, `first + step`, ...
+fn pass_side(side: u32, first: u32, step: u32) -> u32 {
+    side.checked_sub(first).map_or(0, |rest| rest.div_ceil(step.max(1)))
+}
+
+fn passes(header: Header, width: u32, height: u32) -> Vec<Pass> {
+    let to = |v: u32| usize::try_from(v).unwrap_or(usize::MAX);
+    if !header.interlaced {
+        return vec![Pass { x0: 0, y0: 0, dx: 1, dy: 1, width, height }];
+    }
+    ADAM7
+        .iter()
+        .map(|&(x0, y0, dx, dy)| Pass {
+            x0: to(x0),
+            y0: to(y0),
+            dx: to(dx),
+            dy: to(dy),
+            width: pass_side(width, x0, dx),
+            height: pass_side(height, y0, dy),
+        })
+        // A pass with no columns is skipped; one with no rows contributes nothing anyway.
+        .filter(|p| p.width > 0)
+        .collect()
+}
+
+/// Bytes of a row of `width` pixels, without its filter byte.
+fn row_bytes(header: Header, width: u32) -> Option<u64> {
+    Some(u64::from(width).checked_mul(u64::from(header.pixel_bits()))?.div_ceil(8))
+}
+
+/// The Paeth predictor (§9.4).
+fn paeth(a: u8, b: u8, c: u8) -> u8 {
+    let (a16, b16, c16) = (i16::from(a), i16::from(b), i16::from(c));
+    let pa = b16.wrapping_sub(c16).unsigned_abs();
+    let pb = a16.wrapping_sub(c16).unsigned_abs();
+    let pc = a16.wrapping_add(b16).wrapping_sub(c16).wrapping_sub(c16).unsigned_abs();
+    if pa <= pb && pa <= pc {
+        a
+    } else if pb <= pc {
+        b
+    } else {
+        c
+    }
+}
+
+/// Undoes filter `kind` on `line` (§9.2), the row above being `up` (zeros for a pass's first
+/// row), with `bpp` bytes a complete pixel (at least 1). False for an unknown filter type.
+fn unfilter(kind: u8, up: &[u8], line: &mut [u8], bpp: usize) -> bool {
+    match kind {
+        0 => {}
+        1 => {
+            let mut left = [0u8; 8];
+            for px in line.chunks_mut(bpp) {
+                for (b, l) in px.iter_mut().zip(left.iter_mut()) {
+                    *b = b.wrapping_add(*l);
+                    *l = *b;
+                }
+            }
+        }
+        2 => {
+            for (b, u) in line.iter_mut().zip(up) {
+                *b = b.wrapping_add(*u);
+            }
+        }
+        3 => {
+            let mut left = [0u8; 8];
+            for (px, ups) in line.chunks_mut(bpp).zip(up.chunks(bpp)) {
+                for ((b, l), u) in px.iter_mut().zip(left.iter_mut()).zip(ups) {
+                    let mean = (u16::from(*l).wrapping_add(u16::from(*u))) >> 1;
+                    *b = b.wrapping_add(u8::try_from(mean).unwrap_or(0));
+                    *l = *b;
+                }
+            }
+        }
+        4 => {
+            let (mut left, mut corner) = ([0u8; 8], [0u8; 8]);
+            for (px, ups) in line.chunks_mut(bpp).zip(up.chunks(bpp)) {
+                for (((b, l), c), u) in
+                    px.iter_mut().zip(left.iter_mut()).zip(corner.iter_mut()).zip(ups)
+                {
+                    *b = b.wrapping_add(paeth(*l, *u, *c));
+                    *l = *b;
+                    *c = *u;
+                }
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Turns stored pixels into output samples.
+struct Expander {
+    colour: ColourType,
+    depth: u8,
+    channels: usize,
+    /// For indexed images: each index's RGBA (black, opaque past the palette, as libpng gives).
+    lut: Vec<[u8; 4]>,
+    /// The `tRNS` key of grey or RGB, at the stored depth.
+    key: Option<[u16; 3]>,
+}
+
+impl Expander {
+    fn new(p: &Parsed<'_>, channels: Channels) -> Result<Self, Error> {
+        let mut lut = Vec::new();
+        if p.header.colour == ColourType::Indexed {
+            lut.try_reserve_exact(256).map_err(|_e| Error::OutOfMemory)?;
+            lut.resize(256, [0, 0, 0, 255]);
+            for (slot, &[r, g, b]) in lut.iter_mut().zip(&p.palette) {
+                *slot = [r, g, b, 255];
+            }
+            for (slot, &a) in lut.iter_mut().zip(&p.alphas) {
+                if let Some(alpha) = slot.get_mut(3) {
+                    *alpha = a;
+                }
+            }
+        }
+        Ok(Self {
+            colour: p.header.colour,
+            depth: p.header.depth,
+            channels: channels.count(),
+            lut,
+            key: p.key,
+        })
+    }
+
+    /// A grey sample of fewer than 8 bits scaled to 8 (libpng's `png_do_expand`); 8 bits as is;
+    /// 16 bits cut to the high byte (`png_do_strip_channel` of `png_set_strip_16`).
+    fn eight(&self, v: u16) -> u8 {
+        let scale: u8 = match self.depth {
+            1 => 255,
+            2 => 85,
+            4 => 17,
+            _ => 1,
+        };
+        if self.depth == 16 {
+            u8::try_from(v >> 8).unwrap_or(u8::MAX)
+        } else {
+            u8::try_from(v).unwrap_or(u8::MAX).wrapping_mul(scale)
+        }
+    }
+
+    /// Writes one pixel of stored samples `s` (the first [`Header::samples`] of them used).
+    fn pixel(&self, s: [u16; 4], out: &mut [u8]) {
+        let [s0, s1, s2, s3] = s;
+        let transparent = |n: usize| {
+            self.key.is_some_and(|k| k.iter().zip([s0, s1, s2]).take(n).all(|(k, v)| *k == v))
+        };
+        let px: [u8; 4] = match self.colour {
+            ColourType::Indexed => self.lut.get(usize::from(s0)).copied().unwrap_or([0, 0, 0, 255]),
+            ColourType::Grey => {
+                let g = self.eight(s0);
+                [g, if transparent(1) { 0 } else { 255 }, 0, 0]
+            }
+            ColourType::GreyAlpha => [self.eight(s0), self.eight(s1), 0, 0],
+            ColourType::Rgb => {
+                let a = if transparent(3) { 0 } else { 255 };
+                [self.eight(s0), self.eight(s1), self.eight(s2), a]
+            }
+            ColourType::Rgba => [self.eight(s0), self.eight(s1), self.eight(s2), self.eight(s3)],
+        };
+        for (o, v) in out.iter_mut().zip(px) {
+            *o = v;
+        }
+    }
+
+    /// Writes a pass's unfiltered `line` into `row`, the output row it belongs to: its pixels at
+    /// `x0`, `x0 + dx`, ...
+    fn put(&self, line: &[u8], width: usize, pass: Pass, row: &mut [u8]) {
+        // Non-zero by type, so neither the chunking nor the stepping can panic.
+        let channels = NonZeroUsize::new(self.channels).unwrap_or(NonZeroUsize::MIN);
+        let dx = NonZeroUsize::new(pass.dx).unwrap_or(NonZeroUsize::MIN);
+        let targets = row.chunks_exact_mut(channels.get()).skip(pass.x0).step_by(dx.get());
+        match (self.depth, self.colour) {
+            (8, ColourType::Grey | ColourType::GreyAlpha | ColourType::Rgb | ColourType::Rgba)
+                if self.key.is_none() && pass.dx == 1 =>
+            {
+                // Stored as output: copied.
+                for (o, v) in row.iter_mut().zip(line) {
+                    *o = *v;
+                }
+            }
+            (8, ColourType::Indexed) => {
+                for (out, &index) in targets.zip(line) {
+                    let px = self.lut.get(usize::from(index)).copied().unwrap_or([0, 0, 0, 255]);
+                    for (o, v) in out.iter_mut().zip(px) {
+                        *o = v;
+                    }
+                }
+            }
+            // Pixels of a size fixed at compile time: no chunking that could be asked for 0.
+            (8, _) => match self.channels_stored() {
+                1 => self.each::<1>(line, targets),
+                2 => self.each::<2>(line, targets),
+                3 => self.each::<3>(line, targets),
+                _ => self.each::<4>(line, targets),
+            },
+            (16, _) => match self.channels_stored() {
+                1 => self.each::<2>(line, targets),
+                2 => self.each::<4>(line, targets),
+                3 => self.each::<6>(line, targets),
+                _ => self.each::<8>(line, targets),
+            },
+            _ => {
+                // 1, 2 or 4 bits, grey or indexed: the samples of each byte, high bits first.
+                let shifts: &[u32] = match self.depth {
+                    1 => &[7, 6, 5, 4, 3, 2, 1, 0],
+                    2 => &[6, 4, 2, 0],
+                    _ => &[4, 0],
+                };
+                let mask = u8::MAX.wrapping_shr(8u32.saturating_sub(u32::from(self.depth)));
+                let values = line
+                    .iter()
+                    .flat_map(|&b| shifts.iter().map(move |&s| b.wrapping_shr(s) & mask));
+                let pixels = targets.zip(values.take(width));
+                match (self.colour, self.key) {
+                    (ColourType::Indexed, _) => {
+                        for (out, v) in pixels {
+                            let px =
+                                self.lut.get(usize::from(v)).copied().unwrap_or([0, 0, 0, 255]);
+                            for (o, p) in out.iter_mut().zip(px) {
+                                *o = p;
+                            }
+                        }
+                    }
+                    (ColourType::Grey, None) => {
+                        for (out, v) in pixels {
+                            if let Some(o) = out.first_mut() {
+                                *o = self.eight(u16::from(v));
+                            }
+                        }
+                    }
+                    _ => {
+                        for (out, v) in pixels {
+                            self.pixel([u16::from(v), 0, 0, 0], out);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Writes each stored pixel of `N` bytes (8-bit samples, or 16-bit ones when the depth is
+    /// 16) to its target.
+    fn each<'o, const N: usize>(&self, line: &[u8], targets: impl Iterator<Item = &'o mut [u8]>) {
+        for (out, px) in targets.zip(line.as_chunks::<N>().0) {
+            let mut s = [0u16; 4];
+            if self.depth == 16 {
+                for (slot, pair) in s.iter_mut().zip(px.as_chunks::<2>().0) {
+                    *slot = u16::from_be_bytes(*pair);
+                }
+            } else {
+                for (slot, &b) in s.iter_mut().zip(px) {
+                    *slot = u16::from(b);
+                }
+            }
+            self.pixel(s, out);
+        }
+    }
+
+    /// Samples a stored pixel.
+    fn channels_stored(&self) -> usize {
+        match self.colour {
+            ColourType::Grey | ColourType::Indexed => 1,
+            ColourType::GreyAlpha => 2,
+            ColourType::Rgb => 3,
+            ColourType::Rgba => 4,
+        }
+    }
+}
+
+/// A zeroed buffer of `len` bytes, failing instead of aborting when memory is short.
+fn zeroed(len: usize) -> Result<Vec<u8>, Error> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
+    v.resize(len, 0);
+    Ok(v)
+}
+
+/// Decodes `data` (the zlib stream of an image of `size`, in parts), paying for it first.
+pub(crate) fn decode(
+    p: &Parsed<'_>,
+    data: &[&[u8]],
+    (width, height): (u32, u32),
+    damaged: bool,
+    meter: &mut Meter,
+) -> Result<Image, Error> {
+    let too_large = Error::TooLarge { width, height };
+    let header = p.header;
+    let channels = output_channels(header.colour, p.info.transparency);
+    let passes = passes(header, width, height);
+    let mut raw_len = 0u64;
+    for pass in &passes {
+        let stride = row_bytes(header, pass.width).ok_or(too_large)?.saturating_add(1);
+        raw_len = raw_len.saturating_add(stride.saturating_mul(u64::from(pass.height)));
+    }
+    let size = Size::new(width, height).ok_or(Error::Corrupt("an image of no pixels"))?;
+    let out_len = size.pixels().saturating_mul(u64::try_from(channels.count()).unwrap_or(4));
+    let compressed = data
+        .iter()
+        .fold(0u64, |sum, part| sum.saturating_add(u64::try_from(part.len()).unwrap_or(u64::MAX)));
+    // All of it paid for before any of it is done (the deflate blocks as they are read).
+    meter.inflate(compressed, raw_len)?;
+    meter.spend(
+        raw_len
+            .saturating_mul(UNFILTER_WORK)
+            .saturating_add(out_len.saturating_mul(SAMPLE_WORK))
+            .saturating_add(size.pixels().saturating_mul(PIXEL_WORK))
+            .saturating_add(FRAME_WORK),
+    )?;
+    let raw_len = usize::try_from(raw_len).map_err(|_e| too_large)?;
+    let out_len = usize::try_from(out_len).map_err(|_e| too_large)?;
+
+    let input: Cow<'_, [u8]> = match data {
+        [one] => Cow::Borrowed(one),
+        parts => {
+            let total = usize::try_from(compressed).map_err(|_e| Error::OutOfMemory)?;
+            let mut joined = Vec::new();
+            joined.try_reserve_exact(total).map_err(|_e| Error::OutOfMemory)?;
+            for part in parts {
+                joined.extend_from_slice(part);
+            }
+            Cow::Owned(joined)
+        }
+    };
+    let decoded = meter.zlib(&input, raw_len)?;
+    drop(input);
+    let mut raw = decoded.data;
+    // Rows wholly inside the inflated data are decoded; past them, nothing.
+    let available = raw.len();
+    let mut complete = available == raw_len && !damaged;
+    raw.try_reserve_exact(raw_len.saturating_sub(available)).map_err(|_e| Error::OutOfMemory)?;
+    raw.resize(raw_len, 0);
+    let mut out = zeroed(out_len)?;
+    let expander = Expander::new(p, channels)?;
+    let bpp = usize::from(header.pixel_bits().div_ceil(8)).max(1);
+    let out_stride =
+        usize::try_from(width).map_err(|_e| too_large)?.saturating_mul(channels.count());
+    let widest = passes.iter().map(|pass| pass.width).max().unwrap_or(0);
+    let widest_row = row_bytes(header, widest).ok_or(too_large)?;
+    let zeros = zeroed(usize::try_from(widest_row).map_err(|_e| too_large)?)?;
+
+    let mut rest: &mut [u8] = &mut raw;
+    let mut consumed = 0usize;
+    'passes: for pass in passes {
+        let stride = usize::try_from(row_bytes(header, pass.width).ok_or(too_large)?)
+            .map_err(|_e| too_large)?;
+        let pass_width = usize::try_from(pass.width).map_err(|_e| too_large)?;
+        let mut up: &[u8] = zeros.get(..stride).unwrap_or_default();
+        let mut y = pass.y0;
+        for _ in 0..pass.height {
+            let Some((row, tail)) =
+                std::mem::take(&mut rest).split_at_mut_checked(stride.saturating_add(1))
+            else {
+                complete = false;
+                break 'passes;
+            };
+            rest = tail;
+            consumed = consumed.saturating_add(row.len());
+            if consumed > available {
+                complete = false;
+                break 'passes;
+            }
+            let Some((&mut kind, line)) = row.split_first_mut() else { break 'passes };
+            if !unfilter(kind, up, line, bpp) {
+                complete = false;
+                break 'passes;
+            }
+            let start = y.saturating_mul(out_stride);
+            if let Some(target) = out.get_mut(start..start.saturating_add(out_stride)) {
+                expander.put(line, pass_width, pass, target);
+            }
+            up = line;
+            y = y.saturating_add(pass.dy);
+        }
+    }
+    let raster = Raster::new(size, channels, out).map_err(|_e| too_large)?;
+    Ok(Image { raster, complete })
+}
