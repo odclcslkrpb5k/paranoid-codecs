@@ -66,13 +66,21 @@ pub struct Limits {
     pub max_side: u32,
     /// The most pixels (width × height of the frame, before any scaling).
     pub max_pixels: u64,
+    /// The most 8×8 blocks the scans may visit, all together. Each scan is charged its blocks
+    /// before it is decoded; past the allowance decoding stops, what was decoded stands, and the
+    /// image comes back incomplete. Without it, a progressive JPEG's tiny scans (an end-of-band
+    /// run of a few bytes covers a whole component) could each make the decoder visit every
+    /// block, thousands of times over.
+    pub max_block_visits: u64,
 }
 
 impl Default for Limits {
     /// JPEG's own limit per side (65 535: its fields are 16 bits) and 200 MP, the same default as
-    /// Cartouche's.
+    /// Cartouche's; 2^28 block visits, about 28 full passes over a 200 MP colour image, far more
+    /// than any encoder's progressive script uses (libjpeg's standard one visits a block at most
+    /// 6 times).
     fn default() -> Self {
-        Self { max_side: 65_535, max_pixels: 200_000_000 }
+        Self { max_side: 65_535, max_pixels: 200_000_000, max_block_visits: 1 << 28 }
     }
 }
 

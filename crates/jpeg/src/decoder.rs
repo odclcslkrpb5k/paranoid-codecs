@@ -385,6 +385,20 @@ fn mcu_blocks(
 }
 
 /// The MCUs a scan holds.
+/// The blocks a scan visits: its MCUs times the blocks in each.
+fn scan_blocks(scan: &Scan, planes: &[Plane], (mcus_x, mcus_y): (usize, usize)) -> u64 {
+    let mcus = u64::try_from(mcu_count(scan, planes, mcus_x, mcus_y)).unwrap_or(u64::MAX);
+    if scan.components.len() == 1 {
+        return mcus;
+    }
+    let per_mcu: usize = scan
+        .components
+        .iter()
+        .map(|&(index, _, _)| planes.get(index).map_or(0, |p| p.h.saturating_mul(p.v)))
+        .fold(0, usize::saturating_add);
+    mcus.saturating_mul(u64::try_from(per_mcu).unwrap_or(u64::MAX))
+}
+
 fn mcu_count(scan: &Scan, planes: &[Plane], mcus_x: usize, mcus_y: usize) -> usize {
     if let [(index, _, _)] = scan.components.as_slice() {
         planes.get(*index).map_or(0, |p| p.used_x.saturating_mul(p.used_y))
@@ -706,6 +720,7 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
     let mut tables = Tables::default();
     let mut complete = true;
     let mut scans = 0usize;
+    let mut visits = 0u64;
     loop {
         let segment = match reader.next_segment() {
             Ok(s) => s,
@@ -736,6 +751,12 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
                         .iter()
                         .all(|&(i, _, _)| planes.get(i).is_some_and(|p| p.block_size == 1));
                 if !unread {
+                    let blocks = scan_blocks(&scan, &planes, mcus);
+                    visits = visits.saturating_add(blocks);
+                    if visits > limits.max_block_visits {
+                        complete = false;
+                        break;
+                    }
                     complete &=
                         decode_scan(entropy, &scan, &tables, &mut planes, mcus, progressive)?;
                 }

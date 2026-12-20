@@ -106,17 +106,19 @@ fn frame_header_checks_hold_at_their_bounds() {
 #[test]
 fn limits_hold_exactly_at_their_values() {
     let jpeg = cjpeg(40, 30, &[]);
-    let at = |side: u32, pixels: u64| probe(&jpeg, Limits { max_side: side, max_pixels: pixels });
+    let at = |side: u32, pixels: u64| {
+        probe(&jpeg, Limits { max_side: side, max_pixels: pixels, ..Limits::default() })
+    };
     assert!(at(40, 1200).is_ok(), "exactly the limits");
     assert!(at(39, 1200).is_err(), "width over max_side");
     assert!(at(40, 1199).is_err(), "pixels over max_pixels");
     let tall = cjpeg(30, 40, &[]);
     assert!(
-        probe(&tall, Limits { max_side: 39, max_pixels: 10_000 }).is_err(),
+        probe(&tall, Limits { max_side: 39, max_pixels: 10_000, ..Limits::default() }).is_err(),
         "height over max_side"
     );
     assert!(
-        probe(&tall, Limits { max_side: 40, max_pixels: 10_000 }).is_ok(),
+        probe(&tall, Limits { max_side: 40, max_pixels: 10_000, ..Limits::default() }).is_ok(),
         "height at max_side"
     );
 }

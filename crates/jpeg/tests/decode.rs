@@ -107,9 +107,9 @@ fn what_is_not_decoded_is_refused_by_name() {
 #[test]
 fn limits_refuse_before_decoding() {
     let jpeg = cjpeg(40, 30, &[]);
-    let small = Limits { max_side: 39, max_pixels: 1_000_000 };
+    let small = Limits { max_side: 39, max_pixels: 1_000_000, ..Limits::default() };
     assert_eq!(probe(&jpeg, small).err(), Some(Error::TooLarge { width: 40, height: 30 }));
-    let few = Limits { max_side: 1000, max_pixels: 1199 };
+    let few = Limits { max_side: 1000, max_pixels: 1199, ..Limits::default() };
     assert!(matches!(
         decode(&jpeg, Scale::Eighth, Transform::Auto, false, few),
         Err(Error::TooLarge { .. })
@@ -185,11 +185,49 @@ proptest! {
             data[at % len] = byte;
         }
         let scale = [Scale::Eighth, Scale::Quarter, Scale::Half, Scale::Full][scale];
-        let limits = Limits { max_side: 4096, max_pixels: 1 << 22 };
+        let limits = Limits { max_side: 4096, max_pixels: 1 << 22, ..Limits::default() };
         if let Ok(image) = decode(&data, scale, Transform::Auto, false, limits) {
             let info = probe(&data, limits).unwrap();
             let (w, h) = scale.output_size(info.width, info.height);
             prop_assert_eq!((image.raster.size().width(), image.raster.size().height()), (w, h));
         }
     }
+}
+
+/// The first scan of `jpeg` (its SOS segment and entropy-coded data), and where it starts and
+/// ends.
+fn first_scan(jpeg: &[u8]) -> (usize, usize) {
+    let start = (2..jpeg.len() - 1).find(|&i| jpeg[i] == 0xFF && jpeg[i + 1] == 0xDA).unwrap();
+    let header = usize::from(u16::from_be_bytes([jpeg[start + 2], jpeg[start + 3]]));
+    let mut end = start + 2 + header;
+    while !(jpeg[end] == 0xFF && jpeg[end + 1] != 0x00 && !(0xD0..=0xD7).contains(&jpeg[end + 1])) {
+        end += 1;
+    }
+    (start, end)
+}
+
+#[test]
+fn scans_visit_no_more_blocks_than_the_limits_allow() {
+    // A progressive image whose first (DC) scan is repeated 3000 times: each repeat visits
+    // every block for a few bytes of data, and decodes to the same image.
+    let jpeg = cjpeg(256, 256, &["-progressive"]);
+    let (start, end) = first_scan(&jpeg);
+    let mut hostile = jpeg[..end].to_vec();
+    for _ in 0..3000 {
+        hostile.extend_from_slice(&jpeg[start..end]);
+    }
+    hostile.extend_from_slice(&jpeg[end..]);
+    let whole = full(&jpeg).unwrap();
+    let repeated = full(&hostile).unwrap();
+    assert!(repeated.complete);
+    assert_eq!(repeated.raster, whole.raster);
+    // 256×256 at 4:2:0 is 1536 blocks a pass: an allowance of ten passes stops it early.
+    let limits = Limits { max_block_visits: 15_360, ..Limits::default() };
+    let stopped = decode(&hostile, Scale::Full, Transform::Auto, false, limits).unwrap();
+    assert!(!stopped.complete);
+    assert_eq!(stopped.raster.size(), whole.raster.size());
+    // The untouched image fits in the same allowance.
+    let fits = decode(&jpeg, Scale::Full, Transform::Auto, false, limits).unwrap();
+    assert!(fits.complete);
+    assert_eq!(fits.raster, whole.raster);
 }
