@@ -1,0 +1,27 @@
+## Instructions per decode, one decode a process, counted by callgrind (tools/speed). Only
+## counts from this harness compare. Recorded 2026-12-20, C1 start: not yet tuned.
+# fixture                      scale  ours          jpeg-decoder  ours/theirs
+synthetic-12mp                 1/8   733071077     396656142     1.848
+synthetic-12mp                 2/8   901772505     427881678     2.108
+synthetic-12mp                 4/8   1310928604    595273130     2.202
+synthetic-12mp                 8/8   2852271019    886252491     3.218
+synthetic-12mp-progressive     1/8   1408473186    1317448017    1.069
+synthetic-12mp-progressive     2/8   1577362623    1348845528    1.169
+synthetic-12mp-progressive     4/8   1986519817    1515809404    1.311
+synthetic-12mp-progressive     8/8   3527824608    1807042064    1.952
+synthetic-24mp                 1/8   1458985101    777747144     1.876
+synthetic-24mp                 2/8   1789455423    829447337     2.157
+synthetic-24mp                 4/8   2602060888    1156043074    2.251
+synthetic-24mp                 8/8   5680416681    1828386013    3.107
+synthetic-24mp-progressive     1/8   2806626617    2626032979    1.069
+synthetic-24mp-progressive     2/8   3137471925    2689842048    1.166
+synthetic-24mp-progressive     4/8   3950076851    3016369418    1.310
+synthetic-24mp-progressive     8/8   7028432666    3684625307    1.908
+photo-bacon                    1/8   575443526     321668563     1.789
+photo-bacon                    2/8   701534319     345110020     2.033
+photo-bacon                    4/8   1004848464    471058929     2.133
+photo-bacon                    8/8   2159200857    688832572     3.135
+photo-bacon-progressive        1/8   1113639645    984427636     1.131
+photo-bacon-progressive        2/8   1239871426    1008396675    1.230
+photo-bacon-progressive        4/8   1543185599    1134042095    1.361
+photo-bacon-progressive        8/8   2697510608    1351974204    1.995

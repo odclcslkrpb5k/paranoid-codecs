@@ -1,0 +1,23 @@
+[package]
+name = "paranoid-codecs-bench"
+description = "The speed comparison's harness (docs/plan.md §7): decodes one file with one decoder, for an instruction count. Never shipped."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "paranoid-codecs-bench"
+path = "src/main.rs"
+# A harness, run by tools/speed: it has no tests of its own.
+test = false
+
+[dependencies]
+paranoid-jpeg.workspace = true
+# The decoder Cartouche uses today, and the bar for adopting ours (docs/plan.md §7).
+jpeg-decoder.workspace = true
+
+[lints]
+workspace = true

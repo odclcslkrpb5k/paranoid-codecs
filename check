@@ -142,6 +142,7 @@ step "dependencies (cargo-deny, whole graph)" tools/deny
 step "panic sites (reviewed inventory)" tools/panic-sites --check
 step "tests" tests
 step "release build" release_build
+step "speed (instructions, against docs/speed.txt)" tools/speed --check
 step "fuzz targets (check, cargo-deny)" fuzz_checks
 printf '\n== all checks passed\n'
 if [[ -n "$tree" && "$(committable_tree || true)" == "$tree" ]]; then

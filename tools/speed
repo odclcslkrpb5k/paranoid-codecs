@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# The speed comparison (docs/plan.md §7), in the build container:
+#   ./dev tools/speed            measure and print
+#   ./dev tools/speed --record   and write docs/speed.txt
+#   ./dev tools/speed --check    count ours only, and fail if it takes more instructions than
+#                                recorded (by more than 1%) on any row: the gate step
+#
+# Instructions are counted by valgrind's callgrind, one decode a process, all threads: exact and
+# repeatable, in a container with no perf access. Only counts from this harness compare with each
+# other (not with Cartouche's perf-stat figures). Rows: each fixture at each DCT scale, decoded by
+# ours and by jpeg-decoder 0.3.2 (Cartouche's pin, default features off), both to RGB.
+# Fixtures, made in .cache/speed (deterministic: the generator is seeded, cjpeg and jpegtran
+# pinned by the image's apt snapshot):
+#   synthetic-12mp, synthetic-24mp: plasma plus noise, quality 90, 4:2:0, baseline; and each
+#   made progressive by jpegtran (lossless); fixtures/photo-bacon.jpg, a phone's 4:2:0, and its
+#   progressive version. A synthetic fixture that is not 4:2:0 is refused (cjpeg's default is,
+#   but Cartouche's first fixtures came out 4:4:4 from another encoder: the guard stays).
+set -euo pipefail
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+mode=${1:-print}
+record=docs/speed.txt
+dir=.cache/speed
+mkdir -p "$dir"
+
+cargo build --quiet --release --locked -p paranoid-codecs-bench
+bench=$CARGO_TARGET_DIR/release/paranoid-codecs-bench
+[[ -n "${CARGO_TARGET_DIR:-}" ]] || bench=target/release/paranoid-codecs-bench
+
+make_fixture() { # name width height seed
+  local out=$dir/$1.jpg
+  if [[ ! -s $out ]]; then
+    "$bench" synthetic "$2" "$3" "$4" | cjpeg -quality 90 -sample 2x2 >"$out.tmp"
+    mv "$out.tmp" "$out"
+  fi
+  [[ "$("$bench" sampling "$out")" == "2x2,1x1,1x1" ]] ||
+    { printf 'speed: %s is not baseline 4:2:0\n' "$out" >&2; exit 1; }
+}
+progressive() { # name source
+  local out=$dir/$1.jpg
+  [[ -s $out ]] || { jpegtran -progressive "$2" >"$out.tmp" && mv "$out.tmp" "$out"; }
+}
+make_fixture synthetic-12mp 4000 3000 12
+make_fixture synthetic-24mp 6000 4000 24
+progressive synthetic-12mp-progressive "$dir/synthetic-12mp.jpg"
+progressive synthetic-24mp-progressive "$dir/synthetic-24mp.jpg"
+cp fixtures/photo-bacon.jpg "$dir/photo-bacon.jpg"
+progressive photo-bacon-progressive "$dir/photo-bacon.jpg"
+fixtures=(synthetic-12mp synthetic-12mp-progressive synthetic-24mp synthetic-24mp-progressive
+  photo-bacon photo-bacon-progressive)
+
+count() { # decoder eighths file
+  local out
+  out=$(valgrind --tool=callgrind --callgrind-out-file=/dev/null "$bench" decode "$1" "$2" "$3" 2>&1 >/dev/null) ||
+    { printf 'speed: %s failed on %s at %s/8:\n%s\n' "$1" "$3" "$2" "$out" >&2; exit 1; }
+  sed -nE 's/^==[0-9]+== Collected : ([0-9]+)$/\1/p' <<<"$out"
+}
+
+table() { # [--ours-only]
+  printf '# fixture                      scale  ours          jpeg-decoder  ours/theirs\n'
+  local f s ours theirs
+  for f in "${fixtures[@]}"; do
+    for s in 1 2 4 8; do
+      ours=$(count ours "$s" "$dir/$f.jpg")
+      if [[ ${1:-} == --ours-only ]]; then
+        printf '%-30s %s/8   %s\n' "$f" "$s" "$ours"
+        continue
+      fi
+      theirs=$(count jdec "$s" "$dir/$f.jpg")
+      printf '%-30s %s/8   %-13s %-13s %s\n' "$f" "$s" "$ours" "$theirs" \
+        "$(awk -v a="$ours" -v b="$theirs" 'BEGIN { printf "%.3f", a / b }')"
+    done
+  done
+}
+
+case "$mode" in
+  print) table ;;
+  --record)
+    now=$(table)
+    { sed -n '/^##/p' "$record" 2>/dev/null || true; printf '%s\n' "$now"; } >"$record.new"
+    mv "$record.new" "$record"
+    printf '%s\n' "$now" ;;
+  --check)
+    # jpeg-decoder's column is information, not checked: the gate counts ours alone.
+    now=$(table --ours-only)
+    printf '%s\n' "$now"
+    # Ours may not grow by more than 1% on any row; jpeg-decoder's column is information.
+    awk 'NR == FNR { if ($0 !~ /^#/) was[$1 " " $2] = $3; next }
+         $0 !~ /^#/ {
+           key = $1 " " $2
+           if (!(key in was)) { printf "speed: %s has no recorded count\n", key; bad = 1; next }
+           if ($3 > was[key] * 1.01) {
+             printf "speed: %s: %s instructions, recorded %s (+%.1f%%)\n", key, $3, was[key], ($3 / was[key] - 1) * 100
+             bad = 1
+           }
+         }
+         END { exit bad }' <(grep -v '^##' "$record") <(printf '%s\n' "$now") ||
+      { printf 'speed: slower than recorded. Find why; a deliberate change records with --record.\n' >&2; exit 1; }
+    printf 'speed: no row slower than recorded\n' ;;
+  *) printf 'usage: tools/speed [--record | --check]\n' >&2; exit 2 ;;
+esac

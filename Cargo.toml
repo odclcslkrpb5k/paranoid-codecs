@@ -4,6 +4,7 @@ members = ["crates/*"]
 # The lint canary fails to compile by design; only tools/lint-canary builds it.
 # tools/check-structure requires every other crate to be listed here.
 default-members = [
+    "crates/bench",
     "crates/jpeg",
     "crates/pixels",
 ]
@@ -24,6 +25,9 @@ paranoid-pixels = { path = "crates/pixels" }
 paranoid-jpeg = { path = "crates/jpeg" }
 # Tests only: property tests for every parser (TS-16).
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+# The speed comparison only (crates/bench, never a codec crate's dependency): the decoder Cartouche
+# uses today, at Cartouche's pinned version and features (docs/plan.md §7).
+jpeg-decoder = { version = "=0.3.2", default-features = false }
 
 # The paranoid Rust rules (docs/plan.md §3). Every member opts in with `[lints] workspace = true`
 # (tools/check-structure enforces it); crates/lint-canary proves each lint below still fires.

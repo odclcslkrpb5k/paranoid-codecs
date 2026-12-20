@@ -109,6 +109,6 @@ progressive ~49% AC refinement; libjpeg-turbo needs 1.5–1.9× fewer instructio
 | | Milestone | State |
 |---|---|---|
 | C0 | Repository, gate, `paranoid-pixels`, `paranoid-jpeg` decoding equal to libjpeg-turbo | in progress |
-| C1 | Speed harness and gate against jpeg-decoder (§7); Huffman lookahead and AC refinement tuned | |
+| C1 | Speed harness and gate against jpeg-decoder (§7); Huffman lookahead and AC refinement tuned | harness and gate done (`tools/speed`, docs/speed.txt); tuning in progress |
 | C2 | Mainsheet adopts `paranoid-jpeg` (its M5) | |
 | C3 | Cartouche's adoption decision, on the C1 numbers | |
