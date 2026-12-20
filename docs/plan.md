@@ -43,6 +43,20 @@ proves each configured lint still fires.
 (`HashMap`'s `RandomState`), clocks and threads. A codec is a pure function of the bytes it is
 given; its consumers run it in sandboxes where those calls are refused.
 
+**Threads, only when the caller asks (owner, 2026-12-20).** A codec creates no thread unless its
+caller enables the `threads` cargo feature (off by default) and calls a `_threads` entry point.
+Then only `std::thread::scope`, only in `crates/jpeg/src/parallel.rs` (clippy refuses it
+anywhere else), splitting work that is independent by construction: bands of output rows
+(upsampling, colour conversion) and of a progressive image's blocks (inverse DCTs). Entropy
+decoding stays on the caller's thread. The output and the reported work must equal the
+single-threaded decode's: `tests/threads.rs` checks every kind of image at every scale on one
+to five threads, damaged data included, and the gate runs it. The reason for the old blanket
+ban, a sandboxed consumer, justifies "never unless asked", not "never": Mainsheet's render
+helper may create no thread at all, never enables the feature, and its structure check refuses
+it. Measured with four threads (2026-12-20): baseline at half scale 75 → 69 ms (12 MP), full
+scale 147 → 119 ms; deferring a sequential image's inverse DCTs as well cost more in memory
+traffic than it saved (74 → 89 ms at half scale) and was dropped.
+
 ## 4. Crates
 
 ### 4.1 paranoid-pixels

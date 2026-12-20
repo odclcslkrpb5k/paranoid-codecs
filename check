@@ -95,8 +95,12 @@ shell_scripts() {
 # so any warning in the output fails the step.
 clippy() {
   local log=.cache/clippy.log
-  cargo clippy --workspace --exclude paranoid-codecs-lint-canary --all-targets --locked \
-    -- -D warnings 2>&1 | tee "$log"
+  {
+    cargo clippy --workspace --exclude paranoid-codecs-lint-canary --all-targets --locked \
+      -- -D warnings 2>&1
+    # And with threads, the one optional feature (docs/plan.md §3).
+    cargo clippy -p paranoid-jpeg --features threads --all-targets --locked -- -D warnings 2>&1
+  } | tee "$log"
   if grep -q '^warning' "$log"; then
     printf 'clippy printed warnings (see above)\n'
     return 1
@@ -111,6 +115,9 @@ format() {
 tests() {
   cargo nextest run --locked --no-fail-fast
   tools/check-test-floor
+  # Threads: decoding on them must change nothing but time (the threads test, which needs the
+  # feature), and everything else must pass with it on too.
+  cargo nextest run --locked --no-fail-fast -p paranoid-jpeg --features threads
 }
 
 # The fuzz crate: outside the workspace, its own lockfile; checked on stable and denied here, run

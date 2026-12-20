@@ -14,6 +14,11 @@ path = "src/main.rs"
 # A harness, run by tools/speed: it has no tests of its own.
 test = false
 
+[features]
+# Wall-time measurement of paranoid-jpeg's threads (`decode ours-threads`). Off by default: on in
+# a workspace build it would turn the decoder's threads on for every test as well.
+threads = ["paranoid-jpeg/threads"]
+
 [dependencies]
 paranoid-jpeg.workspace = true
 # The decoder Cartouche uses today, and the bar for adopting ours (docs/plan.md §7).

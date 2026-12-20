@@ -141,6 +141,12 @@ plant_scan_visits_uncounted() {
 plant_late_failure_unreported() {
   sed -i 's/^    \*work = work\.saturating_add(spent);$/    *work = work.saturating_add(if result.is_ok() { spent } else { 0 });/' crates/jpeg/src/lib.rs
 }
+plant_band_rows_shifted() {
+  sed -i 's/^        fill\.rows(index\.saturating_mul(band_rows), out);$/        fill.rows(index.saturating_mul(band_rows).saturating_sub(index.min(1)), out);/' crates/jpeg/src/output.rs
+}
+plant_threads_outside_their_module() {
+  sed -i 's/^    let row_len = width\.saturating_mul(components)\.max(1);$/    let row_len = std::thread::scope(|_s| width.saturating_mul(components).max(1));/' crates/jpeg/src/output.rs
+}
 plant_alpha_bleeds() {
   sed -i 's/^    if !channels.alpha() {$/    if channels.count() > 0 {/' crates/pixels/src/pyramid.rs
 }
@@ -184,6 +190,8 @@ plants=(
   "truncation_unreported|tests|a_scan_that_runs_out_of_data_is_incomplete_though_the_file_ends_well"
   "scan_visits_uncounted|tests|scans_visit_no_more_blocks_than_the_limits_allow"
   "late_failure_unreported|tests|a_decode_that_fails_late_still_reports_its_work"
+  "band_rows_shifted|tests|threads_change_nothing_but_time"
+  "threads_outside_their_module|clippy|threads only in crates/jpeg/src/parallel.rs"
   "alpha_bleeds|tests|a_transparent_pixels_colour_never_bleeds"
 )
 

@@ -26,6 +26,8 @@ mod huffman;
 mod idct;
 mod markers;
 mod output;
+#[cfg(feature = "threads")]
+mod parallel;
 
 use markers::{Reader, code, u16_at};
 pub use paranoid_pixels::{Channels, Raster, Size};
@@ -401,7 +403,7 @@ pub fn decode_metered(
     work: &mut u64,
 ) -> Result<Image, Error> {
     let mut spent = 0u64;
-    let result = metered(data, scale, transform, invert, limits, &mut spent);
+    let result = metered(data, scale, transform, invert, limits, &mut spent, 1);
     *work = work.saturating_add(spent);
     result
 }
@@ -413,14 +415,56 @@ fn metered(
     invert: bool,
     limits: Limits,
     spent: &mut u64,
+    threads: usize,
 ) -> Result<Image, Error> {
     let mut meter = decoder::Meter::new(spent, limits.max_work);
-    let decoded = decoder::decode(data, scale, limits, &mut meter)?;
+    let decoded = decoder::decode(data, scale, limits, &mut meter, threads)?;
     // Upsampling and colour conversion: about four units an output sample.
     let (w, h) = scale.output_size(decoded.info.width, decoded.info.height);
     let channels = u64::try_from(decoded.info.components.len()).unwrap_or(u64::MAX);
     meter.spend(
         u64::from(w).saturating_mul(u64::from(h)).saturating_mul(channels).saturating_mul(4),
     )?;
-    output::assemble(&decoded, scale, transform, invert)
+    output::assemble(&decoded, scale, transform, invert, threads)
+}
+
+/// [`decode_metered`] on up to `threads` threads (the `threads` feature): upsampling and
+/// colour conversion, and a progressive image's inverse DCTs, run in bands of rows on scoped
+/// threads; entropy decoding and a sequential image's inverse DCTs stay on the caller's. Its
+/// output and the work it reports are exactly those of [`decode_metered`], and it holds no
+/// more memory.
+///
+/// # Errors
+/// As [`decode`].
+#[cfg(feature = "threads")]
+pub fn decode_metered_threads(
+    data: &[u8],
+    scale: Scale,
+    transform: Transform,
+    invert: bool,
+    limits: Limits,
+    work: &mut u64,
+    threads: std::num::NonZeroUsize,
+) -> Result<Image, Error> {
+    let mut spent = 0u64;
+    let result = metered(data, scale, transform, invert, limits, &mut spent, threads.get());
+    *work = work.saturating_add(spent);
+    result
+}
+
+/// Runs `f` on `out` cut into bands of `band` bytes (the last may be shorter), each with its
+/// index: on one thread each with the `threads` feature, in turn without it.
+#[cfg(feature = "threads")]
+pub(crate) fn bands(out: &mut [u8], band: usize, f: impl Fn(usize, &mut [u8]) + Sync) {
+    parallel::bands(out, band, f);
+}
+
+#[cfg(not(feature = "threads"))]
+pub(crate) fn bands(out: &mut [u8], band: usize, f: impl Fn(usize, &mut [u8])) {
+    // Counted by hand: `enumerate` carries an overflow panic.
+    let mut index = 0usize;
+    for chunk in out.chunks_mut(band.max(1)) {
+        f(index, chunk);
+        index = index.saturating_add(1);
+    }
 }

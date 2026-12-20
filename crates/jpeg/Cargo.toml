@@ -15,6 +15,16 @@ test = false
 [dependencies]
 paranoid-pixels.workspace = true
 
+[features]
+# Decoding on scoped threads, when the caller asks (`decode_metered_threads`): off by default, so
+# a codec creates no thread unless its caller enables this (docs/plan.md §3). Mainsheet never
+# does: its render helper may not create threads at all.
+threads = []
+
+[[test]]
+name = "threads"
+required-features = ["threads"]
+
 [dev-dependencies]
 proptest.workspace = true
 

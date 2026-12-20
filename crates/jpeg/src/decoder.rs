@@ -256,12 +256,76 @@ fn planes(
 fn put_block(plane: &mut Plane, block: &[i32; 64], bx: usize, by: usize) {
     let s = plane.block_size;
     let (x, y) = (bx.saturating_mul(s), by.saturating_mul(s));
+    idct_into(s, block, &mut plane.samples, plane.stride, x, y);
+}
+
+/// The inverse DCT of `block` at its scale's size `s`, into `samples` at (`x`, `y`).
+#[inline]
+fn idct_into(s: usize, block: &[i32; 64], samples: &mut [u8], stride: usize, x: usize, y: usize) {
     // Direct calls, so each IDCT can be inlined here.
     match s {
-        8 => idct::islow(block, &mut plane.samples, plane.stride, x, y),
-        4 => idct::reduced4(block, &mut plane.samples, plane.stride, x, y),
-        2 => idct::reduced2(block, &mut plane.samples, plane.stride, x, y),
-        _ => idct::reduced1(block, &mut plane.samples, plane.stride, x, y),
+        8 => idct::islow(block, samples, stride, x, y),
+        4 => idct::reduced4(block, samples, stride, x, y),
+        2 => idct::reduced2(block, samples, stride, x, y),
+        _ => idct::reduced1(block, samples, stride, x, y),
+    }
+}
+
+/// A progressive plane's inverse DCTs, after its scans, for its rows of blocks in bands (on
+/// threads, when the caller asked for them). A sequential image's are done in its scan:
+/// deferring them for threads cost more in memory traffic than the threads gave back
+/// (measured 2026-12-20: 89 ms against 74 ms at half scale).
+struct Finish<'a> {
+    size: usize,
+    stride: usize,
+    blocks_x: usize,
+    coefficients: &'a [[i16; 64]],
+    quant: [u16; 64],
+}
+
+impl Finish<'_> {
+    /// The rows of blocks from `first` that `samples` holds (whole rows of blocks only).
+    fn rows(&self, first: usize, samples: &mut [u8]) {
+        let row_bytes = self.stride.saturating_mul(self.size).max(1);
+        let rows = samples.len().checked_div(row_bytes).unwrap_or(0);
+        let mut dequantised = [0i32; 64];
+        // Counted by hand: `enumerate` and open ranges carry overflow panics.
+        let mut y = 0usize;
+        for by in first..first.saturating_add(rows) {
+            for bx in 0..self.blocks_x {
+                let at = by.saturating_mul(self.blocks_x).saturating_add(bx);
+                let Some(c) = self.coefficients.get(at) else { continue };
+                for ((d, &c), &q) in dequantised.iter_mut().zip(c).zip(&self.quant) {
+                    *d = i32::from(c).wrapping_mul(i32::from(q));
+                }
+                let x = bx.saturating_mul(self.size);
+                idct_into(self.size, &dequantised, samples, self.stride, x, y);
+            }
+            y = y.saturating_add(self.size);
+        }
+    }
+}
+
+/// Runs every plane's deferred inverse DCTs, in up to `threads` bands of rows each.
+fn finish(planes: &mut [Plane], tables: &Tables, threads: usize) {
+    for p in planes.iter_mut() {
+        let coefficients = std::mem::take(&mut p.coefficients);
+        if coefficients.is_empty() {
+            continue;
+        }
+        let quant = tables.quant.get(p.table).and_then(Option::as_ref).copied().unwrap_or([1; 64]);
+        let job = Finish {
+            size: p.block_size,
+            stride: p.stride,
+            blocks_x: p.blocks_x.max(1),
+            coefficients: &coefficients,
+            quant,
+        };
+        let band_rows = p.blocks_y.div_ceil(threads.max(1)).max(1);
+        let band = band_rows.saturating_mul(p.block_size).saturating_mul(p.stride);
+        crate::bands(&mut p.samples, band, |index, samples| {
+            job.rows(index.saturating_mul(band_rows), samples);
+        });
     }
 }
 
@@ -775,6 +839,7 @@ pub(crate) fn decode(
     scale: Scale,
     limits: Limits,
     meter: &mut Meter<'_>,
+    threads: usize,
 ) -> Result<Decoded, Error> {
     let walked = u64::try_from(data.len()).unwrap_or(u64::MAX).saturating_mul(2);
     meter.spend(walked.saturating_mul(BYTE_WORK))?;
@@ -847,25 +912,8 @@ pub(crate) fn decode(
             let per_block = idct_work(p.block_size).saturating_add(VISIT_WORK);
             meter.spend(blocks.saturating_mul(per_block))?;
         }
-        for p in &mut planes {
-            let quant =
-                tables.quant.get(p.table).and_then(Option::as_ref).copied().unwrap_or([1; 64]);
-            let coefficients = std::mem::take(&mut p.coefficients);
-            let blocks_x = p.blocks_x.max(1);
-            let mut dequantised = [0i32; 64];
-            for (i, block) in (0..coefficients.len()).zip(coefficients.iter()) {
-                for ((d, &c), &q) in dequantised.iter_mut().zip(block).zip(&quant) {
-                    *d = i32::from(c).wrapping_mul(i32::from(q));
-                }
-                put_block(
-                    p,
-                    &dequantised,
-                    i.checked_rem(blocks_x).unwrap_or(0),
-                    i.checked_div(blocks_x).unwrap_or(0),
-                );
-            }
-        }
     }
+    finish(&mut planes, &tables, threads);
     // A component no scan coded is mid-grey, as libjpeg leaves it.
     for p in planes.iter_mut().filter(|p| !p.seen) {
         p.samples.fill(128);

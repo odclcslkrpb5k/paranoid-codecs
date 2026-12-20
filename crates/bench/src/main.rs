@@ -43,6 +43,23 @@ fn decode(decoder: &str, eighths: u32, data: &[u8]) -> Result<String, String> {
             let size = image.raster.size();
             Ok(summary(size.width(), size.height(), image.raster.samples()))
         }
+        #[cfg(feature = "threads")]
+        "ours-threads" => {
+            // Four threads: Cartouche's comparison machines have at least four cores.
+            let threads = std::num::NonZeroUsize::new(4).ok_or("four is not zero")?;
+            let image = paranoid_jpeg::decode_metered_threads(
+                data,
+                scale,
+                paranoid_jpeg::Transform::Auto,
+                false,
+                paranoid_jpeg::Limits::default(),
+                &mut 0,
+                threads,
+            )
+            .map_err(|e| e.to_string())?;
+            let size = image.raster.size();
+            Ok(summary(size.width(), size.height(), image.raster.samples()))
+        }
         "jdec" => {
             let mut d = jpeg_decoder::Decoder::new(data);
             d.read_info().map_err(|e| e.to_string())?;
