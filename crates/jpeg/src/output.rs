@@ -118,8 +118,11 @@ fn u(v: u8) -> u32 {
     u32::from(v)
 }
 
+/// A filter's result as a sample. The filters' results never exceed 255 (weighted averages of
+/// samples, rounded down within range); the mask makes that plain to the compiler, so no
+/// saturating check is left.
 fn byte(v: u32) -> u8 {
-    u8::try_from(v).unwrap_or(u8::MAX)
+    u8::try_from(v & 0xFF).unwrap_or(u8::MAX)
 }
 
 /// `(a × m + b + bias) >> shift`: the filters' one formula, on sums of 8-bit samples that
@@ -199,6 +202,38 @@ fn h2v2(row: &[u8], near: &[u8], out: &mut [u8], sums: &mut Vec<u32>) {
     );
 }
 
+/// jdmaster.c's sample range limit: `v` clamped to 0..=255, for `v` within -256..768 (a sample
+/// plus a colour term, -179..434, always is), as a table built when compiling.
+#[inline]
+fn sample_limit(v: i32) -> u8 {
+    #[expect(
+        clippy::indexing_slicing,
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        reason = "a const table: i < 1024, values 0..=255"
+    )]
+    static LIMIT: [u8; 1024] = {
+        let mut t = [0u8; 1024];
+        let mut i = 0;
+        while i < 1024 {
+            let v = i as i32 - 256;
+            t[i] = if v < 0 {
+                0
+            } else if v > 255 {
+                255
+            } else {
+                v as u8
+            };
+            i += 1;
+        }
+        t
+    };
+    let i = usize::try_from(v.wrapping_add(256) & 1023).unwrap_or(0);
+    LIMIT.get(i).copied().unwrap_or(0)
+}
+
 /// jdcolor.c's tables for YCbCr to RGB (`build_ycc_rgb_table`), in 16-bit fixed point:
 /// R = Y + 1.402 Cr', G = Y - 0.34414 Cb' - 0.71414 Cr', B = Y + 1.772 Cb', Cb' = Cb - 128.
 struct Ycc {
@@ -234,11 +269,11 @@ impl Ycc {
         t
     }
 
-    /// One pixel to RGB, clamped as libjpeg's range limit does.
+    /// One pixel to RGB, clamped as libjpeg's range limit does (its table: one load).
     fn rgb(&self, y: u8, cb: u8, cr: u8) -> [u8; 3] {
         let at = |t: &[i32; 256], i: u8| t.get(usize::from(i)).copied().unwrap_or(0);
         let y = i32::from(y);
-        let clamp = |v: i32| u8::try_from(v.clamp(0, 255)).unwrap_or(0);
+        let clamp = sample_limit;
         [
             clamp(y.wrapping_add(at(&self.cr_r, cr))),
             clamp(y.wrapping_add(at(&self.cb_g, cb).wrapping_add(at(&self.cr_g, cr)) >> SCALEBITS)),

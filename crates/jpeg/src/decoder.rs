@@ -21,7 +21,15 @@ const ZIGZAG: [u8; 64] = [
 
 /// The natural-order index of zigzag position `k` (`None` past 63).
 fn natural(k: usize) -> Option<usize> {
-    ZIGZAG.get(k).map(|&n| usize::from(n))
+    (k < 64).then(|| zz(k))
+}
+
+/// The natural-order index of zigzag position `k`, for `k` below 64 (masked, so every lookup
+/// is in bounds; the callers check `k` first).
+#[inline]
+#[expect(clippy::indexing_slicing, reason = "k & 63 is below 64, ZIGZAG's length")]
+fn zz(k: usize) -> usize {
+    usize::from(ZIGZAG[k & 63]) & 63
 }
 
 /// `a / b` rounded up; 0 for a divisor of 0 (none occurs: the factors are at least 1), so no
@@ -479,7 +487,8 @@ fn ac_refine(
 ) -> Result<(), Error> {
     let p1 = 1i32.wrapping_shl(scan.al);
     let mut k = scan.ss;
-    let at = |k: usize| natural(k).unwrap_or(0);
+    // k is at most Se (63) wherever a coefficient is read below.
+    let at = zz;
     if state.eobrun == 0 {
         while k <= scan.se {
             let rs = bits.symbol(ac)?;
@@ -572,6 +581,12 @@ fn decode_scan(
                 .and_then(Option::as_ref),
         })
         .collect();
+    // MCUs a row: a single-component scan's own blocks across, else the frame's MCUs.
+    let per_row = match parts.as_slice() {
+        [part] => planes.get(part.index).map_or(1, |p| p.used_x.max(1)),
+        _ => mcus_x.max(1),
+    };
+    let (mut cx, mut cy) = (0usize, 0usize);
     for mcu in 0..total {
         if mcu > 0 && mcu.checked_rem(interval) == Some(0) {
             bits.restart();
@@ -597,38 +612,66 @@ fn decode_scan(
             }
             break;
         }
-        mcu_blocks(scan, planes, mcu, mcus_x, &mut blocks);
-        for &(slot, bx, by) in &blocks {
-            let Some(part) = parts.get(slot) else { continue };
-            let Some(plane) = planes.get_mut(part.index) else { continue };
-            if progressive {
-                let at = by.saturating_mul(plane.blocks_x).saturating_add(bx);
-                let Some(coef) = plane.coefficients.get_mut(at) else { continue };
-                progressive_block(
-                    &mut bits,
-                    scan,
-                    part.dc,
-                    part.ac,
-                    coef,
-                    &mut plane.pred,
-                    &mut state,
-                )?;
-            } else {
-                let (Some(dc), Some(ac)) = (part.dc, part.ac) else {
-                    return Err(Error::Corrupt("a scan uses a Huffman table never defined"));
-                };
-                let quant = part
-                    .quant
-                    .ok_or(Error::Corrupt("a component uses a quantisation table never defined"))?;
-                let mut block = [0i32; 64];
-                sequential_block(&mut bits, dc, ac, quant, &mut plane.pred, &mut block)?;
-                if bx < plane.blocks_x && by < plane.blocks_y {
-                    put_block(plane, &block, bx, by);
+        // The MCU's blocks: one for a single-component scan, h×v of each component otherwise
+        // (A.2.2, A.2.3), at running coordinates (no division per MCU).
+        if let [part] = parts.as_slice() {
+            decode_block(&mut bits, scan, part, planes, &mut state, progressive, cx, cy)?;
+        } else {
+            for part in &parts {
+                let (h, v) = planes.get(part.index).map_or((0, 0), |p| (p.h, p.v));
+                for by in 0..v {
+                    for bx in 0..h {
+                        let (x, y) = (
+                            cx.wrapping_mul(h).wrapping_add(bx),
+                            cy.wrapping_mul(v).wrapping_add(by),
+                        );
+                        decode_block(&mut bits, scan, part, planes, &mut state, progressive, x, y)?;
+                    }
                 }
             }
         }
+        cx = cx.wrapping_add(1);
+        if cx >= per_row {
+            cx = 0;
+            cy = cy.wrapping_add(1);
+        }
     }
     Ok(!bits.insufficient)
+}
+
+/// One block of a scan at block (`bx`, `by`) of `part`'s plane.
+#[inline]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the scan's state, passed apart so each borrow is its own"
+)]
+fn decode_block(
+    bits: &mut Bits<'_>,
+    scan: &Scan,
+    part: &ScanPart<'_>,
+    planes: &mut [Plane],
+    state: &mut Progress,
+    progressive: bool,
+    bx: usize,
+    by: usize,
+) -> Result<(), Error> {
+    let Some(plane) = planes.get_mut(part.index) else { return Ok(()) };
+    if progressive {
+        let at = by.saturating_mul(plane.blocks_x).saturating_add(bx);
+        let Some(coef) = plane.coefficients.get_mut(at) else { return Ok(()) };
+        return progressive_block(bits, scan, part.dc, part.ac, coef, &mut plane.pred, state);
+    }
+    let (Some(dc), Some(ac)) = (part.dc, part.ac) else {
+        return Err(Error::Corrupt("a scan uses a Huffman table never defined"));
+    };
+    let quant =
+        part.quant.ok_or(Error::Corrupt("a component uses a quantisation table never defined"))?;
+    let mut block = [0i32; 64];
+    sequential_block(bits, dc, ac, quant, &mut plane.pred, &mut block)?;
+    if bx < plane.blocks_x && by < plane.blocks_y {
+        put_block(plane, &block, bx, by);
+    }
+    Ok(())
 }
 
 /// Decodes every scan of `data` into planes at `scale`.

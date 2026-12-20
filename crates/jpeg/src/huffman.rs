@@ -268,10 +268,12 @@ impl<'a> Bits<'a> {
         Some((run, value))
     }
 
-    /// The next Huffman symbol of `table`.
+    /// The next Huffman symbol of `table`: one lookup for a code of up to `LOOKAHEAD` bits,
+    /// else the canonical walk, kept out of line.
     ///
     /// # Errors
     /// [`Error::Corrupt`] for a code the table does not define.
+    #[inline]
     pub(crate) fn symbol(&mut self, table: &Table) -> Result<u8, Error> {
         let peek = self.peek();
         if let Some(&(symbol, len)) = table.lookahead.get(peek)
@@ -280,7 +282,12 @@ impl<'a> Bits<'a> {
             self.consume(u32::from(len));
             return Ok(symbol);
         }
-        // Longer than the lookahead: the canonical walk (F.2.2.3), one length at a time.
+        self.symbol_slow(table)
+    }
+
+    /// A code longer than the lookahead: the canonical walk (F.2.2.3), one length at a time.
+    #[cold]
+    fn symbol_slow(&mut self, table: &Table) -> Result<u8, Error> {
         let mut code = 0i32;
         for len in 1..=MAX_CODE_LEN {
             code = code.wrapping_shl(1) | i32::try_from(self.bit()).unwrap_or(0);

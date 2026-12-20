@@ -162,10 +162,12 @@ pub(crate) fn islow(block: &[i32; 64], out: &mut [u8], stride: usize, x: usize, 
     }
 }
 
-/// Workspace entry (`col`, `row`), from columns of `R` rows.
+/// Workspace entry (`col`, `row`), from columns of `R` rows (`R` a power of two: 8, 4 or 2;
+/// both indices masked, so every read is in bounds).
 #[inline]
+#[expect(clippy::indexing_slicing, reason = "col & 7 < 8 and row & (R - 1) < R")]
 fn cell<const R: usize>(cols: &[[i32; R]; 8], col: usize, row: usize) -> i32 {
-    cols.get(col & 7).and_then(|c| c.get(row)).copied().unwrap_or(0)
+    cols[col & 7][row & R.wrapping_sub(1)]
 }
 
 /// C's `(int)` of a long, as the workspace stores it.
