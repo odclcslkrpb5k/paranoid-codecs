@@ -129,6 +129,9 @@ pub struct Info {
     pub jfif: bool,
     /// The first EXIF segment's TIFF data (after the `Exif\0\0` header), as stored.
     pub exif: Option<Vec<u8>>,
+    /// The first XMP packet (an APP1 segment after its `http://ns.adobe.com/xap/1.0/\0` header),
+    /// as stored: Cartouche reads orientation from it when EXIF has none.
+    pub xmp: Option<Vec<u8>>,
     /// The ICC profile, reassembled from its APP2 chunks in sequence order; `None` without one, or
     /// when its chunks are inconsistent (missing, repeated or disagreeing about their count).
     pub icc: Option<Vec<u8>>,
@@ -160,6 +163,8 @@ const ICC_HEADER: &[u8] = b"ICC_PROFILE\0";
 
 /// The EXIF segment header (CIPA DC-008, 4.7.2).
 const EXIF_HEADER: &[u8] = b"Exif\0\0";
+/// The header of an XMP packet's APP1 segment (XMP specification part 3, §1.1.3).
+const XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 
 /// Reads a frame header (T.81 B.2.2).
 fn read_frame(payload: &[u8], limits: Limits) -> Result<(u32, u32, Vec<Component>), Error> {
@@ -248,7 +253,7 @@ fn assemble_icc(chunks: &[(u8, u8, &[u8])]) -> Option<Vec<u8>> {
 pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
     let mut reader = Reader::new(data)?;
     let mut frame = None;
-    let (mut adobe_transform, mut jfif, mut exif) = (None, false, None);
+    let (mut adobe_transform, mut jfif, mut exif, mut xmp) = (None, false, None, None);
     let mut icc_chunks = Vec::new();
     loop {
         let segment = reader.next_segment()?;
@@ -266,8 +271,13 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
                 ));
             }
             0xE0 => jfif |= segment.payload.starts_with(b"JFIF\0"),
-            code::APP1 if exif.is_none() => {
-                exif = segment.payload.strip_prefix(EXIF_HEADER).map(<[u8]>::to_vec);
+            code::APP1 => {
+                if exif.is_none() {
+                    exif = segment.payload.strip_prefix(EXIF_HEADER).map(<[u8]>::to_vec);
+                }
+                if xmp.is_none() {
+                    xmp = segment.payload.strip_prefix(XMP_HEADER).map(<[u8]>::to_vec);
+                }
             }
             code::APP2 => {
                 if let Some(rest) = segment.payload.strip_prefix(ICC_HEADER)
@@ -300,6 +310,7 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
         adobe_transform,
         jfif,
         exif,
+        xmp,
         icc: assemble_icc(&icc_chunks),
     })
 }

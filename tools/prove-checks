@@ -147,6 +147,19 @@ plant_band_rows_shifted() {
 plant_threads_outside_their_module() {
   sed -i 's/^    let row_len = width\.saturating_mul(components)\.max(1);$/    let row_len = std::thread::scope(|_s| width.saturating_mul(components).max(1));/' crates/jpeg/src/output.rs
 }
+# Inflate and LZW (moved from Mainsheet, whose plants these were).
+plant_inflate_distance_unchecked() {
+  sed -i 's/^                \.checked_sub(distance)$/                .checked_sub(distance.min(available))/' crates/inflate/src/lib.rs
+}
+plant_inflate_limit_ignored() {
+  sed -i 's/^        if wanted > self\.limit {$/        if wanted > self.limit.saturating_add(usize::MAX) {/' crates/inflate/src/lib.rs
+}
+plant_lzw_early_change_flipped() {
+  sed -i 's/^        Self { msb_first: true, literal_bits: 8, early_change }$/        Self { msb_first: true, literal_bits: 8, early_change: !early_change }/' crates/lzw/src/lib.rs
+}
+plant_lzw_bit_order_flipped() {
+  sed -i 's/^        Codes { input, msb_first: variant\.msb_first, pos: 0, buf: 0, count: 0, consumed: 0 };$/        Codes { input, msb_first: !variant.msb_first, pos: 0, buf: 0, count: 0, consumed: 0 };/' crates/lzw/src/lib.rs
+}
 plant_alpha_bleeds() {
   sed -i 's/^    if !channels.alpha() {$/    if channels.count() > 0 {/' crates/pixels/src/pyramid.rs
 }
@@ -191,6 +204,10 @@ plants=(
   "scan_visits_uncounted|tests|scans_visit_no_more_blocks_than_the_limits_allow"
   "late_failure_unreported|tests|a_decode_that_fails_late_still_reports_its_work"
   "band_rows_shifted|tests|threads_change_nothing_but_time"
+  "inflate_distance_unchecked|tests|a_reference_before_the_start_is_refused"
+  "inflate_limit_ignored|tests|the_limit_stops_output_exactly_there|a_bomb_is_stopped_at_the_limit"
+  "lzw_early_change_flipped|tests|early_change_decides_when_codes_widen"
+  "lzw_bit_order_flipped|tests|gif_decodes_a_tutorials_frame"
   "threads_outside_their_module|clippy|threads only in crates/jpeg/src/parallel.rs"
   "alpha_bleeds|tests|a_transparent_pixels_colour_never_bleeds"
 )

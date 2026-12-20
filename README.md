@@ -14,6 +14,10 @@ proves faster than what it uses now, [Cartouche](https://github.com/odclcslkrpb5
   Arithmetic-coded, lossless, hierarchical and 12-bit JPEGs are refused by name.
 - **`paranoid-pixels`**: the raster type the codecs return, and a 2×2 halving and pyramid for
   shrinking rasters (from Cartouche).
+- **`paranoid-inflate`**: inflate (RFC 1951) and zlib (RFC 1950), with bounded output and
+  partial results kept; differentially tested and fuzzed against `miniz_oxide` (from Mainsheet).
+- **`paranoid-lzw`**: LZW in PDF's, TIFF's and GIF's variants (bit order, literal width, early
+  change), with bounded output and partial results kept (from Mainsheet, generalised).
 
 ## Status
 

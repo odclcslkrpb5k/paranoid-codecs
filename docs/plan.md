@@ -66,6 +66,20 @@ is always exactly width × height × components. `halve` (a 2×2 box filter, alp
 edges averaged with themselves) and `Pyramid` (levels made on demand; the smallest that covers a
 target), copied from Cartouche (§6).
 
+### 4.1a paranoid-inflate and paranoid-lzw (moved from Mainsheet, 2026-12-20)
+
+The building blocks for PNG, GIF and TIFF here, and Mainsheet's `FlateDecode` and `LZWDecode`
+(owner, 2026-12-20: the order that serves both consumers). `inflate`/`zlib`: output capped by
+the caller's limit, everything before a break kept, the reason given, memory reserved
+fallibly; its work is linear in input and output (a 512-entry fast table, fixed-cost table
+builds). `paranoid-lzw::decode` with a `Variant`: PDF and TIFF (most significant bit first,
+8-bit literals, early change by parameter) and GIF (least significant bit first, 2 to 8 literal
+bits, no early change); a full table stays at 12 bits until cleared; chains longer than the
+table (a cycle) are refused. Tests: `inflate`'s edge cases and a differential property test
+against `miniz_oxide` (test-only); `lzw`'s round trips through a reference encoder in every
+variant, the PDF specification's example and a GIF tutorial's frame (independent data for the
+GIF variant). Both fuzzed.
+
 ### 4.2 paranoid-jpeg
 
 - `probe`: the markers up to the first scan. Size, components, sampling, progressive or not,
@@ -130,4 +144,6 @@ safety for speed: paranoid-codecs stays free of `unsafe`, and its bar is the lik
 | C0 | Repository, gate, `paranoid-pixels`, `paranoid-jpeg` decoding equal to libjpeg-turbo | in progress |
 | C1 | Speed harness and gate against jpeg-decoder (§7); Huffman lookahead and AC refinement tuned | done: fewer instructions than jpeg-decoder's scalar build on every fixture and scale (0.24–0.82×, docs/speed.txt) |
 | C2 | Mainsheet adopts `paranoid-jpeg` (its M5) | |
-| C3 | Cartouche's adoption decision, on the C1 numbers | |
+| C3 | Cartouche's adoption decision, on the C1 numbers | measured by Cartouche with threads: meets its bar; the owner's call |
+| C4 | `paranoid-inflate` and `paranoid-lzw` from Mainsheet; Mainsheet uses them | in progress |
+| C5 | PNG and GIF, equal to libpng and giflib (Cartouche's first) | |

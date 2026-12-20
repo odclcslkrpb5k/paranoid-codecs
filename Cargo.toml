@@ -5,7 +5,9 @@ members = ["crates/*"]
 # tools/check-structure requires every other crate to be listed here.
 default-members = [
     "crates/bench",
+    "crates/inflate",
     "crates/jpeg",
+    "crates/lzw",
     "crates/pixels",
 ]
 
@@ -23,8 +25,12 @@ publish = false
 [workspace.dependencies]
 paranoid-pixels = { path = "crates/pixels" }
 paranoid-jpeg = { path = "crates/jpeg" }
+paranoid-inflate = { path = "crates/inflate" }
+paranoid-lzw = { path = "crates/lzw" }
 # Tests only: property tests for every parser (TS-16).
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+# Tests only: the reference inflate/deflate for paranoid-inflate's differential tests.
+miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
 # The speed comparison only (crates/bench, never a codec crate's dependency): the decoder Cartouche
 # uses today, at Cartouche's pinned version, in its scalar build: `platform_independent` turns off
 # its SSSE3/NEON `unsafe` SIMD and makes it `forbid(unsafe_code)`, like ours. The owner's choice

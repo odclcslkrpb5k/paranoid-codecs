@@ -238,6 +238,20 @@ fn segment_and_marker_checks() {
     };
     let two = [&jpeg[..2], &seg(&exif(b"first")), &seg(&exif(b"second")), &jpeg[2..]].concat();
     assert_eq!(probe(&two, Limits::default()).unwrap().exif.as_deref(), Some(&b"first"[..]));
+    // XMP, in an APP1 of its own, before or after EXIF: the first packet, after its header.
+    let xmp = |packet: &[u8]| [b"http://ns.adobe.com/xap/1.0/\0".as_slice(), packet].concat();
+    let both = [
+        &jpeg[..2],
+        &seg(&xmp(b"<x:xmpmeta tiff:Orientation='8'/>")),
+        &seg(&exif(b"tags")),
+        &seg(&xmp(b"later")),
+        &jpeg[2..],
+    ]
+    .concat();
+    let info = probe(&both, Limits::default()).unwrap();
+    assert_eq!(info.xmp.as_deref(), Some(&b"<x:xmpmeta tiff:Orientation='8'/>"[..]));
+    assert_eq!(info.exif.as_deref(), Some(&b"tags"[..]));
+    assert_eq!(probe(&jpeg, Limits::default()).unwrap().xmp, None);
 }
 
 #[test]
@@ -273,6 +287,7 @@ fn info(count: usize, adobe: Option<u8>, jfif: bool, ids: &[u8]) -> Info {
         adobe_transform: adobe,
         jfif,
         exif: None,
+        xmp: None,
         icc: None,
     }
 }
