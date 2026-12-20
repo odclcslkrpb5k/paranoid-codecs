@@ -67,39 +67,65 @@ fn to_int(x: W) -> W {
     w(i64::from(v))
 }
 
-/// libjpeg's post-IDCT range limit (jdmaster.c, `prepare_range_limit_table`): the value plus
-/// 128, clamped to 0..=255, for values within ±512; beyond, the table's 1024-entry wrap.
+/// libjpeg's post-IDCT range limit (jdmaster.c, `prepare_range_limit_table`), as its table: for
+/// an index `x & 1023`, the value plus 128 clamped to 0..=255 within ±512, and beyond that the
+/// table's wrap. Built when compiling (a fault here is a compile error, not a panic).
+#[expect(
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "a const table: i < 1024, and each value is within 0..=255 for its range"
+)]
+static RANGE_LIMIT: [u8; 1024] = {
+    let mut t = [0u8; 1024];
+    let mut i = 0;
+    while i < 1024 {
+        t[i] = match i {
+            0..=127 => (i + 128) as u8,
+            128..=511 => 255,
+            512..=895 => 0,
+            _ => (i - 896) as u8,
+        };
+        i += 1;
+    }
+    t
+};
+
+#[inline]
 fn range_limit(x: W) -> u8 {
     #[expect(clippy::as_conversions, clippy::cast_sign_loss, reason = "x & 1023 is 0..=1023")]
-    let i = (x.0 & 1023) as u16;
-    match i {
-        0..=127 => u8::try_from(i.saturating_add(128)).unwrap_or(u8::MAX),
-        128..=511 => 255,
-        512..=895 => 0,
-        _ => u8::try_from(i.saturating_sub(896)).unwrap_or(0),
-    }
+    let i = (x.0 & 1023) as usize;
+    RANGE_LIMIT.get(i).copied().unwrap_or(0)
 }
+
+// The loads and stores below index fixed 64-entry arrays with indices from loops over 0..8
+// (row × 8 + column): always in bounds, and inlined so the compiler sees it and removes the
+// checks. tools/panic-sites, in the gate, would show any check left.
 
 /// A dequantised coefficient: `coef × quant`, in C's int.
+#[inline]
+#[expect(clippy::indexing_slicing, reason = "i < 64: see above")]
 fn dq(block: &[i16; 64], quant: &[u16; 64], i: usize) -> W {
-    let c = block.get(i).copied().unwrap_or(0);
-    let q = quant.get(i).copied().unwrap_or(0);
-    w(i64::from(c).wrapping_mul(i64::from(q)))
+    w(i64::from(block[i]).wrapping_mul(i64::from(quant[i])))
 }
 
-/// The index of (`row`, `col`) in an 8×8 block, both below 8.
+/// The index of (`row`, `col`) in an 8×8 block, both below 8; masked to 0..64, which changes
+/// nothing for them and lets the compiler see every load in bounds.
+#[inline]
 fn ix(row: usize, col: usize) -> usize {
-    row.wrapping_mul(8).wrapping_add(col)
+    row.wrapping_mul(8).wrapping_add(col) & 63
 }
 
+#[inline]
+#[expect(clippy::indexing_slicing, reason = "i < 64: see above")]
 fn ws_get(ws: &[W; 64], i: usize) -> W {
-    ws.get(i).copied().unwrap_or(w(0))
+    ws[i]
 }
 
+#[inline]
+#[expect(clippy::indexing_slicing, reason = "i < 64: see above")]
 fn ws_set(ws: &mut [W; 64], i: usize, v: W) {
-    if let Some(slot) = ws.get_mut(i) {
-        *slot = v;
-    }
+    ws[i] = v;
 }
 
 /// Writes `values` to row `y` of `out` (stride `stride`) from column `x`.
@@ -124,7 +150,7 @@ pub(crate) fn islow(
     // Pass 1: columns, into the workspace, scaled up by 2^PASS1_BITS.
     for col in 0..8 {
         let at = |row: usize| ix(row, col);
-        if (1..8).all(|row| block.get(at(row)).copied().unwrap_or(0) == 0) {
+        if (1..8).fold(0, |any, row| any | block.get(at(row)).copied().unwrap_or(0)) == 0 {
             let dc = to_int(dq(block, quant, at(0)) << PASS1_BITS);
             for row in 0..8 {
                 ws_set(&mut ws, at(row), dc);
@@ -164,7 +190,7 @@ pub(crate) fn islow(
     for row in 0..8 {
         let at = |col: usize| ix(row, col);
         let r = |col: usize| ws_get(&ws, at(col));
-        if (1..8).all(|col| r(col).0 == 0) {
+        if (1..8).fold(0, |any, col| any | r(col).0) == 0 {
             let v = range_limit(descale(r(0), PASS1_BITS + 3));
             put_row(out, stride, x, y.wrapping_add(row), &[v; 8]);
             continue;

@@ -272,6 +272,14 @@ fn sequential_block(
     block[0] = clamp16(*pred);
     let mut k = 1usize;
     while k < 64 {
+        if let Some((run, value)) = bits.fast_ac(ac) {
+            k = k.saturating_add(usize::from(run));
+            if let Some(slot) = natural(k).and_then(|n| block.get_mut(n)) {
+                *slot = value;
+            }
+            k = k.saturating_add(1);
+            continue;
+        }
         let rs = bits.symbol(ac)?;
         let (r, s) = (usize::from(rs >> 4), rs & 0x0F);
         if s == 0 {
@@ -395,6 +403,16 @@ fn ac_first(
     }
     let mut k = scan.ss;
     while k <= scan.se {
+        if let Some((run, value)) = bits.fast_ac(ac) {
+            k = k.saturating_add(usize::from(run));
+            if k <= scan.se
+                && let Some(slot) = natural(k).and_then(|n| coef.get_mut(n))
+            {
+                *slot = clamp16(i32::from(value).wrapping_shl(scan.al));
+            }
+            k = k.saturating_add(1);
+            continue;
+        }
         let rs = bits.symbol(ac)?;
         let (r, s) = (u32::from(rs >> 4), rs & 0x0F);
         if s == 0 {
@@ -593,7 +611,19 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
             code::SOS => {
                 let scan = read_scan(payload, &info, progressive)?;
                 let entropy = reader.skip_entropy();
-                complete &= decode_scan(entropy, &scan, &tables, &mut planes, mcus, progressive)?;
+                // An AC scan whose components are all decoded 1×1 (eighth scale) cannot change
+                // the output: the 1×1 IDCT reads the DC coefficient alone. Skipped, unread (its
+                // markers were already checked).
+                let unread = progressive
+                    && scan.ss > 0
+                    && scan
+                        .components
+                        .iter()
+                        .all(|&(i, _, _)| planes.get(i).is_some_and(|p| p.block_size == 1));
+                if !unread {
+                    complete &=
+                        decode_scan(entropy, &scan, &tables, &mut planes, mcus, progressive)?;
+                }
                 scans = scans.saturating_add(1);
             }
             code::EOI => break,

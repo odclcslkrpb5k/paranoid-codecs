@@ -68,7 +68,7 @@ fn method(decoded: &Decoded, plane: &Plane, width: usize, fancy: bool) -> Result
 }
 
 /// Output row `y` of `src`, `width` samples, into `out`.
-fn upsample(src: &Source<'_>, y: usize, out: &mut [u8]) {
+fn upsample(src: &Source<'_>, y: usize, out: &mut [u8], scratch: &mut Vec<u32>) {
     match src.method {
         Method::Full => copy_row(src.row(y), out),
         Method::H2V1Fancy => h2v1(src.row(y), out),
@@ -82,7 +82,7 @@ fn upsample(src: &Source<'_>, y: usize, out: &mut [u8]) {
             let row = y / 2;
             let near =
                 if y.is_multiple_of(2) { row.saturating_sub(1) } else { row.saturating_add(1) };
-            h2v2(src.row(row), src.row(near), out);
+            h2v2(src.row(row), src.row(near), out, scratch);
         }
         Method::Replicate { h, v } => {
             let input = src.row(y.checked_div(v).unwrap_or(0));
@@ -113,38 +113,52 @@ fn blend(a: u32, m: u32, b: u32, bias: u32, shift: u32) -> u32 {
     a.wrapping_mul(m).wrapping_add(b).wrapping_add(bias) >> shift
 }
 
-/// jdsample.c `h2v1_fancy_upsample`: each input sample becomes two, ¾ itself and ¼ its
-/// neighbour, rounded alternately down and up.
-fn h2v1(input: &[u8], out: &mut [u8]) {
-    let mut o = out.iter_mut();
-    let mut put = |v: u32| {
-        if let Some(slot) = o.next() {
-            *slot = byte(v);
+/// Two output samples for each input value, by `edge` at the ends and `mid` between: `first`
+/// (this, next), `mid` (last, this, next), `last` (last, this), `only` (this) for a single value.
+/// The shape of libjpeg's fancy horizontal filters, which differ only in their formulas.
+fn doubled<T: Copy>(
+    values: &[T],
+    out: &mut [u8],
+    first: impl Fn(T, T) -> [u8; 2],
+    mid: impl Fn(T, T, T) -> [u8; 2],
+    last: impl Fn(T, T) -> [u8; 2],
+    only: impl Fn(T) -> [u8; 2],
+) {
+    let pairs = out.as_chunks_mut::<2>().0;
+    match values {
+        [] => {}
+        [v] => {
+            if let Some(p) = pairs.first_mut() {
+                *p = only(*v);
+            }
         }
-    };
-    for (i, &here) in (0..input.len()).zip(input.iter()) {
-        let here = u(here);
-        let left = i.checked_sub(1).and_then(|j| input.get(j)).copied();
-        let right = input.get(i.saturating_add(1)).copied();
-        match (left, right) {
-            (None, Some(r)) => {
-                put(here);
-                put(blend(here, 3, u(r), 2, 2));
+        [a, b, ..] => {
+            if let Some(p) = pairs.first_mut() {
+                *p = first(*a, *b);
             }
-            (Some(l), Some(r)) => {
-                put(blend(here, 3, u(l), 1, 2));
-                put(blend(here, 3, u(r), 2, 2));
+            for (p, w) in pairs.iter_mut().skip(1).zip(values.windows(3)) {
+                if let [l, h, r] = *w {
+                    *p = mid(l, h, r);
+                }
             }
-            (Some(l), None) => {
-                put(blend(here, 3, u(l), 1, 2));
-                put(here);
-            }
-            (None, None) => {
-                put(here);
-                put(here);
+            if let ([.., l, h], Some(p)) = (values, pairs.get_mut(values.len().saturating_sub(1))) {
+                *p = last(*l, *h);
             }
         }
     }
+}
+
+/// jdsample.c `h2v1_fancy_upsample`: each input sample becomes two, ¾ itself and ¼ its
+/// neighbour, rounded alternately down and up.
+fn h2v1(input: &[u8], out: &mut [u8]) {
+    doubled(
+        input,
+        out,
+        |h, r| [h, byte(blend(u(h), 3, u(r), 2, 2))],
+        |l, h, r| [byte(blend(u(h), 3, u(l), 1, 2)), byte(blend(u(h), 3, u(r), 2, 2))],
+        |l, h| [byte(blend(u(h), 3, u(l), 1, 2)), h],
+        |h| [h, h],
+    );
 }
 
 /// jdsample.c `h1v2_fancy_upsample`: ¾ the nearer row and ¼ the farther, with libjpeg's
@@ -157,36 +171,17 @@ fn v_fancy(row: &[u8], near: &[u8], bias: u32, out: &mut [u8]) {
 
 /// jdsample.c `h2v2_fancy_upsample`: the vertical ¾/¼ blend first (column sums ×4), then the
 /// horizontal one, with libjpeg's rounding (8 and 7, out of 16).
-fn h2v2(row: &[u8], near: &[u8], out: &mut [u8]) {
-    let sums: Vec<u32> = row.iter().zip(near).map(|(&a, &b)| blend(u(a), 3, u(b), 0, 0)).collect();
-    let mut o = out.iter_mut();
-    let mut put = |v: u32| {
-        if let Some(slot) = o.next() {
-            *slot = byte(v);
-        }
-    };
-    for (i, &this) in (0..sums.len()).zip(sums.iter()) {
-        let last = i.checked_sub(1).and_then(|j| sums.get(j)).copied();
-        let next = sums.get(i.saturating_add(1)).copied();
-        match (last, next) {
-            (None, Some(n)) => {
-                put(blend(this, 4, 0, 8, 4));
-                put(blend(this, 3, n, 7, 4));
-            }
-            (Some(l), Some(n)) => {
-                put(blend(this, 3, l, 8, 4));
-                put(blend(this, 3, n, 7, 4));
-            }
-            (Some(l), None) => {
-                put(blend(this, 3, l, 8, 4));
-                put(blend(this, 4, 0, 7, 4));
-            }
-            (None, None) => {
-                put(blend(this, 4, 0, 8, 4));
-                put(blend(this, 4, 0, 7, 4));
-            }
-        }
-    }
+fn h2v2(row: &[u8], near: &[u8], out: &mut [u8], sums: &mut Vec<u32>) {
+    sums.clear();
+    sums.extend(row.iter().zip(near).map(|(&a, &b)| blend(u(a), 3, u(b), 0, 0)));
+    doubled(
+        sums,
+        out,
+        |t, n| [byte(blend(t, 4, 0, 8, 4)), byte(blend(t, 3, n, 7, 4))],
+        |l, t, n| [byte(blend(t, 3, l, 8, 4)), byte(blend(t, 3, n, 7, 4))],
+        |l, t| [byte(blend(t, 3, l, 8, 4)), byte(blend(t, 4, 0, 7, 4))],
+        |t| [byte(blend(t, 4, 0, 8, 4)), byte(blend(t, 4, 0, 7, 4))],
+    );
 }
 
 /// jdcolor.c's tables for YCbCr to RGB (`build_ycc_rgb_table`), in 16-bit fixed point:
@@ -280,27 +275,45 @@ pub(crate) fn assemble(
     let ycc = Ycc::new();
     let channels = Channels::new(u8::try_from(components).unwrap_or(4), false)
         .ok_or(Error::Unsupported("other than 1 to 4 components"))?;
-    let mut samples = Vec::with_capacity(
-        paranoid_pixels::sample_len(out_size, channels)
-            .map_err(|_e| Error::TooLarge { width: info.width, height: info.height })?,
-    );
+    let too_large = Error::TooLarge { width: info.width, height: info.height };
+    let len = paranoid_pixels::sample_len(out_size, channels).map_err(|_e| too_large)?;
+    let mut samples = vec![0u8; len];
     let mut rows = vec![vec![0u8; width.saturating_add(1)]; components];
-    for y in 0..height {
+    let mut scratch = Vec::with_capacity(width);
+    let row_len = width.saturating_mul(components).max(1);
+    for (y, out) in (0..height).zip(samples.chunks_exact_mut(row_len)) {
         for (src, row) in sources.iter().zip(rows.iter_mut()) {
-            upsample(src, y, row);
+            upsample(src, y, row, &mut scratch);
         }
-        for x in 0..width {
-            let c = |i: usize| rows.get(i).and_then(|r| r.get(x)).copied().unwrap_or(0);
-            match (space, components) {
-                (Some(ColorSpace::YCbCr), 3) => {
-                    samples.extend_from_slice(&ycc.rgb(c(0), c(1), c(2)));
+        match (space, rows.as_slice()) {
+            (Some(ColorSpace::YCbCr), [r0, r1, r2]) => {
+                for (px, ((&l, &cb), &cr)) in
+                    out.as_chunks_mut::<3>().0.iter_mut().zip(r0.iter().zip(r1).zip(r2))
+                {
+                    *px = ycc.rgb(l, cb, cr);
                 }
-                (Some(ColorSpace::Ycck), 4) => {
-                    // jdcolor.c `ycck_cmyk_convert`: CMY = 255 - RGB, K as stored.
-                    let [r, g, b] = ycc.rgb(c(0), c(1), c(2));
-                    samples.extend_from_slice(&[!r, !g, !b, c(3)]);
+            }
+            (Some(ColorSpace::Ycck), [r0, r1, r2, r3]) => {
+                // jdcolor.c `ycck_cmyk_convert`: CMY = 255 - RGB, K as stored.
+                let pixels = r0.iter().zip(r1).zip(r2).zip(r3);
+                for (px, (((&l, &cb), &cr), &k)) in
+                    out.as_chunks_mut::<4>().0.iter_mut().zip(pixels)
+                {
+                    let [r, g, b] = ycc.rgb(l, cb, cr);
+                    *px = [!r, !g, !b, k];
                 }
-                _ => samples.extend((0..components).map(c)),
+            }
+            (_, [r0]) => {
+                for (px, &v) in out.iter_mut().zip(r0) {
+                    *px = v;
+                }
+            }
+            (_, all) => {
+                for (c, row) in (0..components).zip(all) {
+                    for (px, &v) in out.iter_mut().skip(c).step_by(components).zip(row) {
+                        *px = v;
+                    }
+                }
             }
         }
     }

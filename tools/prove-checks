@@ -121,7 +121,7 @@ plant_deleted_test() {
   perl -0pi -e 's/\n#\[test\]\nfn rasters_hold_exactly_their_samples\(\) \{.*?\n\}\n//s' crates/pixels/tests/pyramid.rs
 }
 plant_rounding_differs_from_libjpeg() {
-  sed -i '0,/put(blend(this, 3, n, 7, 4));/s//put(blend(this, 3, n, 8, 4));/' crates/jpeg/src/output.rs
+  sed -i 's/^        |l, t, n| \[byte(blend(t, 3, l, 8, 4)), byte(blend(t, 3, n, 7, 4))\],$/        |l, t, n| [byte(blend(t, 3, l, 8, 4)), byte(blend(t, 3, n, 8, 4))],/' crates/jpeg/src/output.rs
 }
 # Each component's IDCT at the scale's size: chroma upsampled where libjpeg-turbo decodes it larger.
 plant_chroma_always_upsampled() {

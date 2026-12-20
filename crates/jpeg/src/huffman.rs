@@ -23,6 +23,10 @@ const MAX_CODE_LEN: usize = 16;
 pub(crate) struct Table {
     /// For each 9-bit prefix: the symbol and the code's length (0: longer than 9 bits).
     lookahead: Box<[(u8, u8); LOOKAHEAD_SIZE]>,
+    /// For an AC table, each 9-bit prefix that holds a whole run/size code and its value bits:
+    /// the value, the run, and the bits used (0: not such a prefix). One lookup decodes a
+    /// coefficient (`stb_image`'s and jpeg-decoder's "fast AC").
+    fast_ac: Box<[(i16, u8, u8); LOOKAHEAD_SIZE]>,
     /// For each code length 1..=16: the largest code of that length, or -1 for none (F.2.2.3).
     maxcode: [i32; MAX_CODE_LEN + 1],
     /// For each code length: the first symbol index minus the first code of that length.
@@ -91,8 +95,45 @@ impl Table {
             }
             code = code.wrapping_shl(1);
         }
-        Ok(Self { lookahead, maxcode, valoffset, values: values.to_vec() })
+        let mut fast_ac = Box::new([(0i16, 0u8, 0u8); LOOKAHEAD_SIZE]);
+        for (prefix, (slot, &(symbol, len))) in
+            (0u32..).zip(fast_ac.iter_mut().zip(lookahead.iter()))
+        {
+            let (run, size) = (symbol >> 4, u32::from(symbol & 0x0F));
+            let used = u32::from(len).saturating_add(size);
+            if len == 0 || size == 0 || used > LOOKAHEAD {
+                continue;
+            }
+            // The value bits follow the code within the prefix.
+            let bits = (prefix >> LOOKAHEAD.saturating_sub(used))
+                & (1u32.wrapping_shl(size).wrapping_sub(1));
+            let value = extend(i32::try_from(bits).unwrap_or(0), size);
+            *slot = (i16::try_from(value).unwrap_or(0), run, u8::try_from(used).unwrap_or(0));
+        }
+        Ok(Self { lookahead, fast_ac, maxcode, valoffset, values: values.to_vec() })
     }
+}
+
+/// `v`, `size` bits read as a coefficient difference (F.2.2.1, EXTEND): a value whose top bit
+/// is 0 is negative, v - (2^size - 1).
+fn extend(v: i32, size: u32) -> i32 {
+    if size == 0 {
+        return 0;
+    }
+    if v < 1i32.wrapping_shl(size.saturating_sub(1)) {
+        v.wrapping_sub(1i32.wrapping_shl(size)).wrapping_add(1)
+    } else {
+        v
+    }
+}
+
+/// Whether any byte of `word` is 0xFF (the zero-byte test on its complement).
+fn has_ff(word: u64) -> bool {
+    /// The low and high bit of each byte.
+    const LOW: u64 = 0x0101_0101_0101_0101;
+    const HIGH: u64 = 0x8080_8080_8080_8080;
+    let x = !word;
+    x.wrapping_sub(LOW) & !x & HIGH != 0
 }
 
 /// Reads bits from entropy-coded data.
@@ -104,8 +145,8 @@ pub(crate) struct Bits<'a> {
     buffer: u64,
     /// How many bits of `buffer` are filled, from data or supplied zeros.
     count: u32,
-    /// How many of those came from data (they come first: zeros only follow the data's end).
-    real: u32,
+    /// How many of those (the last) are supplied zeros: only after the data's end.
+    padding: u32,
     /// The data ran out, or reached a marker: zeros are supplied from here on.
     exhausted: bool,
     /// A supplied zero was used: the scan's data ended before its MCUs did.
@@ -114,14 +155,31 @@ pub(crate) struct Bits<'a> {
 
 impl<'a> Bits<'a> {
     pub(crate) fn new(data: &'a [u8]) -> Self {
-        Self { data, at: 0, buffer: 0, count: 0, real: 0, exhausted: false, insufficient: false }
+        Self { data, at: 0, buffer: 0, count: 0, padding: 0, exhausted: false, insufficient: false }
     }
 
-    /// Fills the buffer to at least 57 bits.
+    /// Fills the buffer to at least 57 bits: eight bytes at a time where none is 0xFF (the
+    /// common case), else byte by byte, undoing stuffing and stopping at a marker.
     fn refill(&mut self) {
         while self.count <= 56 {
             if self.exhausted {
                 self.count = self.count.saturating_add(8);
+                self.padding = self.padding.saturating_add(8);
+                continue;
+            }
+            if let Some(word) = self.data.get(self.at..self.at.saturating_add(8))
+                && let Ok(word) = <[u8; 8]>::try_from(word)
+                && !has_ff(u64::from_be_bytes(word))
+            {
+                // As many whole bytes as fit: 1 to 8.
+                let take = (64u32.saturating_sub(self.count)) / 8;
+                let bits = take.saturating_mul(8);
+                let word = u64::from_be_bytes(word);
+                self.buffer |= word
+                    .wrapping_shr(64u32.saturating_sub(bits))
+                    .wrapping_shl(64u32.saturating_sub(self.count).saturating_sub(bits));
+                self.at = self.at.saturating_add(usize::try_from(take).unwrap_or(0));
+                self.count = self.count.saturating_add(bits);
                 continue;
             }
             let byte = match self.data.get(self.at) {
@@ -144,23 +202,23 @@ impl<'a> Bits<'a> {
                     b
                 }
             };
-            self.buffer |= u64::from(byte) << (56u32.saturating_sub(self.count));
+            self.buffer |= u64::from(byte).wrapping_shl(56u32.saturating_sub(self.count));
             self.count = self.count.saturating_add(8);
-            self.real = self.real.saturating_add(8);
         }
     }
 
-    /// Takes `n` bits out of the buffer (the caller has refilled it).
+    /// Takes `n` bits (at most the buffered count) out of the buffer.
+    #[inline]
     fn consume(&mut self, n: u32) {
-        self.buffer = self.buffer.checked_shl(n).unwrap_or(0);
+        self.buffer = self.buffer.wrapping_shl(n);
         self.count = self.count.saturating_sub(n);
-        if n > self.real {
+        if self.padding > self.count {
             self.insufficient = true;
+            self.padding = self.count;
         }
-        self.real = self.real.saturating_sub(n);
     }
 
-    /// The next `n` bits (1..=16), as an unsigned number.
+    /// The next `n` bits (0..=16), as an unsigned number.
     pub(crate) fn bits(&mut self, n: u32) -> u32 {
         if n == 0 {
             return 0;
@@ -168,13 +226,42 @@ impl<'a> Bits<'a> {
         if self.count < n {
             self.refill();
         }
-        let v = self.buffer >> (64u32.saturating_sub(n));
+        let v = self.buffer.wrapping_shr(64u32.saturating_sub(n));
         self.consume(n);
         u32::try_from(v).unwrap_or(0)
     }
 
+    /// One bit (refinement scans read many).
+    #[inline]
     pub(crate) fn bit(&mut self) -> u32 {
-        self.bits(1)
+        if self.count == 0 {
+            self.refill();
+        }
+        let v = self.buffer >> 63;
+        self.consume(1);
+        u32::try_from(v).unwrap_or(0)
+    }
+
+    /// The next 9 bits, unconsumed (the buffer refilled first if it holds fewer than 16).
+    #[inline]
+    fn peek(&mut self) -> usize {
+        if self.count < 16 {
+            self.refill();
+        }
+        usize::try_from(self.buffer >> (64 - LOOKAHEAD)).unwrap_or(0)
+    }
+
+    /// A whole AC coefficient from `table`'s fast table, as (run, value), when the next bits
+    /// hold one; else nothing is consumed.
+    #[inline]
+    pub(crate) fn fast_ac(&mut self, table: &Table) -> Option<(u8, i16)> {
+        let peek = self.peek();
+        let &(value, run, used) = table.fast_ac.get(peek)?;
+        if used == 0 {
+            return None;
+        }
+        self.consume(u32::from(used));
+        Some((run, value))
     }
 
     /// The next Huffman symbol of `table`.
@@ -182,10 +269,7 @@ impl<'a> Bits<'a> {
     /// # Errors
     /// [`Error::Corrupt`] for a code the table does not define.
     pub(crate) fn symbol(&mut self, table: &Table) -> Result<u8, Error> {
-        if self.count < 16 {
-            self.refill();
-        }
-        let peek = usize::try_from(self.buffer >> (64 - LOOKAHEAD)).unwrap_or(0);
+        let peek = self.peek();
         if let Some(&(symbol, len)) = table.lookahead.get(peek)
             && len > 0
         {
@@ -214,16 +298,8 @@ impl<'a> Bits<'a> {
     /// `size` bits as a signed coefficient difference (F.2.2.1, EXTEND).
     pub(crate) fn receive_extend(&mut self, size: u8) -> i32 {
         let size = u32::from(size.min(16));
-        if size == 0 {
-            return 0;
-        }
         let v = i32::try_from(self.bits(size)).unwrap_or(0);
-        // A value whose top bit is 0 is negative: v - (2^size - 1).
-        if v < 1i32.wrapping_shl(size.saturating_sub(1)) {
-            v.wrapping_sub(1i32.wrapping_shl(size)).wrapping_add(1)
-        } else {
-            v
-        }
+        extend(v, size)
     }
 
     /// Starts afresh after a restart interval (F.2.2.5): the buffered bits are dropped, and the
@@ -234,7 +310,7 @@ impl<'a> Bits<'a> {
     pub(crate) fn restart(&mut self) {
         self.buffer = 0;
         self.count = 0;
-        self.real = 0;
+        self.padding = 0;
         let mut i = self.at;
         loop {
             match (self.data.get(i), self.data.get(i.saturating_add(1))) {
