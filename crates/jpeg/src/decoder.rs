@@ -244,7 +244,7 @@ fn planes(
 }
 
 /// Writes a block through the IDCT of `plane`'s size at block (`bx`, `by`).
-fn put_block(plane: &mut Plane, block: &[i16; 64], quant: &[u16; 64], bx: usize, by: usize) {
+fn put_block(plane: &mut Plane, block: &[i32; 64], bx: usize, by: usize) {
     let s = plane.block_size;
     let (x, y) = (bx.saturating_mul(s), by.saturating_mul(s));
     let idct = match s {
@@ -253,31 +253,46 @@ fn put_block(plane: &mut Plane, block: &[i16; 64], quant: &[u16; 64], bx: usize,
         2 => idct::reduced2,
         _ => idct::reduced1,
     };
-    idct(block, quant, &mut plane.samples, plane.stride, x, y);
+    idct(block, &mut plane.samples, plane.stride, x, y);
 }
 
-/// One block of a sequential scan (F.2.2): DC difference, then AC run/size pairs.
+/// Writes `value × quant` at zigzag position `k` of `block`, if `k` is within the block (a
+/// hostile run may carry it past 63: such a coefficient is dropped).
+#[inline]
+fn store(block: &mut [i32; 64], quant: &[u16; 64], k: usize, value: i16) {
+    if k < 64
+        && let Some(&n) = ZIGZAG.get(k & 63)
+    {
+        let n = usize::from(n) & 63;
+        if let (Some(slot), Some(&q)) = (block.get_mut(n), quant.get(n)) {
+            *slot = i32::from(value).wrapping_mul(i32::from(q));
+        }
+    }
+}
+
+/// One block of a sequential scan (F.2.2): DC difference, then AC run/size pairs, each stored
+/// dequantised into `block` (which the caller has zeroed).
 fn sequential_block(
     bits: &mut Bits<'_>,
     dc: &Table,
     ac: &Table,
+    quant: &[u16; 64],
     pred: &mut i32,
-) -> Result<[i16; 64], Error> {
-    let mut block = [0i16; 64];
+    block: &mut [i32; 64],
+) -> Result<(), Error> {
     let s = bits.symbol(dc)?;
     if s > 11 {
         return Err(Error::Corrupt("a DC difference of more than 11 bits"));
     }
     *pred = pred.wrapping_add(bits.receive_extend(s));
-    block[0] = clamp16(*pred);
+    store(block, quant, 0, clamp16(*pred));
+    // k stays below 64 + 16: each step adds at most 16.
     let mut k = 1usize;
     while k < 64 {
         if let Some((run, value)) = bits.fast_ac(ac) {
-            k = k.saturating_add(usize::from(run));
-            if let Some(slot) = natural(k).and_then(|n| block.get_mut(n)) {
-                *slot = value;
-            }
-            k = k.saturating_add(1);
+            k = k.wrapping_add(usize::from(run));
+            store(block, quant, k, value);
+            k = k.wrapping_add(1);
             continue;
         }
         let rs = bits.symbol(ac)?;
@@ -286,17 +301,14 @@ fn sequential_block(
             if r != 15 {
                 break;
             }
-            k = k.saturating_add(16);
+            k = k.wrapping_add(16);
             continue;
         }
-        k = k.saturating_add(r);
-        let value = clamp16(bits.receive_extend(s));
-        if let Some(slot) = natural(k).and_then(|n| block.get_mut(n)) {
-            *slot = value;
-        }
-        k = k.saturating_add(1);
+        k = k.wrapping_add(r);
+        store(block, quant, k, clamp16(bits.receive_extend(s)));
+        k = k.wrapping_add(1);
     }
-    Ok(block)
+    Ok(())
 }
 
 /// An i32 as a coefficient: valid streams never exceed i16; a hostile one is clamped.
@@ -304,7 +316,7 @@ fn clamp16(v: i32) -> i16 {
     i16::try_from(v.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).unwrap_or(0)
 }
 
-/// The blocks a scan visits, in order, as (plane index, block x, block y), MCU by MCU: an
+/// The blocks a scan visits, in order, as (component in the scan, block x, block y), MCU by MCU: an
 /// interleaved scan's MCU holds h×v blocks of each component; a single-component scan's holds
 /// one block, over the component's own blocks only (A.2.2).
 fn mcu_blocks(
@@ -319,7 +331,7 @@ fn mcu_blocks(
         if let Some(p) = planes.get(*index) {
             let per_row = p.used_x.max(1);
             out.push((
-                *index,
+                0,
                 mcu.checked_rem(per_row).unwrap_or(0),
                 mcu.checked_div(per_row).unwrap_or(0),
             ));
@@ -327,12 +339,12 @@ fn mcu_blocks(
         return;
     }
     let (mx, my) = (mcu.checked_rem(mcus_x).unwrap_or(0), mcu.checked_div(mcus_x).unwrap_or(0));
-    for &(index, _, _) in &scan.components {
+    for (slot, &(index, _, _)) in (0..scan.components.len()).zip(&scan.components) {
         let Some(p) = planes.get(index) else { continue };
         for by in 0..p.v {
             for bx in 0..p.h {
                 out.push((
-                    index,
+                    slot,
                     mx.saturating_mul(p.h).saturating_add(bx),
                     my.saturating_mul(p.v).saturating_add(by),
                 ));
@@ -504,6 +516,14 @@ fn ac_refine(
     Ok(())
 }
 
+/// A scan component, its tables resolved.
+struct ScanPart<'a> {
+    index: usize,
+    dc: Option<&'a Table>,
+    ac: Option<&'a Table>,
+    quant: Option<&'a [u16; 64]>,
+}
+
 /// Decodes one scan's entropy-coded data.
 fn decode_scan(
     data: &[u8],
@@ -525,6 +545,20 @@ fn decode_scan(
     }
     let mut blocks = Vec::with_capacity(10);
     let interval = tables.restart_interval;
+    // Each scan component's tables, resolved once.
+    let parts: Vec<ScanPart<'_>> = scan
+        .components
+        .iter()
+        .map(|&(index, dc, ac)| ScanPart {
+            index,
+            dc: tables.dc.get(dc).and_then(Option::as_ref),
+            ac: tables.ac.get(ac).and_then(Option::as_ref),
+            quant: planes
+                .get(index)
+                .and_then(|p| tables.quant.get(p.table))
+                .and_then(Option::as_ref),
+        })
+        .collect();
     for mcu in 0..total {
         if mcu > 0 && mcu.checked_rem(interval) == Some(0) {
             bits.restart();
@@ -541,28 +575,32 @@ fn decode_scan(
             break;
         }
         mcu_blocks(scan, planes, mcu, mcus_x, &mut blocks);
-        for &(index, bx, by) in &blocks {
-            let Some(&(_, dc_id, ac_id)) = scan.components.iter().find(|c| c.0 == index) else {
-                continue;
-            };
-            let Some(plane) = planes.get_mut(index) else { continue };
-            let dc = tables.dc.get(dc_id).and_then(Option::as_ref);
-            let ac = tables.ac.get(ac_id).and_then(Option::as_ref);
+        for &(slot, bx, by) in &blocks {
+            let Some(part) = parts.get(slot) else { continue };
+            let Some(plane) = planes.get_mut(part.index) else { continue };
             if progressive {
                 let at = by.saturating_mul(plane.blocks_x).saturating_add(bx);
                 let Some(coef) = plane.coefficients.get_mut(at) else { continue };
-                progressive_block(&mut bits, scan, dc, ac, coef, &mut plane.pred, &mut state)?;
+                progressive_block(
+                    &mut bits,
+                    scan,
+                    part.dc,
+                    part.ac,
+                    coef,
+                    &mut plane.pred,
+                    &mut state,
+                )?;
             } else {
-                let (Some(dc), Some(ac)) = (dc, ac) else {
+                let (Some(dc), Some(ac)) = (part.dc, part.ac) else {
                     return Err(Error::Corrupt("a scan uses a Huffman table never defined"));
                 };
-                let block = sequential_block(&mut bits, dc, ac, &mut plane.pred)?;
-                let quant =
-                    tables.quant.get(plane.table).and_then(Option::as_ref).ok_or(
-                        Error::Corrupt("a component uses a quantisation table never defined"),
-                    )?;
+                let quant = part
+                    .quant
+                    .ok_or(Error::Corrupt("a component uses a quantisation table never defined"))?;
+                let mut block = [0i32; 64];
+                sequential_block(&mut bits, dc, ac, quant, &mut plane.pred, &mut block)?;
                 if bx < plane.blocks_x && by < plane.blocks_y {
-                    put_block(plane, &block, quant, bx, by);
+                    put_block(plane, &block, bx, by);
                 }
             }
         }
@@ -639,11 +677,14 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
                 tables.quant.get(p.table).and_then(Option::as_ref).copied().unwrap_or([1; 64]);
             let coefficients = std::mem::take(&mut p.coefficients);
             let blocks_x = p.blocks_x.max(1);
+            let mut dequantised = [0i32; 64];
             for (i, block) in (0..coefficients.len()).zip(coefficients.iter()) {
+                for ((d, &c), &q) in dequantised.iter_mut().zip(block).zip(&quant) {
+                    *d = i32::from(c).wrapping_mul(i32::from(q));
+                }
                 put_block(
                     p,
-                    block,
-                    &quant,
+                    &dequantised,
                     i.checked_rem(blocks_x).unwrap_or(0),
                     i.checked_div(blocks_x).unwrap_or(0),
                 );

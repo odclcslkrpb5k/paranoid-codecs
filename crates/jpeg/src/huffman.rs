@@ -8,11 +8,13 @@
 
 use crate::Error;
 
-/// Bits decoded by one lookup: a code this long or shorter needs no loop. 9 covers almost every
-/// code in practice (libjpeg-turbo uses 8; 9 costs a 512-entry table per Huffman table).
-const LOOKAHEAD: u32 = 9;
+/// Bits decoded by one lookup: a code this long or shorter needs no loop, and an AC code with
+/// its value bits this long decodes in one step (the fast AC table). Measured (docs/speed.txt,
+/// 2026-12-20): 11 bits took 4.5% fewer instructions at half scale than 9; 12 gained 0.2% more
+/// for twice the table. Two 2048-entry tables per Huffman table, 12 KiB.
+const LOOKAHEAD: u32 = 11;
 
-/// The entries in the lookahead table (2^9).
+/// The entries in the lookahead tables (2^11).
 const LOOKAHEAD_SIZE: usize = 1 << LOOKAHEAD;
 
 /// The longest Huffman code (T.81 C.2: 16 bits).
@@ -21,9 +23,9 @@ const MAX_CODE_LEN: usize = 16;
 /// A Huffman table ready for decoding.
 #[derive(Clone)]
 pub(crate) struct Table {
-    /// For each 9-bit prefix: the symbol and the code's length (0: longer than 9 bits).
+    /// For each LOOKAHEAD-bit prefix: the symbol and the code's length (0: longer).
     lookahead: Box<[(u8, u8); LOOKAHEAD_SIZE]>,
-    /// For an AC table, each 9-bit prefix that holds a whole run/size code and its value bits:
+    /// For an AC table, each LOOKAHEAD-bit prefix that holds a whole run/size code and its value bits:
     /// the value, the run, and the bits used (0: not such a prefix). One lookup decodes a
     /// coefficient (`stb_image`'s and jpeg-decoder's "fast AC").
     fast_ac: Box<[(i16, u8, u8); LOOKAHEAD_SIZE]>,
@@ -74,7 +76,7 @@ impl Table {
                     *m = last;
                 }
                 if len <= LOOKAHEAD {
-                    // Every 9-bit prefix that starts with one of these codes.
+                    // Every LOOKAHEAD-bit prefix that starts with one of these codes.
                     let spare = LOOKAHEAD.wrapping_sub(len);
                     for c in code..code.wrapping_add(count) {
                         let symbol_at = usize::try_from(index.wrapping_add(c.wrapping_sub(code)))
@@ -207,11 +209,13 @@ impl<'a> Bits<'a> {
         }
     }
 
-    /// Takes `n` bits (at most the buffered count) out of the buffer.
+    /// Takes `n` bits out of the buffer. Every caller refills first to at least `n` bits, so the
+    /// count cannot go below zero (and if it did, it would wrap high and stop refills: zeros,
+    /// never a panic).
     #[inline]
     fn consume(&mut self, n: u32) {
         self.buffer = self.buffer.wrapping_shl(n);
-        self.count = self.count.saturating_sub(n);
+        self.count = self.count.wrapping_sub(n);
         if self.padding > self.count {
             self.insufficient = true;
             self.padding = self.count;
@@ -242,7 +246,7 @@ impl<'a> Bits<'a> {
         u32::try_from(v).unwrap_or(0)
     }
 
-    /// The next 9 bits, unconsumed (the buffer refilled first if it holds fewer than 16).
+    /// The next LOOKAHEAD bits, unconsumed (the buffer refilled first if it holds fewer than 16).
     #[inline]
     fn peek(&mut self) -> usize {
         if self.count < 16 {
