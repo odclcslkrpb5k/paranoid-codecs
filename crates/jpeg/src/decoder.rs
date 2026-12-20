@@ -301,11 +301,21 @@ fn sequential_block(
     pred: &mut i32,
     block: &mut [i32; 64],
 ) -> Result<(), Error> {
-    let s = bits.symbol(dc)?;
-    if s > 11 {
-        return Err(Error::Corrupt("a DC difference of more than 11 bits"));
-    }
-    *pred = pred.wrapping_add(bits.receive_extend(s));
+    // The DC difference: in one lookup when its code and bits fit (a DC symbol is a size with
+    // run 0, and one that fits has at most 10 bits: never one of the sizes above 11 refused
+    // below), else by symbol and bits.
+    let diff = match bits.fast_ac(dc) {
+        Some((0, value)) => i32::from(value),
+        Some(_) => return Err(Error::Corrupt("a DC table with a run")),
+        None => {
+            let s = bits.symbol(dc)?;
+            if s > 11 {
+                return Err(Error::Corrupt("a DC difference of more than 11 bits"));
+            }
+            bits.receive_extend(s)
+        }
+    };
+    *pred = pred.wrapping_add(diff);
     store(block, quant, 0, clamp16(*pred));
     // k stays below 64 + 16: each step adds at most 16.
     let mut k = 1usize;

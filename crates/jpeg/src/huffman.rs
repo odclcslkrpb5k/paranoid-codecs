@@ -129,13 +129,16 @@ fn extend(v: i32, size: u32) -> i32 {
     }
 }
 
-/// Whether any byte of `word` is 0xFF (the zero-byte test on its complement).
-fn has_ff(word: u64) -> bool {
-    /// The low and high bit of each byte.
-    const LOW: u64 = 0x0101_0101_0101_0101;
-    const HIGH: u64 = 0x8080_8080_8080_8080;
+/// How many bytes of `word` (big-endian: from its top) come before its first 0xFF, 1 to 8;
+/// `None` when the first byte is 0xFF. Exact per byte (no borrow between bytes): the high bit
+/// of each byte of `!word` that is zero.
+fn bytes_before_ff(word: u64) -> Option<u32> {
+    /// Each byte's low seven bits.
+    const LOW7: u64 = 0x7F7F_7F7F_7F7F_7F7F;
     let x = !word;
-    x.wrapping_sub(LOW) & !x & HIGH != 0
+    let zero = !((x & LOW7).wrapping_add(LOW7) | x | LOW7);
+    let clear = zero.leading_zeros() / 8;
+    (clear > 0).then_some(clear)
 }
 
 /// Reads bits from entropy-coded data.
@@ -160,9 +163,34 @@ impl<'a> Bits<'a> {
         Self { data, at: 0, buffer: 0, count: 0, padding: 0, exhausted: false, lost: false }
     }
 
-    /// Fills the buffer to at least 57 bits: eight bytes at a time where none is 0xFF (the
-    /// common case), else byte by byte, undoing stuffing and stopping at a marker.
+    /// Fills the buffer: the common case inline (the next bytes, up to the first 0xFF, in one
+    /// load), the rest out of line.
+    #[inline]
     fn refill(&mut self) {
+        if !self.exhausted
+            && let Some(word) = self.data.get(self.at..self.at.saturating_add(8))
+            && let Ok(word) = <[u8; 8]>::try_from(word)
+            && let word = u64::from_be_bytes(word)
+            && let Some(clear) = bytes_before_ff(word)
+        {
+            let take = ((64u32.saturating_sub(self.count)) / 8).min(clear);
+            let bits = take.saturating_mul(8);
+            self.buffer |= word
+                .wrapping_shr(64u32.saturating_sub(bits))
+                .wrapping_shl(64u32.saturating_sub(self.count).saturating_sub(bits));
+            self.at = self.at.saturating_add(usize::try_from(take).unwrap_or(0));
+            self.count = self.count.saturating_add(bits);
+            if self.count > 56 {
+                return;
+            }
+        }
+        self.refill_slow();
+    }
+
+    /// Fills the buffer to at least 57 bits: eight bytes at a time where none is 0xFF, else byte
+    /// by byte, undoing stuffing and stopping at a marker.
+    #[cold]
+    fn refill_slow(&mut self) {
         while self.count <= 56 {
             if self.exhausted {
                 self.count = self.count.saturating_add(8);
@@ -171,12 +199,13 @@ impl<'a> Bits<'a> {
             }
             if let Some(word) = self.data.get(self.at..self.at.saturating_add(8))
                 && let Ok(word) = <[u8; 8]>::try_from(word)
-                && !has_ff(u64::from_be_bytes(word))
+                && let word = u64::from_be_bytes(word)
+                && let Some(clear) = bytes_before_ff(word)
             {
-                // As many whole bytes as fit: 1 to 8.
-                let take = (64u32.saturating_sub(self.count)) / 8;
+                // As many whole bytes as fit (1 to 8), and none from the first 0xFF on: that one
+                // is a marker or a stuffed byte, for the careful path below.
+                let take = ((64u32.saturating_sub(self.count)) / 8).min(clear);
                 let bits = take.saturating_mul(8);
-                let word = u64::from_be_bytes(word);
                 self.buffer |= word
                     .wrapping_shr(64u32.saturating_sub(bits))
                     .wrapping_shl(64u32.saturating_sub(self.count).saturating_sub(bits));
