@@ -26,8 +26,10 @@ paranoid-jpeg = { path = "crates/jpeg" }
 # Tests only: property tests for every parser (TS-16).
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 # The speed comparison only (crates/bench, never a codec crate's dependency): the decoder Cartouche
-# uses today, at Cartouche's pinned version and features (docs/plan.md §7).
-jpeg-decoder = { version = "=0.3.2", default-features = false }
+# uses today, at Cartouche's pinned version, in its scalar build: `platform_independent` turns off
+# its SSSE3/NEON `unsafe` SIMD and makes it `forbid(unsafe_code)`, like ours. The owner's choice
+# (2026-12-20): we compare like with like and do not trade safety for speed (docs/plan.md §7).
+jpeg-decoder = { version = "=0.3.2", default-features = false, features = ["platform_independent"] }
 
 # The paranoid Rust rules (docs/plan.md §3). Every member opts in with `[lints] workspace = true`
 # (tools/check-structure enforces it); crates/lint-canary proves each lint below still fires.

@@ -95,8 +95,8 @@ rule 9).
 
 ## 7. Speed (next)
 
-Cartouche's adoption bar: no more instructions than `jpeg-decoder` 0.3.2 (default features off)
-on every fixture, baseline and progressive, at the scale Cartouche would choose. The harness will
+Cartouche's adoption bar: no more instructions than `jpeg-decoder` 0.3.2 (default features off,
+`platform_independent` on) on every fixture, baseline and progressive, at the scale Cartouche would choose. The harness will
 count instructions with valgrind's callgrind (exact, and available in the container without perf
 access), on fixtures made the way Cartouche's M0b ones were (4:2:0, quality 90, plasma plus
 noise; the generator refuses anything not 4:2:0), measuring the decode alone at each scale and
@@ -104,11 +104,16 @@ one end-to-end fit to 1916×1008. Its baseline is committed, and the gate fails 
 Known headroom (Cartouche's M0b profile of jpeg-decoder): baseline decoding is ~70% Huffman,
 progressive ~49% AC refinement; libjpeg-turbo needs 1.5–1.9× fewer instructions.
 
+The comparison is against jpeg-decoder's scalar build, which has no `unsafe` code. Its default
+build runs hand-written SSSE3 or NEON SIMD (`unsafe`) for the 8×8 IDCT and colour conversion.
+Matching that build would need `unsafe` code here. The owner decided (2026-12-20) not to trade
+safety for speed: paranoid-codecs stays free of `unsafe`, and its bar is the like-for-like build.
+
 ## 8. Milestones
 
 | | Milestone | State |
 |---|---|---|
 | C0 | Repository, gate, `paranoid-pixels`, `paranoid-jpeg` decoding equal to libjpeg-turbo | in progress |
-| C1 | Speed harness and gate against jpeg-decoder (§7); Huffman lookahead and AC refinement tuned | harness and gate done (`tools/speed`, docs/speed.txt); tuning in progress |
+| C1 | Speed harness and gate against jpeg-decoder (§7); Huffman lookahead and AC refinement tuned | done: fewer instructions than jpeg-decoder's scalar build on every fixture and scale (0.24–0.82×, docs/speed.txt) |
 | C2 | Mainsheet adopts `paranoid-jpeg` (its M5) | |
 | C3 | Cartouche's adoption decision, on the C1 numbers | |

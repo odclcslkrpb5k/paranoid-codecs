@@ -7,7 +7,8 @@
 //! paranoid-codecs-bench sampling FILE                               "2x2,1x1,1x1" and the like
 //! ```
 //!
-//! `jdec` is jpeg-decoder 0.3.2 with default features off, as Cartouche pins it; asked for the
+//! `jdec` is jpeg-decoder 0.3.2 with default features off and `platform_independent` on (its
+//! scalar build, no `unsafe` SIMD: docs/plan.md §7); asked for the
 //! same output size, it picks the same DCT scale. Both produce interleaved RGB (or grey).
 #![expect(
     clippy::disallowed_methods,

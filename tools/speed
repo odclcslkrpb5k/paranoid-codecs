@@ -7,10 +7,10 @@
 #
 # Instructions are counted by valgrind's callgrind, one decode a process, all threads: exact and
 # repeatable, in a container with no perf access. Only counts from this harness compare with each
-# other (not with Cartouche's perf-stat figures). Rows: each fixture at each DCT scale, decoded by
-# ours and by jpeg-decoder 0.3.2 (Cartouche's pin, default features off), both to RGB. Ours is
-# exactly repeatable; jpeg-decoder's varies by about 2% with its threads, so its row is its best
-# (lowest) of three runs.
+# other (not with Cartouche's perf-stat figures). Rows: each fixture at each DCT scale, decoded
+# by ours and by jpeg-decoder 0.3.2 (Cartouche's pin, default features off, scalar build: no
+# unsafe SIMD, docs/plan.md §7), both to RGB. Ours is exactly repeatable; jpeg-decoder's varies
+# by about 2% with its threads, so its row is its best (lowest) of three runs.
 # Fixtures, made in .cache/speed (deterministic: the generator is seeded, cjpeg and jpegtran
 # pinned by the image's apt snapshot):
 #   synthetic-12mp, synthetic-24mp: plasma plus noise, quality 90, 4:2:0, baseline; and each
@@ -26,8 +26,7 @@ dir=.cache/speed
 mkdir -p "$dir"
 
 cargo build --quiet --release --locked -p paranoid-codecs-bench
-bench=$CARGO_TARGET_DIR/release/paranoid-codecs-bench
-[[ -n "${CARGO_TARGET_DIR:-}" ]] || bench=target/release/paranoid-codecs-bench
+bench=${CARGO_TARGET_DIR:-target}/release/paranoid-codecs-bench
 
 make_fixture() { # name width height seed
   local out=$dir/$1.jpg
