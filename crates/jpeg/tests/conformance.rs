@@ -186,3 +186,21 @@ fn every_configuration_decodes_as_libjpeg_turbo_does_at_every_scale() {
     }
     assert_eq!(checked, CASES.len() * 4);
 }
+
+/// A real photo: a phone's own encoder, 4000x2250, 4:2:0 (fixtures/PROVENANCE).
+static PHOTO: &[u8] = include_bytes!("../../../fixtures/photo-bacon.jpg");
+
+#[test]
+fn a_real_photo_decodes_as_libjpeg_turbo_does_at_every_scale() {
+    for scale in [Scale::Eighth, Scale::Quarter, Scale::Half, Scale::Full] {
+        let ratio = format!("{}/8", scale.eighths());
+        let (rw, rh, expected) = parse_pnm(&pipe("djpeg", &["-scale", &ratio, "-pnm"], PHOTO));
+        let ours = decode(PHOTO, scale, Transform::Auto, false, Limits::default()).unwrap();
+        assert!(ours.complete);
+        let size = ours.raster.size();
+        assert_eq!((size.width(), size.height()), (rw, rh), "at {ratio}");
+        let differing = ours.raster.samples().iter().zip(&expected).filter(|(a, b)| a != b).count();
+        assert_eq!(differing, 0, "at {ratio}: {differing} samples differ");
+        assert_eq!(ours.raster.samples().len(), expected.len());
+    }
+}

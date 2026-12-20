@@ -1,0 +1,10 @@
+Test fixtures: where each came from and why it may be published.
+
+photo-bacon.jpg
+  A photo of the owner's dog, taken with an Android phone (OnePlus 9 Pro) and given by the
+  owner for public distribution (2026-12-20). 4000x2250, baseline, 4:2:0, the phone's own
+  encoder: the "real photo" row of the speed comparison (docs/plan.md §7) and a conformance
+  case. All metadata was removed losslessly (jpegtran -copy none: the entropy-coded data is
+  unchanged, the decoded pixels identical): the original's EXIF held GPS coordinates, the
+  device and the time, which are not published. sha256:
+  09dfe020ed22ac902bf8e00b51e33969347f87ab774ed55bff5d430073571247  photo-bacon.jpg
