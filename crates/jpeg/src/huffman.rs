@@ -151,13 +151,13 @@ pub(crate) struct Bits<'a> {
     padding: u32,
     /// The data ran out, or reached a marker: zeros are supplied from here on.
     exhausted: bool,
-    /// A supplied zero was used: the scan's data ended before its MCUs did.
-    pub(crate) insufficient: bool,
+    /// A supplied zero was used before the last restart, or a restart marker was missing.
+    lost: bool,
 }
 
 impl<'a> Bits<'a> {
     pub(crate) fn new(data: &'a [u8]) -> Self {
-        Self { data, at: 0, buffer: 0, count: 0, padding: 0, exhausted: false, insufficient: false }
+        Self { data, at: 0, buffer: 0, count: 0, padding: 0, exhausted: false, lost: false }
     }
 
     /// Fills the buffer to at least 57 bits: eight bytes at a time where none is 0xFF (the
@@ -216,10 +216,14 @@ impl<'a> Bits<'a> {
     fn consume(&mut self, n: u32) {
         self.buffer = self.buffer.wrapping_shl(n);
         self.count = self.count.wrapping_sub(n);
-        if self.padding > self.count {
-            self.insufficient = true;
-            self.padding = self.count;
-        }
+    }
+
+    /// Whether a supplied zero has been used: the scan's data ended before its MCUs did. The
+    /// padding sits at the end of the buffered bits, and once the data has ended padding and
+    /// count grow together, so "more padding than buffered bits" stays true once it is: it is
+    /// asked here rather than checked on every consume.
+    pub(crate) fn insufficient(&self) -> bool {
+        self.lost || self.padding > self.count
     }
 
     /// The next `n` bits (0..=16), as an unsigned number.
@@ -319,6 +323,7 @@ impl<'a> Bits<'a> {
     /// its MCUs) are skipped, as libjpeg's resynchronisation does. Another marker first (EOI,
     /// a new scan) leaves the reader supplying zeros.
     pub(crate) fn restart(&mut self) {
+        self.lost |= self.padding > self.count;
         self.buffer = 0;
         self.count = 0;
         self.padding = 0;
@@ -336,7 +341,7 @@ impl<'a> Bits<'a> {
                 (None | Some(0xFF), _) => {
                     self.at = i;
                     self.exhausted = true;
-                    self.insufficient = true;
+                    self.lost = true;
                     return;
                 }
                 (Some(_), _) => i = i.saturating_add(1),

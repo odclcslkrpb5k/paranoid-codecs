@@ -131,7 +131,7 @@ plant_limits_ignored() {
   sed -i 's/^    if width > limits.max_side$/    if width > limits.max_side.saturating_mul(2)/' crates/jpeg/src/lib.rs
 }
 plant_truncation_unreported() {
-  sed -i 's/^            self.insufficient = true;$/            self.insufficient = false;/' crates/jpeg/src/huffman.rs
+  sed -i 's/^        self.lost || self.padding > self.count$/        self.lost/' crates/jpeg/src/huffman.rs
 }
 plant_alpha_bleeds() {
   sed -i 's/^    if !channels.alpha() {$/    if channels.count() > 0 {/' crates/pixels/src/pyramid.rs

@@ -599,7 +599,7 @@ fn decode_scan(
         }
         // Past the data: the rest of the scan's blocks are mid-grey, as libjpeg leaves them
         // (a progressive image's blocks keep what earlier scans gave them).
-        if bits.insufficient {
+        if bits.insufficient() {
             if !progressive {
                 for rest in mcu..total {
                     mcu_blocks(scan, planes, rest, mcus_x, &mut blocks);
@@ -636,7 +636,7 @@ fn decode_scan(
             cy = cy.wrapping_add(1);
         }
     }
-    Ok(!bits.insufficient)
+    Ok(!bits.insufficient())
 }
 
 /// One block of a scan at block (`bx`, `by`) of `part`'s plane.
