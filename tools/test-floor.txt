@@ -1,6 +1,6 @@
 # Tests per test binary, at least (tools/check-test-floor). Raise when tests are added; lowering
 # one is a decision recorded in the commit message.
 paranoid-jpeg::conformance 3
-paranoid-jpeg::decode 8
+paranoid-jpeg::decode 9
 paranoid-jpeg::headers 14
 paranoid-pixels::pyramid 9

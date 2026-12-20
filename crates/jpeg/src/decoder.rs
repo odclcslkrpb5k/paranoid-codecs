@@ -84,8 +84,6 @@ pub(crate) struct Decoded {
     /// The scale's block size (the largest components'), 1, 2, 4 or 8.
     pub(crate) min_size: usize,
     pub(crate) complete: bool,
-    /// Blocks the scans visited, as charged against [`Limits::max_block_visits`].
-    pub(crate) visits: u64,
 }
 
 /// The decoder's tables, as DHT, DQT and DRI segments set them.
@@ -120,9 +118,10 @@ fn read_dqt(payload: &[u8], tables: &mut Tables) -> Result<(), Error> {
     Ok(())
 }
 
-fn read_dht(payload: &[u8], tables: &mut Tables) -> Result<(), Error> {
+fn read_dht(payload: &[u8], tables: &mut Tables, meter: &mut Meter<'_>) -> Result<(), Error> {
     let mut rest = payload;
     while let Some((&tc_th, after)) = rest.split_first() {
+        meter.spend(TABLE_WORK)?;
         let (class, id) = (tc_th >> 4, usize::from(tc_th & 0x0F));
         let counts: &[u8; 16] = after.first_chunk().ok_or(Error::Truncated)?;
         let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
@@ -387,6 +386,32 @@ fn mcu_blocks(
 }
 
 /// The MCUs a scan holds.
+/// The work of an inverse DCT of one block of `block_size` × `block_size` output samples.
+fn idct_work(block_size: usize) -> u64 {
+    let samples = u64::try_from(block_size.saturating_mul(block_size)).unwrap_or(u64::MAX);
+    samples.saturating_mul(IDCT_SAMPLE_WORK)
+}
+
+/// The work of a scan: each block it visits, plus the inverse DCT of each in a sequential
+/// image (a progressive one's come at the end), plus refinement's coefficient corrections.
+fn scan_work(scan: &Scan, planes: &[Plane], mcus: (usize, usize), progressive: bool) -> u64 {
+    let blocks = scan_blocks(scan, planes, mcus);
+    let largest = scan
+        .components
+        .iter()
+        .filter_map(|&(index, _, _)| planes.get(index).map(|p| p.block_size))
+        .max()
+        .unwrap_or(8);
+    let per_block = if !progressive {
+        VISIT_WORK.saturating_add(idct_work(largest))
+    } else if scan.ss > 0 && scan.ah > 0 {
+        REFINE_VISIT_WORK
+    } else {
+        VISIT_WORK
+    };
+    blocks.saturating_mul(per_block)
+}
+
 /// The blocks a scan visits: its MCUs times the blocks in each.
 fn scan_blocks(scan: &Scan, planes: &[Plane], (mcus_x, mcus_y): (usize, usize)) -> u64 {
     let mcus = u64::try_from(mcu_count(scan, planes, mcus_x, mcus_y)).unwrap_or(u64::MAX);
@@ -700,18 +725,69 @@ fn decode_block(
     Ok(())
 }
 
-/// Decodes every scan of `data` into planes at `scale`.
-pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decoded, Error> {
+/// Work a decode may do, in units of about a nanosecond, counted before each step is taken:
+/// whatever the outcome, `spent` says what was done, so a caller that pays for work can always
+/// pay it.
+pub(crate) struct Meter<'w> {
+    spent: &'w mut u64,
+    max: u64,
+}
+
+impl<'w> Meter<'w> {
+    pub(crate) fn new(spent: &'w mut u64, max: u64) -> Self {
+        Self { spent, max }
+    }
+
+    /// Counts `units`; past the allowance, [`Error::WorkLimit`].
+    pub(crate) fn spend(&mut self, units: u64) -> Result<(), Error> {
+        *self.spent = self.spent.saturating_add(units);
+        if *self.spent > self.max { Err(Error::WorkLimit) } else { Ok(()) }
+    }
+}
+
+/// Work per byte of data walked: once by the probe, once by the segment reader.
+const BYTE_WORK: u64 = 1;
+/// Work per Huffman table built: two 2048-entry lookahead tables filled.
+const TABLE_WORK: u64 = 4096;
+/// Work per block a scan visits, before any inverse DCT: reading its coefficients.
+const VISIT_WORK: u64 = 16;
+/// Work per block an AC refinement scan visits: up to 63 coefficients corrected, even inside
+/// an end-of-band run.
+const REFINE_VISIT_WORK: u64 = 64;
+/// Work per output sample of an inverse DCT (and its store): a full-scale 8×8 block is 256.
+const IDCT_SAMPLE_WORK: u64 = 4;
+/// Bytes allocated per unit of work: zeroed memory costs little until it is touched.
+const BYTES_PER_WORK: u64 = 64;
+
+/// A vector of `len` copies of `value`, or [`Error::OutOfMemory`] when it cannot be had.
+fn filled<T: Clone>(len: usize, value: T, meter: &mut Meter<'_>) -> Result<Vec<T>, Error> {
+    let bytes = len.saturating_mul(std::mem::size_of::<T>());
+    meter.spend(u64::try_from(bytes).unwrap_or(u64::MAX) / BYTES_PER_WORK)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(len).map_err(|_unavailable| Error::OutOfMemory)?;
+    out.resize(len, value);
+    Ok(out)
+}
+
+/// Decodes every scan of `data` into planes at `scale`, counting its work on `meter`.
+pub(crate) fn decode(
+    data: &[u8],
+    scale: Scale,
+    limits: Limits,
+    meter: &mut Meter<'_>,
+) -> Result<Decoded, Error> {
+    let walked = u64::try_from(data.len()).unwrap_or(u64::MAX).saturating_mul(2);
+    meter.spend(walked.saturating_mul(BYTE_WORK))?;
     let info = probe(data, limits)?;
     let (mut planes, max_h, max_v, min_size) = planes(&info, scale, limits)?;
     let progressive = info.progressive;
     for p in &mut planes {
         let len = p.stride.saturating_mul(p.blocks_y.saturating_mul(p.block_size));
-        // Zeroed, which costs nothing to allocate: every block is then written, by the IDCT, or
-        // mid-grey where no scan reached it (`grey_block`).
-        p.samples = vec![0; len];
+        // Zeroed: every block is then written, by the IDCT, or mid-grey where no scan reached
+        // it (`grey_block`).
+        p.samples = filled(len, 0, meter)?;
         if progressive {
-            p.coefficients = vec![[0i16; 64]; p.blocks_x.saturating_mul(p.blocks_y)];
+            p.coefficients = filled(p.blocks_x.saturating_mul(p.blocks_y), [0i16; 64], meter)?;
         }
     }
     let width = usize::try_from(info.width).unwrap_or(0);
@@ -722,7 +798,6 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
     let mut tables = Tables::default();
     let mut complete = true;
     let mut scans = 0usize;
-    let mut visits = 0u64;
     loop {
         let segment = match reader.next_segment() {
             Ok(s) => s,
@@ -736,7 +811,7 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
         let Segment { marker, payload } = segment;
         match marker {
             code::DQT => read_dqt(payload, &mut tables)?,
-            code::DHT => read_dht(payload, &mut tables)?,
+            code::DHT => read_dht(payload, &mut tables, meter)?,
             code::DRI => {
                 tables.restart_interval = usize::from(u16_at(payload, 0).ok_or(Error::Truncated)?);
             }
@@ -753,13 +828,7 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
                         .iter()
                         .all(|&(i, _, _)| planes.get(i).is_some_and(|p| p.block_size == 1));
                 if !unread {
-                    let blocks = scan_blocks(&scan, &planes, mcus);
-                    let next = visits.saturating_add(blocks);
-                    if next > limits.max_block_visits {
-                        complete = false;
-                        break;
-                    }
-                    visits = next;
+                    meter.spend(scan_work(&scan, &planes, mcus, progressive))?;
                     complete &=
                         decode_scan(entropy, &scan, &tables, &mut planes, mcus, progressive)?;
                 }
@@ -773,6 +842,11 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
         return Err(Error::Corrupt("an image with no scan"));
     }
     if progressive {
+        for p in &planes {
+            let blocks = u64::try_from(p.coefficients.len()).unwrap_or(u64::MAX);
+            let per_block = idct_work(p.block_size).saturating_add(VISIT_WORK);
+            meter.spend(blocks.saturating_mul(per_block))?;
+        }
         for p in &mut planes {
             let quant =
                 tables.quant.get(p.table).and_then(Option::as_ref).copied().unwrap_or([1; 64]);
@@ -797,5 +871,5 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
         p.samples.fill(128);
     }
     complete &= planes.iter().all(|p| p.seen);
-    Ok(Decoded { info, planes, max_h, max_v, min_size, complete, visits })
+    Ok(Decoded { info, planes, max_h, max_v, min_size, complete })
 }

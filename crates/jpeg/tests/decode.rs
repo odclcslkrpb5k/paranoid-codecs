@@ -10,7 +10,7 @@
     reason = "a test: built inputs (and a thread feeding cjpeg's pipe), where a failure is a test failure"
 )]
 
-use paranoid_jpeg::{ColorSpace, Error, Limits, Scale, Transform, decode, probe};
+use paranoid_jpeg::{ColorSpace, Error, Limits, Scale, Transform, decode, decode_metered, probe};
 use proptest::prelude::*;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
@@ -217,20 +217,45 @@ fn scans_visit_no_more_blocks_than_the_limits_allow() {
         hostile.extend_from_slice(&jpeg[start..end]);
     }
     hostile.extend_from_slice(&jpeg[end..]);
-    let whole = full(&jpeg).unwrap();
-    let repeated = full(&hostile).unwrap();
-    assert!(repeated.complete);
-    assert_eq!(repeated.raster, whole.raster);
-    // 256×256 at 4:2:0 is 1536 blocks a pass: an allowance of ten passes stops it early.
-    let limits = Limits { max_block_visits: 15_360, ..Limits::default() };
-    let stopped = decode(&hostile, Scale::Full, Transform::Auto, false, limits).unwrap();
-    assert!(!stopped.complete);
-    assert_eq!(stopped.raster.size(), whole.raster.size());
-    // The untouched image fits in the same allowance.
-    let fits = decode(&jpeg, Scale::Full, Transform::Auto, false, limits).unwrap();
-    assert!(fits.complete);
-    assert!(fits.block_visits >= 1536 && fits.block_visits <= 15_360, "{}", fits.block_visits);
-    assert!(stopped.block_visits <= 15_360, "{}", stopped.block_visits);
-    assert_eq!(repeated.block_visits, fits.block_visits + 3000 * 1536);
-    assert_eq!(fits.raster, whole.raster);
+    let metered = |data: &[u8], limits: Limits| {
+        let mut work = 0;
+        let result = decode_metered(data, Scale::Full, Transform::Auto, false, limits, &mut work);
+        (result, work)
+    };
+    let (whole, plain) = metered(&jpeg, Limits::default());
+    let whole = whole.unwrap();
+    let (repeated, work) = metered(&hostile, Limits::default());
+    assert_eq!(repeated.unwrap().raster, whole.raster);
+    // 256×256 at 4:2:0 is 1536 blocks a pass: each repeat is counted as at least that many
+    // visits.
+    assert!(work >= plain + 3000 * 1536 * 16, "{work} against {plain}");
+    // An allowance of twice the untouched image's work stops it, and says what it spent.
+    let limits = Limits { max_work: plain * 2, ..Limits::default() };
+    let (stopped, spent) = metered(&hostile, limits);
+    assert_eq!(stopped.unwrap_err(), Error::WorkLimit);
+    // Past the allowance by at most one step: the largest here is the walk over all the data.
+    let step = u64::try_from(hostile.len()).unwrap() * 2;
+    assert!(spent > plain * 2 && spent <= plain * 2 + step, "{spent}");
+    // The untouched image fits in it.
+    assert_eq!(metered(&jpeg, limits).0.unwrap().raster, whole.raster);
+}
+
+#[test]
+fn a_decode_that_fails_late_still_reports_its_work() {
+    // The same repeated scans, then a Huffman table of a class that does not exist: the decode
+    // fails after all the scans, and the work they took is still reported.
+    let jpeg = cjpeg(256, 256, &["-progressive"]);
+    let (start, end) = first_scan(&jpeg);
+    let mut hostile = jpeg[..end].to_vec();
+    for _ in 0..1000 {
+        hostile.extend_from_slice(&jpeg[start..end]);
+    }
+    hostile.extend_from_slice(&[0xFF, 0xC4, 0x00, 0x13, 0x20]);
+    hostile.extend_from_slice(&[0; 16]);
+    hostile.extend_from_slice(&[0xFF, 0xD9]);
+    let mut work = 0;
+    let result =
+        decode_metered(&hostile, Scale::Full, Transform::Auto, false, Limits::default(), &mut work);
+    assert!(matches!(result, Err(Error::Corrupt(_))), "{result:?}");
+    assert!(work >= 1000 * 1536 * 16, "{work}");
 }

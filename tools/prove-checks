@@ -136,7 +136,10 @@ plant_truncation_unreported() {
   sed -i 's/^        self.lost || self.padding > self.count$/        self.lost/' crates/jpeg/src/huffman.rs
 }
 plant_scan_visits_uncounted() {
-  sed -i 's/^                    let next = visits\.saturating_add(blocks);$/                    let next = visits.saturating_add(blocks >> 20);/' crates/jpeg/src/decoder.rs
+  sed -i 's/^                    meter\.spend(scan_work(&scan, &planes, mcus, progressive))?;$/                    meter.spend(scan_work(\&scan, \&planes, mcus, progressive) >> 20)?;/' crates/jpeg/src/decoder.rs
+}
+plant_late_failure_unreported() {
+  sed -i 's/^    \*work = work\.saturating_add(spent);$/    *work = work.saturating_add(if result.is_ok() { spent } else { 0 });/' crates/jpeg/src/lib.rs
 }
 plant_alpha_bleeds() {
   sed -i 's/^    if !channels.alpha() {$/    if channels.count() > 0 {/' crates/pixels/src/pyramid.rs
@@ -180,6 +183,7 @@ plants=(
   "limits_ignored|tests|limits_refuse_before_decoding"
   "truncation_unreported|tests|a_scan_that_runs_out_of_data_is_incomplete_though_the_file_ends_well"
   "scan_visits_uncounted|tests|scans_visit_no_more_blocks_than_the_limits_allow"
+  "late_failure_unreported|tests|a_decode_that_fails_late_still_reports_its_work"
   "alpha_bleeds|tests|a_transparent_pixels_colour_never_bleeds"
 )
 

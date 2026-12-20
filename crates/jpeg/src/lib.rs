@@ -42,6 +42,10 @@ pub enum Error {
     Corrupt(&'static str),
     /// Larger than the [`Limits`] allow; refused before anything was allocated.
     TooLarge { width: u32, height: u32 },
+    /// The decode would do more work than [`Limits::max_work`] allows.
+    WorkLimit,
+    /// Memory for the decode could not be had.
+    OutOfMemory,
 }
 
 impl fmt::Display for Error {
@@ -53,6 +57,8 @@ impl fmt::Display for Error {
             Self::TooLarge { width, height } => {
                 write!(f, "a {width}×{height} JPEG is larger than the limits allow")
             }
+            Self::WorkLimit => f.write_str("the JPEG needs more work than the limits allow"),
+            Self::OutOfMemory => f.write_str("no memory for the JPEG"),
         }
     }
 }
@@ -66,21 +72,21 @@ pub struct Limits {
     pub max_side: u32,
     /// The most pixels (width × height of the frame, before any scaling).
     pub max_pixels: u64,
-    /// The most 8×8 blocks the scans may visit, all together. Each scan is charged its blocks
-    /// before it is decoded; past the allowance decoding stops, what was decoded stands, and the
-    /// image comes back incomplete. Without it, a progressive JPEG's tiny scans (an end-of-band
-    /// run of a few bytes covers a whole component) could each make the decoder visit every
-    /// block, thousands of times over.
-    pub max_block_visits: u64,
+    /// The most work a decode may do, in units of about a nanosecond: bytes walked, Huffman
+    /// tables built, blocks visited by each scan (so a progressive JPEG's tiny scans, each of
+    /// which can visit every block for a few bytes, are counted), inverse DCTs and output
+    /// samples. Each step is counted before it is taken; past the allowance the decode fails
+    /// with [`Error::WorkLimit`]. [`decode_metered`] reports what was spent whatever the
+    /// outcome.
+    pub max_work: u64,
 }
 
 impl Default for Limits {
     /// JPEG's own limit per side (65 535: its fields are 16 bits) and 200 MP, the same default as
-    /// Cartouche's; 2^28 block visits, about 28 full passes over a 200 MP colour image, far more
-    /// than any encoder's progressive script uses (libjpeg's standard one visits a block at most
-    /// 6 times).
+    /// Cartouche's; 2^34 units of work (about 17 seconds), some four times what a 200 MP colour
+    /// image takes at full scale.
     fn default() -> Self {
-        Self { max_side: 65_535, max_pixels: 200_000_000, max_block_visits: 1 << 28 }
+        Self { max_side: 65_535, max_pixels: 200_000_000, max_work: 1 << 34 }
     }
 }
 
@@ -363,9 +369,6 @@ pub struct Image {
     /// False when the data ended early or a component was never coded: what is missing is
     /// mid-grey, as libjpeg leaves it.
     pub complete: bool,
-    /// The blocks the scans visited, at most [`Limits::max_block_visits`]: with the frame's size
-    /// and the data's length, what the decode cost, for a caller that pays for work done.
-    pub block_visits: u64,
 }
 
 /// Decodes `data` at `scale`. `invert` inverts four-component output (Adobe's CMYK JPEGs store
@@ -381,6 +384,43 @@ pub fn decode(
     invert: bool,
     limits: Limits,
 ) -> Result<Image, Error> {
-    let decoded = decoder::decode(data, scale, limits)?;
+    decode_metered(data, scale, transform, invert, limits, &mut 0)
+}
+
+/// [`decode`], adding the work it did to `work` (units of about a nanosecond, see
+/// [`Limits::max_work`]) whether it succeeds or fails: at most the allowance plus one step.
+///
+/// # Errors
+/// As [`decode`].
+pub fn decode_metered(
+    data: &[u8],
+    scale: Scale,
+    transform: Transform,
+    invert: bool,
+    limits: Limits,
+    work: &mut u64,
+) -> Result<Image, Error> {
+    let mut spent = 0u64;
+    let result = metered(data, scale, transform, invert, limits, &mut spent);
+    *work = work.saturating_add(spent);
+    result
+}
+
+fn metered(
+    data: &[u8],
+    scale: Scale,
+    transform: Transform,
+    invert: bool,
+    limits: Limits,
+    spent: &mut u64,
+) -> Result<Image, Error> {
+    let mut meter = decoder::Meter::new(spent, limits.max_work);
+    let decoded = decoder::decode(data, scale, limits, &mut meter)?;
+    // Upsampling and colour conversion: about four units an output sample.
+    let (w, h) = scale.output_size(decoded.info.width, decoded.info.height);
+    let channels = u64::try_from(decoded.info.components.len()).unwrap_or(u64::MAX);
+    meter.spend(
+        u64::from(w).saturating_mul(u64::from(h)).saturating_mul(channels).saturating_mul(4),
+    )?;
     output::assemble(&decoded, scale, transform, invert)
 }

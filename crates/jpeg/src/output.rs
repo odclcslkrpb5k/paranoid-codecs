@@ -404,5 +404,5 @@ pub(crate) fn assemble(
         (Some(ColorSpace::Ycck), 4) => ColorSpace::Cmyk,
         _ => info.color_space(),
     };
-    Ok(Image { raster, color_space, complete: decoded.complete, block_visits: decoded.visits })
+    Ok(Image { raster, color_space, complete: decoded.complete })
 }
