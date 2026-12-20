@@ -133,3 +133,17 @@ proptest! {
         prop_assert!(covers(level) || level == base);
     }
 }
+
+#[test]
+fn errors_and_debug_output_say_what_they_hold() {
+    let size = Size::new(3, 2).unwrap();
+    let err = Raster::new(size, Channels::RGB, vec![0; 5]).unwrap_err();
+    assert_eq!(err.to_string(), "a raster needs 18 sample bytes, not 5");
+    assert_eq!(
+        paranoid_pixels::Error::TooLarge.to_string(),
+        "the raster is too large for this platform"
+    );
+    let r = raster(3, 2, Channels::RGB, vec![0; 18]);
+    let debug = format!("{r:?}");
+    assert!(debug.contains("18 bytes") && debug.contains("width: 3"), "{debug}");
+}

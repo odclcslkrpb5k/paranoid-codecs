@@ -2,4 +2,5 @@
 # one is a decision recorded in the commit message.
 paranoid-jpeg::conformance 1
 paranoid-jpeg::decode 7
-paranoid-pixels::pyramid 8
+paranoid-jpeg::headers 14
+paranoid-pixels::pyramid 9

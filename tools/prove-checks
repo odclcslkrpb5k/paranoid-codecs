@@ -123,12 +123,12 @@ plant_deleted_test() {
 plant_rounding_differs_from_libjpeg() {
   sed -i '0,/put(blend(this, 3, n, 7, 4));/s//put(blend(this, 3, n, 8, 4));/' crates/jpeg/src/output.rs
 }
+# Each component's IDCT at the scale's size: chroma upsampled where libjpeg-turbo decodes it larger.
 plant_chroma_always_upsampled() {
-  sed -i 's/^    while size < 8$/    while size < 8 \&\& size == 0/' crates/jpeg/src/decoder.rs
+  sed -i 's/^    let mut size = min;$/    let mut size = min;\n    if size > 0 {\n        return size;\n    }/' crates/jpeg/src/decoder.rs
 }
 plant_limits_ignored() {
-  sed -i 's/^    if width > limits.max_side$/    if width > limits.max_side.saturating_add(u32::MAX)/' crates/jpeg/src/lib.rs
-  sed -i 's/^        || u64::from(width).saturating_mul(u64::from(height)) > limits.max_pixels$/        || u64::from(width).saturating_mul(u64::from(height)) > limits.max_pixels.saturating_add(u64::MAX)/' crates/jpeg/src/lib.rs
+  sed -i 's/^    if width > limits.max_side$/    if width > limits.max_side.saturating_mul(2)/' crates/jpeg/src/lib.rs
 }
 plant_truncation_unreported() {
   sed -i 's/^            self.insufficient = true;$/            self.insufficient = false;/' crates/jpeg/src/huffman.rs
@@ -173,7 +173,7 @@ plants=(
   "rounding_differs_from_libjpeg|tests|samples differ"
   "chroma_always_upsampled|tests|samples differ"
   "limits_ignored|tests|limits_refuse_before_decoding"
-  "truncation_unreported|tests|a_truncated_image_decodes_to_where_it_ends_and_says_so"
+  "truncation_unreported|tests|a_scan_that_runs_out_of_data_is_incomplete_though_the_file_ends_well"
   "alpha_bleeds|tests|a_transparent_pixels_colour_never_bleeds"
 )
 

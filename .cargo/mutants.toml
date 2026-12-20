@@ -2,5 +2,5 @@
 # a mutant that changes no observable behaviour cannot be caught by any test.
 exclude_re = [
   # Debug output, never part of a result.
-  'impl Debug for',
+  'impl (std::fmt::)?Debug for',
 ]

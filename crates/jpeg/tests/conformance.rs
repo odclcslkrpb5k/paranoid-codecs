@@ -140,6 +140,13 @@ const CASES: &[Case] = &[
     Case { width: 1, height: 1, channels: 3, args: &["-sample", "2x2"] },
     Case { width: 37, height: 1, channels: 3, args: &["-sample", "2x2"] },
     Case { width: 8, height: 8, channels: 1, args: &["-grayscale"] },
+    // Chroma exactly two samples wide, where libjpeg-turbo replicates instead of filtering
+    // (fancy upsampling needs more than two), and three; and a factor of 3, replicated.
+    Case { width: 4, height: 4, channels: 3, args: &["-sample", "2x1"] },
+    Case { width: 3, height: 5, channels: 3, args: &["-sample", "2x2"] },
+    Case { width: 6, height: 6, channels: 3, args: &["-sample", "2x2"] },
+    Case { width: 48, height: 16, channels: 3, args: &["-sample", "3x1"] },
+    Case { width: 47, height: 25, channels: 3, args: &["-sample", "3x2", "-progressive"] },
 ];
 
 #[test]

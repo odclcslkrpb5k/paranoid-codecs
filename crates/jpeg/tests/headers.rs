@@ -1,0 +1,473 @@
+//! Every header check at its boundary: frames, scans, segments, Huffman tables, metadata; the
+//! colour-space rules; four-component output; a scan that runs out of data. Inputs are `cjpeg`
+//! output with one field changed, or JPEGs written here byte by byte.
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::disallowed_methods,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "a test: built inputs (and a thread feeding cjpeg's pipe), where a failure is a test failure"
+)]
+
+use paranoid_jpeg::{ColorSpace, Component, Error, Info, Limits, Scale, Transform, decode, probe};
+use std::io::Write as _;
+use std::process::{Command, Stdio};
+
+fn cjpeg(width: u32, height: u32, args: &[&str]) -> Vec<u8> {
+    let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
+    for i in 0..width * height {
+        ppm.extend_from_slice(&[(i * 7) as u8, (i * 13 + 50) as u8, (i / 3) as u8]);
+    }
+    let mut child = Command::new("cjpeg")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("cjpeg (the build container has it)");
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || stdin.write_all(&ppm));
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap().unwrap();
+    assert!(out.status.success());
+    out.stdout
+}
+
+/// The offset of the payload of the first `marker` segment.
+fn payload_at(jpeg: &[u8], marker: u8) -> usize {
+    jpeg.windows(2).position(|w| w == [0xFF, marker]).unwrap() + 4
+}
+
+/// `jpeg` with the bytes at `at` (from the payload of the first `marker`) replaced.
+fn patched(jpeg: &[u8], marker: u8, at: usize, bytes: &[u8]) -> Vec<u8> {
+    let mut out = jpeg.to_vec();
+    let start = payload_at(jpeg, marker) + at;
+    out[start..start + bytes.len()].copy_from_slice(bytes);
+    out
+}
+
+fn full(jpeg: &[u8]) -> Result<paranoid_jpeg::Image, Error> {
+    decode(jpeg, Scale::Full, Transform::Auto, false, Limits::default())
+}
+
+fn corrupt(r: &Result<impl std::fmt::Debug, Error>) -> bool {
+    matches!(r, Err(Error::Corrupt(_)))
+}
+
+fn unsupported(r: &Result<impl std::fmt::Debug, Error>) -> bool {
+    matches!(r, Err(Error::Unsupported(_)))
+}
+
+#[test]
+fn frame_header_checks_hold_at_their_bounds() {
+    // SOF0 payload: precision, height (2), width (2), count, then 3 bytes a component.
+    let jpeg = cjpeg(16, 16, &["-sample", "2x2"]);
+    let sof = 0xC0;
+    assert!(unsupported(&probe(&patched(&jpeg, sof, 0, &[12]), Limits::default())), "12-bit");
+    assert!(
+        unsupported(&probe(&patched(&jpeg, sof, 1, &[0, 0]), Limits::default())),
+        "height 0: DNL"
+    );
+    assert!(corrupt(&probe(&patched(&jpeg, sof, 3, &[0, 0]), Limits::default())), "width 0");
+    assert!(unsupported(&probe(&patched(&jpeg, sof, 5, &[0]), Limits::default())), "no components");
+    assert!(unsupported(&probe(&patched(&jpeg, sof, 5, &[5]), Limits::default())), "5 components");
+    // The first component's sampling factors: 0 and 5 are out, 4 is in (4×1 + 1 + 1 = 6 blocks).
+    assert!(corrupt(&probe(&patched(&jpeg, sof, 7, &[0x02]), Limits::default())), "h 0");
+    assert!(corrupt(&probe(&patched(&jpeg, sof, 7, &[0x52]), Limits::default())), "h 5");
+    assert!(corrupt(&probe(&patched(&jpeg, sof, 7, &[0x20]), Limits::default())), "v 0");
+    assert!(corrupt(&probe(&patched(&jpeg, sof, 7, &[0x25]), Limits::default())), "v 5");
+    assert!(probe(&patched(&jpeg, sof, 7, &[0x41]), Limits::default()).is_ok(), "h 4");
+    // 4×3 + 1 + 1 = 14 blocks in an MCU: more than 10.
+    assert!(corrupt(&probe(&patched(&jpeg, sof, 7, &[0x43]), Limits::default())), "14 blocks");
+    // 4×2 + 1 + 1 = 10 is allowed exactly (B.2.3).
+    let ten = patched(&jpeg, sof, 7, &[0x42]);
+    assert!(probe(&ten, Limits::default()).is_ok(), "10 blocks");
+    assert!(corrupt(&probe(&patched(&jpeg, sof, 8, &[4]), Limits::default())), "table 4");
+    assert!(probe(&patched(&jpeg, sof, 8, &[3]), Limits::default()).is_ok(), "table 3");
+    // The second component given the first's identifier.
+    // One component alone may be sampled 4×4: the 10-block limit is for interleaved MCUs.
+    let grey = cjpeg(16, 16, &["-grayscale"]);
+    assert!(full(&patched(&grey, sof, 7, &[0x44])).is_ok(), "a lone component 4×4");
+    // Sampling factors whose ratio is not whole (3 to 2): libjpeg cannot upsample them either.
+    let three = cjpeg(48, 16, &["-sample", "3x1"]);
+    assert!(unsupported(&full(&patched(&three, sof, 10, &[0x21]))), "3 to 2");
+    let id = jpeg[payload_at(&jpeg, sof) + 6];
+    assert!(corrupt(&probe(&patched(&jpeg, sof, 9, &[id]), Limits::default())), "duplicate id");
+    // Fewer component bytes than the count: the segment shortened by moving its length.
+    let mut short = jpeg.clone();
+    let len_at = payload_at(&jpeg, sof) - 2;
+    short[len_at + 1] -= 3;
+    assert!(probe(&short, Limits::default()).is_err(), "a short frame header");
+}
+
+#[test]
+fn limits_hold_exactly_at_their_values() {
+    let jpeg = cjpeg(40, 30, &[]);
+    let at = |side: u32, pixels: u64| probe(&jpeg, Limits { max_side: side, max_pixels: pixels });
+    assert!(at(40, 1200).is_ok(), "exactly the limits");
+    assert!(at(39, 1200).is_err(), "width over max_side");
+    assert!(at(40, 1199).is_err(), "pixels over max_pixels");
+    let tall = cjpeg(30, 40, &[]);
+    assert!(
+        probe(&tall, Limits { max_side: 39, max_pixels: 10_000 }).is_err(),
+        "height over max_side"
+    );
+    assert!(
+        probe(&tall, Limits { max_side: 40, max_pixels: 10_000 }).is_ok(),
+        "height at max_side"
+    );
+}
+
+#[test]
+fn scan_header_checks_hold_at_their_bounds() {
+    // SOS payload: count, 2 bytes a component, then Ss, Se, Ah/Al.
+    let sequential = cjpeg(16, 16, &["-sample", "2x2"]);
+    let sos = 0xDA;
+    assert!(corrupt(&full(&patched(&sequential, sos, 0, &[0]))), "no components");
+    assert!(corrupt(&full(&patched(&sequential, sos, 0, &[5]))), "5 components");
+    assert!(corrupt(&full(&patched(&sequential, sos, 1, &[0x77]))), "a component the frame lacks");
+    let first = sequential[payload_at(&sequential, sos) + 1];
+    assert!(corrupt(&full(&patched(&sequential, sos, 3, &[first]))), "a component twice");
+    // A sequential scan must be 0..63 with no successive approximation.
+    let params = 1 + 3 * 2;
+    assert!(corrupt(&full(&patched(&sequential, sos, params, &[1]))), "Ss 1");
+    assert!(corrupt(&full(&patched(&sequential, sos, params + 1, &[62]))), "Se 62");
+    assert!(corrupt(&full(&patched(&sequential, sos, params + 2, &[0x01]))), "Al 1");
+    assert!(corrupt(&full(&patched(&sequential, sos, params + 2, &[0x10]))), "Ah 1");
+    // A progressive file's first scan is DC (0..0) over all three components: its bounds.
+    let progressive = cjpeg(16, 16, &["-progressive"]);
+    assert!(full(&progressive).is_ok());
+    assert!(
+        corrupt(&full(&patched(&progressive, sos, params + 1, &[1]))),
+        "a DC scan to 1, interleaved"
+    );
+    assert!(
+        corrupt(&full(&patched(&progressive, sos, params, &[1]))),
+        "an AC scan over three components"
+    );
+    assert!(corrupt(&full(&patched(&progressive, sos, params + 2, &[0x0E]))), "Al 14");
+    assert!(full(&patched(&progressive, sos, params + 2, &[0x0D])).is_ok(), "Al 13");
+    assert!(corrupt(&full(&patched(&progressive, sos, params + 2, &[0xE0]))), "Ah 14");
+}
+
+/// The offset of the payload of the `n`th (from 0) `marker` segment.
+fn nth_payload(jpeg: &[u8], marker: u8, n: usize) -> usize {
+    let mut at = 0;
+    for _ in 0..=n {
+        at += jpeg[at..].windows(2).position(|w| w == [0xFF, marker]).unwrap() + 2;
+    }
+    at + 2
+}
+
+#[test]
+fn progressive_ac_scans_are_checked_too() {
+    // libjpeg's progressive script: scan 0 is DC for all components; scan 1 is luma AC 1..5.
+    let jpeg = cjpeg(16, 16, &["-progressive"]);
+    let ac = nth_payload(&jpeg, 0xDA, 1);
+    assert_eq!(jpeg[ac], 1, "one component");
+    let params = ac + 3;
+    let with = |at: usize, v: u8| {
+        let mut out = jpeg.clone();
+        out[at] = v;
+        out
+    };
+    assert!(full(&jpeg).is_ok());
+    assert!(corrupt(&full(&with(params + 1, 0))), "Se below Ss");
+    assert!(corrupt(&full(&with(params + 1, 64))), "Se 64");
+    assert!(full(&with(params + 1, 63)).is_ok(), "Se 63");
+}
+
+#[test]
+fn successive_approximation_is_bounded_at_thirteen() {
+    let jpeg = cjpeg(16, 16, &["-progressive"]);
+    let ahal = nth_payload(&jpeg, 0xDA, 1) + 5;
+    let with = |v: u8| {
+        let mut out = jpeg.clone();
+        out[ahal] = v;
+        out
+    };
+    assert!(!corrupt(&full(&with(0xD0))), "Ah 13");
+    assert!(corrupt(&full(&with(0xE0))), "Ah 14");
+}
+
+#[test]
+fn a_progressive_dc_difference_of_more_than_eleven_bits_is_corrupt() {
+    // The first DC table's symbols all changed to category 12: the first block's DC is refused
+    // as too wide.
+    let jpeg = cjpeg(16, 16, &["-progressive"]);
+    let dht = payload_at(&jpeg, 0xC4);
+    assert_eq!(jpeg[dht] >> 4, 0, "a DC table first");
+    let count: usize = jpeg[dht + 1..dht + 17].iter().map(|&c| usize::from(c)).sum();
+    let mut bad = jpeg.clone();
+    for symbol in &mut bad[dht + 17..dht + 17 + count] {
+        *symbol = 12;
+    }
+    assert!(matches!(full(&bad), Err(Error::Corrupt(m)) if m.contains("more than 11 bits")));
+    // Category 11 is allowed (the data then makes no sense, but not that sense).
+    for symbol in &mut bad[dht + 17..dht + 17 + count] {
+        *symbol = 11;
+    }
+    assert!(!matches!(full(&bad), Err(Error::Corrupt(m)) if m.contains("more than 11 bits")));
+}
+
+#[test]
+fn segment_and_marker_checks() {
+    let jpeg = cjpeg(8, 8, &["-grayscale"]);
+    // An empty APP segment (length 2) is fine; lengths 0 and 1 are not.
+    let with = |len: [u8; 2]| [&jpeg[..2], &[0xFF, 0xE5, len[0], len[1]], &jpeg[2..]].concat();
+    assert!(probe(&with([0, 2]), Limits::default()).is_ok());
+    assert!(corrupt(&probe(&with([0, 1]), Limits::default())));
+    assert!(corrupt(&probe(&with([0, 0]), Limits::default())));
+    // EOI before any scan; DNL; a byte where a marker should be.
+    let eoi = [&jpeg[..2], &[0xFF, 0xD9][..]].concat();
+    assert!(corrupt(&probe(&eoi, Limits::default())));
+    let dnl = [&jpeg[..2], &[0xFF, 0xDC, 0, 4, 0, 8], &jpeg[2..]].concat();
+    assert!(unsupported(&probe(&dnl, Limits::default())));
+    let stray = [&jpeg[..2], &[0x00], &jpeg[2..]].concat();
+    assert!(corrupt(&probe(&stray, Limits::default())));
+    // A second EXIF segment does not replace the first.
+    let exif = |tag: &[u8]| [b"Exif\0\0".as_slice(), tag].concat();
+    let seg = |p: &[u8]| {
+        let len = (p.len() + 2) as u16;
+        [&[0xFF, 0xE1], &len.to_be_bytes()[..], p].concat()
+    };
+    let two = [&jpeg[..2], &seg(&exif(b"first")), &seg(&exif(b"second")), &jpeg[2..]].concat();
+    assert_eq!(probe(&two, Limits::default()).unwrap().exif.as_deref(), Some(&b"first"[..]));
+}
+
+#[test]
+fn icc_chunks_must_be_numbered_one_to_their_count() {
+    let jpeg = cjpeg(8, 8, &["-grayscale"]);
+    let chunk = |seq: u8, of: u8| {
+        let p = [b"ICC_PROFILE\0".as_slice(), &[seq, of], b"x"].concat();
+        let len = (p.len() + 2) as u16;
+        [&[0xFF, 0xE2], &len.to_be_bytes()[..], &p].concat()
+    };
+    let with = |chunks: &[Vec<u8>]| [&jpeg[..2], &chunks.concat(), &jpeg[2..]].concat();
+    let icc = |chunks: &[Vec<u8>]| probe(&with(chunks), Limits::default()).unwrap().icc;
+    assert_eq!(icc(&[chunk(1, 2), chunk(2, 2)]), Some(b"xx".to_vec()));
+    assert_eq!(icc(&[chunk(1, 2), chunk(1, 2)]), None, "repeated");
+    assert_eq!(icc(&[chunk(0, 1)]), None, "numbered from 0");
+    assert_eq!(icc(&[chunk(1, 2), chunk(2, 3)]), None, "counts disagree");
+    assert_eq!(icc(&[chunk(2, 2), chunk(3, 2)]), None, "a number past the count");
+}
+
+fn info(count: usize, adobe: Option<u8>, jfif: bool, ids: &[u8]) -> Info {
+    Info {
+        width: 8,
+        height: 8,
+        components: (0..count)
+            .map(|i| Component {
+                id: ids.get(i).copied().unwrap_or(i as u8 + 1),
+                h: 1,
+                v: 1,
+                table: 0,
+            })
+            .collect(),
+        progressive: false,
+        adobe_transform: adobe,
+        jfif,
+        exif: None,
+        icc: None,
+    }
+}
+
+#[test]
+fn colour_spaces_follow_libjpegs_rules() {
+    assert_eq!(info(1, Some(1), true, b"").color_space(), ColorSpace::Grey);
+    assert_eq!(info(3, None, true, b"").color_space(), ColorSpace::YCbCr);
+    assert_eq!(info(3, Some(0), true, b"").color_space(), ColorSpace::Rgb);
+    assert_eq!(info(3, Some(1), false, b"RGB").color_space(), ColorSpace::YCbCr);
+    assert_eq!(info(3, None, false, b"RGB").color_space(), ColorSpace::Rgb);
+    assert_eq!(info(3, None, true, b"RGB").color_space(), ColorSpace::YCbCr, "JFIF wins");
+    assert_eq!(info(3, None, false, b"ABC").color_space(), ColorSpace::YCbCr);
+    assert_eq!(info(4, Some(2), false, b"").color_space(), ColorSpace::Ycck);
+    assert_eq!(info(4, Some(0), false, b"").color_space(), ColorSpace::Cmyk);
+    assert_eq!(info(4, None, false, b"").color_space(), ColorSpace::Cmyk);
+    assert_eq!(info(2, None, false, b"").color_space(), ColorSpace::YCbCr);
+}
+
+/// A bit writer for hand-built entropy-coded data (stuffing 0xFF with 0x00).
+#[derive(Default)]
+struct BitWriter {
+    out: Vec<u8>,
+    acc: u32,
+    n: u32,
+}
+
+impl BitWriter {
+    fn put(&mut self, value: u32, bits: u32) {
+        for i in (0..bits).rev() {
+            self.acc = (self.acc << 1) | ((value >> i) & 1);
+            self.n += 1;
+            if self.n == 8 {
+                let byte = self.acc as u8;
+                self.out.push(byte);
+                if byte == 0xFF {
+                    self.out.push(0);
+                }
+                self.acc = 0;
+                self.n = 0;
+            }
+        }
+    }
+
+    fn finish(mut self) -> Vec<u8> {
+        while self.n != 0 {
+            self.put(1, 1);
+        }
+        self.out
+    }
+}
+
+/// A baseline 8×8 JPEG with `dcs.len()` components (1×1 sampling, quantisation all ones), one
+/// block each, holding only a DC coefficient. Each component predicts its DC from its own last
+/// (F.2.2.1), so its one block codes the whole value: 32..=255, categories 6 to 8. `adobe` adds
+/// an APP14 segment with that transform flag.
+fn dc_only(dcs: &[u32], adobe: Option<u8>) -> Vec<u8> {
+    let seg = |marker: u8, p: &[u8]| {
+        let len = (p.len() + 2) as u16;
+        [&[0xFF, marker], &len.to_be_bytes()[..], p].concat()
+    };
+    let mut out = vec![0xFF, 0xD8];
+    if let Some(t) = adobe {
+        out.extend(seg(0xEE, &[b'A', b'd', b'o', b'b', b'e', 0, 100, 0, 0, 0, 0, t]));
+    }
+    out.extend(seg(0xDB, &[[0u8].as_slice(), &[1u8; 64]].concat()));
+    let n = dcs.len() as u8;
+    let mut sof = vec![8, 0, 8, 0, 8, n];
+    for i in 0..n {
+        sof.extend_from_slice(&[i + 1, 0x11, 0]);
+    }
+    out.extend(seg(0xC0, &sof));
+    // DC table 0: three codes of length 2, "00", "01", "10", for categories 6, 7, 8. AC table 0:
+    // one code, "0", for EOB.
+    let mut dc_counts = [0u8; 16];
+    dc_counts[1] = 3;
+    out.extend(seg(0xC4, &[&[0x00][..], &dc_counts, &[6, 7, 8]].concat()));
+    let mut ac_counts = [0u8; 16];
+    ac_counts[0] = 1;
+    out.extend(seg(0xC4, &[&[0x10][..], &ac_counts, &[0]].concat()));
+    let mut sos = vec![n];
+    for i in 0..n {
+        sos.extend_from_slice(&[i + 1, 0x00]);
+    }
+    sos.extend_from_slice(&[0, 63, 0]);
+    out.extend(seg(0xDA, &sos));
+    let mut bits = BitWriter::default();
+    for &dc in dcs {
+        let (code, category) = match dc {
+            32..=63 => (0b00, 6),
+            64..=127 => (0b01, 7),
+            128..=255 => (0b10, 8),
+            _ => panic!("a test DC outside 32..=255: {dc}"),
+        };
+        bits.put(code, 2);
+        bits.put(dc, category);
+        bits.put(0, 1);
+    }
+    out.extend(bits.finish());
+    out.extend_from_slice(&[0xFF, 0xD9]);
+    out
+}
+
+/// The sample a lone DC coefficient gives through the 8×8 IDCT: 128 + DC / 8, rounded.
+fn level(dc: u32) -> u8 {
+    u8::try_from(128 + (dc + 4) / 8).unwrap()
+}
+
+#[test]
+fn four_components_come_out_as_cmyk_inverted_or_converted_from_ycck() {
+    // Each component a constant block; DCs 40, 80, 120, 160 (differences of 40).
+    let dcs = [40, 80, 120, 160];
+    let expected: Vec<u8> = dcs.iter().map(|&d| level(d)).collect();
+    let cmyk = dc_only(&dcs, None);
+    let image = full(&cmyk).unwrap();
+    assert!(image.complete);
+    assert_eq!(image.color_space, ColorSpace::Cmyk);
+    assert_eq!(&image.raster.samples()[..4], &expected[..]);
+    assert!(image.raster.samples().chunks(4).all(|p| p == expected), "every pixel the same");
+    // Inverted, as Adobe's CMYK is stored.
+    let inverted = decode(&cmyk, Scale::Full, Transform::Auto, true, Limits::default()).unwrap();
+    let flipped: Vec<u8> = expected.iter().map(|v| 255 - v).collect();
+    assert_eq!(&inverted.raster.samples()[..4], &flipped[..]);
+    // As YCCK: Y = 133, Cb = 138, Cr = 143 to RGB by jdcolor.c's tables, then CMY = 255 - RGB.
+    let ycck = dc_only(&dcs, Some(2));
+    let converted = full(&ycck).unwrap();
+    assert_eq!(converted.color_space, ColorSpace::Cmyk);
+    let (y, cb, cr) =
+        (i32::from(expected[0]), i32::from(expected[1]) - 128, i32::from(expected[2]) - 128);
+    let r = y + ((91_881 * cr + 32_768) >> 16);
+    let g = y + ((-22_554 * cb - 46_802 * cr + 32_768) >> 16);
+    let b = y + ((116_130 * cb + 32_768) >> 16);
+    let cmy: Vec<u8> =
+        [r, g, b].iter().map(|&v| 255 - u8::try_from(v.clamp(0, 255)).unwrap()).collect();
+    assert_eq!(&converted.raster.samples()[..4], &[cmy[0], cmy[1], cmy[2], expected[3]][..]);
+    // Raw: YCCK left as coded; forced: four components always YCCK.
+    let raw = decode(&ycck, Scale::Full, Transform::None, false, Limits::default()).unwrap();
+    assert_eq!(raw.color_space, ColorSpace::Ycck);
+    assert_eq!(&raw.raster.samples()[..4], &expected[..]);
+    let forced = decode(&cmyk, Scale::Full, Transform::Force, false, Limits::default()).unwrap();
+    assert_eq!(forced.raster.samples(), converted.raster.samples());
+}
+
+#[test]
+fn a_dc_difference_of_more_than_eleven_bits_is_corrupt() {
+    let jpeg = dc_only(&[40], None);
+    // The DC table's first symbol (category 6, code "00") changed: to 12, refused as too wide; to
+    // 11, read (the data then runs out, a different matter).
+    let dht = jpeg.windows(2).position(|w| w == [0xFF, 0xC4]).unwrap();
+    let too_wide = |r: &Result<paranoid_jpeg::Image, Error>| matches!(r, Err(Error::Corrupt(m)) if m.contains("more than 11 bits"));
+    let mut bad = jpeg.clone();
+    bad[dht + 4 + 17] = 12;
+    assert!(too_wide(&full(&bad)));
+    bad[dht + 4 + 17] = 11;
+    assert!(!too_wide(&full(&bad)), "11 bits is the most a DC difference has");
+}
+
+#[test]
+fn huffman_tables_that_cannot_be_are_refused() {
+    let jpeg = dc_only(&[40], None);
+    let dht = jpeg.windows(2).position(|w| w == [0xFF, 0xC4]).unwrap();
+    // Three codes of length 1, and the three of length 2 after them: more than fit.
+    let mut bad = jpeg.clone();
+    bad[dht + 5] = 3;
+    assert!(full(&bad).is_err());
+    // Five codes of length 2: only four fit.
+    let mut bad = jpeg.clone();
+    bad[dht + 6] = 5;
+    assert!(full(&bad).is_err());
+}
+
+#[test]
+fn a_scan_that_runs_out_of_data_is_incomplete_though_the_file_ends_well() {
+    for args in [&["-sample", "2x2"][..], &["-progressive"][..]] {
+        let jpeg = cjpeg(64, 64, args);
+        assert!(full(&jpeg).unwrap().complete);
+        // The first scan's entropy-coded data cut to a third, the rest of the file kept: no
+        // marker is missing, only data.
+        let start = payload_at(&jpeg, 0xDA) + usize::from(jpeg[payload_at(&jpeg, 0xDA) - 1]) - 2;
+        let end = start
+            + jpeg[start..]
+                .windows(2)
+                .position(|w| w[0] == 0xFF && w[1] != 0 && !(0xD0..=0xD7).contains(&w[1]))
+                .unwrap();
+        let cut = [&jpeg[..start + (end - start) / 3], &jpeg[end..]].concat();
+        let image = full(&cut).unwrap();
+        assert!(!image.complete, "{args:?}");
+    }
+}
+
+#[test]
+fn errors_say_what_happened() {
+    assert_eq!(Error::Truncated.to_string(), "the JPEG data is truncated");
+    assert_eq!(Error::Unsupported("x").to_string(), "unsupported JPEG: x");
+    assert_eq!(Error::Corrupt("y").to_string(), "corrupt JPEG: y");
+    assert_eq!(
+        Error::TooLarge { width: 2, height: 3 }.to_string(),
+        "a 2×3 JPEG is larger than the limits allow"
+    );
+}
