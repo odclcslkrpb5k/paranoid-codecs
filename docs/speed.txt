@@ -1,28 +1,28 @@
 ## Instructions per decode, one decode a process, counted by callgrind (tools/speed). Only
-## counts from this harness compare. Recorded 2026-12-20, C1 tuning step 7 (bulk refill up to the
-## first 0xFF, inline refill fast path, DC through the fast table).
+## counts from this harness compare; jpeg-decoder's column is its best of three runs (its count
+## varies ~2% with its threads). Recorded 2026-12-20, C1 tuning step 7.
 # fixture                      scale  ours          jpeg-decoder  ours/theirs
-synthetic-12mp                 1/8   264016790     396656258     0.666
-synthetic-12mp                 2/8   350764597     427913167     0.820
-synthetic-12mp                 4/8   588510040     595282946     0.989
-synthetic-12mp                 8/8   1186059376    886105517     1.339
-synthetic-12mp-progressive     1/8   322033793     1317457322    0.244
-synthetic-12mp-progressive     2/8   1101049262    1348882623    0.816
-synthetic-12mp-progressive     4/8   1339205967    1515795988    0.884
-synthetic-12mp-progressive     8/8   1936262747    1804297622    1.073
-synthetic-24mp                 1/8   525617469     765589746     0.687
-synthetic-24mp                 2/8   698542424     829445678     0.842
-synthetic-24mp                 4/8   1171703829    1156049589    1.014
-synthetic-24mp                 8/8   2365630563    1841027365    1.285
-synthetic-24mp-progressive     1/8   637384104     2626037032    0.243
-synthetic-24mp-progressive     2/8   2194205068    2689839755    0.816
-synthetic-24mp-progressive     4/8   2667285153    3016397582    0.884
-synthetic-24mp-progressive     8/8   3861211909    3684661151    1.048
-photo-bacon                    1/8   209668660     321661166     0.652
-photo-bacon                    2/8   275232157     345138833     0.797
-photo-bacon                    4/8   452278447     471038282     0.960
-photo-bacon                    8/8   898053023     688842104     1.304
-photo-bacon-progressive        1/8   267539257     984434633     0.272
-photo-bacon-progressive        2/8   852873501     1008540427    0.846
-photo-bacon-progressive        4/8   1029919991    1134065638    0.908
-photo-bacon-progressive        8/8   1475625669    1352018357    1.091
+synthetic-12mp                 1/8   264016790     396622463     0.666
+synthetic-12mp                 2/8   350764597     427627532     0.820
+synthetic-12mp                 4/8   588510043     595277616     0.989
+synthetic-12mp                 8/8   1186059379    885136776     1.340
+synthetic-12mp-progressive     1/8   322033796     1317457423    0.244
+synthetic-12mp-progressive     2/8   1101049265    1348891582    0.816
+synthetic-12mp-progressive     4/8   1339205970    1515784325    0.884
+synthetic-12mp-progressive     8/8   1936262747    1807036234    1.072
+synthetic-24mp                 1/8   525617469     757527340     0.694
+synthetic-24mp                 2/8   698542424     824982982     0.847
+synthetic-24mp                 4/8   1171703829    1156042768    1.014
+synthetic-24mp                 8/8   2365630563    1818944499    1.301
+synthetic-24mp-progressive     1/8   637384104     2625987650    0.243
+synthetic-24mp-progressive     2/8   2194205068    2689806956    0.816
+synthetic-24mp-progressive     4/8   2667285153    3016369330    0.884
+synthetic-24mp-progressive     8/8   3861211909    3684637939    1.048
+photo-bacon                    1/8   209668660     321661051     0.652
+photo-bacon                    2/8   275232157     345111216     0.798
+photo-bacon                    4/8   452278447     470609260     0.961
+photo-bacon                    8/8   898053023     688432883     1.304
+photo-bacon-progressive        1/8   267539257     984847928     0.272
+photo-bacon-progressive        2/8   852873501     1008399917    0.846
+photo-bacon-progressive        4/8   1029919991    1134062498    0.908
+photo-bacon-progressive        8/8   1475625669    1352018050    1.091

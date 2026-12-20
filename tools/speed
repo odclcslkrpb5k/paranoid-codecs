@@ -8,7 +8,9 @@
 # Instructions are counted by valgrind's callgrind, one decode a process, all threads: exact and
 # repeatable, in a container with no perf access. Only counts from this harness compare with each
 # other (not with Cartouche's perf-stat figures). Rows: each fixture at each DCT scale, decoded by
-# ours and by jpeg-decoder 0.3.2 (Cartouche's pin, default features off), both to RGB.
+# ours and by jpeg-decoder 0.3.2 (Cartouche's pin, default features off), both to RGB. Ours is
+# exactly repeatable; jpeg-decoder's varies by about 2% with its threads, so its row is its best
+# (lowest) of three runs.
 # Fixtures, made in .cache/speed (deterministic: the generator is seeded, cjpeg and jpegtran
 # pinned by the image's apt snapshot):
 #   synthetic-12mp, synthetic-24mp: plasma plus noise, quality 90, 4:2:0, baseline; and each
@@ -66,7 +68,8 @@ table() { # [--ours-only]
         printf '%-30s %s/8   %s\n' "$f" "$s" "$ours"
         continue
       fi
-      theirs=$(count jdec "$s" "$dir/$f.jpg")
+      # jpeg-decoder's count varies by ~2% between runs (its threads): its best of three.
+      theirs=$( (count jdec "$s" "$dir/$f.jpg"; count jdec "$s" "$dir/$f.jpg"; count jdec "$s" "$dir/$f.jpg") | sort -n | head -1)
       printf '%-30s %s/8   %-13s %-13s %s\n' "$f" "$s" "$ours" "$theirs" \
         "$(awk -v a="$ours" -v b="$theirs" 'BEGIN { printf "%.3f", a / b }')"
     done
