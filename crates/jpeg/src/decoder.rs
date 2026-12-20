@@ -84,6 +84,8 @@ pub(crate) struct Decoded {
     /// The scale's block size (the largest components'), 1, 2, 4 or 8.
     pub(crate) min_size: usize,
     pub(crate) complete: bool,
+    /// Blocks the scans visited, as charged against [`Limits::max_block_visits`].
+    pub(crate) visits: u64,
 }
 
 /// The decoder's tables, as DHT, DQT and DRI segments set them.
@@ -752,11 +754,12 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
                         .all(|&(i, _, _)| planes.get(i).is_some_and(|p| p.block_size == 1));
                 if !unread {
                     let blocks = scan_blocks(&scan, &planes, mcus);
-                    visits = visits.saturating_add(blocks);
-                    if visits > limits.max_block_visits {
+                    let next = visits.saturating_add(blocks);
+                    if next > limits.max_block_visits {
                         complete = false;
                         break;
                     }
+                    visits = next;
                     complete &=
                         decode_scan(entropy, &scan, &tables, &mut planes, mcus, progressive)?;
                 }
@@ -794,5 +797,5 @@ pub(crate) fn decode(data: &[u8], scale: Scale, limits: Limits) -> Result<Decode
         p.samples.fill(128);
     }
     complete &= planes.iter().all(|p| p.seen);
-    Ok(Decoded { info, planes, max_h, max_v, min_size, complete })
+    Ok(Decoded { info, planes, max_h, max_v, min_size, complete, visits })
 }

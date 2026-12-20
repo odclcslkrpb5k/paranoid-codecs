@@ -136,7 +136,7 @@ plant_truncation_unreported() {
   sed -i 's/^        self.lost || self.padding > self.count$/        self.lost/' crates/jpeg/src/huffman.rs
 }
 plant_scan_visits_uncounted() {
-  sed -i 's/^                    visits = visits\.saturating_add(blocks);$/                    visits = visits.saturating_add(blocks >> 20);/' crates/jpeg/src/decoder.rs
+  sed -i 's/^                    let next = visits\.saturating_add(blocks);$/                    let next = visits.saturating_add(blocks >> 20);/' crates/jpeg/src/decoder.rs
 }
 plant_alpha_bleeds() {
   sed -i 's/^    if !channels.alpha() {$/    if channels.count() > 0 {/' crates/pixels/src/pyramid.rs

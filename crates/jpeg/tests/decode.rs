@@ -229,5 +229,8 @@ fn scans_visit_no_more_blocks_than_the_limits_allow() {
     // The untouched image fits in the same allowance.
     let fits = decode(&jpeg, Scale::Full, Transform::Auto, false, limits).unwrap();
     assert!(fits.complete);
+    assert!(fits.block_visits >= 1536 && fits.block_visits <= 15_360, "{}", fits.block_visits);
+    assert!(stopped.block_visits <= 15_360, "{}", stopped.block_visits);
+    assert_eq!(repeated.block_visits, fits.block_visits + 3000 * 1536);
     assert_eq!(fits.raster, whole.raster);
 }

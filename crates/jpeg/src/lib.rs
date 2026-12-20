@@ -363,6 +363,9 @@ pub struct Image {
     /// False when the data ended early or a component was never coded: what is missing is
     /// mid-grey, as libjpeg leaves it.
     pub complete: bool,
+    /// The blocks the scans visited, at most [`Limits::max_block_visits`]: with the frame's size
+    /// and the data's length, what the decode cost, for a caller that pays for work done.
+    pub block_visits: u64,
 }
 
 /// Decodes `data` at `scale`. `invert` inverts four-component output (Adobe's CMYK JPEGs store
