@@ -120,8 +120,10 @@ plant_failing_test() {
 plant_deleted_test() {
   perl -0pi -e 's/\n#\[test\]\nfn rasters_hold_exactly_their_samples\(\) \{.*?\n\}\n//s' crates/pixels/tests/pyramid.rs
 }
+# A named constant, not a loop's text: refactors of the filters stranded three earlier versions
+# of this plant (2026-12-20). Doubled, colour rounding no longer matches libjpeg's.
 plant_rounding_differs_from_libjpeg() {
-  sed -i 's/^        |l, t, n| \[byte(blend(t, 3, l, 8, 4)), byte(blend(t, 3, n, 7, 4))\],$/        |l, t, n| [byte(blend(t, 3, l, 8, 4)), byte(blend(t, 3, n, 8, 4))],/' crates/jpeg/src/output.rs
+  sed -i 's/^const ONE_HALF: i32 = 1 << (SCALEBITS - 1);$/const ONE_HALF: i32 = 1 << SCALEBITS;/' crates/jpeg/src/output.rs
 }
 # Each component's IDCT at the scale's size: chroma upsampled where libjpeg-turbo decodes it larger.
 plant_chroma_always_upsampled() {

@@ -131,52 +131,42 @@ fn blend(a: u32, m: u32, b: u32, bias: u32, shift: u32) -> u32 {
     a.wrapping_mul(m).wrapping_add(b).wrapping_add(bias) >> shift
 }
 
-/// Two output samples for each input value, by `edge` at the ends and `mid` between: `first`
-/// (this, next), `mid` (last, this, next), `last` (last, this), `only` (this) for a single value.
-/// The shape of libjpeg's fancy horizontal filters, which differ only in their formulas.
-fn doubled<T: Copy>(
-    values: &[T],
-    out: &mut [u8],
-    first: impl Fn(T, T) -> [u8; 2],
-    mid: impl Fn(T, T, T) -> [u8; 2],
-    last: impl Fn(T, T) -> [u8; 2],
-    only: impl Fn(T) -> [u8; 2],
-) {
-    let pairs = out.as_chunks_mut::<2>().0;
-    match values {
-        [] => {}
-        [v] => {
-            if let Some(p) = pairs.first_mut() {
-                *p = only(*v);
-            }
-        }
-        [a, b, ..] => {
-            if let Some(p) = pairs.first_mut() {
-                *p = first(*a, *b);
-            }
-            for (p, w) in pairs.iter_mut().skip(1).zip(values.windows(3)) {
-                if let [l, h, r] = *w {
-                    *p = mid(l, h, r);
-                }
-            }
-            if let ([.., l, h], Some(p)) = (values, pairs.get_mut(values.len().saturating_sub(1))) {
-                *p = last(*l, *h);
-            }
-        }
-    }
+/// The three overlapping windows of `v`'s interior: values 0..n-2, 1..n-1 and 2..n (each n - 2
+/// long), for the middle samples of a horizontal filter.
+fn interior<T>(v: &[T]) -> (&[T], &[T], &[T]) {
+    let n = v.len();
+    let part = |a: usize, b: usize| v.get(a..b).unwrap_or_default();
+    (part(0, n.saturating_sub(2)), part(1, n.saturating_sub(1)), part(2, n))
 }
 
 /// jdsample.c `h2v1_fancy_upsample`: each input sample becomes two, ¾ itself and ¼ its
-/// neighbour, rounded alternately down and up.
+/// neighbour, rounded alternately down and up. The middle samples run as one plain loop over
+/// three offset slices, which the compiler vectorises; the two ends are as libjpeg writes them.
 fn h2v1(input: &[u8], out: &mut [u8]) {
-    doubled(
-        input,
-        out,
-        |h, r| [h, byte(blend(u(h), 3, u(r), 2, 2))],
-        |l, h, r| [byte(blend(u(h), 3, u(l), 1, 2)), byte(blend(u(h), 3, u(r), 2, 2))],
-        |l, h| [byte(blend(u(h), 3, u(l), 1, 2)), h],
-        |h| [h, h],
-    );
+    let pairs = out.as_chunks_mut::<2>().0;
+    let n = input.len();
+    match input {
+        [] => return,
+        [v] => {
+            if let Some(p) = pairs.first_mut() {
+                *p = [*v, *v];
+            }
+            return;
+        }
+        [a, b, ..] => {
+            if let Some(p) = pairs.first_mut() {
+                *p = [*a, byte(blend(u(*a), 3, u(*b), 2, 2))];
+            }
+        }
+    }
+    let (left, here, right) = interior(input);
+    let mid = pairs.get_mut(1..n.saturating_sub(1)).unwrap_or_default();
+    for (p, ((&l, &h), &r)) in mid.iter_mut().zip(left.iter().zip(here).zip(right)) {
+        *p = [byte(blend(u(h), 3, u(l), 1, 2)), byte(blend(u(h), 3, u(r), 2, 2))];
+    }
+    if let ([.., l, h], Some(p)) = (input, pairs.get_mut(n.saturating_sub(1))) {
+        *p = [byte(blend(u(*h), 3, u(*l), 1, 2)), *h];
+    }
 }
 
 /// jdsample.c `h1v2_fancy_upsample`: ¾ the nearer row and ¼ the farther, with libjpeg's
@@ -188,18 +178,34 @@ fn v_fancy(row: &[u8], near: &[u8], bias: u32, out: &mut [u8]) {
 }
 
 /// jdsample.c `h2v2_fancy_upsample`: the vertical ¾/¼ blend first (column sums ×4), then the
-/// horizontal one, with libjpeg's rounding (8 and 7, out of 16).
+/// horizontal one, with libjpeg's rounding (8 and 7, out of 16); the middle as one plain loop.
 fn h2v2(row: &[u8], near: &[u8], out: &mut [u8], sums: &mut Vec<u32>) {
     sums.clear();
     sums.extend(row.iter().zip(near).map(|(&a, &b)| blend(u(a), 3, u(b), 0, 0)));
-    doubled(
-        sums,
-        out,
-        |t, n| [byte(blend(t, 4, 0, 8, 4)), byte(blend(t, 3, n, 7, 4))],
-        |l, t, n| [byte(blend(t, 3, l, 8, 4)), byte(blend(t, 3, n, 7, 4))],
-        |l, t| [byte(blend(t, 3, l, 8, 4)), byte(blend(t, 4, 0, 7, 4))],
-        |t| [byte(blend(t, 4, 0, 8, 4)), byte(blend(t, 4, 0, 7, 4))],
-    );
+    let pairs = out.as_chunks_mut::<2>().0;
+    let n = sums.len();
+    match sums.as_slice() {
+        [] => return,
+        [t] => {
+            if let Some(p) = pairs.first_mut() {
+                *p = [byte(blend(*t, 4, 0, 8, 4)), byte(blend(*t, 4, 0, 7, 4))];
+            }
+            return;
+        }
+        [t, nx, ..] => {
+            if let Some(p) = pairs.first_mut() {
+                *p = [byte(blend(*t, 4, 0, 8, 4)), byte(blend(*t, 3, *nx, 7, 4))];
+            }
+        }
+    }
+    let (left, here, right) = interior(sums);
+    let mid = pairs.get_mut(1..n.saturating_sub(1)).unwrap_or_default();
+    for (p, ((&l, &t), &r)) in mid.iter_mut().zip(left.iter().zip(here).zip(right)) {
+        *p = [byte(blend(t, 3, l, 8, 4)), byte(blend(t, 3, r, 7, 4))];
+    }
+    if let ([.., l, t], Some(p)) = (sums.as_slice(), pairs.get_mut(n.saturating_sub(1))) {
+        *p = [byte(blend(*t, 3, *l, 8, 4)), byte(blend(*t, 4, 0, 7, 4))];
+    }
 }
 
 /// jdmaster.c's sample range limit: `v` clamped to 0..=255, for `v` within -256..768 (a sample
@@ -232,6 +238,27 @@ fn sample_limit(v: i32) -> u8 {
     };
     let i = usize::try_from(v.wrapping_add(256) & 1023).unwrap_or(0);
     LIMIT.get(i).copied().unwrap_or(0)
+}
+
+/// A row of YCbCr to RGB, as jdcolor.c's tables compute it, but by their formulas inline (each
+/// table entry is `(FIX(k) × (c - 128) + ½) >> 16`, the same integers), so the loop is plain
+/// arithmetic the compiler can vectorise; clamped to 0..=255 as the range limit does.
+fn ycc_row(y: &[u8], cb: &[u8], cr: &[u8], out: &mut [[u8; 3]]) {
+    let clamp = |v: i32| u8::try_from(v.clamp(0, 255)).unwrap_or(0);
+    for (px, ((&l, &b), &r)) in out.iter_mut().zip(y.iter().zip(cb).zip(cr)) {
+        let (l, b, r) =
+            (i32::from(l), i32::from(b).wrapping_sub(128), i32::from(r).wrapping_sub(128));
+        let red = FIX_1_40200.wrapping_mul(r).wrapping_add(ONE_HALF) >> SCALEBITS;
+        let blue = FIX_1_77200.wrapping_mul(b).wrapping_add(ONE_HALF) >> SCALEBITS;
+        let green = FIX_0_34414
+            .wrapping_neg()
+            .wrapping_mul(b)
+            .wrapping_add(ONE_HALF)
+            .wrapping_add(FIX_0_71414.wrapping_neg().wrapping_mul(r))
+            >> SCALEBITS;
+        *px =
+            [clamp(l.wrapping_add(red)), clamp(l.wrapping_add(green)), clamp(l.wrapping_add(blue))];
+    }
 }
 
 /// jdcolor.c's tables for YCbCr to RGB (`build_ycc_rgb_table`), in 16-bit fixed point:
@@ -338,11 +365,7 @@ pub(crate) fn assemble(
         }
         match (space, views.get(..components).unwrap_or_default()) {
             (Some(ColorSpace::YCbCr), &[r0, r1, r2]) => {
-                for (px, ((&l, &cb), &cr)) in
-                    out.as_chunks_mut::<3>().0.iter_mut().zip(r0.iter().zip(r1).zip(r2))
-                {
-                    *px = ycc.rgb(l, cb, cr);
-                }
+                ycc_row(r0, r1, r2, out.as_chunks_mut::<3>().0);
             }
             (Some(ColorSpace::Ycck), &[r0, r1, r2, r3]) => {
                 // jdcolor.c `ycck_cmyk_convert`: CMY = 255 - RGB, K as stored.
