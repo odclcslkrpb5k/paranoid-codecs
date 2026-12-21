@@ -83,7 +83,14 @@ let out = paranoid_inflate::zlib_with(&input, options, &mut work);
     the true output, so neither path can read past the input as data;
   - references before the start are tested with input left for the fast loop;
   - planted bugs in the distance check and the short-period copy are caught
-    (`tools/prove-checks`).
+    (`tools/prove-checks`);
+  - fuzzing against `miniz_oxide` found one bug the same day: the room kept for a pass left out
+    the literals before its match, so near the end of the grown output a match's last chunk
+    was skipped. The room now covers the whole pass. Each match also checks its own room
+    before anything is consumed, so a wrong room can no longer cost output. The input is a fuzz
+    seed, which `tests/inflate.rs` decodes against `miniz_oxide`, and a plant
+    (`inflate_fast_room_short`) proves the seed catches it. A 20-minute inflate run after the
+    fix (about 5.8 million inputs) found nothing, nor did a 20-minute PNG run beside the first.
 - **Tried and measured slower (2026-12-20).** These are kept out, so they are not tried again
   blind:
   - fast-table entries holding two literals (fdeflate's): photographs' literal codes are too

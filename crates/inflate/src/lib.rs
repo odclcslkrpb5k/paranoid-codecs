@@ -1012,9 +1012,12 @@ fn codes(
     }
 }
 
-/// Output room the fast loop keeps ahead of its writing: the longest match (258 bytes) and the
-/// most a match's last chunk runs past it (16).
-const FAST_ROOM: usize = 258 + 16;
+/// Output room the fast loop keeps ahead of its writing for one pass: its literals, the longest
+/// match (258 bytes) and the most a match's last chunk runs past it (16). (Without the literals,
+/// a match after them could run out of room: found by fuzzing, 2026-12-21.)
+const FAST_ROOM: usize = LITERALS_PER_REFILL + 258 + COPY_OVERRUN;
+/// The most a match's last chunk runs past the match: a chunk is at most 16 bytes.
+const COPY_OVERRUN: usize = 16;
 /// The most bits one literal/length code, its extra bits, a distance code and its extra bits
 /// take from the fast tables: 10 + 5 + 10 + 13. The fast loop refills before a match when fewer
 /// are buffered.
@@ -1101,6 +1104,11 @@ fn fast_codes(
         used = used.wrapping_add(extra);
         if distance > at {
             // Before the start: the checked step reports it.
+            break;
+        }
+        if at.saturating_add(length).saturating_add(COPY_OVERRUN) > o.len() {
+            // No room for the copy's chunks (never, with FAST_ROOM kept; checked so that it
+            // cannot cost output): the checked step copies it.
             break;
         }
         buf = buf.wrapping_shr(used);
