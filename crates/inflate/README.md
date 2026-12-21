@@ -1,0 +1,57 @@
+# paranoid-inflate
+
+Inflate (RFC 1951) and the zlib wrapper (RFC 1950) for untrusted data, held to the Paranoid
+standard. The crate has no dependencies, no `unsafe` code and no panic sites. It is used by
+paranoid-png, and by Mainsheet's `FlateDecode` and pdf-syntax. It moved here from Mainsheet on
+2026-12-20 (docs/provenance.md).
+
+```rust
+let out = paranoid_inflate::zlib(&input, limit);       // out.data, out.problem
+let mut work = 0;
+let out = paranoid_inflate::zlib_metered(&input, limit, allowance, &mut work);
+```
+
+## Decisions
+
+- **Output is capped by the caller's `limit`.** A stream that would exceed it stops there with
+  `OutputLimit`. *Why:* a few kilobytes of deflate can describe gigabytes (a ratio of up to
+  1032:1). The caller knows how much it can hold.
+- **A broken stream keeps what it decoded.** `Decoded::problem` says why decoding stopped.
+  *Why:* PDF streams and PNG data are often truncated or carry a wrong checksum, and readers show
+  what decodes. Each caller decides what an incomplete result means.
+- **A non-zlib header is inflated as raw deflate.** If that fails too, the problem is
+  `BadZlibHeader`. *Why:* other PDF readers accept raw deflate in `FlateDecode`, and real files
+  rely on it.
+- **Every block is charged before it is read (`inflate_metered`, `zlib_metered`).** A dynamic
+  block costs `DYNAMIC_BLOCK_WORK`; a stored or fixed block costs `BLOCK_WORK`. Past the
+  caller's allowance, decoding stops with `WorkLimit`. The output itself is the caller's to pay
+  for.
+  - *Why:* an empty dynamic-Huffman block is about 11 bytes, but it builds three tables.
+  - paranoid-png's release timing test found a stream of nothing else costing about 50 times an
+    ordinary stream per input byte. A meter charging by bytes alone undercharged it by that
+    factor.
+  - `inflate` and `zlib` are the metered forms with no allowance.
+- **Table builds allocate nothing.** Symbols and code lengths live in fixed arrays, and a table
+  is a fixed-size value. *Why:* a block's cost is then fixed and small, whatever lengths it
+  declares. An allocation per block was most of an empty block's cost.
+- **One 10-bit fast table, then a canonical walk.** Codes of up to 10 bits decode in one lookup.
+  Longer codes are walked a bit at a time from the per-length counts (as in zlib's `puff`).
+  *Why:* widths of 9 to 12 bits measured within 1% of each other on photos and screenshots
+  (2026-12-20), and 10 bits builds quickly and fits in L1 cache. A two-level table would add
+  code without a measured gain.
+- **Speed in safe Rust.** Measured with `tools/speed` against the png crate's fdeflate
+  (docs/plan.md §7a):
+  - the bit reader refills eight bytes at once;
+  - the block loop reads the fast table inline and takes the output and the bit reader as
+    separate arguments;
+  - back-references are copied whole periods at a time. An overlapping copy repeats with the
+    reference's period, so a source a whole number of periods back holds the same bytes.
+
+  *Why:* no `unsafe` code, by the owner's rule (docs/plan.md §7). The copy alone fixed an 8.5×
+  gap on screenshots, whose runs had been copied byte by byte.
+- **Tested against an independent implementation.** A differential property test compares random
+  data at every compression level with `miniz_oxide` (test-only). Hand-made edge cases cover
+  stored blocks, references before the start, empty and over-subscribed codes, and the limits.
+  Mutants left alive are speed-only paths (a fast path removed falls back to the slow one with
+  the same output), and the speed gate covers those. *Why:* a decoder is only as trustworthy as
+  the tests that can fail.

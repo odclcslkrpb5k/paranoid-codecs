@@ -9,20 +9,26 @@ proves faster than what it uses now, [Cartouche](https://github.com/odclcslkrpb5
 
 ## Crates
 
-- **`paranoid-jpeg`**: sequential and progressive JPEG, decoded at 1/8, 1/4, 1/2 or full scale
+Each crate's folder has a README describing the crate and justifying the decisions made in it
+(the structure check refuses a crate without one).
+
+- **[`paranoid-jpeg`](crates/jpeg/README.md)**: sequential and progressive JPEG, decoded at 1/8, 1/4, 1/2 or full scale
   straight from the DCT coefficients, sample-for-sample equal to libjpeg-turbo's output.
   Arithmetic-coded, lossless, hierarchical and 12-bit JPEGs are refused by name.
-- **`paranoid-pixels`**: the raster type the codecs return, and a 2×2 halving and pyramid for
+- **[`paranoid-pixels`](crates/pixels/README.md)**: the raster type the codecs return, and a 2×2 halving and pyramid for
   shrinking rasters (from Cartouche).
-- **`paranoid-inflate`**: inflate (RFC 1951) and zlib (RFC 1950), with bounded output and
+- **[`paranoid-inflate`](crates/inflate/README.md)**: inflate (RFC 1951) and zlib (RFC 1950), with bounded output and
   partial results kept; differentially tested and fuzzed against `miniz_oxide` (from Mainsheet).
-- **`paranoid-lzw`**: LZW in PDF's, TIFF's and GIF's variants (bit order, literal width, early
+- **[`paranoid-lzw`](crates/lzw/README.md)**: LZW in PDF's, TIFF's and GIF's variants (bit order, literal width, early
   change), with bounded output and partial results kept (from Mainsheet, generalised).
-- **`paranoid-png`**: PNG and APNG, equal to libpng's output (with `png_set_expand` and
+- **[`paranoid-png`](crates/png/README.md)**: PNG and APNG, equal to libpng's output (with `png_set_expand` and
   `png_set_strip_16`) on PngSuite and on 1470 generated images; ICC, EXIF, XMP and colour
   chunks; APNG frames with their placement, delay, dispose and blend.
-- **`paranoid-gif`**: GIF images with their graphic control, indices equal to giflib's; RGBA
+- **[`paranoid-gif`](crates/gif/README.md)**: GIF images with their graphic control, indices equal to giflib's; RGBA
   on request.
+
+Two crates support the gate rather than the consumers:
+[the speed harness](crates/bench/README.md) and [the lint canary](crates/lint-canary/README.md).
 
 Every decode's work is charged before it is done, against a caller's allowance (`max_work`, in
 units of about a nanosecond), and a test holds every kind of input, hostile included, to about

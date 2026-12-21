@@ -1,0 +1,105 @@
+# paranoid-png
+
+PNG and APNG decoding for untrusted files, held to the Paranoid standard. The crate has no
+`unsafe` code and no panic sites (`tools/panic-sites` records none). It charges every unit of
+work before doing it. Its only dependencies are `paranoid-inflate` and `paranoid-pixels` from
+this workspace.
+
+```rust
+use paranoid_png::{Frames, Limits, decode, probe};
+
+let info = probe(&bytes, Limits::default())?;      // size, colour type, ICC, EXIF, XMP, acTL...
+let image = decode(&bytes, Limits::default())?;    // image.raster, image.complete
+if info.animation.is_some() {
+    let mut frames = Frames::new(&bytes, Limits::default())?;
+    while let Some(frame) = frames.next_frame()? { /* frame.x, frame.y, dispose, blend */ }
+}
+```
+
+## What it gives
+
+- **`probe`.** It walks every chunk and checks every CRC. It returns:
+  - the header, checked against the specification and the caller's limits;
+  - transparency;
+  - ICC (`iCCP`, inflated);
+  - EXIF (`eXIf`);
+  - XMP (`iTXt` with the keyword `XML:com.adobe.xmp`);
+  - `gAMA`, `sRGB`, `cHRM`, `cICP`;
+  - APNG's animation control.
+- **`decode`.** It returns the image as libpng gives it with `png_set_expand` and
+  `png_set_strip_16`:
+  - palettes become RGB or RGBA;
+  - grey below 8 bits is scaled to 8;
+  - `tRNS` becomes an alpha channel;
+  - 16-bit samples keep their high byte.
+
+  For an APNG, it returns the default image.
+- **`Frames`.** It gives an APNG's frames, each decoded the same way, with offset, delay, dispose
+  and blend.
+
+## Decisions
+
+- **libpng's output, sample for sample.** A conformance test holds this:
+  - all 162 valid PngSuite images, which are committed and free for any use;
+  - 1470 PNGs that the test writes, covering every colour type, depth, filter, interlace,
+    transparency and chunk split.
+
+  The reference is libpng 1.6.57 through `tools/reference/png-decode.c`, compiled by the test in
+  the build image. *Why:* "correct" then means "what the reference decoder gives", checked on
+  every gate run, and not merely what our own reading of the specification gives.
+- **The expansion Cartouche asked for, and no options.** The output layout is the one Cartouche's
+  wrapper requests today (`EXPAND | STRIP_16`). *Why:* that is the one consumer. Full 16-bit
+  output can come when a consumer needs the precision; each option would be another path to
+  test against libpng.
+- **APNG frames, not composition.** The crate gives each frame with its placement. Disposal and
+  blending onto a canvas stay with the caller. *Why:* Cartouche already composes frames, and the
+  policies differ between viewers (canvas growth, clamped delays). The `Dispose` field reports
+  what the file says: "previous" on the first frame is left for the caller to read as
+  "background".
+- **An invalid animation is no animation.** Bad sequence numbers, a frame outside the canvas, an
+  unknown dispose or blend op, or a first frame that is not the canvas all mean
+  `Info::animation` is `None` and `Frames::new` returns `Corrupt`. *Why:* browsers show the
+  default image in that case, and the default image always decodes.
+- **Damage is not all-or-nothing.** Data that ends early, an image-data chunk failing its CRC, or
+  a bad filter type each decode up to the break. The rest is zero and `Image::complete` is false.
+  A wrong zlib checksum on whole data is not damage. *Why:* truncated downloads are common and
+  viewers show what is there. Callers that want all or nothing (Cartouche, for JPEG) refuse
+  `complete == false` themselves.
+- **libpng's chunk policies.**
+  - A critical chunk failing its CRC is an error.
+  - An ancillary chunk failing its CRC is passed over.
+  - An unknown critical chunk is refused by name, and so is Apple's `CgBI`.
+  - Chunks out of place or repeated are passed over, and the first one counts.
+
+  *Why:* to agree with libpng where it has a policy. Tests in `tests/decode.rs` pin each case.
+- **Work is charged before it is done.** A PNG's cost is known from its header and chunk lengths.
+  So `decode` charges, before decoding anything:
+  - the chunks walked;
+  - the compressed bytes;
+  - the bytes inflated and unfiltered;
+  - the samples and pixels written;
+  - a fixed cost per image or frame.
+
+  It fails at once with `WorkLimit` if the allowance cannot pay. Deflate blocks are charged as
+  they are read, by paranoid-inflate. An ancillary chunk is charged for the most it could inflate
+  to (1032 times its size, capped at 16 MiB) before it is inflated. *Why:* a work allowance only
+  bounds time if no input can buy work the meter does not count.
+  - `tests/meter.rs` times every class of input in a release build: ordinary images, one-byte
+    chunks, floods of empty deflate blocks and of ancillary chunks, metadata bombs, and 20 000
+    one-pixel frames.
+  - It requires all of them to cost about the same time per unit: within 16 times the cheapest,
+    and none above 4 ns. The gate's "work meters" step runs it.
+- **Memory is bounded by the limits.** Width, height and pixel count are checked before anything
+  is allocated. Allocation is fallible (`try_reserve`). *Why:* the limits checked first are the
+  bound. `try_reserve` only turns an impossible size into an error instead of an abort; under
+  overcommit it is not a bound itself.
+- **Speed in safe Rust.** These choices are measured against the png crate on `tools/speed`
+  fixtures (docs/plan.md §7a):
+  - unfiltering is specialised on the pixel's size by a const generic, so the left and corner
+    pixels stay in registers;
+  - CRC-32 is sliced by 8;
+  - pixels of a size fixed at compile time are unpacked with `as_chunks::<N>`, so no chunking
+    can be asked for zero, and that path has no panic site.
+
+  *Why:* `unsafe` SIMD is ruled out by the owner (docs/plan.md §7). Every gain has to come from
+  code the compiler can check.

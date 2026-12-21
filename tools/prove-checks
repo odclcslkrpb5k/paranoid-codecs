@@ -38,6 +38,12 @@ plant_crate_without_workspace_lints() {
     > crates/planted/Cargo.toml
   printf 'pub fn planted() {}\n' > crates/planted/src/lib.rs
 }
+plant_crate_without_readme() {
+  rm crates/lzw/README.md
+}
+plant_readme_without_decisions() {
+  sed -i 's/^## Decisions$/## Notes/' crates/png/README.md
+}
 plant_crate_not_in_default_members() {
   sed -i '/^    "crates\/pixels",$/d' Cargo.toml
 }
@@ -213,6 +219,8 @@ plants=(
   "constant_unexplained|structure|PLANTED_SEED"
   "no_panic_block_weakened|structure|crates/jpeg/src/lib.rs: does not start with the no-panic block"
   "crate_without_workspace_lints|structure|crates/planted/Cargo.toml: missing"
+  "crate_without_readme|structure|crates/lzw has no README.md"
+  "readme_without_decisions|structure|crates/png/README.md: no \"## Decisions\" section"
   "crate_not_in_default_members|structure|crates/pixels is not in default-members"
   "member_profile|structure|crates/pixels/Cargo.toml: \[profile\] belongs in the root manifest"
   "inexact_pin|structure|not an exact pin: proptest"

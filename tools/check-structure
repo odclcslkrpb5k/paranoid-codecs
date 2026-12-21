@@ -49,6 +49,21 @@ for dir in crates/*/; do
   grep -qxF "$dir" <<<"$members" || bad "Cargo.toml: $dir is not in default-members"
 done
 
+# 1c. Every crate folder has a README.md that describes the crate and justifies the decisions
+#     made inside it (owner, 2026-12-20): titled with the package's name, with a "## Decisions"
+#     section. A crate added without one, or a README that has lost its decisions, fails here.
+for dir in crates/*/; do
+  dir=${dir%/}
+  readme=$dir/README.md
+  name=$(sed -nE 's/^name = "([^"]+)"$/\1/p' "$dir/Cargo.toml" | head -n1)
+  if [[ ! -s "$readme" ]]; then
+    bad "$dir has no README.md (describe the crate and justify its decisions)"
+    continue
+  fi
+  [[ "$(head -n1 "$readme")" == "# $name" ]] || bad "$readme: its first line is not \"# $name\""
+  grep -qx '## Decisions' "$readme" || bad "$readme: no \"## Decisions\" section"
+done
+
 # 2. Every external requirement is an exact `=` pin (TC-3).
 awk '
   /^\[workspace\.dependencies\]$/ { deps = 1; next }
