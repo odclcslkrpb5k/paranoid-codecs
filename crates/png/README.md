@@ -137,7 +137,13 @@ if info.animation.is_some() {
     second image-sized buffer to allocate, zero and fault in: that was about 19 ms of a 12 MP
     photograph on a Xeon, and more on Cartouche's laptop, where first touches cost more. The
     move is in pieces as long as the gap between source and destination, so no piece
-    overwrites bytes not yet moved and no step can panic;
+    overwrites bytes not yet moved and no step can panic. 16-bit samples without a key are cut
+    to their high byte the same way (2026-12-21): a 16-bit grey photo had twice the png crate's
+    page faults. There the row above is read where it was inflated, which no output row reaches
+    but the first, so the first row is unfiltered from a copy;
+  - Sub and Average work out each pixel whole into an array and store it at once, as the png
+    crate writes them. At 2-byte pixels, Average written byte by byte through iterators took
+    about four times as long (a synthetic 16-bit grey, every row Average: 165 → 134 ms);
   - CRC-32 is sliced by 8;
   - pixels of a size fixed at compile time are unpacked with `as_chunks::<N>`, so no chunking
     can be asked for zero, and that path has no panic site.

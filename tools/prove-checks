@@ -192,6 +192,11 @@ plant_inflate_word_copy_overlapping() {
 plant_png_in_place_wrong_row_above() {
   sed -i 's/^            Some(above) => head\.get(above\.saturating_mul(stride)\.\.to)/            Some(above) => head.get(above.saturating_mul(stride | 1)..to)/' crates/png/src/pixels.rs
 }
+plant_png_strip_first_row_clobbered() {
+  # The second row of a 16-bit image reads its row above where it was inflated, which the first
+  # output row has overwritten, instead of the saved copy.
+  sed -i 's/^            1 => unfilter(kind, &first, line, bpp),$/            1 => unfilter(kind, head.get(1..from).unwrap_or_default(), line, bpp),/' crates/png/src/pixels.rs
+}
 plant_png_in_place_stale_rows() {
   # Rows past where the data breaks keep their inflated bytes instead of zeros.
   sed -i 's/^    raw\.truncate(done\.saturating_mul(stride));$/    raw.truncate(rows.saturating_mul(stride));/' crates/png/src/pixels.rs
@@ -308,6 +313,7 @@ plants=(
   "inflate_stored_read_ahead_kept|tests|inflates_what_miniz_oxide_deflates|a_stream_in_parts"
   "png_in_place_wrong_row_above|tests|samples differ"
   "png_in_place_stale_rows|tests|damaged_image_data_decodes_to_where_it_breaks_and_says_so"
+  "png_strip_first_row_clobbered|tests|samples differ"
   "lzw_string_shifted|tests|gif_decodes_a_tutorials_frame"
   "gif_interlace_misordered|tests|indices differ"
   "gif_surplus_data_damages|tests|damaged_data_decodes_to_where_it_breaks_and_says_so"

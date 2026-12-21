@@ -103,13 +103,18 @@ fn unfilter_pixels<const B: usize>(kind: u8, up: &[u8], line: &mut [u8]) -> bool
     let above = up.as_chunks::<B>().0;
     match kind {
         0 => {}
+        // Sub and Average as the png crate writes them: each pixel worked out whole into an
+        // array and stored at once, the left pixel kept in registers. (Average at 2-byte pixels
+        // took about four times as long written byte by byte through iterators.)
         1 => {
             let mut left = [0u8; B];
             for px in pixels {
-                for (b, l) in px.iter_mut().zip(&left) {
-                    *b = b.wrapping_add(*l);
+                let mut next = *px;
+                for (b, l) in next.iter_mut().zip(left) {
+                    *b = b.wrapping_add(l);
                 }
-                left = *px;
+                *px = next;
+                left = next;
             }
         }
         2 => {
@@ -120,11 +125,13 @@ fn unfilter_pixels<const B: usize>(kind: u8, up: &[u8], line: &mut [u8]) -> bool
         3 => {
             let mut left = [0u8; B];
             for (px, u) in pixels.iter_mut().zip(above) {
-                for ((b, l), u) in px.iter_mut().zip(&left).zip(u) {
-                    let mean = (u16::from(*l).wrapping_add(u16::from(*u))) >> 1;
+                let mut next = *px;
+                for ((b, l), u) in next.iter_mut().zip(left).zip(*u) {
+                    let mean = (u16::from(l).wrapping_add(u16::from(u))) >> 1;
                     *b = b.wrapping_add(u8::try_from(mean).unwrap_or(0));
                 }
-                left = *px;
+                *px = next;
+                left = next;
             }
         }
         4 => {
@@ -446,12 +453,17 @@ fn in_place(
     channels: Channels,
     available: usize,
     complete: bool,
+    sixteen: bool,
 ) -> Result<Image, Error> {
     let too_large = Error::TooLarge { width: size.width(), height: size.height() };
     let stride =
         usize::try_from(size.width()).map_err(|_e| too_large)?.saturating_mul(channels.count());
     let rows = usize::try_from(size.height()).map_err(|_e| too_large)?;
-    let done = unfilter_in_place(&mut raw, stride, rows, available, channels.count());
+    let done = if sixteen {
+        strip_in_place(&mut raw, stride, rows, available, channels.count())?
+    } else {
+        unfilter_in_place(&mut raw, stride, rows, available, channels.count())
+    };
     raw.truncate(done.saturating_mul(stride));
     raw.resize(stride.saturating_mul(rows), 0);
     let raster = Raster::new(size, channels, raw).map_err(|_e| too_large)?;
@@ -499,6 +511,64 @@ fn unfilter_in_place(
         move_down(raw, from.saturating_add(1), to, stride);
     }
     rows
+}
+
+/// [`unfilter_in_place`] for 16-bit samples, each written as its high byte (libpng's
+/// `png_set_strip_16`): `stride` output bytes a row, from `2 * stride` stored. The row above is
+/// read where it was inflated, which no output row reaches but the first's (output row `y` ends
+/// at `(y + 1) * stride`, and stored row `y` starts at `y * (2 * stride + 1) + 1`, no earlier
+/// from the second row on). So the first row is unfiltered from a copy. No second image-sized
+/// buffer: a 16-bit grey photo's page faults were twice the png crate's (Cartouche, 2026-12-21).
+fn strip_in_place(
+    raw: &mut [u8],
+    stride: usize,
+    rows: usize,
+    available: usize,
+    channels: usize,
+) -> Result<usize, Error> {
+    let stored = stride.saturating_mul(2);
+    let filtered = stored.saturating_add(1);
+    let bpp = channels.saturating_mul(2);
+    // The first row, unfiltered, kept as the second's row above.
+    let mut first = Vec::new();
+    first.try_reserve_exact(stored).map_err(|_e| Error::OutOfMemory)?;
+    for y in 0..rows {
+        let from = y.saturating_mul(filtered);
+        let to = y.saturating_mul(stride);
+        if from.saturating_add(filtered) > available {
+            return Ok(y);
+        }
+        let Some((head, tail)) = raw.split_at_mut_checked(from) else { return Ok(y) };
+        let Some((&mut kind, line)) = tail.get_mut(..filtered).and_then(<[u8]>::split_first_mut)
+        else {
+            return Ok(y);
+        };
+        let ok = match y {
+            0 => unfilter_first(kind, line, bpp),
+            1 => unfilter(kind, &first, line, bpp),
+            _ => {
+                let above = from.saturating_sub(filtered).saturating_add(1);
+                let up = head.get(above..from).unwrap_or_default();
+                unfilter(kind, up, line, bpp)
+            }
+        };
+        if !ok {
+            return Ok(y);
+        }
+        let high = |samples: &[u8], out: &mut [u8]| {
+            for (o, &[h, _]) in out.iter_mut().zip(samples.as_chunks::<2>().0) {
+                *o = h;
+            }
+        };
+        if y == 0 {
+            first.extend_from_slice(line);
+            let out = raw.get_mut(..stride).unwrap_or_default();
+            high(&first, out);
+        } else if let Some(out) = head.get_mut(to..to.saturating_add(stride)) {
+            high(line, out);
+        }
+    }
+    Ok(rows)
 }
 
 /// Moves the `len` bytes at `from` down to `to` (below `from`), the two possibly overlapping:
@@ -594,12 +664,12 @@ pub(crate) fn decode(
     raw.try_reserve_exact(raw_len.saturating_sub(available)).map_err(|_e| Error::OutOfMemory)?;
     raw.resize(raw_len, 0);
     if !header.interlaced
-        && header.depth == 8
+        && matches!(header.depth, 8 | 16)
         && p.key.is_none()
         && header.colour != ColourType::Indexed
         && channels.count() == expander_channels(header.colour)
     {
-        return in_place(raw, size, channels, available, complete);
+        return in_place(raw, size, channels, available, complete, header.depth == 16);
     }
     // An interlaced image's passes write all over it, so it starts zeroed. Otherwise rows come in
     // order: the output grows a row at a time, zeroed in cache just before the row is written,

@@ -333,6 +333,14 @@ Cartouche's idle run at b99f768: grey16 and palette at par, grey +13 ms; RGB +56
 trail by 5–10%). The zlib-written bacon photo is at par here (80 against 79 ms), so the
 encoder is not the difference; noise is.
 
+Step 9 (2026-12-21):
+- 16-bit images without a key are cut to 8 bits in place, so there is no second buffer.
+- Sub and Average work out each pixel whole, as the png crate writes them. Average at 2-byte
+  pixels was four times slower before.
+
+Synthetic 16-bit grey (every row Average): 165 → 134 ms (crate 113–123). The bacon 16-bit grey
+photo: 50 → 47 (50).
+
 ## 8. Milestones
 
 | | Milestone | State |
