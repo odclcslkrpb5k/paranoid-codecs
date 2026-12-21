@@ -81,6 +81,12 @@ fn a_reference_before_the_start_is_refused() {
     bits.extend([0, 0, 0, 0, 0]);
     let out = inflate(&pack_bits(&bits), BIG);
     assert_eq!(out.problem, Some(Error::DistanceTooFar { distance: 1, available: 0 }));
+    // With input after it, the fast loop meets the reference first (it runs only with a whole
+    // refill of input left): it must leave it to the checked step, which refuses it.
+    let mut padded = pack_bits(&bits);
+    padded.extend([0u8; 16]);
+    let out = inflate(&padded, BIG);
+    assert_eq!(out.problem, Some(Error::DistanceTooFar { distance: 1, available: 0 }));
 }
 
 /// Packs bits given in the order they are read (LSB-first per byte).

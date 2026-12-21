@@ -22,9 +22,10 @@
 //!   stopped, if it did not end cleanly.
 //! - Memory is reserved with `try_reserve`, so an allocation failure is an error, not an abort.
 //!
-//! Huffman codes of up to 9 bits are decoded through a 512-entry table; longer ones canonically,
-//! bit by bit. Table building is cheap and fixed in cost, so no stream can buy work out of
-//! proportion to its size.
+//! Huffman codes of up to 10 bits are decoded through a 1024-entry table, by a fast loop while
+//! the input and output have room and a checked step otherwise; longer codes canonically, bit by
+//! bit. Table building is cheap and fixed in cost, so no stream can buy work out of proportion to
+//! its size.
 
 use std::fmt;
 
@@ -323,15 +324,6 @@ impl<'a> Bits<'a> {
         Ok(usize::try_from(self.take(n)?).unwrap_or(0))
     }
 
-    /// Refills when fewer than 48 bits are buffered: then three fast-table codes (11 bits each)
-    /// can be read before the next refill.
-    #[inline]
-    fn top_up(&mut self) {
-        if self.count < 48 {
-            self.refill();
-        }
-    }
-
     /// Up to 15 bits of lookahead, zero-padded past the end, and how many of them are real.
     fn peek15(&mut self) -> (usize, u32) {
         if self.count < 15 {
@@ -359,33 +351,124 @@ impl<'a> Bits<'a> {
     }
 }
 
-/// A Huffman decoding table. Codes of up to [`FAST_BITS`] bits are found in one step through a
-/// 2^9-entry table indexed by the next input bits (LSB-first); an entry holds
-/// `(symbol << 4) | length`, or 0 for a longer code or no code. Longer codes, rare in practice,
-/// are decoded canonically, one bit at a time, from the counts of codes per length.
+/// A decoding table entry, or a decoded code: what the code means, ready to use.
 ///
-/// Building a table costs about 800 steps however the lengths are chosen, and allocates nothing.
-/// A stream of nothing but empty dynamic blocks still costs some 50 times more a byte than an
-/// ordinary one: [`DYNAMIC_BLOCK_WORK`] charges each block for that.
-struct Table<const FAST: usize = LITERAL_FAST> {
-    fast: [u16; FAST],
+/// - Bits 0–3: the code's length in bits (1 to 15).
+/// - Bits 4–6: its kind ([`LITERAL`], [`LENGTH`], [`END`], [`DISTANCE`] or [`SYMBOL`]).
+/// - Bits 8–11: the extra bits a length or distance takes.
+/// - Bits 16–31: the literal's byte, the length's or distance's base, or the symbol.
+///
+/// Zero is no entry: the code is longer than the fast table, or no symbol has it, or its symbol
+/// is outside the alphabet (literal/length 286 and 287, distance 30 and 31). Holding the base and
+/// extra bits in the entry saves the block loop a second lookup for each length and distance.
+type Entry = u32;
+/// The entry's code length.
+const CODE_BITS: Entry = 0x0f;
+/// The entry's kind.
+const KIND: Entry = 0x70;
+/// A literal byte.
+const LITERAL: Entry = 0x10;
+/// A match length: base and extra bits.
+const LENGTH: Entry = 0x20;
+/// The end of the block.
+const END: Entry = 0x30;
+/// A match distance: base and extra bits.
+const DISTANCE: Entry = 0x40;
+/// A plain symbol (the code-length alphabet's).
+const SYMBOL: Entry = 0x50;
+
+/// The bits of `entry`'s code.
+#[inline]
+fn code_bits(entry: Entry) -> u32 {
+    entry & CODE_BITS
+}
+
+/// The extra bits `entry` (a length or distance) takes.
+#[inline]
+fn extra_bits(entry: Entry) -> u32 {
+    entry.wrapping_shr(8) & 0x0f
+}
+
+/// `entry`'s value: a literal's byte, a length's or distance's base, a symbol.
+#[inline]
+fn value(entry: Entry) -> usize {
+    usize::try_from(entry.wrapping_shr(16)).unwrap_or(0)
+}
+
+/// An alphabet: what each of its symbols' entries holds.
+trait Alphabet {
+    /// The entry of `symbol`, whose code is `len` bits; zero if the symbol is outside the
+    /// alphabet.
+    fn entry(symbol: usize, len: u32) -> Entry;
+}
+
+/// Literal/length symbols (RFC 1951 §3.2.5): 0–255 literals, 256 the end, 257–285 lengths.
+struct LiteralLength;
+/// Distance symbols 0–29.
+struct Distance;
+/// The code-length alphabet of a dynamic block's header (RFC 1951 §3.2.7).
+struct CodeLength;
+
+/// `base` and `extra` as an entry's value and extra-bits fields.
+fn based(base: u16, extra: u8) -> Entry {
+    Entry::from(base).wrapping_shl(16) | Entry::from(extra).wrapping_shl(8)
+}
+
+impl Alphabet for LiteralLength {
+    fn entry(symbol: usize, len: u32) -> Entry {
+        let kind = match symbol {
+            0..=255 => LITERAL | Entry::try_from(symbol).unwrap_or(0).wrapping_shl(16),
+            256 => END,
+            _ => match symbol.checked_sub(257).and_then(|i| LENGTHS.get(i)) {
+                Some(&(base, extra)) => LENGTH | based(base, extra),
+                None => return 0,
+            },
+        };
+        kind | len
+    }
+}
+
+impl Alphabet for Distance {
+    fn entry(symbol: usize, len: u32) -> Entry {
+        match DISTANCES.get(symbol) {
+            Some(&(base, extra)) => DISTANCE | based(base, extra) | len,
+            None => 0,
+        }
+    }
+}
+
+impl Alphabet for CodeLength {
+    fn entry(symbol: usize, len: u32) -> Entry {
+        SYMBOL | Entry::try_from(symbol).unwrap_or(0).wrapping_shl(16) | len
+    }
+}
+
+/// A Huffman decoding table for alphabet `A`. Codes of up to `log2(FAST)` bits are found in one
+/// step through a fast table indexed by the next input bits (LSB-first), whose entries are ready
+/// to use ([`Entry`]). Longer codes, rare in practice, are decoded canonically, one bit at a time,
+/// from the counts of codes per length.
+///
+/// Building a table costs a fixed number of steps however the lengths are chosen, and allocates
+/// nothing. A stream of nothing but empty dynamic blocks still costs some 50 times more a byte
+/// than an ordinary one: [`DYNAMIC_BLOCK_WORK`] charges each block for that.
+struct Table<A, const FAST: usize> {
+    fast: [Entry; FAST],
     /// How many codes have each length, 0..=15.
     count: [u16; 16],
     /// Symbols in canonical order: by code length, then by symbol. At most 288 (the fixed
     /// literal/length code's); a table holds no heap memory, so building one allocates nothing.
     symbols: [u16; MAX_SYMBOLS],
+    alphabet: std::marker::PhantomData<A>,
 }
 
 /// The most symbols a code has: the literal/length alphabet, 288 with its two unused codes
 /// (RFC 1951 §3.2.6).
 const MAX_SYMBOLS: usize = 288;
 
-/// Entries of a literal/length or distance table: 2^10. Widths of 9 to 12 bits measured within 1%
-/// of each other on photographs and screenshots (C6, 2026-12-20); a code past the fast table is
-/// walked a bit at a time; 1024 two-byte entries (2 KiB) build quickly and sit in L1 cache.
-/// Entries holding two literals (as fdeflate's do) were tried and measured slower: photographs'
-/// literal codes are too long to pair, and the wider entries and their build cost more than
-/// screenshots gained (C6, 2026-12-20).
+/// Entries of a literal/length table: 2^10. Widths of 9 to 12 bits measured within 1% of each
+/// other on photographs and screenshots (C6, 2026-12-20, and on a real photo's wall time,
+/// 2026-12-21); a code past the fast table is walked a bit at a time; 1024 four-byte entries
+/// (4 KiB) build quickly and sit in L1 cache.
 const LITERAL_FAST: usize = 1 << 10;
 /// Entries of a distance table: as many.
 const DISTANCE_FAST: usize = LITERAL_FAST;
@@ -394,7 +477,12 @@ const CODE_LENGTH_FAST: usize = 1 << 7;
 // The longest Huffman code DEFLATE allows (RFC 1951 §3.2.7).
 const MAX_BITS: u32 = 15;
 
-impl<const FAST: usize> Table<FAST> {
+/// A block's literal/length table.
+type Literals = Table<LiteralLength, LITERAL_FAST>;
+/// A block's distance table.
+type Distances = Table<Distance, DISTANCE_FAST>;
+
+impl<A: Alphabet, const FAST: usize> Table<A, FAST> {
     /// The bits the fast table covers.
     const BITS: u32 = FAST.trailing_zeros();
 
@@ -444,14 +532,14 @@ impl<const FAST: usize> Table<FAST> {
             return Err(Error::BadCodeLengths);
         }
         let mut symbols = [0u16; MAX_SYMBOLS];
-        let mut fast = [0u16; FAST];
+        let mut fast = [0; FAST];
         for (symbol, &len) in lengths.iter().enumerate() {
             if len == 0 {
                 continue;
             }
-            let symbol = u16::try_from(symbol).map_err(|_ignored| Error::BadCodeLengths)?;
             let at = offsets.get_mut(usize::from(len)).ok_or(Error::BadCodeLengths)?;
-            *symbols.get_mut(*at).ok_or(Error::BadCodeLengths)? = symbol;
+            *symbols.get_mut(*at).ok_or(Error::BadCodeLengths)? =
+                u16::try_from(symbol).map_err(|_ignored| Error::BadCodeLengths)?;
             *at = at.saturating_add(1);
             let slot = next.get_mut(usize::from(len)).ok_or(Error::BadCodeLengths)?;
             let code = *slot;
@@ -461,34 +549,41 @@ impl<const FAST: usize> Table<FAST> {
                 continue;
             }
             let reversed = code.reverse_bits().checked_shr(32u32.saturating_sub(bits)).unwrap_or(0);
-            let entry =
-                symbol.checked_shl(4).map(|s| s | u16::from(len)).ok_or(Error::BadCodeLengths)?;
+            let entry = A::entry(symbol, bits);
             let step = 1usize.checked_shl(bits).ok_or(Error::BadCodeLengths)?;
             let start = usize::try_from(reversed).map_err(|_ignored| Error::BadCodeLengths)?;
-            for slot in fast.iter_mut().skip(start).step_by(step) {
+            // Every index whose low `bits` bits are the code: `start`, then every `step`.
+            let mut index = start;
+            while let Some(slot) = fast.get_mut(index) {
                 *slot = entry;
+                index = index.saturating_add(step);
             }
         }
-        Ok(Self { fast, count, symbols })
+        Ok(Self { fast, count, symbols, alphabet: std::marker::PhantomData })
     }
 
-    /// The fast-table entry for the next bits of `buf`.
+    /// The fast-table entry for the next bits of `buf` (zero for a code longer than the table, or
+    /// none).
     #[inline]
-    fn entry(&self, buf: u64) -> u16 {
+    fn entry(&self, buf: u64) -> Entry {
+        // The index is masked to the table's size, so the lookup is never out of range.
         let index = usize::try_from(buf & u64::try_from(FAST.wrapping_sub(1)).unwrap_or(0));
         self.fast.get(index.unwrap_or(0)).copied().unwrap_or(0)
     }
 
+    /// The next code's entry, consumed: through the fast table when it holds it, otherwise
+    /// canonically, as zlib's puff decodes. Fails for a pattern no symbol has, a symbol outside
+    /// the alphabet, or input that ends first.
     #[inline]
-    fn decode(&self, bits: &mut Bits<'_>) -> Result<usize, Error> {
+    fn decode(&self, bits: &mut Bits<'_>) -> Result<Entry, Error> {
         let (lookahead, available) = bits.peek15();
         let entry = self.fast.get(lookahead & FAST.wrapping_sub(1)).copied().unwrap_or(0);
-        let len = u32::from(entry & 0x0f);
+        let len = code_bits(entry);
         if entry != 0 && len <= available {
             bits.consume(len);
-            return Ok(usize::from(entry >> 4));
+            return Ok(entry);
         }
-        // Canonical decoding (as in zlib's puff): the code's bits arrive most significant first.
+        // Canonical decoding: the code's bits arrive most significant first.
         let mut code = 0u32;
         let mut first = 0u32;
         let mut index = 0usize;
@@ -504,8 +599,12 @@ impl<const FAST: usize> Table<FAST> {
             if let Some(position) = code.checked_sub(first).filter(|&p| p < count) {
                 let at = index.saturating_add(usize::try_from(position).unwrap_or(usize::MAX));
                 let symbol = self.symbols.get(at).copied().ok_or(Error::BadSymbol)?;
+                let entry = A::entry(usize::from(symbol), len);
+                if entry == 0 {
+                    return Err(Error::BadSymbol);
+                }
                 bits.consume(len);
-                return Ok(usize::from(symbol));
+                return Ok(entry);
             }
             index = index.saturating_add(usize::try_from(count).unwrap_or(0));
             first = first.saturating_add(count).wrapping_shl(1);
@@ -558,7 +657,7 @@ struct Inflater<'a> {
     bits: Bits<'a>,
     out: Output,
     /// The fixed-code tables, built at most once per stream.
-    fixed: Option<(Table, Table<DISTANCE_FAST>)>,
+    fixed: Option<(Literals, Distances)>,
     /// Work charged for blocks, and the allowance.
     spent: u64,
     max_work: u64,
@@ -632,7 +731,7 @@ impl<'a> Inflater<'a> {
                     _ => 8,
                 };
             }
-            (Table::<LITERAL_FAST>::build(&lengths)?, Table::<DISTANCE_FAST>::build(&[5u8; 30])?)
+            (Literals::build(&lengths)?, Distances::build(&[5u8; 30])?)
         };
         let result = self.codes(&tables.0, &tables.1);
         self.fixed = Some(tables);
@@ -653,14 +752,14 @@ impl<'a> Inflater<'a> {
                 *slot = len;
             }
         }
-        let code_length_table = Table::<CODE_LENGTH_FAST>::build(&code_lengths)?;
+        let code_length_table = Table::<CodeLength, CODE_LENGTH_FAST>::build(&code_lengths)?;
 
         let total = literal_count.saturating_add(distance_count);
         // At most 286 + 30 lengths, on the stack: an empty block allocates nothing.
         let mut all = [0u8; 316];
         let mut filled = 0usize;
         while filled < total {
-            let symbol = code_length_table.decode(&mut self.bits)?;
+            let symbol = value(code_length_table.decode(&mut self.bits)?);
             let (value, repeat) = match symbol {
                 0..=15 => (u8::try_from(symbol).map_err(|_ignored| Error::BadSymbol)?, 1),
                 16 => {
@@ -690,12 +789,12 @@ impl<'a> Inflater<'a> {
         if literal_lengths.get(256).copied().unwrap_or(0) == 0 {
             return Err(Error::BadCodeLengths);
         }
-        let literals = Table::<LITERAL_FAST>::build(literal_lengths)?;
-        let distances = Table::<DISTANCE_FAST>::build(distance_lengths)?;
+        let literals = Literals::build(literal_lengths)?;
+        let distances = Distances::build(distance_lengths)?;
         self.codes(&literals, &distances)
     }
 
-    fn codes(&mut self, literals: &Table, distances: &Table<DISTANCE_FAST>) -> Result<(), Error> {
+    fn codes(&mut self, literals: &Literals, distances: &Distances) -> Result<(), Error> {
         codes(&mut self.out, &mut self.bits, literals, distances)
     }
 }
@@ -885,71 +984,179 @@ const SHORT_MATCH: usize = 32;
 /// small enough to stay in cache until written.
 const OUTPUT_STEP: usize = 64 << 10;
 
-/// The literal/length and distance codes of a Huffman block, to its end-of-block code. The output
-/// and the bit reader are separate arguments, so the compiler knows writing one leaves the other.
+/// The literal/length and distance codes of a Huffman block, to its end-of-block code: the fast
+/// loop ([`fast_codes`]) while it can, and a checked step for whatever it leaves (a code longer
+/// than the fast tables, the block's end, a bad code, or the last bytes of the input or the
+/// output). The output and the bit reader are separate arguments, so the compiler knows writing
+/// one leaves the other.
 fn codes(
     out: &mut Output,
     bits: &mut Bits<'_>,
-    literals: &Table,
-    distances: &Table<DISTANCE_FAST>,
+    literals: &Literals,
+    distances: &Distances,
 ) -> Result<(), Error> {
     loop {
-        bits.top_up();
-        // Up to three literals straight from the fast table before anything else: a refill
-        // leaves at least 48 bits, and a code is at most 15, so no refill is needed between
-        // them. Anything else (a length, the end of the block, a code past the fast table, or
-        // the end of the input) is left to the general step below.
-        // The bit buffer and count in locals for these steps, written back once after them.
-        let (mut buf, mut count) = (bits.buf, bits.count);
-        let mut pushed = Ok(());
-        for _ in 0..3 {
-            let entry = literals.entry(buf);
-            let len = u32::from(entry & 0x0f);
-            let Ok(byte) = u8::try_from(entry >> 4) else { break };
-            if entry == 0 || len > count {
+        fast_codes(out, bits, literals, distances)?;
+        let entry = literals.decode(bits)?;
+        match entry & KIND {
+            LITERAL => out.push(u8::try_from(value(entry)).map_err(|_e| Error::BadSymbol)?)?,
+            LENGTH => {
+                let length = value(entry).saturating_add(bits.extra(extra_bits(entry))?);
+                let entry = distances.decode(bits)?;
+                let distance = value(entry).saturating_add(bits.extra(extra_bits(entry))?);
+                out.copy_match(distance, length)?;
+            }
+            END => return Ok(()),
+            _ => return Err(Error::BadSymbol),
+        }
+    }
+}
+
+/// Output room the fast loop keeps ahead of its writing: the longest match (258 bytes) and the
+/// most a match's last chunk runs past it (16).
+const FAST_ROOM: usize = 258 + 16;
+/// The most bits one literal/length code, its extra bits, a distance code and its extra bits
+/// take from the fast tables: 10 + 5 + 10 + 13. The fast loop refills before a match when fewer
+/// are buffered.
+const MATCH_BITS: u32 = LITERAL_FAST.trailing_zeros() + 5 + DISTANCE_FAST.trailing_zeros() + 13;
+/// The bit count after a refill of a count `c` of at most 63: `c` plus its whole bytes' worth
+/// up to 63, which is `c | 56` (`0b11_1000`) for every such `c`.
+const REFILLED: u32 = 0b11_1000;
+/// Literals decoded per refill: a refill leaves at least 56 bits, and a fast code is at most 10.
+const LITERALS_PER_REFILL: usize = 4;
+
+/// The fast loop: codes decoded and written with nothing checked per symbol but what the input
+/// itself decides. It runs while a whole 8-byte refill is left in the input and [`FAST_ROOM`] in
+/// the output (grown ahead first), and leaves everything else to [`codes`]' checked step,
+/// returning with the bit reader and output exactly where it stopped:
+/// - a refill on every pass, with no branch on how many bits are left (as fdeflate's): the
+///   word's bytes that fit are counted, and its bits past those are the next bytes' own;
+/// - up to [`LITERALS_PER_REFILL`] literals from the fast table;
+/// - a length and its distance decoded in full before anything is consumed, so a code it cannot
+///   take (longer than the fast tables, the block's end, a bad code, a distance before the
+///   start) leaves the reader untouched for the checked step;
+/// - a match copied in chunks of 16 or 8 bytes, the last one running past its end into the room
+///   kept, which later output overwrites ([`copy_fast`]).
+fn fast_codes(
+    out: &mut Output,
+    bits: &mut Bits<'_>,
+    literals: &Literals,
+    distances: &Distances,
+) -> Result<(), Error> {
+    if out.limit.saturating_sub(out.pos) >= FAST_ROOM {
+        out.ensure(FAST_ROOM)?;
+    }
+    let input = bits.input;
+    let (mut pos, mut buf, mut count) = (bits.pos, bits.buf, bits.count);
+    let o = out.buf.as_mut_slice();
+    let mut at = out.pos;
+    // The last position with the room kept after it; none in an output shorter than that.
+    let Some(last) = o.len().checked_sub(FAST_ROOM) else { return Ok(()) };
+    while at <= last {
+        let Some(word) = input.get(pos..).and_then(<[u8]>::first_chunk::<8>) else { break };
+        // count <= 63 here: 63 - count fits, and the bytes it allows are whole bytes.
+        buf |= u64::from_le_bytes(*word).wrapping_shl(count);
+        pos = pos.wrapping_add(usize::try_from(63u32.wrapping_sub(count) >> 3).unwrap_or(0));
+        count |= REFILLED;
+        let mut entry = literals.entry(buf);
+        for _ in 0..LITERALS_PER_REFILL {
+            if entry & KIND != LITERAL {
                 break;
             }
+            if let Some(slot) = o.get_mut(at) {
+                *slot = u8::try_from(value(entry) & 0xff).unwrap_or(0);
+            }
+            at = at.wrapping_add(1);
+            let len = code_bits(entry);
             buf = buf.wrapping_shr(len);
-            count = count.saturating_sub(len);
-            pushed = out.push(byte);
-            if pushed.is_err() {
-                break;
+            count = count.wrapping_sub(len);
+            entry = literals.entry(buf);
+        }
+        match entry & KIND {
+            LITERAL => continue,
+            LENGTH => {}
+            _ => break,
+        }
+        if count < MATCH_BITS {
+            // A second refill: the length's entry, from the low bits, stays as it is.
+            let Some(word) = input.get(pos..).and_then(<[u8]>::first_chunk::<8>) else { break };
+            buf |= u64::from_le_bytes(*word).wrapping_shl(count);
+            pos = pos.wrapping_add(usize::try_from(63u32.wrapping_sub(count) >> 3).unwrap_or(0));
+            count |= REFILLED;
+        }
+        let mut used = code_bits(entry);
+        let extra = extra_bits(entry);
+        let mask = |n: u32| 1u64.wrapping_shl(n).wrapping_sub(1);
+        let length = value(entry)
+            .wrapping_add(usize::try_from(buf.wrapping_shr(used) & mask(extra)).unwrap_or(0));
+        used = used.wrapping_add(extra);
+        let dist = distances.entry(buf.wrapping_shr(used));
+        if dist & KIND != DISTANCE {
+            break;
+        }
+        used = used.wrapping_add(code_bits(dist));
+        let extra = extra_bits(dist);
+        let distance = value(dist)
+            .wrapping_add(usize::try_from(buf.wrapping_shr(used) & mask(extra)).unwrap_or(0));
+        used = used.wrapping_add(extra);
+        if distance > at {
+            // Before the start: the checked step reports it.
+            break;
+        }
+        buf = buf.wrapping_shr(used);
+        count = count.wrapping_sub(used);
+        copy_fast(o, at, distance, length);
+        at = at.wrapping_add(length);
+    }
+    (bits.pos, bits.buf, bits.count) = (pos, buf, count);
+    out.pos = at;
+    Ok(())
+}
+
+/// Copies a match of `length` (at most 258) from `distance` (1 to `at`) back to `at`, in
+/// chunks: 16 bytes for a distance of 16 or more, 8 for 8 to 15. A shorter distance repeats a
+/// period of under 8 bytes: its first bytes are copied one at a time until a whole number of
+/// periods, 8 bytes or more, lies behind, then 8 at a time from that far back, which holds the
+/// same bytes. Each chunk's source is output already written. The last chunk runs up to 15 bytes
+/// past the match, inside the room [`fast_codes`] keeps.
+#[inline]
+fn copy_fast(o: &mut [u8], at: usize, distance: usize, length: usize) {
+    if distance >= 16 {
+        copy_chunks::<16>(o, at, distance, 0, length);
+    } else if distance >= 8 {
+        copy_chunks::<8>(o, at, distance, 0, length);
+    } else if distance > 0 {
+        // The period's smallest multiple of 8 bytes or more: 8 to 14.
+        let period = distance.wrapping_mul(8usize.div_ceil(distance));
+        let head = period.wrapping_sub(distance).min(length);
+        for i in 0..head {
+            let from = at.wrapping_add(i).wrapping_sub(distance);
+            let byte = o.get(from).copied().unwrap_or(0);
+            if let Some(slot) = o.get_mut(at.wrapping_add(i)) {
+                *slot = byte;
             }
         }
-        (bits.buf, bits.count) = (buf, count);
-        pushed?;
-        // The fast table first, inline; a longer code, or the input's end, takes the
-        // general path.
-        let entry = literals.entry(bits.buf);
-        let len = u32::from(entry & 0x0f);
-        let symbol = if entry != 0 && len <= bits.count {
-            bits.consume(len);
-            usize::from(entry >> 4)
-        } else {
-            literals.decode(bits)?
-        };
-        if let Ok(byte) = u8::try_from(symbol) {
-            out.push(byte)?;
-            continue;
-        }
-        if symbol == 256 {
-            return Ok(());
-        }
-        let index = symbol.checked_sub(257).ok_or(Error::BadSymbol)?;
-        let (base, extra) = LENGTHS.get(index).copied().ok_or(Error::BadSymbol)?;
-        let length = usize::from(base).saturating_add(bits.extra(u32::from(extra))?);
-        // The distance code inline too: after a refill to 48 bits, the length's code (at most
-        // 15 bits) and extra bits (5) leave at least 28, enough for most distance codes.
-        let entry = distances.entry(bits.buf);
-        let len = u32::from(entry & 0x0f);
-        let dist_symbol = if entry != 0 && len <= bits.count {
-            bits.consume(len);
-            usize::from(entry >> 4)
-        } else {
-            distances.decode(bits)?
-        };
-        let (base, extra) = DISTANCES.get(dist_symbol).copied().ok_or(Error::BadSymbol)?;
-        let distance = usize::from(base).saturating_add(bits.extra(u32::from(extra))?);
-        out.copy_match(distance, length)?;
+        copy_chunks::<8>(o, at, period, head, length);
+    }
+}
+
+/// Copies `N`-byte chunks to `at + done`, `at + done + N`, ... up to `at + length`, each from
+/// `distance` (at least `N`) back.
+#[inline]
+fn copy_chunks<const N: usize>(
+    o: &mut [u8],
+    at: usize,
+    distance: usize,
+    done: usize,
+    length: usize,
+) {
+    let mut i = done;
+    while i < length {
+        let to = at.wrapping_add(i);
+        let Some((head, tail)) = o.split_at_mut_checked(to) else { return };
+        let from = head.get(to.wrapping_sub(distance)..).and_then(<[u8]>::first_chunk::<N>);
+        let (Some(from), Some(to)) = (from, tail.first_chunk_mut::<N>()) else { return };
+        *to = *from;
+        i = i.wrapping_add(N);
     }
 }

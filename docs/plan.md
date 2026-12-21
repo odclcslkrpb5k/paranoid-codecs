@@ -302,6 +302,25 @@ rows Avg-filtered. An Avg-only bacon photo (`photo-bacon-rgb-avg`) shows Avg's u
 costing almost nothing next to inflating, so that photo's gap is inflate's. The row stays in
 the gate.
 
+Step 7 (2026-12-21, the owner: "let's exhaust the options on the table ... the decompressor
+inner loop first"): inflate's block loop rewritten on fdeflate's design, in safe Rust.
+- Fast-table entries are 32 bits, holding a literal's byte or a length's or distance's base and
+  extra bits.
+- A fast loop runs while 8 input bytes and 274 output bytes are left, with a branch-free
+  refill, up to four literals per refill, a match decoded in full before it is consumed, and
+  copies in 16- or 8-byte chunks.
+- Everything else takes the checked step.
+
+In-process, ours against the crate:
+- bacon RGB: 108 → 89 ms (91);
+- RGBA: 142 → 102 (102);
+- grey: 48 → 37 (41);
+- grey16: 70 → 47 (52);
+- Avg: 100 → 64 (71);
+- 4K screenshot: 18 → 15.5 (14.5).
+
+The synthetic noise photos gained less: 12 MP 203 → 188 (172).
+
 ## 8. Milestones
 
 | | Milestone | State |

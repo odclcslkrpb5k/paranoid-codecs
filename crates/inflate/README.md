@@ -57,30 +57,50 @@ let out = paranoid_inflate::zlib_with(&input, options, &mut work);
   the caller knows the size), and its zeroed length runs 64 KiB ahead of the writing. *Why:*
   `Vec::push` paid for its length and capacity on every byte. Zeroing the whole output first
   wrote it twice, the first time out of cache.
-- **Up to three literals per refill, and a match's codes inline.** A refill leaves at least 48
-  bits, enough for three literal codes, or for a length code, its extra bits, a distance code
-  and most of its extra bits. So the loop takes those straight from the fast tables. Anything
-  else (a long code, the end of the input) takes the general path, which checks every read.
-  *Why:* the refill check and the bit state's trips to memory were most of a literal's cost.
-  `tests/inflate.rs` cuts a stream at every byte and requires each result to be a prefix of the
-  true output, so no path can read the padding past the end as data.
+- **A fast loop, and a checked step for everything else (2026-12-21).** The design is
+  fdeflate's (the png crate's decompressor), written again in safe Rust:
+  - fast-table entries are 32 bits and say what the code means: a literal and its byte, a
+    length or distance with its base and extra bits, or the block's end. A length or distance
+    needs no second lookup;
+  - the loop runs while a whole 8-byte refill is left in the input and room for the longest
+    match (258 bytes) plus 16 is left in the output, grown ahead first. Its only per-symbol
+    checks are what the input itself decides;
+  - it refills on every pass with no branch on the bits left (`count | 56`);
+  - it takes up to four literals per refill;
+  - it decodes a length and its distance in full before consuming anything. So a code it
+    cannot take (longer than the fast tables, the block's end, a bad code, a distance before
+    the start) leaves the bit reader untouched for the checked step, which reports it;
+  - it copies matches in 16- or 8-byte chunks. The last chunk runs into the room kept, and
+    later output overwrites it. A distance under 8 is copied a byte at a time until a whole
+    number of periods, 8 bytes or more, lies behind, then 8 bytes at a time from that far back.
+
+  *Why:* the earlier loop paid a `Result`, a length check and a bounds check on every byte.
+  On the owner's 9 MP photo the decode went from 108 to 89 ms (the png crate 91); 8-bit grey
+  went from 48 to 37 (41); a 4K screenshot from 18 to 15.5 (14.5).
+
+  The checks it drops are made unnecessary, not skipped:
+  - `tests/inflate.rs` cuts a stream at every byte and requires each result to be a prefix of
+    the true output, so neither path can read past the input as data;
+  - references before the start are tested with input left for the fast loop;
+  - planted bugs in the distance check and the short-period copy are caught
+    (`tools/prove-checks`).
 - **Tried and measured slower (2026-12-20).** These are kept out, so they are not tried again
   blind:
   - fast-table entries holding two literals (fdeflate's): photographs' literal codes are too
     long to pair, and the wider 32-bit entries and their pairing pass cost more than screenshots
     gained;
   - keeping the block loop out of line;
-  - fast tables of 9, 11 or 12 bits (and 12 bits again on wall time, 2026-12-21: no change).
+  - fast tables of 9, 11 or 12 bits (and 12 bits again on wall time, 2026-12-21: no change;
+    11 and 12 again with the fast loop, the same day: within noise).
 - **Speed in safe Rust.** Measured with `tools/speed` against the png crate's fdeflate
   (docs/plan.md §7a):
   - the bit reader refills eight bytes at once;
-  - the block loop reads the fast table inline and takes the output and the bit reader as
-    separate arguments;
-  - a short back-reference (at most 32 bytes, at a distance of 8 or more) is copied a 64-bit
-    word at a time. The last word runs past the end into the zeroed room ahead, which later
-    output overwrites. A word's source is all written output, since the distance is a word or
-    more. This took 7–12% off photographs' wall time; 16-byte words were no faster;
-  - longer back-references are copied whole periods at a time. An overlapping copy repeats with the
+  - the block loop takes the output and the bit reader as separate arguments;
+  - in the checked step, a short back-reference (at most 32 bytes, at a distance of 8 or more)
+    is copied a 64-bit word at a time. The last word runs past the end into the zeroed room
+    ahead, which later output overwrites. A word's source is all written output, since the
+    distance is a word or more;
+  - in the checked step, longer back-references are copied whole periods at a time. An overlapping copy repeats with the
     reference's period, so a source a whole number of periods back holds the same bytes.
 
   *Why:* no `unsafe` code, by the owner's rule (docs/plan.md §7). The copy alone fixed an 8.5×
