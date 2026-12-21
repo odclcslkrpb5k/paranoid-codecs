@@ -17,7 +17,7 @@
 #[expect(dead_code, reason = "this file does not run the reference decoder")]
 mod common;
 
-use common::{Spec, chunk, compressed_parts, ihdr, png, samples_per_pixel, value};
+use common::{Spec, chunk, compressed_parts, filtered, ihdr, png, samples_per_pixel, value};
 use paranoid_png::{Frames, Limits, decode_metered};
 use std::time::Instant;
 
@@ -176,10 +176,17 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
     let mut tiny_chunks = image(2, 8, 256, 256, false);
     tiny_chunks.idat_size = 1;
     let frames = tiny_frames(20_000);
+    // Stored deflate blocks (compression level 0): since the inflate rewrite each costs about a
+    // copy, but every byte is still charged as inflated (Cartouche, 2026-12-21).
+    let stored_spec = image(6, 8, 1024, 1024, false);
+    let raw = filtered(&stored_spec, 1024, 1024, &stored_spec.samples);
+    let stored =
+        with_stream(&stored_spec, &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 0), 1 << 16);
 
     let classes: Vec<(&str, Run)> = vec![
         ("RGB, 8 bits, 1024 square", Box::new(decode(png(&image(2, 8, 1024, 1024, false))))),
         ("indexed, 8 bits", Box::new(decode(png(&image(3, 8, 1024, 1024, false))))),
+        ("RGBA, 8 bits, stored blocks", Box::new(decode(stored))),
         ("grey, 1 bit, interlaced", Box::new(decode(png(&image(0, 1, 2048, 2048, true))))),
         ("RGBA, 16 bits, interlaced", Box::new(decode(png(&image(6, 16, 512, 512, true))))),
         ("one-byte IDAT chunks", Box::new(decode(png(&tiny_chunks)))),
