@@ -3,8 +3,8 @@
 Image codecs held to the [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript):
 no dependencies, no `unsafe`, no panics, every limit enforced before allocating, fuzzed,
 mutation-tested, and checked against an independent reference decoder. Shared by
-[Mainsheet](https://github.com/odclcslkrpb5k/mainsheet) (a paranoid PDF viewer) and, if it
-proves faster than what it uses now, [Cartouche](https://github.com/odclcslkrpb5k/cartouche)
+[Mainsheet](https://github.com/odclcslkrpb5k/mainsheet) (a paranoid PDF viewer) and
+[Cartouche](https://github.com/odclcslkrpb5k/cartouche)
 (an image viewer).
 
 ## Crates

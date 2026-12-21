@@ -7,8 +7,9 @@
 //! of jdcolor.c.
 
 use crate::decoder::{Decoded, Plane, ceil_u64};
-use crate::{ColorSpace, Error, Image, Scale, Transform};
+use crate::{ColorSpace, Error, Image, Scale, Transform, push, repeated};
 use paranoid_pixels::{Channels, Raster, Size};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How a plane becomes output rows: libjpeg-turbo's choice (jdsample.c, `jinit_upsampler`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +25,6 @@ enum Method {
     },
 }
 
-/// A plane, sized and ready to upsample.
 /// Output rows from the planes: upsampling and colour conversion, row by row, each row
 /// depending only on the planes (read-only), so bands of rows are independent.
 struct Fill<'s, 'p> {
@@ -37,10 +37,15 @@ struct Fill<'s, 'p> {
 
 impl Fill<'_, '_> {
     /// Output rows from `first`, as many as whole rows fit in `samples`.
-    fn rows(&self, first: usize, samples: &mut [u8]) {
+    fn rows(&self, first: usize, samples: &mut [u8]) -> Result<(), Error> {
         let (components, width, ycc) = (self.components, self.width, self.ycc);
-        let mut rows = vec![vec![0u8; width.saturating_add(1)]; components];
-        let mut scratch = Vec::with_capacity(width);
+        // A row of samples for each component (at most 4), and a row of sums.
+        let mut rows = [const { Vec::new() }; 4];
+        for row in rows.iter_mut().take(components) {
+            *row = repeated(width.saturating_add(1), 0u8)?;
+        }
+        let mut scratch = Vec::new();
+        scratch.try_reserve_exact(width).map_err(|_e| Error::OutOfMemory)?;
         let row_len = width.saturating_mul(components).max(1);
         // Counted by hand: an open range carries an overflow panic.
         let mut y = first;
@@ -81,9 +86,11 @@ impl Fill<'_, '_> {
             }
             y = y.saturating_add(1);
         }
+        Ok(())
     }
 }
 
+/// A plane, sized and ready to upsample.
 struct Source<'a> {
     plane: &'a Plane,
     /// The samples that hold image data across and down (`downsampled_width` and `_height`).
@@ -126,7 +133,6 @@ fn method(decoded: &Decoded, plane: &Plane, width: usize, fancy: bool) -> Result
     })
 }
 
-/// Output row `y` of `src`, `width` samples, into `out`.
 /// Output row `y` of `src`: the plane's own row where it is full size, else upsampled into
 /// `buf`.
 fn upsampled<'a>(
@@ -142,6 +148,7 @@ fn upsampled<'a>(
     buf
 }
 
+/// Output row `y` of `src`, upsampled into `out`.
 fn upsample(src: &Source<'_>, y: usize, out: &mut [u8], scratch: &mut Vec<u32>) {
     match src.method {
         Method::Full => copy_row(src.row(y), out),
@@ -371,12 +378,14 @@ impl Ycc {
 /// The planes of `decoded`, upsampled to the output size and interleaved, converted as
 /// `transform` and `invert` say.
 pub(crate) fn assemble(
-    decoded: &Decoded,
+    decoded: &mut Decoded,
     scale: Scale,
     transform: Transform,
     invert: bool,
     threads: usize,
 ) -> Result<Image, Error> {
+    let output = decoded.output.take();
+    let decoded = &*decoded;
     let info = &decoded.info;
     let eighths = u64::try_from(scale.eighths()).unwrap_or(8);
     let side = |n: u32| u64::from(n).saturating_mul(eighths).div_ceil(8);
@@ -390,7 +399,7 @@ pub(crate) fn assemble(
     let (iw, ih) = (u64::from(info.width), u64::from(info.height));
     let (max_h, max_v) =
         (u64::try_from(decoded.max_h).unwrap_or(1), u64::try_from(decoded.max_v).unwrap_or(1));
-    let mut sources = Vec::with_capacity(decoded.planes.len());
+    let mut sources = Vec::new();
     for plane in &decoded.planes {
         // jdmaster.c: downsampled_width = ceil(width × h × size / (max_h × 8)).
         let block = u64::try_from(plane.block_size).unwrap_or(8);
@@ -400,7 +409,7 @@ pub(crate) fn assemble(
         let dh = ceil_u64(ih.saturating_mul(v).saturating_mul(block), max_v.saturating_mul(8));
         let (dw, dh) = (usize::try_from(dw).unwrap_or(0), usize::try_from(dh).unwrap_or(0));
         let method = method(decoded, plane, dw, fancy)?;
-        sources.push(Source { plane, width: dw.min(plane.stride), height: dh, method });
+        push(&mut sources, Source { plane, width: dw.min(plane.stride), height: dh, method })?;
     }
     let components = sources.len();
     let space = match (transform, components) {
@@ -414,13 +423,24 @@ pub(crate) fn assemble(
         .ok_or(Error::Unsupported("other than 1 to 4 components"))?;
     let too_large = Error::TooLarge { width: info.width, height: info.height };
     let len = paranoid_pixels::sample_len(out_size, channels).map_err(|_e| too_large)?;
-    let mut samples = vec![0u8; len];
+    let ready = output.filter(|ready| ready.len() == len);
+    let mut samples = match ready {
+        Some(ready) => ready,
+        None => repeated(len, 0u8)?,
+    };
     let row_len = width.saturating_mul(components).max(1);
     let fill = Fill { sources: &sources, space, components, width, ycc: &ycc };
     let band_rows = height.div_ceil(threads.max(1)).max(1);
+    // Set by a band that could not have its row buffers; read once every band is done.
+    let short = AtomicBool::new(false);
     crate::bands(&mut samples, band_rows.saturating_mul(row_len), |index, out| {
-        fill.rows(index.saturating_mul(band_rows), out);
+        if fill.rows(index.saturating_mul(band_rows), out).is_err() {
+            short.store(true, Ordering::Relaxed);
+        }
     });
+    if short.into_inner() {
+        return Err(Error::OutOfMemory);
+    }
     if invert && components == 4 {
         for s in &mut samples {
             *s = !*s;

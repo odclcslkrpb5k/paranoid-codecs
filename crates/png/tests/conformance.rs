@@ -114,6 +114,50 @@ fn transparency(spec: &Spec) -> Option<Vec<u8>> {
     }
 }
 
+/// Bits of a `tRNS` key above the image's depth are passed over, as libpng does. Until 2026-12-21
+/// such a key matched nothing.
+#[test]
+fn a_key_with_bits_above_the_depth_matches_by_its_low_bits() {
+    for (colour, depth) in [(0, 1), (0, 2), (0, 4), (0, 8), (0, 16), (2, 8), (2, 16)] {
+        for interlace in [false, true] {
+            let mut s = spec(colour, depth, (17, 13), 3);
+            s.interlace = interlace;
+            s.trns = transparency(&s);
+            let clean = decode(&png(&s), Limits::default()).unwrap();
+            let alpha = clean.raster.channels().count();
+            assert!(clean.raster.samples().chunks(alpha).any(|p| p[alpha - 1] == 0));
+            // The least bit above the depth, and all of them; at 16 bits there are none.
+            for high in [1u32 << depth, 0xFFFF << depth] {
+                let high = ((high & 0xFFFF) as u16).to_be_bytes();
+                let mut dirty = s.clone();
+                for pair in dirty.trns.as_mut().unwrap().chunks_mut(2) {
+                    pair[0] |= high[0];
+                    pair[1] |= high[1];
+                }
+                let name = format!("colour {colour} depth {depth} interlace {interlace} {high:?}");
+                let data = png(&dirty);
+                assert!(compare(&name, &data), "{name}: libpng refused it");
+                assert_eq!(decode(&data, Limits::default()).unwrap(), clean, "{name}");
+            }
+        }
+    }
+}
+
+/// Image data with no zlib header: refused by libpng, and not called whole by us. Until 2026-12-21
+/// it decoded as raw deflate, which only PDF readers accept.
+#[test]
+fn image_data_without_a_zlib_header_is_not_whole() {
+    let s = spec(2, 8, (9, 9), 4);
+    let data = common::filtered(&s, 9, 9, &s.samples);
+    let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+    file.extend(common::ihdr(&s, 9, 9));
+    file.extend(common::chunk(b"IDAT", &miniz_oxide::deflate::compress_to_vec(&data, 6)));
+    file.extend(common::chunk(b"IEND", &[]));
+    assert!(!compare("raw deflate", &file));
+    let ours = decode(&file, Limits::default()).unwrap();
+    assert!(ours.raster.samples().iter().all(|&v| v == 0), "nothing decoded");
+}
+
 #[test]
 fn every_configuration_decodes_as_libpng_does() {
     let mut compared = 0;

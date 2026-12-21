@@ -138,6 +138,18 @@ fn raw_deflate_without_a_zlib_header_is_accepted() {
 }
 
 #[test]
+fn raw_deflate_is_refused_with_nothing_decoded_where_the_caller_says_so() {
+    let text = b"no header here".repeat(20);
+    let strict =
+        Options { limit: BIG, max_work: u64::MAX, reserve: 0, verify: true, accept_raw: false };
+    let mut work = 0;
+    let raw = zlib_with(&compress_to_vec(&text, 6), strict, &mut work);
+    assert_eq!((raw.data.len(), raw.problem, work), (0, Some(Error::BadZlibHeader), 0));
+    let wrapped = zlib_with(&compress_to_vec_zlib(&text, 6), strict, &mut work);
+    assert_eq!((wrapped.data, wrapped.problem), (text, None));
+}
+
+#[test]
 fn garbage_is_refused_without_panicking() {
     let out = zlib(&[0x12, 0x34, 0x56, 0x78, 0x9a], BIG);
     assert_eq!(out.problem, Some(Error::BadZlibHeader));
@@ -210,7 +222,7 @@ proptest! {
         }
         parts.push(&whole[from..]);
         for verify in [true, false] {
-            let options = Options { limit, max_work: u64::MAX, reserve: 0, verify };
+            let options = Options { limit, max_work: u64::MAX, reserve: 0, verify, accept_raw: true };
             let joined = zlib_with(&whole, options, &mut 0);
             let split = zlib_parts(&parts, options, &mut 0);
             prop_assert_eq!(&split.data, &joined.data);
@@ -502,7 +514,8 @@ fn options_reserve_and_skip_the_checksum_when_asked() {
     let mut packed = compress_to_vec_zlib(&data, 6);
     let last = packed.len() - 1;
     packed[last] ^= 1;
-    let verified = Options { limit: BIG, max_work: u64::MAX, reserve: 0, verify: true };
+    let verified =
+        Options { limit: BIG, max_work: u64::MAX, reserve: 0, verify: true, accept_raw: true };
     let out = zlib_with(&packed, verified, &mut 0);
     assert!(matches!(out.problem, Some(Error::ChecksumMismatch { .. })));
     // Unverified: the same data, and no problem; the reservation changes nothing but capacity.

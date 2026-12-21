@@ -295,7 +295,14 @@ impl Meter {
         let left = self.max.saturating_sub(self.spent);
         let mut blocks = 0;
         let reserve = if exact { limit } else { 0 };
-        let options = paranoid_inflate::Options { limit, max_work: left, reserve, verify: !exact };
+        // libpng refuses a stream with no zlib header; so do we, for data and metadata alike.
+        let options = paranoid_inflate::Options {
+            limit,
+            max_work: left,
+            reserve,
+            verify: !exact,
+            accept_raw: false,
+        };
         let decoded = paranoid_inflate::zlib_parts(parts, options, &mut blocks);
         self.spend(blocks)?;
         match decoded.problem {
@@ -352,7 +359,7 @@ struct Parsed {
 }
 
 /// Pushes onto `v`, failing instead of aborting when memory is short.
-fn push<T>(v: &mut Vec<T>, item: T) -> Result<(), Error> {
+pub(crate) fn push<T>(v: &mut Vec<T>, item: T) -> Result<(), Error> {
     v.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
     v.push(item);
     Ok(())
@@ -366,6 +373,12 @@ fn u32_at(data: &[u8], at: usize) -> Option<u32> {
 fn u16_at(data: &[u8], at: usize) -> Option<u16> {
     let bytes = data.get(at..)?.first_chunk::<2>()?;
     Some(u16::from_be_bytes(*bytes))
+}
+
+/// A `tRNS` key sample at the image's bit depth: its low bits. The specification has the others
+/// zero (§11.3.1.1); libpng passes over them when they are not, and so do we.
+fn key_sample(v: u16, depth: u8) -> u16 {
+    v & u16::MAX.checked_shr(16u32.saturating_sub(u32::from(depth))).unwrap_or(0)
 }
 
 /// Reads `IHDR` (§11.2.1), checking it against the specification and `limits`.
@@ -646,6 +659,7 @@ fn parse(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Parsed, Error
                     }
                     ColourType::Grey => {
                         if let (2, Some(g)) = (d.len(), u16_at(d, 0)) {
+                            let g = key_sample(g, header.depth);
                             p.key = Some([g, g, g]);
                             p.info.transparency = true;
                         }
@@ -654,7 +668,7 @@ fn parse(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Parsed, Error
                         if let (6, Some(r), Some(g), Some(b)) =
                             (d.len(), u16_at(d, 0), u16_at(d, 2), u16_at(d, 4))
                         {
-                            p.key = Some([r, g, b]);
+                            p.key = Some([r, g, b].map(|v| key_sample(v, header.depth)));
                             p.info.transparency = true;
                         }
                     }
@@ -676,8 +690,17 @@ fn parse(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Parsed, Error
                     p.info.xmp = read_xmp(chunk.data, meter)?;
                 }
             }
-            b"gAMA" => p.info.gamma = p.info.gamma.or(u32_at(chunk.data, 0)),
-            b"sRGB" => p.info.srgb = p.info.srgb.or(chunk.data.first().copied()),
+            b"gAMA" => {
+                if let (None, Ok(gamma)) = (p.info.gamma, <[u8; 4]>::try_from(chunk.data)) {
+                    p.info.gamma = Some(u32::from_be_bytes(gamma));
+                }
+            }
+            b"sRGB" => {
+                // §11.3.2.5: one byte, an intent of 0 to 3; anything else says nothing.
+                if let (None, &[intent @ 0..=3]) = (p.info.srgb, chunk.data) {
+                    p.info.srgb = Some(intent);
+                }
+            }
             b"cHRM" => {
                 if chunk.data.len() == 32 && p.info.chromaticities.is_none() {
                     let mut c = [0u32; 8];

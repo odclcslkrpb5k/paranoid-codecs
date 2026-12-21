@@ -2,5 +2,6 @@
 /.cache/
 /target/
 mutants.out*/
+/fuzz/*.log
 **/fuzz/artifacts/
 **/fuzz/corpus/

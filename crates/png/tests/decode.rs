@@ -97,6 +97,23 @@ fn probe_reads_the_header_and_the_metadata() {
     assert_eq!(info.cicp, Some([1, 13, 0, 1]));
     assert_eq!(info.animation, None);
 
+    // A gAMA or sRGB chunk of another length, or an intent past 3, says nothing.
+    for (kind, data) in [
+        (b"gAMA", &[0, 0, 1][..]),
+        (b"gAMA", &[0, 0, 0, 1, 0]),
+        (b"sRGB", &[]),
+        (b"sRGB", &[1, 0]),
+        (b"sRGB", &[4]),
+    ] {
+        s.extra = vec![chunk(kind, data)];
+        let info = probe(&png(&s), Limits::default()).unwrap();
+        assert_eq!((info.gamma, info.srgb), (None, None), "{kind:?} {data:?}");
+    }
+    for intent in 0..=3 {
+        s.extra = vec![chunk(b"sRGB", &[intent])];
+        assert_eq!(probe(&png(&s), Limits::default()).unwrap().srgb, Some(intent));
+    }
+
     // Uncompressed XMP; an ICC profile that does not inflate is left out, not an error.
     let mut s = image(0, 8, 2, 2, 1);
     s.extra =

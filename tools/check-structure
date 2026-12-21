@@ -155,5 +155,11 @@ while IFS= read -r -d '' f; do
   grep -qF "$f" docs/provenance.md || bad "$f: copied code not listed in docs/provenance.md"
 done < <(git ls-files -z 'crates/*.rs')
 
+# 10. No log is committed: a tool's output says nothing about the source and may name the machine
+#     it ran on (four fuzzing logs were, 2026-12-21).
+while IFS= read -r -d '' f; do
+  bad "$f: a log is committed"
+done < <(git ls-files -z '*.log')
+
 if ((fail)); then exit 1; fi
 printf 'structure: ok (%s codec crates, no dependencies, no unsafe)\n' "${#product_crates[@]}"

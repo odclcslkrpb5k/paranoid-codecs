@@ -3,7 +3,7 @@
 
 use crate::{
     Channels, ColourType, Error, FRAME_WORK, Header, Image, Meter, PIXEL_WORK, Parsed, Raster,
-    SAMPLE_WORK, Size, UNFILTER_WORK, output_channels,
+    SAMPLE_WORK, Size, UNFILTER_WORK, output_channels, push,
 };
 use std::num::NonZeroUsize;
 
@@ -35,24 +35,28 @@ fn pass_side(side: u32, first: u32, step: u32) -> u32 {
     side.checked_sub(first).map_or(0, |rest| rest.div_ceil(step.max(1)))
 }
 
-fn passes(header: Header, width: u32, height: u32) -> Vec<Pass> {
+fn passes(header: Header, width: u32, height: u32) -> Result<Vec<Pass>, Error> {
     let to = |v: u32| usize::try_from(v).unwrap_or(usize::MAX);
+    let mut passes = Vec::new();
     if !header.interlaced {
-        return vec![Pass { x0: 0, y0: 0, dx: 1, dy: 1, width, height }];
+        push(&mut passes, Pass { x0: 0, y0: 0, dx: 1, dy: 1, width, height })?;
+        return Ok(passes);
     }
-    ADAM7
-        .iter()
-        .map(|&(x0, y0, dx, dy)| Pass {
+    for &(x0, y0, dx, dy) in &ADAM7 {
+        let pass = Pass {
             x0: to(x0),
             y0: to(y0),
             dx: to(dx),
             dy: to(dy),
             width: pass_side(width, x0, dx),
             height: pass_side(height, y0, dy),
-        })
+        };
         // A pass with no columns is skipped; one with no rows contributes nothing anyway.
-        .filter(|p| p.width > 0)
-        .collect()
+        if pass.width > 0 {
+            push(&mut passes, pass)?;
+        }
+    }
+    Ok(passes)
 }
 
 /// Bytes of a row of `width` pixels, without its filter byte.
@@ -632,7 +636,7 @@ pub(crate) fn decode(
     let too_large = Error::TooLarge { width, height };
     let header = p.header;
     let channels = output_channels(header.colour, p.info.transparency);
-    let passes = passes(header, width, height);
+    let passes = passes(header, width, height)?;
     let mut raw_len = 0u64;
     for pass in &passes {
         let stride = row_bytes(header, pass.width).ok_or(too_large)?.saturating_add(1);

@@ -8,15 +8,13 @@ and approved by the owner on 2026-12-20.
 
 A codec reads hostile bytes. Every crate here is held to the bar Mainsheet holds its document
 code to: no `unsafe`, no panics (by lint and by a reviewed inventory of what std can still panic
-on), every length checked, every limit enforced before allocating, fuzzed, mutation-tested, and
-checked against an independent reference decoder.
+on, failed allocations included), every length checked, every limit enforced before allocating,
+fuzzed, mutation-tested, and checked against an independent reference decoder.
 
 - **Mainsheet** (PDF viewer) uses `paranoid-jpeg` for `DCTDecode` images from milestone M5,
   through its own adapter (PDF's `/Decode`, `/ColorTransform`, truncated streams).
-- **Cartouche** (image viewer) may adopt `paranoid-jpeg` in place of `jpeg-decoder` once it
-  passes Cartouche's instruction-count benchmark (§7) on every fixture. For Cartouche that is a
-  speed and quality choice: its decoders already run in a contained helper process. Until then
-  Cartouche keeps its own copy of the halving code (§6) and takes no dependency on this repo.
+- **Cartouche** (image viewer) uses `paranoid-jpeg` (with `threads`), `paranoid-gif` and
+  `paranoid-png`, in a contained helper process. It keeps its own copy of the halving code (§6).
 
 Both consume this repo as a git dependency pinned by commit.
 
@@ -47,7 +45,8 @@ given; its consumers run it in sandboxes where those calls are refused.
 caller enables the `threads` cargo feature (off by default) and calls a `_threads` entry point.
 Then only `std::thread::scope`, only in `crates/jpeg/src/parallel.rs` (clippy refuses it
 anywhere else), splitting work that is independent by construction: bands of output rows
-(upsampling, colour conversion) and of a progressive image's blocks (inverse DCTs). Entropy
+(upsampling, colour conversion) and of a progressive image's blocks (inverse DCTs). And a
+sequential image's output buffer is cleared on one while its scans are read. Entropy
 decoding stays on the caller's thread. The output and the reported work must equal the
 single-threaded decode's: `tests/threads.rs` checks every kind of image at every scale on one
 to five threads, damaged data included, and the gate runs it. The reason for the old blanket
@@ -345,10 +344,11 @@ photo: 50 → 47 (50).
 
 | | Milestone | State |
 |---|---|---|
-| C0 | Repository, gate, `paranoid-pixels`, `paranoid-jpeg` decoding equal to libjpeg-turbo | in progress |
+| C0 | Repository, gate, `paranoid-pixels`, `paranoid-jpeg` decoding equal to libjpeg-turbo | done (2026-12-20) |
 | C1 | Speed harness and gate against jpeg-decoder (§7); Huffman lookahead and AC refinement tuned | done: fewer instructions than jpeg-decoder's scalar build on every fixture and scale (0.24–0.82×, docs/speed.txt) |
-| C2 | Mainsheet adopts `paranoid-jpeg` (its M5) | |
-| C3 | Cartouche's adoption decision, on the C1 numbers | measured by Cartouche with threads: meets its bar; the owner's call |
+| C2 | Mainsheet adopts `paranoid-jpeg` (its M5) | done |
+| C3 | Cartouche's adoption decision, on the C1 numbers | done: adopted (owner, 2026-12-20) |
 | C4 | `paranoid-inflate` and `paranoid-lzw` from Mainsheet; Mainsheet uses them | done (2026-12-20) |
 | C5 | PNG and GIF, equal to libpng and giflib (Cartouche's first) | done (2026-12-20): §4.1b–4.1d |
-| C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | steps 1–4 done; GIF adopted by Cartouche |
+| C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | done (2026-12-21): PNG and GIF adopted by Cartouche |
+| C7 | CCITT fax, for Mainsheet's `CCITTFaxDecode` first; fax TIFFs later | next |

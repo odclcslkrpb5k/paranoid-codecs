@@ -141,15 +141,17 @@ impl Info {
     /// The colour space of the components, as libjpeg decides it.
     #[must_use]
     pub fn color_space(&self) -> ColorSpace {
-        let ids: Vec<u8> = self.components.iter().map(|c| c.id).collect();
-        // Three components are YCbCr unless Adobe says no transform, or there is no JFIF and no
-        // Adobe segment and the components are named R, G, B.
+        // Three components are YCbCr when there is a JFIF segment, whatever Adobe says; without
+        // one, RGB when Adobe says no transform, or when there is no Adobe segment either and
+        // the components are named R, G, B. Four are YCCK when Adobe says anything but "no
+        // transform".
+        let named_rgb = || self.components.iter().map(|c| c.id).eq(*b"RGB");
         match (self.components.len(), self.adobe_transform) {
             (1, _) => ColorSpace::Grey,
-            (3, Some(0)) => ColorSpace::Rgb,
-            (3, None) if !self.jfif && ids == b"RGB" => ColorSpace::Rgb,
-            (4, Some(2)) => ColorSpace::Ycck,
-            (4, _) => ColorSpace::Cmyk,
+            (3, Some(0)) if !self.jfif => ColorSpace::Rgb,
+            (3, None) if !self.jfif && named_rgb() => ColorSpace::Rgb,
+            (4, None | Some(0)) => ColorSpace::Cmyk,
+            (4, Some(_)) => ColorSpace::Ycck,
             _ => ColorSpace::YCbCr,
         }
     }
@@ -165,6 +167,33 @@ const ICC_HEADER: &[u8] = b"ICC_PROFILE\0";
 const EXIF_HEADER: &[u8] = b"Exif\0\0";
 /// The header of an XMP packet's APP1 segment (XMP specification part 3, §1.1.3).
 const XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+
+/// Pushes onto `v`, failing instead of aborting when memory is short.
+pub(crate) fn push<T>(v: &mut Vec<T>, item: T) -> Result<(), Error> {
+    v.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+    v.push(item);
+    Ok(())
+}
+
+/// Copies `data`, failing instead of aborting when memory is short.
+fn copy(data: &[u8]) -> Result<Vec<u8>, Error> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(data.len()).map_err(|_e| Error::OutOfMemory)?;
+    v.extend_from_slice(data);
+    Ok(v)
+}
+
+/// `len` copies of `value`, failing instead of aborting when memory is short.
+pub(crate) fn repeated<T: Clone>(len: usize, value: T) -> Result<Vec<T>, Error> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
+    v.resize(len, value);
+    Ok(v)
+}
+
+/// The least length of a JFIF segment libjpeg believes (jdmarker.c, `APP0_DATA_LEN`): the
+/// identifier, version, density and thumbnail size.
+const JFIF_LEN: usize = 14;
 
 /// Reads a frame header (T.81 B.2.2).
 fn read_frame(payload: &[u8], limits: Limits) -> Result<(u32, u32, Vec<Component>), Error> {
@@ -191,7 +220,7 @@ fn read_frame(payload: &[u8], limits: Limits) -> Result<(u32, u32, Vec<Component
         return Err(Error::Unsupported("other than 1 to 4 components"));
     }
     let specs = rest.get(5..).ok_or(Error::Truncated)?;
-    let mut components = Vec::with_capacity(count);
+    let mut components = Vec::new();
     for &[id, sampling, table] in specs.as_chunks::<3>().0.iter().take(count) {
         let (h, v) = (sampling >> 4, sampling & 0x0F);
         if !(1..=4).contains(&h) || !(1..=4).contains(&v) {
@@ -203,7 +232,7 @@ fn read_frame(payload: &[u8], limits: Limits) -> Result<(u32, u32, Vec<Component
         if components.iter().any(|c: &Component| c.id == id) {
             return Err(Error::Corrupt("two components with one identifier"));
         }
-        components.push(Component { id, h, v, table });
+        push(&mut components, Component { id, h, v, table })?;
     }
     if components.len() != count {
         return Err(Error::Truncated);
@@ -221,27 +250,31 @@ fn read_frame(payload: &[u8], limits: Limits) -> Result<(u32, u32, Vec<Component
 
 /// ICC chunks as (sequence number, count, data), reassembled when they are consistent: as many
 /// as each says there are, numbered 1 to that count, none repeated. Placed by number into a
-/// table of slots, so no sorting is needed.
-fn assemble_icc(chunks: &[(u8, u8, &[u8])]) -> Option<Vec<u8>> {
-    let count = chunks.first()?.1;
+/// table of slots, so no sorting is needed. `Ok(None)` when they are not consistent;
+/// [`Error::OutOfMemory`] when the profile (up to 16 MB) cannot be held.
+fn assemble_icc(chunks: &[(u8, u8, &[u8])]) -> Result<Option<Vec<u8>>, Error> {
+    let Some(&(_, count, _)) = chunks.first() else { return Ok(None) };
     if chunks.len() != usize::from(count) {
-        return None;
+        return Ok(None);
     }
-    let mut slots: Vec<Option<&[u8]>> = vec![None; usize::from(count)];
+    // One slot for each number a chunk's one-byte count allows.
+    let mut slots = [None; 255];
+    let mut total = 0usize;
     for &(seq, of, data) in chunks {
-        let slot = usize::from(seq).checked_sub(1).and_then(|i| slots.get_mut(i))?;
-        if of != count || slot.is_some() {
-            return None;
-        }
+        let slot = usize::from(seq).checked_sub(1).and_then(|i| slots.get_mut(i));
+        let Some(slot) = slot.filter(|s| s.is_none() && of == count && seq <= count) else {
+            return Ok(None);
+        };
         *slot = Some(data);
+        total = total.saturating_add(data.len());
     }
-    let parts: Vec<&[u8]> = slots.into_iter().collect::<Option<_>>()?;
-    let mut profile =
-        Vec::with_capacity(parts.iter().map(|p| p.len()).fold(0, usize::saturating_add));
-    for part in parts {
+    // As many chunks as slots, none repeated and none past the count: every slot is filled.
+    let mut profile = Vec::new();
+    profile.try_reserve_exact(total).map_err(|_e| Error::OutOfMemory)?;
+    for part in slots.into_iter().flatten() {
         profile.extend_from_slice(part);
     }
-    Some(profile)
+    Ok(Some(profile))
 }
 
 /// Reads the markers up to the first scan.
@@ -249,7 +282,8 @@ fn assemble_icc(chunks: &[(u8, u8, &[u8])]) -> Option<Vec<u8>> {
 /// # Errors
 /// [`Error::Corrupt`] for what is not a JPEG; [`Error::Unsupported`] for arithmetic coding,
 /// lossless or hierarchical frames, and samples of other than 8 bits; [`Error::TooLarge`] past
-/// `limits`; [`Error::Truncated`] when the data ends first.
+/// `limits`; [`Error::Truncated`] when the data ends first; [`Error::OutOfMemory`] when the
+/// metadata cannot be held.
 pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
     let mut reader = Reader::new(data)?;
     let mut frame = None;
@@ -270,20 +304,22 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
                     "arithmetic coding, lossless or hierarchical frames",
                 ));
             }
-            0xE0 => jfif |= segment.payload.starts_with(b"JFIF\0"),
+            0xE0 => {
+                jfif |= segment.payload.len() >= JFIF_LEN && segment.payload.starts_with(b"JFIF\0");
+            }
             code::APP1 => {
                 if exif.is_none() {
-                    exif = segment.payload.strip_prefix(EXIF_HEADER).map(<[u8]>::to_vec);
+                    exif = segment.payload.strip_prefix(EXIF_HEADER).map(copy).transpose()?;
                 }
                 if xmp.is_none() {
-                    xmp = segment.payload.strip_prefix(XMP_HEADER).map(<[u8]>::to_vec);
+                    xmp = segment.payload.strip_prefix(XMP_HEADER).map(copy).transpose()?;
                 }
             }
             code::APP2 => {
                 if let Some(rest) = segment.payload.strip_prefix(ICC_HEADER)
                     && let [seq, count, data @ ..] = rest
                 {
-                    icc_chunks.push((*seq, *count, data));
+                    push(&mut icc_chunks, (*seq, *count, data))?;
                 }
             }
             code::APP14 => {
@@ -311,7 +347,7 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
         jfif,
         exif,
         xmp,
-        icc: assemble_icc(&icc_chunks),
+        icc: assemble_icc(&icc_chunks)?,
     })
 }
 
@@ -429,14 +465,14 @@ fn metered(
     threads: usize,
 ) -> Result<Image, Error> {
     let mut meter = decoder::Meter::new(spent, limits.max_work);
-    let decoded = decoder::decode(data, scale, limits, &mut meter, threads)?;
+    let mut decoded = decoder::decode(data, scale, limits, &mut meter, threads)?;
     // Upsampling and colour conversion: about four units an output sample.
     let (w, h) = scale.output_size(decoded.info.width, decoded.info.height);
     let channels = u64::try_from(decoded.info.components.len()).unwrap_or(u64::MAX);
     meter.spend(
         u64::from(w).saturating_mul(u64::from(h)).saturating_mul(channels).saturating_mul(4),
     )?;
-    output::assemble(&decoded, scale, transform, invert, threads)
+    output::assemble(&mut decoded, scale, transform, invert, threads)
 }
 
 /// [`decode_metered`] on up to `threads` threads (the `threads` feature): upsampling and
@@ -472,6 +508,23 @@ pub(crate) fn bands(out: &mut [u8], band: usize, f: impl Fn(usize, &mut [u8]) + 
 
 #[cfg(not(feature = "threads"))]
 pub(crate) fn bands(out: &mut [u8], band: usize, f: impl Fn(usize, &mut [u8])) {
+    in_turn(out, band, f);
+}
+
+/// `aside` on a thread of its own while `here` runs on this one (the `threads` feature); in turn
+/// without it.
+#[cfg(feature = "threads")]
+pub(crate) fn beside<A: Send, B>(aside: impl Fn() -> A + Sync, here: impl FnOnce() -> B) -> (A, B) {
+    parallel::beside(aside, here)
+}
+
+#[cfg(not(feature = "threads"))]
+pub(crate) fn beside<A, B>(aside: impl Fn() -> A, here: impl FnOnce() -> B) -> (A, B) {
+    (aside(), here())
+}
+
+/// [`bands`] on this thread, one after another.
+pub(crate) fn in_turn(out: &mut [u8], band: usize, f: impl Fn(usize, &mut [u8])) {
     // Counted by hand: `enumerate` carries an overflow panic.
     let mut index = 0usize;
     for chunk in out.chunks_mut(band.max(1)) {

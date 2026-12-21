@@ -77,7 +77,7 @@ fn pixel_at(row: &[u8], x: u32, w: u32, n: usize) -> &[u8] {
 }
 
 /// `raster` halved on both axes by a 2×2 box filter (an odd last row or column is averaged with
-/// itself); `None` when it is already 1×1.
+/// itself); `None` when it is already 1×1, or when there is no memory for the copy.
 #[must_use]
 pub fn halve(raster: &Raster) -> Option<Raster> {
     let size = raster.size();
@@ -88,7 +88,8 @@ pub fn halve(raster: &Raster) -> Option<Raster> {
     let out = half(size);
     let channels = raster.channels();
     let n = channels.count();
-    let mut samples = Vec::with_capacity(sample_len(out, channels).ok()?);
+    let mut samples = Vec::new();
+    samples.try_reserve_exact(sample_len(out, channels).ok()?).ok()?;
     for oy in 0..out.height() {
         let top = raster.row(oy.saturating_mul(2))?;
         let bottom = raster.row(oy.saturating_mul(2).saturating_add(1)).unwrap_or(top);
@@ -129,7 +130,11 @@ impl Pyramid {
             if !covers(half(last.size()), target) {
                 break;
             }
+            // Out of memory for a smaller level: the ones there are still serve.
             let Some(next) = halve(last) else { break };
+            if self.halvings.try_reserve(1).is_err() {
+                break;
+            }
             self.halvings.push(next);
         }
         self.halvings.iter().rev().find(|l| covers(l.size(), target)).unwrap_or(&self.base)

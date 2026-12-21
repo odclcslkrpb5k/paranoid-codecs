@@ -266,6 +266,14 @@ impl Meter {
     }
 }
 
+/// A copy of `palette`, failing instead of aborting when memory is short.
+fn copy(palette: &[[u8; 3]]) -> Result<Vec<[u8; 3]>, Error> {
+    let mut v = Vec::new();
+    v.try_reserve_exact(palette.len()).map_err(|_e| Error::OutOfMemory)?;
+    v.extend_from_slice(palette);
+    Ok(v)
+}
+
 /// A reader over the data, every read checked.
 #[derive(Debug, Clone)]
 struct Reader<'a> {
@@ -292,11 +300,11 @@ impl<'a> Reader<'a> {
         Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]))
     }
 
-    /// A colour table of `2^(size + 1)` entries.
-    fn palette(&mut self, size: u8) -> Option<Vec<[u8; 3]>> {
+    /// A colour table of `2^(size + 1)` entries, where it lies.
+    fn palette(&mut self, size: u8) -> Option<&'a [[u8; 3]]> {
         let entries = 1usize.checked_shl(u32::from(size & 7).saturating_add(1))?;
         let bytes = self.bytes(entries.saturating_mul(3))?;
-        Some(bytes.as_chunks::<3>().0.to_vec())
+        Some(bytes.as_chunks::<3>().0)
     }
 
     /// Skips sub-blocks up to and including their terminator: the bytes and sub-blocks passed,
@@ -334,7 +342,7 @@ fn read_screen(data: &[u8], limits: Limits) -> Result<(Reader<'_>, Info), Error>
     };
     check_size(u32::from(width), u32::from(height), limits)?;
     let global_palette = if packed & 0x80 != 0 {
-        Some(r.palette(packed & 7).ok_or(Error::Truncated)?)
+        Some(copy(r.palette(packed & 7).ok_or(Error::Truncated)?)?)
     } else {
         None
     };
@@ -398,13 +406,13 @@ fn read_extension(r: &mut Reader<'_>, meter: &mut Meter) -> Result<Option<Extens
 }
 
 /// An image descriptor and its local palette.
-struct Descriptor {
+struct Descriptor<'a> {
     rect: Rect,
     interlaced: bool,
-    local: Option<Vec<[u8; 3]>>,
+    local: Option<&'a [[u8; 3]]>,
 }
 
-fn read_descriptor(r: &mut Reader<'_>) -> Option<Descriptor> {
+fn read_descriptor<'a>(r: &mut Reader<'a>) -> Option<Descriptor<'a>> {
     let (left, top, width, height, packed) = (r.u16()?, r.u16()?, r.u16()?, r.u16()?, r.byte()?);
     let local = if packed & 0x80 != 0 { Some(r.palette(packed & 7)?) } else { None };
     Some(Descriptor {
@@ -416,7 +424,7 @@ fn read_descriptor(r: &mut Reader<'_>) -> Option<Descriptor> {
 
 /// An image's blocks: its descriptor, LZW code size and data, walked and paid for.
 struct Walked<'a> {
-    descriptor: Descriptor,
+    descriptor: Descriptor<'a>,
     min_code_size: Option<u8>,
     /// A reader at the image data's first sub-block.
     data: Reader<'a>,
@@ -643,7 +651,7 @@ impl State {
             indices.resize(count, 0);
             indices
         };
-        let palette = d.local.or_else(|| self.info.global_palette.clone()).unwrap_or_default();
+        let palette = copy(d.local.or(self.info.global_palette.as_deref()).unwrap_or_default())?;
         let dispose = match control.dispose {
             0 => Dispose::Unspecified,
             1 => Dispose::Keep,

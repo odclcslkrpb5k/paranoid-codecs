@@ -77,6 +77,14 @@ if info.animation.is_some() {
   - Chunks out of place or repeated are passed over, and the first one counts.
 
   *Why:* to agree with libpng where it has a policy. Tests in `tests/decode.rs` pin each case.
+- **libpng's reading of what is out of range.**
+  - The bits of a `tRNS` key above the image's depth are passed over.
+  - Image data with no zlib header is damage with nothing decoded, not raw deflate. (PDF readers
+    accept raw deflate; paranoid-inflate leaves that to its caller.)
+  - A `gAMA` or `sRGB` chunk of the wrong length, or an intent past 3, is passed over.
+
+  *Why:* all three differed from libpng until 2026-12-21, and the first silently lost an image's
+  transparency.
 - **Work is charged before it is done.** A PNG's cost is known from its header and chunk lengths.
   So `decode` charges, before decoding anything:
   - the chunks walked;

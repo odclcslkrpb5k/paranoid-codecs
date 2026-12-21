@@ -61,16 +61,32 @@ let image = decode_metered(&bytes, scale, Transform::Auto, false, Limits::defaul
     thousands of tiny progressive scans each revisiting every block, floods of Huffman table
     segments, and a decode that fails only after all its work.
   - A per-scan visit meter catches the first two. Reporting work on failure catches the third.
-- **Fallible allocation.** Planes and coefficients are reserved with `try_reserve`
-  (`Error::OutOfMemory`). The limits checked before allocating are the bound. *Why:* an abort
-  in a codec takes its process down.
+- **Fallible allocation, everywhere.** Every buffer is reserved with `try_reserve`
+  (`Error::OutOfMemory`): planes, coefficients, output, metadata, Huffman tables. The limits
+  checked before allocating are the bound. *Why:* an abort in a codec takes its process down.
+  Until 2026-12-21 the output and the ICC profile were not, and a 1.8 KB file aborted a process
+  under a memory cap. `docs/panic-sites.txt` now lists every place a failed allocation could
+  abort, and `tests/memory.rs` decodes under every cap from too little to enough. The exception is
+  the few small records std makes for each thread, with `threads` only.
+- **libjpeg's reading of markers that disagree.**
+  - A component keeps the quantisation table in force when its first scan began, whatever a later
+    segment puts in that slot.
+  - Three components are YCbCr if there is a JFIF segment (of 14 bytes or more), whatever Adobe's
+    flag says. Four are YCCK for any Adobe flag but 0.
+
+  *Why:* sample-for-sample equality has to hold for valid but unusual files too, and `cjpeg` alone
+  never writes them. The conformance test alters its files to make each case.
 - **Threads only when the caller asks.** The `threads` feature is off by default and is used
   through `decode_metered_threads`.
   - It uses `std::thread::scope` only, in `src/parallel.rs`; clippy refuses it anywhere else.
   - The work split is upsampling and colour conversion in bands of rows, plus a progressive
     image's inverse DCTs.
+  - A sequential image's output buffer is cleared beside its entropy decoding (24 MP at full
+    scale: 147 ms, against 173 with it cleared afterwards). A progressive one's is cleared after
+    its coefficients are freed, so that peak memory does not rise.
   - Entropy decoding stays on the caller's thread. Sequential IDCTs stay serial: deferring them
     measured slower.
+  - If the system refuses a thread, the bands run on the caller's thread instead.
   - `tests/threads.rs` requires output and reported work equal to the single-threaded decode.
 
   *Why:* the owner's rule (docs/plan.md §3). A sandbox justifies "never unless asked", not

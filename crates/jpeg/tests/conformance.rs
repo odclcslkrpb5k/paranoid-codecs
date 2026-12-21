@@ -251,3 +251,87 @@ fn a_truncated_sequential_jpeg_decodes_as_libjpeg_turbo_does() {
         }
     }
 }
+
+/// Ours against djpeg's at every scale, for a file both must call whole.
+fn equals_djpeg(name: &str, jpeg: &[u8]) {
+    for scale in [Scale::Eighth, Scale::Quarter, Scale::Half, Scale::Full] {
+        let ratio = format!("{}/8", scale.eighths());
+        let (_, _, expected) = parse_pnm(&pipe("djpeg", &["-scale", &ratio, "-pnm"], jpeg));
+        let ours = decode(jpeg, scale, Transform::Auto, false, Limits::default()).unwrap();
+        assert!(ours.complete, "{name} at {ratio}: incomplete");
+        assert_eq!(ours.raster.samples().len(), expected.len(), "{name} at {ratio}");
+        let differing = ours.raster.samples().iter().zip(&expected).filter(|(a, b)| a != b).count();
+        assert_eq!(differing, 0, "{name} at {ratio}: {differing} samples differ");
+    }
+}
+
+/// A segment: its marker, length and payload.
+fn segment(marker: u8, payload: &[u8]) -> Vec<u8> {
+    let len = u16::try_from(payload.len() + 2).unwrap().to_be_bytes();
+    [&[0xFF, marker], &len[..], payload].concat()
+}
+
+/// `jpeg` with `bytes` put in at `at`.
+fn inserted(jpeg: &[u8], at: usize, bytes: &[u8]) -> Vec<u8> {
+    [&jpeg[..at], bytes, &jpeg[at..]].concat()
+}
+
+/// A quantisation table redefined once a component's first scan has begun changes nothing for
+/// that component, and everything for one not yet begun (T.81 B.2.4.1; libjpeg's
+/// `latch_quant_tables`). Until 2026-12-21 the tables at the end of the file were used for every
+/// component of a progressive image.
+#[test]
+fn a_table_redefined_between_scans_changes_only_components_not_yet_begun() {
+    let ppm = pnm(77, 53, 3, &synthetic(77, 53, 3, 9));
+    // Each component in a scan of its own; and a progressive image, all of whose components begin
+    // in the first scan.
+    let script = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("separate-scans-{}", std::process::id()));
+    std::fs::write(&script, "0;\n1;\n2;\n").unwrap();
+    let separate = pipe("cjpeg", &["-sample", "2x2", "-scans", script.to_str().unwrap()], &ppm);
+    std::fs::remove_file(&script).unwrap();
+    let progressive = pipe("cjpeg", &["-sample", "2x2", "-progressive"], &ppm);
+    for (name, jpeg, least) in [("separate", separate, 3), ("progressive", progressive, 6)] {
+        let scans: Vec<usize> =
+            (0..jpeg.len() - 1).filter(|&i| jpeg[i..i + 2] == [0xFF, 0xDA]).collect();
+        assert!(scans.len() >= least, "{name}: {} scans", scans.len());
+        let end = jpeg.len() - 2;
+        let whole = decode(&jpeg, Scale::Full, Transform::Auto, false, Limits::default()).unwrap();
+        let mut changed = 0;
+        for (n, &at) in scans.iter().chain([&end]).enumerate() {
+            for table in [0u8, 1] {
+                let dqt = segment(0xDB, &[&[table][..], &[7u8; 64]].concat());
+                let altered = inserted(&jpeg, at, &dqt);
+                equals_djpeg(&format!("{name}: table {table} before scan {n}"), &altered);
+                let ours = decode(&altered, Scale::Full, Transform::Auto, false, Limits::default())
+                    .unwrap();
+                changed += usize::from(ours.raster != whole.raster);
+            }
+        }
+        // Before the first scan either table counts; the separate chroma scans take table 1 late.
+        assert_eq!(changed, if name == "separate" { 4 } else { 2 }, "{name}");
+    }
+}
+
+/// What three components are, by libjpeg's order of belief (jdapimin.c): JFIF, then Adobe's
+/// flag, then their names. Until 2026-12-21 Adobe's flag was believed before JFIF.
+#[test]
+fn colour_markers_that_disagree_are_believed_in_libjpegs_order() {
+    let ppm = pnm(40, 24, 3, &synthetic(40, 24, 3, 5));
+    // cjpeg writes JFIF (a segment of 18 bytes after SOI) for YCbCr, Adobe for RGB.
+    let with_jfif = pipe("cjpeg", &["-sample", "1x1"], &ppm);
+    assert_eq!(&with_jfif[2..4], &[0xFF, 0xE0]);
+    let bare = [&with_jfif[..2], &with_jfif[20..]].concat();
+    // 14 bytes is the least libjpeg believes.
+    let short = inserted(&bare, 2, &segment(0xE0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0"));
+    let least = inserted(&bare, 2, &segment(0xE0, b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0"));
+    for (name, jpeg) in [("JFIF", with_jfif), ("none", bare), ("short", short), ("least", least)] {
+        equals_djpeg(name, &jpeg);
+        for flag in [0u8, 1] {
+            let adobe = segment(0xEE, &[b'A', b'd', b'o', b'b', b'e', 0, 100, 0, 0, 0, 0, flag]);
+            // Before the first table: after any JFIF segment.
+            let at = jpeg.windows(2).position(|w| w == [0xFF, 0xDB]).unwrap();
+            equals_djpeg(&format!("{name} and Adobe {flag}"), &inserted(&jpeg, at, &adobe));
+        }
+    }
+}

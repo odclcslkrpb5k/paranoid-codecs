@@ -23,7 +23,7 @@ let out = paranoid_inflate::zlib_with(&input, options, &mut work);
   what decodes. Each caller decides what an incomplete result means.
 - **A non-zlib header is inflated as raw deflate.** If that fails too, the problem is
   `BadZlibHeader`. *Why:* other PDF readers accept raw deflate in `FlateDecode`, and real files
-  rely on it.
+  rely on it. `Options::accept_raw` turns it off for formats whose readers refuse it (PNG).
 - **Every block is charged before it is read (`inflate_metered`, `zlib_metered`).** A dynamic
   block costs `DYNAMIC_BLOCK_WORK`; a stored or fixed block costs `BLOCK_WORK`. Past the
   caller's allowance, decoding stops with `WorkLimit`. The output itself is the caller's to pay

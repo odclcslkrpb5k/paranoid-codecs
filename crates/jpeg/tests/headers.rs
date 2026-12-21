@@ -22,17 +22,23 @@ fn cjpeg(width: u32, height: u32, args: &[&str]) -> Vec<u8> {
     for i in 0..width * height {
         ppm.extend_from_slice(&[(i * 7) as u8, (i * 13 + 50) as u8, (i / 3) as u8]);
     }
-    let mut child = Command::new("cjpeg")
+    run("cjpeg", args, ppm)
+}
+
+/// `tool`'s output for `input`, which it must accept (djpeg exits 2 after a mere warning, as for
+/// an unknown Adobe flag).
+fn run(tool: &str, args: &[&str], input: Vec<u8>) -> Vec<u8> {
+    let mut child = Command::new(tool)
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .expect("cjpeg (the build container has it)");
+        .expect("cjpeg and djpeg (the build container has them)");
     let mut stdin = child.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || stdin.write_all(&ppm));
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
     let out = child.wait_with_output().unwrap();
     writer.join().unwrap().unwrap();
-    assert!(out.status.success());
+    assert!(matches!(out.status.code(), Some(0 | 2)), "{tool}: {:?}", out.status);
     out.stdout
 }
 
@@ -296,7 +302,8 @@ fn info(count: usize, adobe: Option<u8>, jfif: bool, ids: &[u8]) -> Info {
 fn colour_spaces_follow_libjpegs_rules() {
     assert_eq!(info(1, Some(1), true, b"").color_space(), ColorSpace::Grey);
     assert_eq!(info(3, None, true, b"").color_space(), ColorSpace::YCbCr);
-    assert_eq!(info(3, Some(0), true, b"").color_space(), ColorSpace::Rgb);
+    assert_eq!(info(3, Some(0), true, b"").color_space(), ColorSpace::YCbCr, "JFIF wins");
+    assert_eq!(info(3, Some(0), false, b"").color_space(), ColorSpace::Rgb);
     assert_eq!(info(3, Some(1), false, b"RGB").color_space(), ColorSpace::YCbCr);
     assert_eq!(info(3, None, false, b"RGB").color_space(), ColorSpace::Rgb);
     assert_eq!(info(3, None, true, b"RGB").color_space(), ColorSpace::YCbCr, "JFIF wins");
@@ -304,6 +311,8 @@ fn colour_spaces_follow_libjpegs_rules() {
     assert_eq!(info(4, Some(2), false, b"").color_space(), ColorSpace::Ycck);
     assert_eq!(info(4, Some(0), false, b"").color_space(), ColorSpace::Cmyk);
     assert_eq!(info(4, None, false, b"").color_space(), ColorSpace::Cmyk);
+    assert_eq!(info(4, Some(1), false, b"").color_space(), ColorSpace::Ycck, "assumed");
+    assert_eq!(info(4, Some(9), true, b"").color_space(), ColorSpace::Ycck, "assumed");
     assert_eq!(info(2, None, false, b"").color_space(), ColorSpace::YCbCr);
 }
 
@@ -429,6 +438,23 @@ fn four_components_come_out_as_cmyk_inverted_or_converted_from_ycck() {
     assert_eq!(&raw.raster.samples()[..4], &expected[..]);
     let forced = decode(&cmyk, Scale::Full, Transform::Force, false, Limits::default()).unwrap();
     assert_eq!(forced.raster.samples(), converted.raster.samples());
+}
+
+/// The 4-component rule against djpeg itself, which prints CMYK as RGB: files that differ only in
+/// Adobe's transform flag come out alike from it exactly when they do from us.
+#[test]
+fn four_components_with_any_adobe_flag_are_what_djpeg_takes_them_for() {
+    let flags = [None, Some(0), Some(1), Some(2), Some(3)];
+    let decoded = flags.map(|flag| {
+        let jpeg = dc_only(&[40, 80, 120, 160], flag);
+        (run("djpeg", &["-pnm"], jpeg.clone()), full(&jpeg).unwrap().raster.into_samples())
+    });
+    for (a, (theirs_a, ours_a)) in flags.iter().zip(&decoded) {
+        for (b, (theirs_b, ours_b)) in flags.iter().zip(&decoded) {
+            assert_eq!(theirs_a == theirs_b, ours_a == ours_b, "Adobe {a:?} and {b:?}");
+        }
+    }
+    assert_ne!(decoded[1].0, decoded[3].0, "djpeg tells CMYK from YCCK");
 }
 
 #[test]

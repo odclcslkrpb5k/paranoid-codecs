@@ -70,6 +70,10 @@ plant_lockfile_drift() {
   sed -i 's/^proptest = { version = "=1.12.0"/proptest = { version = "=1.11.0"/' Cargo.toml
 }
 
+plant_log_committed() {
+  printf 'planted\n' > docs/planted.log
+}
+
 # --- text and scripts ----------------------------------------------------------------------
 plant_hidden_character() {
   printf '\n// planted\xe2\x80\x8b here\n' >> crates/pixels/src/lib.rs
@@ -135,6 +139,24 @@ plant_rounding_differs_from_libjpeg() {
 plant_chroma_always_upsampled() {
   sed -i 's/^    let mut size = min;$/    let mut size = min;\n    if size > 0 {\n        return size;\n    }/' crates/jpeg/src/decoder.rs
 }
+# The defects of 2026-12-21, put back.
+plant_jpeg_last_table_wins() {
+  # Every component's quantisation table is taken again at each scan, not only at its first.
+  sed -i 's/^            \&\& p\.quant\.is_none()$/            \&\& p.quant.is_none_or(|q| q.len() == 64)/' crates/jpeg/src/decoder.rs
+}
+plant_jpeg_adobe_before_jfif() {
+  sed -i 's/^            (3, Some(0)) if !self\.jfif => ColorSpace::Rgb,$/            (3, Some(0)) => ColorSpace::Rgb,/' crates/jpeg/src/lib.rs
+}
+plant_png_key_not_masked() {
+  sed -i 's/^    v \& u16::MAX\.checked_shr(16u32\.saturating_sub(u32::from(depth)))\.unwrap_or(0)$/    v \& u16::MAX.checked_shr(u32::from(depth) >> 8).unwrap_or(0)/' crates/png/src/lib.rs
+}
+plant_png_raw_deflate_accepted() {
+  sed -i 's/^            accept_raw: false,$/            accept_raw: true,/' crates/png/src/lib.rs
+}
+plant_infallible_allocation() {
+  # The output buffer as it was: vec! aborts where a reservation fails.
+  sed -i 's/^        None => repeated(len, 0u8)?,$/        None => vec![0u8; len],/' crates/jpeg/src/output.rs
+}
 plant_limits_ignored() {
   sed -i 's/^    if width > limits.max_side$/    if width > limits.max_side.saturating_mul(2)/' crates/jpeg/src/lib.rs
 }
@@ -142,13 +164,13 @@ plant_truncation_unreported() {
   sed -i 's/^        self.lost || self.padding > self.count$/        self.lost/' crates/jpeg/src/huffman.rs
 }
 plant_scan_visits_uncounted() {
-  sed -i 's/^                    meter\.spend(scan_work(&scan, &planes, mcus, progressive))?;$/                    meter.spend(scan_work(\&scan, \&planes, mcus, progressive) >> 20)?;/' crates/jpeg/src/decoder.rs
+  sed -i 's/^                    meter\.spend(scan_work(&scan, planes, mcus, progressive))?;$/                    meter.spend(scan_work(\&scan, planes, mcus, progressive) >> 20)?;/' crates/jpeg/src/decoder.rs
 }
 plant_late_failure_unreported() {
   sed -i 's/^    \*work = work\.saturating_add(spent);$/    *work = work.saturating_add(if result.is_ok() { spent } else { 0 });/' crates/jpeg/src/lib.rs
 }
 plant_band_rows_shifted() {
-  sed -i 's/^        fill\.rows(index\.saturating_mul(band_rows), out);$/        fill.rows(index.saturating_mul(band_rows).saturating_sub(index.min(1)), out);/' crates/jpeg/src/output.rs
+  sed -i 's/fill\.rows(index\.saturating_mul(band_rows), out)/fill.rows(index.saturating_mul(band_rows).saturating_sub(index.min(1)), out)/' crates/jpeg/src/output.rs
 }
 plant_threads_outside_their_module() {
   sed -i 's/^    let row_len = width\.saturating_mul(components)\.max(1);$/    let row_len = std::thread::scope(|_s| width.saturating_mul(components).max(1));/' crates/jpeg/src/output.rs
@@ -287,6 +309,12 @@ plants=(
   "deleted_test|tests|has [0-9]+ tests, floor is [0-9]+"
   "rounding_differs_from_libjpeg|tests|samples differ"
   "chroma_always_upsampled|tests|samples differ"
+  "jpeg_last_table_wins|tests|a_table_redefined_between_scans"
+  "jpeg_adobe_before_jfif|tests|colour_markers_that_disagree"
+  "png_key_not_masked|tests|a_key_with_bits_above_the_depth"
+  "png_raw_deflate_accepted|tests|image_data_without_a_zlib_header"
+  "infallible_allocation|panic sites \(reviewed inventory\)|jpeg: paranoid_jpeg::metered -> alloc::raw_vec::handle_error"
+  "log_committed|structure|docs/planted.log: a log is committed"
   "limits_ignored|tests|limits_refuse_before_decoding"
   "truncation_unreported|tests|a_scan_that_runs_out_of_data_is_incomplete_though_the_file_ends_well"
   "scan_visits_uncounted|tests|scans_visit_no_more_blocks_than_the_limits_allow"

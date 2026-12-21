@@ -6,7 +6,7 @@
 //! data, or at a marker, the reader supplies zero bits, as libjpeg does, and remembers that it
 //! did: a truncated image decodes to the end, grey where data is missing, and says so.
 
-use crate::Error;
+use crate::{Error, repeated};
 
 /// Bits decoded by one lookup: a code this long or shorter needs no loop, and an AC code with
 /// its value bits this long decodes in one step (the fast AC table). Measured (docs/speed.txt,
@@ -21,7 +21,6 @@ const LOOKAHEAD_SIZE: usize = 1 << LOOKAHEAD;
 const MAX_CODE_LEN: usize = 16;
 
 /// A Huffman table ready for decoding.
-#[derive(Clone)]
 pub(crate) struct Table {
     /// For each LOOKAHEAD-bit prefix: the symbol and the code's length (0: longer).
     lookahead: Box<[(u8, u8); LOOKAHEAD_SIZE]>,
@@ -33,13 +32,13 @@ pub(crate) struct Table {
     maxcode: [i32; MAX_CODE_LEN + 1],
     /// For each code length: the first symbol index minus the first code of that length.
     valoffset: [i32; MAX_CODE_LEN + 1],
-    /// The symbols, in code order.
-    values: Vec<u8>,
+    /// The symbols, in code order: at most 256.
+    values: [u8; 256],
 }
 
 impl std::fmt::Debug for Table {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Table").field("symbols", &self.values.len()).finish_non_exhaustive()
+        f.debug_struct("Table").field("maxcode", &self.maxcode).finish_non_exhaustive()
     }
 }
 
@@ -48,7 +47,7 @@ impl Table {
     ///
     /// # Errors
     /// [`Error::Corrupt`] when the counts describe more codes than fit their lengths, or more
-    /// symbols than 256.
+    /// symbols than 256; [`Error::OutOfMemory`].
     pub(crate) fn new(counts: &[u8; MAX_CODE_LEN], values: &[u8]) -> Result<Self, Error> {
         let total: usize = counts.iter().map(|&c| usize::from(c)).sum();
         if total > 256 || total != values.len() {
@@ -56,7 +55,7 @@ impl Table {
         }
         let mut maxcode = [-1i32; MAX_CODE_LEN + 1];
         let mut valoffset = [0i32; MAX_CODE_LEN + 1];
-        let mut lookahead = Box::new([(0u8, 0u8); LOOKAHEAD_SIZE]);
+        let mut lookahead = boxed::<_, LOOKAHEAD_SIZE>((0u8, 0u8))?;
         // Canonical codes (C.2): each length's codes follow the last length's, shifted left.
         let mut code = 0i32;
         let mut index = 0i32;
@@ -97,7 +96,7 @@ impl Table {
             }
             code = code.wrapping_shl(1);
         }
-        let mut fast_ac = Box::new([(0i16, 0u8, 0u8); LOOKAHEAD_SIZE]);
+        let mut fast_ac = boxed::<_, LOOKAHEAD_SIZE>((0i16, 0u8, 0u8))?;
         for (prefix, (slot, &(symbol, len))) in
             (0u32..).zip(fast_ac.iter_mut().zip(lookahead.iter()))
         {
@@ -112,8 +111,19 @@ impl Table {
             let value = extend(i32::try_from(bits).unwrap_or(0), size);
             *slot = (i16::try_from(value).unwrap_or(0), run, u8::try_from(used).unwrap_or(0));
         }
-        Ok(Self { lookahead, fast_ac, maxcode, valoffset, values: values.to_vec() })
+        // Symbols past those given are never reached: no code names them (`maxcode`).
+        let mut symbols = [0u8; 256];
+        for (slot, &v) in symbols.iter_mut().zip(values) {
+            *slot = v;
+        }
+        Ok(Self { lookahead, fast_ac, maxcode, valoffset, values: symbols })
     }
+}
+
+/// A boxed array of `N` copies of `value`, failing instead of aborting when memory is short (as
+/// `Box::new` would).
+fn boxed<T: Clone, const N: usize>(value: T) -> Result<Box<[T; N]>, Error> {
+    repeated(N, value)?.into_boxed_slice().try_into().map_err(|_e| Error::OutOfMemory)
 }
 
 /// `v`, `size` bits read as a coefficient difference (F.2.2.1, EXTEND): a value whose top bit

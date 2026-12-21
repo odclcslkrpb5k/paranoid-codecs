@@ -72,9 +72,14 @@ fn probe_reads_the_frame_and_the_metadata() {
     // A missing chunk: no profile rather than a wrong one.
     let partial = with_segment(&jpeg, 0xE2, &chunk(2, b"middle-"));
     assert_eq!(probe(&partial, Limits::default()).unwrap().icc, None);
-    // Adobe's transform flag decides what three components are.
+    // Adobe's transform flag decides what three components are, unless there is a JFIF segment
+    // (18 bytes after SOI, as cjpeg writes it).
+    let bare = [&jpeg[..2], &jpeg[20..]].concat();
+    assert!(!probe(&bare, Limits::default()).unwrap().jfif);
+    let both = with_segment(&jpeg, 0xEE, b"Adobe\0\x64\0\0\0\0\0");
+    assert_eq!(probe(&both, Limits::default()).unwrap().color_space(), ColorSpace::YCbCr);
     let adobe =
-        |t: u8| with_segment(&jpeg, 0xEE, &[b'A', b'd', b'o', b'b', b'e', 0, 100, 0, 0, 0, 0, t]);
+        |t: u8| with_segment(&bare, 0xEE, &[b'A', b'd', b'o', b'b', b'e', 0, 100, 0, 0, 0, 0, t]);
     assert_eq!(probe(&adobe(0), Limits::default()).unwrap().color_space(), ColorSpace::Rgb);
     assert_eq!(probe(&adobe(1), Limits::default()).unwrap().color_space(), ColorSpace::YCbCr);
     assert_eq!(

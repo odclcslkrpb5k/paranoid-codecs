@@ -139,7 +139,7 @@ pub fn zlib(input: &[u8], limit: usize) -> Decoded {
 /// [`zlib`], metered as [`inflate_metered`] is.
 #[must_use]
 pub fn zlib_metered(input: &[u8], limit: usize, max_work: u64, work: &mut u64) -> Decoded {
-    zlib_with(input, Options { limit, max_work, reserve: 0, verify: true }, work)
+    zlib_with(input, Options { limit, max_work, reserve: 0, verify: true, accept_raw: true }, work)
 }
 
 /// How [`zlib_with`] inflates.
@@ -155,10 +155,13 @@ pub struct Options {
     /// Compute the Adler-32 and report a mismatch. A caller that treats a wrong checksum on whole
     /// data as no damage (PNG, as the png crate and browsers do) saves a pass over the output.
     pub verify: bool,
+    /// Inflate a stream with no zlib header as raw deflate, as PDF readers do. Without it such a
+    /// stream is [`Error::BadZlibHeader`] with nothing decoded, as libpng has it.
+    pub accept_raw: bool,
 }
 
 /// A zlib stream inflated with `options`, its blocks' work added to `work`. As [`zlib`]
-/// otherwise: a raw deflate stream is accepted, ignoring `reserve`.
+/// otherwise; a raw deflate stream, where it is accepted, ignores `reserve`.
 #[must_use]
 pub fn zlib_with(input: &[u8], options: Options, work: &mut u64) -> Decoded {
     zlib_parts(&[input], options, work)
@@ -169,13 +172,16 @@ pub fn zlib_with(input: &[u8], options: Options, work: &mut u64) -> Decoded {
 /// memory faulted in a second time.
 #[must_use]
 pub fn zlib_parts(parts: &[&[u8]], options: Options, work: &mut u64) -> Decoded {
-    let Options { limit, max_work, reserve, verify } = options;
+    let Options { limit, max_work, reserve, verify, accept_raw } = options;
     let mut first = parts.iter().flat_map(|part| part.iter().copied());
     let (Some(cmf), Some(flg)) = (first.next(), first.next()) else {
         return Decoded { data: Vec::new(), problem: Some(Error::Truncated) };
     };
     let check = u16::from(cmf).wrapping_mul(256).wrapping_add(u16::from(flg));
     let is_zlib = cmf & 0x0f == 8 && cmf >> 4 <= 7 && check % 31 == 0;
+    if !is_zlib && !accept_raw {
+        return Decoded { data: Vec::new(), problem: Some(Error::BadZlibHeader) };
+    }
     if !is_zlib {
         let raw = inflate_parts(parts, limit, max_work, work);
         return match raw.problem {
