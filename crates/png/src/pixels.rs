@@ -408,12 +408,136 @@ impl Expander {
 
     /// Samples a stored pixel.
     fn channels_stored(&self) -> usize {
-        match self.colour {
-            ColourType::Grey | ColourType::Indexed => 1,
-            ColourType::GreyAlpha => 2,
-            ColourType::Rgb => 3,
-            ColourType::Rgba => 4,
+        expander_channels(self.colour)
+    }
+}
+
+/// Samples a stored pixel of `colour` has.
+fn expander_channels(colour: ColourType) -> usize {
+    match colour {
+        ColourType::Grey | ColourType::Indexed => 1,
+        ColourType::GreyAlpha => 2,
+        ColourType::Rgb => 3,
+        ColourType::Rgba => 4,
+    }
+}
+
+/// The zlib stream split across `data` (`total` bytes), in one piece: borrowed when it is one.
+fn joined<'d>(data: &[&'d [u8]], total: u64) -> Result<Cow<'d, [u8]>, Error> {
+    if let [one] = data {
+        return Ok(Cow::Borrowed(one));
+    }
+    let total = usize::try_from(total).map_err(|_e| Error::OutOfMemory)?;
+    let mut joined = Vec::new();
+    joined.try_reserve_exact(total).map_err(|_e| Error::OutOfMemory)?;
+    for part in data {
+        joined.extend_from_slice(part);
+    }
+    Ok(Cow::Owned(joined))
+}
+
+/// The image of `raw` (inflated, `available` bytes of it real, the rest zero) unfiltered inside
+/// it by [`unfilter_in_place`]: rows never reached are zero.
+fn in_place(
+    mut raw: Vec<u8>,
+    size: Size,
+    channels: Channels,
+    available: usize,
+    complete: bool,
+) -> Result<Image, Error> {
+    let too_large = Error::TooLarge { width: size.width(), height: size.height() };
+    let stride =
+        usize::try_from(size.width()).map_err(|_e| too_large)?.saturating_mul(channels.count());
+    let rows = usize::try_from(size.height()).map_err(|_e| too_large)?;
+    let done = unfilter_in_place(&mut raw, stride, rows, available, channels.count());
+    raw.truncate(done.saturating_mul(stride));
+    raw.resize(stride.saturating_mul(rows), 0);
+    let raster = Raster::new(size, channels, raw).map_err(|_e| too_large)?;
+    Ok(Image { raster, complete: complete && done == rows })
+}
+
+/// Unfilters a non-interlaced image whose stored pixels are its output (8 bits a sample, no
+/// palette, no key) inside `raw`, the inflated rows of `stride` bytes after each filter byte,
+/// `available` of them real. Each row is unfiltered where it lies and moved down to
+/// `y * stride`: the inflated data becomes the image, with no second image-sized buffer to
+/// allocate, zero and fault in (about 19 ms of a 12 MP photo's decode, C6). The row above is
+/// read where it was moved to, which is before the current row starts (`y * stride` is at most
+/// `y * (stride + 1)`), so nothing not yet read is overwritten. Returns the rows done.
+fn unfilter_in_place(
+    raw: &mut [u8],
+    stride: usize,
+    rows: usize,
+    available: usize,
+    bpp: usize,
+) -> usize {
+    let filtered = stride.saturating_add(1);
+    for y in 0..rows {
+        let from = y.saturating_mul(filtered);
+        let to = y.saturating_mul(stride);
+        if from.saturating_add(filtered) > available {
+            return y;
         }
+        let Some((head, tail)) = raw.split_at_mut_checked(from) else { return y };
+        let Some((&mut kind, line)) = tail.get_mut(..filtered).and_then(<[u8]>::split_first_mut)
+        else {
+            return y;
+        };
+        let up = match y.checked_sub(1) {
+            Some(above) => head.get(above.saturating_mul(stride)..to).unwrap_or_default(),
+            None => &[],
+        };
+        let ok = if up.is_empty() {
+            unfilter_first(kind, line, bpp)
+        } else {
+            unfilter(kind, up, line, bpp)
+        };
+        if !ok {
+            return y;
+        }
+        move_down(raw, from.saturating_add(1), to, stride);
+    }
+    rows
+}
+
+/// Moves the `len` bytes at `from` down to `to` (below `from`), the two possibly overlapping:
+/// in pieces as long as the gap between them, so each piece's source lies past its destination
+/// and no piece overwrites bytes not yet moved. No step can panic (`copy_within` could).
+fn move_down(raw: &mut [u8], from: usize, to: usize, len: usize) {
+    let gap = from.saturating_sub(to);
+    if gap == 0 {
+        return;
+    }
+    let mut done = 0usize;
+    while done < len {
+        let n = gap.min(len.saturating_sub(done));
+        let source = from.saturating_add(done);
+        let Some((head, tail)) = raw.split_at_mut_checked(source) else { return };
+        let target = to.saturating_add(done);
+        let (Some(t), Some(s)) = (head.get_mut(target..target.saturating_add(n)), tail.get(..n))
+        else {
+            return;
+        };
+        t.copy_from_slice(s);
+        done = done.saturating_add(n);
+    }
+}
+
+/// [`unfilter`] for an image's first row, whose row above is zeros: Up is none, Average halves
+/// the left pixel, Paeth takes the left pixel. Saves a zeroed row the width of the image.
+fn unfilter_first(kind: u8, line: &mut [u8], bpp: usize) -> bool {
+    match kind {
+        2 => true,
+        3 | 4 => {
+            for i in bpp..line.len() {
+                let left = line.get(i.wrapping_sub(bpp)).copied().unwrap_or(0);
+                let add = if kind == 3 { left >> 1 } else { left };
+                if let Some(b) = line.get_mut(i) {
+                    *b = b.wrapping_add(add);
+                }
+            }
+            true
+        }
+        _ => unfilter(kind, &[], line, bpp),
     }
 }
 
@@ -459,18 +583,7 @@ pub(crate) fn decode(
     let raw_len = usize::try_from(raw_len).map_err(|_e| too_large)?;
     let out_len = usize::try_from(out_len).map_err(|_e| too_large)?;
 
-    let input: Cow<'_, [u8]> = match data {
-        [one] => Cow::Borrowed(one),
-        parts => {
-            let total = usize::try_from(compressed).map_err(|_e| Error::OutOfMemory)?;
-            let mut joined = Vec::new();
-            joined.try_reserve_exact(total).map_err(|_e| Error::OutOfMemory)?;
-            for part in parts {
-                joined.extend_from_slice(part);
-            }
-            Cow::Owned(joined)
-        }
-    };
+    let input = joined(data, compressed)?;
     let decoded = meter.zlib(&input, raw_len, true)?;
     drop(input);
     let mut raw = decoded.data;
@@ -479,6 +592,14 @@ pub(crate) fn decode(
     let mut complete = available == raw_len && !damaged;
     raw.try_reserve_exact(raw_len.saturating_sub(available)).map_err(|_e| Error::OutOfMemory)?;
     raw.resize(raw_len, 0);
+    if !header.interlaced
+        && header.depth == 8
+        && p.key.is_none()
+        && header.colour != ColourType::Indexed
+        && channels.count() == expander_channels(header.colour)
+    {
+        return in_place(raw, size, channels, available, complete);
+    }
     // An interlaced image's passes write all over it, so it starts zeroed. Otherwise rows come in
     // order: the output grows a row at a time, zeroed in cache just before the row is written,
     // not in a separate pass over the whole image.

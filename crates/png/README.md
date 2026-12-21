@@ -118,6 +118,13 @@ if info.animation.is_some() {
     Pillow writes screenshots of few colours this way, and a 4-bit one took 2.5 times the png
     crate's instructions before;
   - a non-interlaced image's output grows a row at a time, not zeroed in a pass of its own;
+  - when the stored pixels are the output (8 bits, no palette, no transparency key, not
+    interlaced: most photographs and screenshots), each row is unfiltered where it was inflated
+    and moved down over the filter bytes, so the inflated data becomes the image. There is no
+    second image-sized buffer to allocate, zero and fault in: that was about 19 ms of a 12 MP
+    photograph on a Xeon, and more on Cartouche's laptop, where first touches cost more. The
+    move is in pieces as long as the gap between source and destination, so no piece
+    overwrites bytes not yet moved and no step can panic;
   - CRC-32 is sliced by 8;
   - pixels of a size fixed at compile time are unpacked with `as_chunks::<N>`, so no chunking
     can be asked for zero, and that path has no panic site.

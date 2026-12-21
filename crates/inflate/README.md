@@ -70,13 +70,17 @@ let out = paranoid_inflate::zlib_with(&input, options, &mut work);
     long to pair, and the wider 32-bit entries and their pairing pass cost more than screenshots
     gained;
   - keeping the block loop out of line;
-  - fast tables of 9, 11 or 12 bits.
+  - fast tables of 9, 11 or 12 bits (and 12 bits again on wall time, 2026-12-21: no change).
 - **Speed in safe Rust.** Measured with `tools/speed` against the png crate's fdeflate
   (docs/plan.md §7a):
   - the bit reader refills eight bytes at once;
   - the block loop reads the fast table inline and takes the output and the bit reader as
     separate arguments;
-  - back-references are copied whole periods at a time. An overlapping copy repeats with the
+  - a short back-reference (at most 32 bytes, at a distance of 8 or more) is copied a 64-bit
+    word at a time. The last word runs past the end into the zeroed room ahead, which later
+    output overwrites. A word's source is all written output, since the distance is a word or
+    more. This took 7–12% off photographs' wall time; 16-byte words were no faster;
+  - longer back-references are copied whole periods at a time. An overlapping copy repeats with the
     reference's period, so a source a whole number of periods back holds the same bytes.
 
   *Why:* no `unsafe` code, by the owner's rule (docs/plan.md §7). The copy alone fixed an 8.5×

@@ -793,6 +793,31 @@ impl Output {
         let copy = length.min(self.limit.saturating_sub(available));
         self.ensure(copy)?;
         let end = available.saturating_add(copy);
+        if distance >= WORD && copy <= SHORT_MATCH && end.saturating_add(WORD) <= self.buf.len() {
+            // A short match whole words at a time, the last one running past the end into
+            // the zeroed room ahead, which later output overwrites (and `finish` cuts). Each
+            // word's source lies wholly in output already written: the distance is a word or
+            // more.
+            let mut at = 0usize;
+            while at < copy {
+                let here = available.saturating_add(at);
+                let Some((head, tail)) = self.buf.split_at_mut_checked(here) else {
+                    return Err(Error::BadSymbol);
+                };
+                let from = head.get(start.saturating_add(at)..).and_then(<[u8]>::first_chunk);
+                let (Some(from), Some(to)) = (from, tail.first_chunk_mut::<WORD>()) else {
+                    return Err(Error::BadSymbol);
+                };
+                *to = *from;
+                at = at.saturating_add(WORD);
+            }
+            self.pos = end;
+            return if copy < length {
+                Err(Error::OutputLimit { limit: self.limit })
+            } else {
+                Ok(())
+            };
+        }
         let Some((head, tail)) = self.buf.split_at_mut_checked(available) else {
             return Err(Error::BadSymbol);
         };
@@ -849,6 +874,12 @@ fn copy_bytes(to: &mut [u8], from: &[u8]) {
         to.copy_from_slice(from);
     }
 }
+
+/// The bytes a short match copies at once: one 64-bit word.
+const WORD: usize = 8;
+/// The longest match copied a word at a time: past it, one `memcpy` (or the doubling copy of an
+/// overlapping match) costs less than the words.
+const SHORT_MATCH: usize = 32;
 
 /// How far the output's zeroed length runs ahead of the writing within its capacity: 64 KiB,
 /// small enough to stay in cache until written.

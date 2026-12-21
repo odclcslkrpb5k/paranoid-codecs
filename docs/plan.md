@@ -252,6 +252,26 @@ Results, best of five (instructions in docs/speed.txt):
 
 PNG is now 1.27–1.4 times the crate's instructions on photos.
 
+Step 4 (2026-12-21). Cartouche's idle-machine run (i7-8650U, in-process, median of 9) found
+photos at about 2 times the png crate's wall time, more than the instructions said. Timing the
+phases in-process here showed:
+- inflating was about 90% of our decode;
+- a second image-sized buffer cost about 19 ms of 12 MP (allocated, zeroed, faulted in).
+
+Two changes:
+- an image whose stored pixels are its output is unfiltered inside the inflated data and moved
+  down over the filter bytes, so there is no second buffer;
+- short back-references are copied a 64-bit word at a time.
+
+In-process medians of 9, this machine (Xeon E-2186G), ours against the png crate:
+- 12 MP RGB: 248 → 202 ms (163);
+- 12 MP RGBA: 370 → 282 (223);
+- 12 MP grey: 79 → 69 (57);
+- zlib-written 1080p: 32 → 29 (23).
+
+Tried and not kept: a 12-bit fast table again, on wall time (no change), and 16-byte words (no
+faster than 8).
+
 ## 8. Milestones
 
 | | Milestone | State |
@@ -262,4 +282,4 @@ PNG is now 1.27–1.4 times the crate's instructions on photos.
 | C3 | Cartouche's adoption decision, on the C1 numbers | measured by Cartouche with threads: meets its bar; the owner's call |
 | C4 | `paranoid-inflate` and `paranoid-lzw` from Mainsheet; Mainsheet uses them | done (2026-12-20) |
 | C5 | PNG and GIF, equal to libpng and giflib (Cartouche's first) | done (2026-12-20): §4.1b–4.1d |
-| C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | steps 1–3 done; GIF adopted by Cartouche |
+| C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | steps 1–4 done; GIF adopted by Cartouche |
