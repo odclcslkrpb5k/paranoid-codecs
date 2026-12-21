@@ -109,6 +109,8 @@ if info.animation.is_some() {
   - the Paeth predictor chooses with masks, not branches, because a photo's choices are
     unpredictable;
   - the inflated data is reserved at its exact size;
+  - samples whose output is a plain copy (8 bits) or a high byte (16 bits, no transparency key)
+    skip the per-pixel path;
   - a non-interlaced image's output grows a row at a time, not zeroed in a pass of its own;
   - CRC-32 is sliced by 8;
   - pixels of a size fixed at compile time are unpacked with `as_chunks::<N>`, so no chunking

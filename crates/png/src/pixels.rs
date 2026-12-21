@@ -237,6 +237,16 @@ impl Expander {
                     }
                 }
             }
+            (16, ColourType::Grey | ColourType::GreyAlpha | ColourType::Rgb | ColourType::Rgba)
+                if self.key.is_none() && pass.dx == 1 =>
+            {
+                // No key to compare at 16 bits: each sample's high byte is its output (libpng's
+                // png_set_strip_16), with no per-pixel work (16-bit grey was 3.4 times the png
+                // crate's time without this, Cartouche's measurement).
+                for (o, &[high, _]) in row.iter_mut().zip(line.as_chunks::<2>().0) {
+                    *o = high;
+                }
+            }
             // Pixels of a size fixed at compile time: no chunking that could be asked for 0.
             (8, _) => match self.channels_stored() {
                 1 => self.each::<1>(line, targets),
