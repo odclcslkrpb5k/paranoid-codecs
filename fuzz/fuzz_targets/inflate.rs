@@ -17,4 +17,10 @@ fuzz_target!(|data: &[u8]| {
     }
     let wrapped = paranoid_inflate::zlib(data, limit);
     assert!(wrapped.data.len() <= limit);
+    // The same stream cut into parts (at points the first byte chooses) inflates as the whole.
+    let step = usize::from(data.first().copied().unwrap_or(1)).max(1);
+    let parts: Vec<&[u8]> = data.chunks(step).collect();
+    let options = paranoid_inflate::Options { limit, max_work: u64::MAX, reserve: 0, verify: true };
+    let split = paranoid_inflate::zlib_parts(&parts, options, &mut 0);
+    assert_eq!(split, wrapped, "a stream in parts inflates differently from the whole");
 });

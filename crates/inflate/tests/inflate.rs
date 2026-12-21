@@ -6,7 +6,8 @@
 
 use miniz_oxide::deflate::{compress_to_vec, compress_to_vec_zlib};
 use paranoid_inflate::{
-    BLOCK_WORK, DYNAMIC_BLOCK_WORK, Error, adler32, inflate, inflate_metered, zlib, zlib_metered,
+    BLOCK_WORK, DYNAMIC_BLOCK_WORK, Error, Options, adler32, inflate, inflate_metered, zlib,
+    zlib_metered, zlib_parts, zlib_with,
 };
 use proptest::prelude::*;
 
@@ -178,6 +179,43 @@ proptest! {
         let out = zlib(&wrapped, BIG);
         prop_assert_eq!(out.problem, None);
         prop_assert_eq!(out.data, data);
+    }
+
+    /// A stream cut into parts (at any points: empty parts, single bytes, cuts inside stored
+    /// blocks, the header and the checksum) inflates exactly as the whole does, with the same
+    /// problem, also when it is cut short, its checksum is wrong, or the limit stops it.
+    #[test]
+    fn a_stream_in_parts_inflates_as_the_whole(
+        data in data(),
+        level in 0u8..=10,
+        cuts in proptest::collection::vec(any::<prop::sample::Index>(), 0..12),
+        keep in any::<prop::sample::Index>(),
+        damage in any::<bool>(),
+        limit in prop_oneof![Just(BIG), 0usize..30_000],
+    ) {
+        let mut whole = compress_to_vec_zlib(&data, level);
+        // Cut short anywhere, or whole; with the checksum damaged, or not.
+        let kept = keep.index(whole.len() + 1);
+        if damage && let Some(last) = whole.last_mut() {
+            *last ^= 1;
+        }
+        whole.truncate(kept);
+        let mut points: Vec<usize> = cuts.iter().map(|c| c.index(whole.len() + 1)).collect();
+        points.sort_unstable();
+        let mut parts = Vec::new();
+        let mut from = 0;
+        for &to in &points {
+            parts.push(&whole[from..to]);
+            from = to;
+        }
+        parts.push(&whole[from..]);
+        for verify in [true, false] {
+            let options = Options { limit, max_work: u64::MAX, reserve: 0, verify };
+            let joined = zlib_with(&whole, options, &mut 0);
+            let split = zlib_parts(&parts, options, &mut 0);
+            prop_assert_eq!(&split.data, &joined.data);
+            prop_assert_eq!(split.problem, joined.problem);
+        }
     }
 
     /// Arbitrary bytes never panic, never exceed the limit, and a clean result agrees with

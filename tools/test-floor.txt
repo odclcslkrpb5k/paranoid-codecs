@@ -4,7 +4,7 @@
 paranoid-gif::conformance 2
 paranoid-gif::decode 15
 paranoid-gif::meter 1
-paranoid-inflate::inflate 28
+paranoid-inflate::inflate 29
 paranoid-jpeg::conformance 3
 paranoid-jpeg::decode 9
 paranoid-jpeg::headers 14

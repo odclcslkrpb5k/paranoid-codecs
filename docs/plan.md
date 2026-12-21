@@ -321,6 +321,18 @@ In-process, ours against the crate:
 
 The synthetic noise photos gained less: 12 MP 203 → 188 (172).
 
+Step 8 (2026-12-21):
+- `paranoid_inflate::zlib_parts` inflates a stream split into parts without joining them, and
+  PNG passes its image-data chunks as they lie. That saves a copy of the compressed data and
+  its page faults, about 8,000 more faults than the crate on Cartouche's 24 MP photo.
+- The fast loop looks the next code up before its refill, so the refill's load runs beside
+  the lookup: synthetic 12 MP 188 → 183 ms, noisy 1080p 27.2 → 26.3.
+
+Cartouche's idle run at b99f768: grey16 and palette at par, grey +13 ms; RGB +56, RGBA +49,
+24 MP +109 (its photos are ImageMagick plasma and noise, like the synthetic rows here, where we
+trail by 5–10%). The zlib-written bacon photo is at par here (80 against 79 ms), so the
+encoder is not the difference; noise is.
+
 ## 8. Milestones
 
 | | Milestone | State |

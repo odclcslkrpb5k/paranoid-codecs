@@ -65,7 +65,11 @@ let out = paranoid_inflate::zlib_with(&input, options, &mut work);
   - the loop runs while a whole 8-byte refill is left in the input and room for the longest
     match (258 bytes) plus 16 is left in the output, grown ahead first. Its only per-symbol
     checks are what the input itself decides;
-  - it refills on every pass with no branch on the bits left (`count | 56`);
+  - it refills on every pass with no branch on the bits left (`count | 56`). The next code's
+    entry is looked up from the bits already buffered, before the refill, so the refill's load
+    runs beside the lookup instead of ahead of it (fdeflate's arrangement; about 3% on noisy
+    photographs). That needs a fast code's bits left after every step: a match refills first
+    unless 48 bits (its most, 38, and a code's 10) are buffered;
   - it takes up to four literals per refill;
   - it decodes a length and its distance in full before consuming anything. So a code it
     cannot take (longer than the fast tables, the block's end, a bad code, a distance before
@@ -91,6 +95,18 @@ let out = paranoid_inflate::zlib_with(&input, options, &mut work);
     seed, which `tests/inflate.rs` decodes against `miniz_oxide`, and a plant
     (`inflate_fast_room_short`) proves the seed catches it. A 20-minute inflate run after the
     fix (about 5.8 million inputs) found nothing, nor did a 20-minute PNG run beside the first.
+- **A stream may come in parts (`zlib_parts`), read in order as if joined (2026-12-21).** A
+  PNG's image data is split across chunks, often of 64 KiB (Pillow's); joining them copied all
+  the compressed data and faulted its memory in a second time (about 8,000 more page faults on
+  a 24 MP photo, Cartouche measured). Only the byte-at-a-time refill crosses into the next part.
+  The 8-byte refill and the fast loop work within one part, and the checked step carries them
+  across each boundary. Stored blocks and the zlib trailer read their header bytes through the
+  bit reader, not by rewinding the input. A stored block's data is copied straight from the
+  parts, after the bit reader's read-ahead bits are dropped. *Why tested so:* a property test
+  cuts streams at random points (empty parts, single bytes, inside stored blocks, the header
+  and the checksum) and requires the same output and problem as the whole stream, also when
+  cut short, damaged or limited. The fuzz target checks the same. Plants prove both new steps
+  are caught (`inflate_parts_not_followed`, `inflate_stored_read_ahead_kept`).
 - **Tried and measured slower (2026-12-20).** These are kept out, so they are not tried again
   blind:
   - fast-table entries holding two literals (fdeflate's): photographs' literal codes are too
@@ -98,7 +114,8 @@ let out = paranoid_inflate::zlib_with(&input, options, &mut work);
     gained;
   - keeping the block loop out of line;
   - fast tables of 9, 11 or 12 bits (and 12 bits again on wall time, 2026-12-21: no change;
-    11 and 12 again with the fast loop, the same day: within noise).
+    11 and 12 again with the fast loop, the same day: within noise, 12 a little slower);
+  - five literals per refill instead of four (5 × 10 bits still fit in 56): no faster.
 - **Speed in safe Rust.** Measured with `tools/speed` against the png crate's fdeflate
   (docs/plan.md §7a):
   - the bit reader refills eight bytes at once;

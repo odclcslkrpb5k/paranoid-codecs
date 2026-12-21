@@ -280,14 +280,15 @@ impl Meter {
         )
     }
 
-    /// Inflates the zlib stream `data` to at most `limit` bytes, its blocks charged from the
+    /// Inflates the zlib stream `parts` (in order, as if joined) to at most `limit` bytes, its
+    /// blocks charged from the
     /// allowance left. Image data (`exact`) is `limit` bytes exactly: that is reserved at once,
     /// and its checksum is not computed, since a wrong one on whole data is no damage here (as
     /// the png crate and browsers have it). Metadata reserves nothing and is verified: a profile
     /// that fails its checksum is left out.
     fn zlib(
         &mut self,
-        data: &[u8],
+        parts: &[&[u8]],
         limit: usize,
         exact: bool,
     ) -> Result<paranoid_inflate::Decoded, Error> {
@@ -295,7 +296,7 @@ impl Meter {
         let mut blocks = 0;
         let reserve = if exact { limit } else { 0 };
         let options = paranoid_inflate::Options { limit, max_work: left, reserve, verify: !exact };
-        let decoded = paranoid_inflate::zlib_with(data, options, &mut blocks);
+        let decoded = paranoid_inflate::zlib_parts(parts, options, &mut blocks);
         self.spend(blocks)?;
         match decoded.problem {
             Some(paranoid_inflate::Error::WorkLimit) => Err(Error::WorkLimit),
@@ -460,7 +461,7 @@ fn inflate_metadata(data: &[u8], meter: &mut Meter) -> Result<Option<Vec<u8>>, E
         .saturating_mul(DEFLATE_MAX_RATIO)
         .min(u64::try_from(MAX_METADATA).unwrap_or(u64::MAX));
     meter.inflate(input, most)?;
-    let decoded = meter.zlib(data, MAX_METADATA, false)?;
+    let decoded = meter.zlib(&[data], MAX_METADATA, false)?;
     Ok(decoded.problem.is_none().then_some(decoded.data))
 }
 

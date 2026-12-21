@@ -112,11 +112,16 @@ pub fn inflate(input: &[u8], limit: usize) -> Decoded {
 /// stream.
 #[must_use]
 pub fn inflate_metered(input: &[u8], limit: usize, max_work: u64, work: &mut u64) -> Decoded {
+    inflate_parts(&[input], limit, max_work, work)
+}
+
+/// [`inflate_metered`] over a stream split into `parts`, read in order as if joined.
+fn inflate_parts(parts: &[&[u8]], limit: usize, max_work: u64, work: &mut u64) -> Decoded {
     let out = match Output::new(limit, 0) {
         Ok(out) => out,
         Err(e) => return Decoded { data: Vec::new(), problem: Some(e) },
     };
-    let mut inflater = Inflater::new(input, out, max_work);
+    let mut inflater = Inflater::new(parts, out, max_work);
     let problem = inflater.run().err();
     *work = work.saturating_add(inflater.spent);
     Decoded { data: inflater.out.finish(), problem }
@@ -156,15 +161,23 @@ pub struct Options {
 /// otherwise: a raw deflate stream is accepted, ignoring `reserve`.
 #[must_use]
 pub fn zlib_with(input: &[u8], options: Options, work: &mut u64) -> Decoded {
+    zlib_parts(&[input], options, work)
+}
+
+/// [`zlib_with`] over a stream split into `parts` (a PNG's image-data chunks), read in order as
+/// if joined, without joining them: a large image's compressed data is not copied, nor its
+/// memory faulted in a second time.
+#[must_use]
+pub fn zlib_parts(parts: &[&[u8]], options: Options, work: &mut u64) -> Decoded {
     let Options { limit, max_work, reserve, verify } = options;
-    let header = input.get(..2).and_then(|h| <[u8; 2]>::try_from(h).ok());
-    let Some([cmf, flg]) = header else {
+    let mut first = parts.iter().flat_map(|part| part.iter().copied());
+    let (Some(cmf), Some(flg)) = (first.next(), first.next()) else {
         return Decoded { data: Vec::new(), problem: Some(Error::Truncated) };
     };
     let check = u16::from(cmf).wrapping_mul(256).wrapping_add(u16::from(flg));
     let is_zlib = cmf & 0x0f == 8 && cmf >> 4 <= 7 && check % 31 == 0;
     if !is_zlib {
-        let raw = inflate_metered(input, limit, max_work, work);
+        let raw = inflate_parts(parts, limit, max_work, work);
         return match raw.problem {
             None => raw,
             Some(_) => Decoded { data: raw.data, problem: Some(Error::BadZlibHeader) },
@@ -173,25 +186,28 @@ pub fn zlib_with(input: &[u8], options: Options, work: &mut u64) -> Decoded {
     if flg & 0x20 != 0 {
         return Decoded { data: Vec::new(), problem: Some(Error::PresetDictionary) };
     }
-    let body = input.get(2..).unwrap_or_default();
     let out = match Output::new(limit, reserve) {
         Ok(out) => out,
         Err(e) => return Decoded { data: Vec::new(), problem: Some(e) },
     };
-    let mut inflater = Inflater::new(body, out, max_work);
-    let ran = inflater.run();
+    let mut inflater = Inflater::new(parts, out, max_work);
+    // The two header bytes, read above.
+    let ran = inflater.bits.take(16).and_then(|_header| inflater.run());
     *work = work.saturating_add(inflater.spent);
     if let Err(problem) = ran {
         return Decoded { data: inflater.out.finish(), problem: Some(problem) };
     }
-    let end = inflater.bits.byte_position();
-    let trailer =
-        body.get(end..).and_then(|t| t.get(..4)).and_then(|t| <[u8; 4]>::try_from(t).ok());
+    // The trailer: the Adler-32, most significant byte first, from the next whole byte.
+    inflater.bits.drop_to_byte();
+    let trailer = inflater.bits.take(16).and_then(|high| Ok((high, inflater.bits.take(16)?)));
     let problem = match trailer {
-        None => Some(Error::Truncated),
-        Some(_) if !verify => None,
-        Some(bytes) => {
-            let expected = u32::from_be_bytes(bytes);
+        Err(_) => Some(Error::Truncated),
+        Ok(_) if !verify => None,
+        Ok((high, low)) => {
+            // Each half's two bytes arrive low byte first: swapped, they read most significant
+            // first.
+            let swap = |v: u32| u32::from(u16::try_from(v).unwrap_or(0).swap_bytes());
+            let expected = swap(high).wrapping_shl(16) | swap(low);
             let computed = adler32(inflater.out.written());
             (expected != computed).then_some(Error::ChecksumMismatch { expected, computed })
         }
@@ -253,18 +269,33 @@ pub fn adler32(data: &[u8]) -> u32 {
     u32::try_from(b.wrapping_shl(16) | a).unwrap_or(0)
 }
 
-/// LSB-first bit reader over the input.
+/// LSB-first bit reader over the input, which may come in parts, read in order as if joined.
+/// The 8-byte refill (and the fast loop) reads within the current part; the byte-at-a-time refill
+/// steps into the next part when this one is spent.
 struct Bits<'a> {
+    /// The parts after the current one.
+    rest: &'a [&'a [u8]],
+    /// The current part.
     input: &'a [u8],
-    /// The next input byte not yet in `buf`.
+    /// The next byte of `input` not yet in `buf`.
     pos: usize,
     buf: u64,
     count: u32,
 }
 
 impl<'a> Bits<'a> {
-    fn new(input: &'a [u8]) -> Self {
-        Self { input, pos: 0, buf: 0, count: 0 }
+    fn new(parts: &'a [&'a [u8]]) -> Self {
+        let (input, rest) = parts.split_first().map_or((&[][..], &[][..]), |(f, r)| (*f, r));
+        Self { rest, input, pos: 0, buf: 0, count: 0 }
+    }
+
+    /// Moves past spent parts to one with a byte left; false when none has.
+    fn next_part(&mut self) -> bool {
+        while self.pos >= self.input.len() {
+            let Some((&next, rest)) = self.rest.split_first() else { return false };
+            (self.input, self.rest, self.pos) = (next, rest, 0);
+        }
+        true
     }
 
     fn refill(&mut self) {
@@ -282,6 +313,9 @@ impl<'a> Bits<'a> {
             return;
         }
         while self.count <= 56 {
+            if !self.next_part() {
+                break;
+            }
             let Some(&byte) = self.input.get(self.pos) else { break };
             self.buf |= u64::from(byte).wrapping_shl(self.count);
             // Bounded: count <= 56 here, and pos < input.len().
@@ -333,21 +367,9 @@ impl<'a> Bits<'a> {
         (bits, self.count.min(15))
     }
 
-    /// Drops the bits up to the next byte boundary and returns any whole bytes still buffered
-    /// to the input, so byte-aligned reads continue from `pos`.
-    fn align_to_byte(&mut self) {
-        let partial = self.count % 8;
-        self.consume(partial);
-        let whole = usize::try_from(self.count / 8).unwrap_or(0);
-        self.pos = self.pos.saturating_sub(whole);
-        self.buf = 0;
-        self.count = 0;
-    }
-
-    /// The position of the first byte not consumed by a byte-aligned reader.
-    fn byte_position(&self) -> usize {
-        let buffered = usize::try_from(self.count / 8).unwrap_or(0);
-        self.pos.saturating_sub(buffered)
+    /// Drops the bits up to the next byte boundary: what is buffered is whole bytes after it.
+    fn drop_to_byte(&mut self) {
+        self.consume(self.count % 8);
     }
 }
 
@@ -664,8 +686,8 @@ struct Inflater<'a> {
 }
 
 impl<'a> Inflater<'a> {
-    fn new(input: &'a [u8], out: Output, max_work: u64) -> Self {
-        Self { bits: Bits::new(input), out, fixed: None, spent: 0, max_work }
+    fn new(parts: &'a [&'a [u8]], out: Output, max_work: u64) -> Self {
+        Self { bits: Bits::new(parts), out, fixed: None, spent: 0, max_work }
     }
 
     /// Charges `units` before the step they pay for.
@@ -698,23 +720,39 @@ impl<'a> Inflater<'a> {
         }
     }
 
+    /// A stored block (RFC 1951 §3.2.4): from the next whole byte, its length and the length's
+    /// complement (each low byte first), then that many bytes as they are. The bytes still
+    /// buffered come first, through the bit reader; the rest are copied from the input's parts
+    /// directly, as much as there is (and the limit allows) before an error.
     fn stored(&mut self) -> Result<(), Error> {
-        self.bits.align_to_byte();
-        let header = self.bits.input.get(self.bits.pos..).and_then(|r| r.get(..4));
-        let Some(&[l0, l1, n0, n1]) = header else { return Err(Error::Truncated) };
-        let len = u16::from_le_bytes([l0, l1]);
-        if len != !u16::from_le_bytes([n0, n1]) {
+        self.bits.drop_to_byte();
+        let len = self.bits.take(16)?;
+        let complement = self.bits.take(16)?;
+        if len != !complement & 0xffff {
             return Err(Error::StoredLengthMismatch);
         }
-        let start = self.bits.pos.saturating_add(4);
-        let len = usize::from(len);
-        let available = self.bits.input.get(start..).unwrap_or_default();
-        let take = len.min(available.len());
-        let copy = take.min(self.out.limit.saturating_sub(self.out.pos));
-        self.bits.pos = start.saturating_add(copy);
-        self.out.extend(available.get(..take).unwrap_or_default())?;
-        if take < len {
-            return Err(Error::Truncated);
+        let mut left = usize::try_from(len).unwrap_or(0);
+        while left > 0 && self.bits.count >= 8 {
+            let byte = u8::try_from(self.bits.take(8)?).unwrap_or(0);
+            self.out.push(byte)?;
+            left = left.saturating_sub(1);
+        }
+        if left == 0 {
+            return Ok(());
+        }
+        // Nothing is buffered now; the bits past the count (the next bytes, read ahead) are the
+        // bytes about to be copied, so they go: a later refill must not find them again.
+        self.bits.buf = 0;
+        while left > 0 {
+            if !self.bits.next_part() {
+                return Err(Error::Truncated);
+            }
+            let available = self.bits.input.get(self.bits.pos..).unwrap_or_default();
+            let take = left.min(available.len());
+            let copy = take.min(self.out.limit.saturating_sub(self.out.pos));
+            self.bits.pos = self.bits.pos.saturating_add(copy);
+            self.out.extend(available.get(..take).unwrap_or_default())?;
+            left = left.saturating_sub(take);
         }
         Ok(())
     }
@@ -1021,7 +1059,9 @@ const COPY_OVERRUN: usize = 16;
 /// The most bits one literal/length code, its extra bits, a distance code and its extra bits
 /// take from the fast tables: 10 + 5 + 10 + 13. The fast loop refills before a match when fewer
 /// are buffered.
-const MATCH_BITS: u32 = LITERAL_FAST.trailing_zeros() + 5 + DISTANCE_FAST.trailing_zeros() + 13;
+const MATCH_BITS: u32 = LITERAL_BITS + 5 + DISTANCE_FAST.trailing_zeros() + 13;
+/// The most bits a code from the literal/length fast table takes.
+const LITERAL_BITS: u32 = LITERAL_FAST.trailing_zeros();
 /// The bit count after a refill of a count `c` of at most 63: `c` plus its whole bytes' worth
 /// up to 63, which is `c | 56` (`0b11_1000`) for every such `c`.
 const REFILLED: u32 = 0b11_1000;
@@ -1055,13 +1095,14 @@ fn fast_codes(
     let mut at = out.pos;
     // The last position with the room kept after it; none in an output shorter than that.
     let Some(last) = o.len().checked_sub(FAST_ROOM) else { return Ok(()) };
-    while at <= last {
-        let Some(word) = input.get(pos..).and_then(<[u8]>::first_chunk::<8>) else { break };
-        // count <= 63 here: 63 - count fits, and the bytes it allows are whole bytes.
-        buf |= u64::from_le_bytes(*word).wrapping_shl(count);
-        pos = pos.wrapping_add(usize::try_from(63u32.wrapping_sub(count) >> 3).unwrap_or(0));
-        count |= REFILLED;
-        let mut entry = literals.entry(buf);
+    if at > last || !refill_word(input, &mut pos, &mut buf, &mut count) {
+        return Ok(());
+    }
+    // The next code's entry, looked up while at least a fast code's bits are buffered: a refill
+    // adds bits only above them, so it stays right across one, and the refill's load runs
+    // beside the lookup instead of before it (as fdeflate's loop has it).
+    let mut entry = literals.entry(buf);
+    loop {
         for _ in 0..LITERALS_PER_REFILL {
             if entry & KIND != LITERAL {
                 break;
@@ -1076,49 +1117,90 @@ fn fast_codes(
             entry = literals.entry(buf);
         }
         match entry & KIND {
-            LITERAL => continue,
-            LENGTH => {}
+            LITERAL => {}
+            LENGTH => {
+                // A refill before the match unless enough is buffered for it and the next code
+                // after it; the length's entry, from the low bits, stays as it is.
+                if count < MATCH_BITS.wrapping_add(LITERAL_BITS)
+                    && !refill_word(input, &mut pos, &mut buf, &mut count)
+                {
+                    break;
+                }
+                let Some(length) = fast_match(o, at, &mut buf, &mut count, entry, distances) else {
+                    break;
+                };
+                at = at.wrapping_add(length);
+                // At least a fast code's bits are left: the match took at most MATCH_BITS of
+                // the 48 or more buffered. (After literals, `entry` is already the next code's.)
+                entry = literals.entry(buf);
+            }
             _ => break,
         }
-        if count < MATCH_BITS {
-            // A second refill: the length's entry, from the low bits, stays as it is.
-            let Some(word) = input.get(pos..).and_then(<[u8]>::first_chunk::<8>) else { break };
-            buf |= u64::from_le_bytes(*word).wrapping_shl(count);
-            pos = pos.wrapping_add(usize::try_from(63u32.wrapping_sub(count) >> 3).unwrap_or(0));
-            count |= REFILLED;
-        }
-        let mut used = code_bits(entry);
-        let extra = extra_bits(entry);
-        let mask = |n: u32| 1u64.wrapping_shl(n).wrapping_sub(1);
-        let length = value(entry)
-            .wrapping_add(usize::try_from(buf.wrapping_shr(used) & mask(extra)).unwrap_or(0));
-        used = used.wrapping_add(extra);
-        let dist = distances.entry(buf.wrapping_shr(used));
-        if dist & KIND != DISTANCE {
+        if at > last || !refill_word(input, &mut pos, &mut buf, &mut count) {
             break;
         }
-        used = used.wrapping_add(code_bits(dist));
-        let extra = extra_bits(dist);
-        let distance = value(dist)
-            .wrapping_add(usize::try_from(buf.wrapping_shr(used) & mask(extra)).unwrap_or(0));
-        used = used.wrapping_add(extra);
-        if distance > at {
-            // Before the start: the checked step reports it.
-            break;
-        }
-        if at.saturating_add(length).saturating_add(COPY_OVERRUN) > o.len() {
-            // No room for the copy's chunks (never, with FAST_ROOM kept; checked so that it
-            // cannot cost output): the checked step copies it.
-            break;
-        }
-        buf = buf.wrapping_shr(used);
-        count = count.wrapping_sub(used);
-        copy_fast(o, at, distance, length);
-        at = at.wrapping_add(length);
     }
     (bits.pos, bits.buf, bits.count) = (pos, buf, count);
     out.pos = at;
     Ok(())
+}
+
+/// Refills `buf` from the 8 bytes of `input` at `pos`, with no branch on how many bits are
+/// left: the whole bytes that fit are counted, and the word's bits past them are the next
+/// bytes' own (a later refill puts the same bits there). False, and nothing read, when fewer
+/// than 8 bytes are left.
+#[inline]
+fn refill_word(input: &[u8], pos: &mut usize, buf: &mut u64, count: &mut u32) -> bool {
+    let Some(word) = input.get(*pos..).and_then(<[u8]>::first_chunk::<8>) else { return false };
+    // count <= 63 here: 63 - count fits, and the bytes it allows are whole bytes.
+    *buf |= u64::from_le_bytes(*word).wrapping_shl(*count);
+    *pos = pos.wrapping_add(usize::try_from(63u32.wrapping_sub(*count) >> 3).unwrap_or(0));
+    *count |= REFILLED;
+    true
+}
+
+/// The match whose length code's entry is `entry`, at least [`MATCH_BITS`] buffered: its length,
+/// distance and extra bits decoded in full, then consumed and copied to `at`. `None`, with
+/// nothing consumed, when the fast loop cannot take it: a distance code past the fast table or
+/// none, a distance before the start, or no room for the copy.
+#[inline]
+fn fast_match(
+    o: &mut [u8],
+    at: usize,
+    buf: &mut u64,
+    count: &mut u32,
+    entry: Entry,
+    distances: &Distances,
+) -> Option<usize> {
+    let b = *buf;
+    let mut used = code_bits(entry);
+    let extra = extra_bits(entry);
+    let mask = |n: u32| 1u64.wrapping_shl(n).wrapping_sub(1);
+    let length =
+        value(entry).wrapping_add(usize::try_from(b.wrapping_shr(used) & mask(extra)).ok()?);
+    used = used.wrapping_add(extra);
+    let dist = distances.entry(b.wrapping_shr(used));
+    if dist & KIND != DISTANCE {
+        return None;
+    }
+    used = used.wrapping_add(code_bits(dist));
+    let extra = extra_bits(dist);
+    let distance =
+        value(dist).wrapping_add(usize::try_from(b.wrapping_shr(used) & mask(extra)).ok()?);
+    used = used.wrapping_add(extra);
+    if distance > at {
+        // Before the start: the checked step reports it.
+        return None;
+    }
+    if at.saturating_add(length).saturating_add(COPY_OVERRUN) > o.len() {
+        // No room for the copy's chunks (never, with FAST_ROOM kept; checked so that it
+        // cannot cost output): the checked step copies it.
+        return None;
+    }
+    *buf = b.wrapping_shr(used);
+    *count = count.wrapping_sub(used);
+    copy_fast(o, at, distance, length);
+    Some(length)
 }
 
 /// Copies a match of `length` (at most 258) from `distance` (1 to `at`) back to `at`, in

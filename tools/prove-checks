@@ -165,7 +165,7 @@ plant_inflate_limit_ignored() {
 plant_inflate_fast_distance_unchecked() {
   # The fast loop copies a reference that reaches before the start instead of leaving it to
   # the checked step, which refuses it.
-  sed -i 's/^        if distance > at {$/        if distance > at.wrapping_add(usize::MAX >> 1) {/' crates/inflate/src/lib.rs
+  sed -i 's/^    if distance > at {$/    if distance > at.wrapping_add(usize::MAX >> 1) {/' crates/inflate/src/lib.rs
 }
 plant_inflate_fast_period_short() {
   # A short-distance match copies one byte too few before its 8-byte chunks.
@@ -175,7 +175,15 @@ plant_inflate_fast_room_short() {
   # The fuzzing find of 2026-12-21: the room kept leaves out the pass's literals, and nothing
   # checks a match's own room, so its last chunk is skipped near the end of the output.
   sed -i 's/^const FAST_ROOM: usize = LITERALS_PER_REFILL + 258 + COPY_OVERRUN;$/const FAST_ROOM: usize = 258 + COPY_OVERRUN;/' crates/inflate/src/lib.rs
-  sed -i 's/^        if at\.saturating_add(length)\.saturating_add(COPY_OVERRUN) > o\.len() {$/        if at.saturating_add(length) > o.len().saturating_add(usize::MAX >> 1) {/' crates/inflate/src/lib.rs
+  sed -i 's/^    if at\.saturating_add(length)\.saturating_add(COPY_OVERRUN) > o\.len() {$/    if at.saturating_add(length) > o.len().saturating_add(usize::MAX >> 1) {/' crates/inflate/src/lib.rs
+}
+plant_inflate_parts_not_followed() {
+  # The reader stops at the end of the first part instead of stepping into the next.
+  sed -i 's/^        while self\.pos >= self\.input\.len() {$/        while self.pos >= self.input.len() \&\& self.rest.len() > usize::MAX - 1 {/' crates/inflate/src/lib.rs
+}
+plant_inflate_stored_read_ahead_kept() {
+  # A stored block copied straight from the input leaves the read-ahead bits in the buffer.
+  sed -i 's/^        self\.bits\.buf = 0;$/        self.bits.buf |= 0;/' crates/inflate/src/lib.rs
 }
 plant_inflate_word_copy_overlapping() {
   # Words copied when the match overlaps itself: a word reads bytes not yet written.
@@ -296,6 +304,8 @@ plants=(
   "inflate_fast_distance_unchecked|tests|a_reference_before_the_start_is_refused"
   "inflate_fast_period_short|tests|inflates_what_miniz_oxide_deflates"
   "inflate_fast_room_short|tests|every_fuzz_seed_agrees_with_miniz_oxide"
+  "inflate_parts_not_followed|tests|a_stream_in_parts_inflates_as_the_whole"
+  "inflate_stored_read_ahead_kept|tests|inflates_what_miniz_oxide_deflates|a_stream_in_parts"
   "png_in_place_wrong_row_above|tests|samples differ"
   "png_in_place_stale_rows|tests|damaged_image_data_decodes_to_where_it_breaks_and_says_so"
   "lzw_string_shifted|tests|gif_decodes_a_tutorials_frame"

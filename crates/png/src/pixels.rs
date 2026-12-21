@@ -5,7 +5,6 @@ use crate::{
     Channels, ColourType, Error, FRAME_WORK, Header, Image, Meter, PIXEL_WORK, Parsed, Raster,
     SAMPLE_WORK, Size, UNFILTER_WORK, output_channels,
 };
-use std::borrow::Cow;
 use std::num::NonZeroUsize;
 
 /// Adam7's passes (§8.2): the first column and row of each, and its steps across and down.
@@ -439,20 +438,6 @@ fn expander_channels(colour: ColourType) -> usize {
     }
 }
 
-/// The zlib stream split across `data` (`total` bytes), in one piece: borrowed when it is one.
-fn joined<'d>(data: &[&'d [u8]], total: u64) -> Result<Cow<'d, [u8]>, Error> {
-    if let [one] = data {
-        return Ok(Cow::Borrowed(one));
-    }
-    let total = usize::try_from(total).map_err(|_e| Error::OutOfMemory)?;
-    let mut joined = Vec::new();
-    joined.try_reserve_exact(total).map_err(|_e| Error::OutOfMemory)?;
-    for part in data {
-        joined.extend_from_slice(part);
-    }
-    Ok(Cow::Owned(joined))
-}
-
 /// The image of `raw` (inflated, `available` bytes of it real, the rest zero) unfiltered inside
 /// it by [`unfilter_in_place`]: rows never reached are zero.
 fn in_place(
@@ -600,9 +585,8 @@ pub(crate) fn decode(
     let raw_len = usize::try_from(raw_len).map_err(|_e| too_large)?;
     let out_len = usize::try_from(out_len).map_err(|_e| too_large)?;
 
-    let input = joined(data, compressed)?;
-    let decoded = meter.zlib(&input, raw_len, true)?;
-    drop(input);
+    // The image-data chunks as they lie in the file: inflated across them, not joined first.
+    let decoded = meter.zlib(data, raw_len, true)?;
     let mut raw = decoded.data;
     // Rows wholly inside the inflated data are decoded; past them, nothing.
     let available = raw.len();
