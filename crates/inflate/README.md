@@ -52,6 +52,25 @@ let out = paranoid_inflate::zlib_with(&input, options, &mut work);
   *Why:* widths of 9 to 12 bits measured within 1% of each other on photos and screenshots
   (2026-12-20), and 10 bits builds quickly and fits in L1 cache. A two-level table would add
   code without a measured gain.
+- **The output is a buffer grown ahead of a write position (`Output`).** A literal is one
+  bounds-checked store; nothing is pushed. The buffer's memory is reserved once (exactly, when
+  the caller knows the size), and its zeroed length runs 64 KiB ahead of the writing. *Why:*
+  `Vec::push` paid for its length and capacity on every byte. Zeroing the whole output first
+  wrote it twice, the first time out of cache.
+- **Up to three literals per refill, and a match's codes inline.** A refill leaves at least 48
+  bits, enough for three literal codes, or for a length code, its extra bits, a distance code
+  and most of its extra bits. So the loop takes those straight from the fast tables. Anything
+  else (a long code, the end of the input) takes the general path, which checks every read.
+  *Why:* the refill check and the bit state's trips to memory were most of a literal's cost.
+  `tests/inflate.rs` cuts a stream at every byte and requires each result to be a prefix of the
+  true output, so no path can read the padding past the end as data.
+- **Tried and measured slower (2026-12-20).** These are kept out, so they are not tried again
+  blind:
+  - fast-table entries holding two literals (fdeflate's): photographs' literal codes are too
+    long to pair, and the wider 32-bit entries and their pairing pass cost more than screenshots
+    gained;
+  - keeping the block loop out of line;
+  - fast tables of 9, 11 or 12 bits.
 - **Speed in safe Rust.** Measured with `tools/speed` against the png crate's fdeflate
   (docs/plan.md §7a):
   - the bit reader refills eight bytes at once;

@@ -155,11 +155,12 @@ plant_threads_outside_their_module() {
 }
 # Inflate and LZW (moved from Mainsheet, whose plants these were).
 plant_inflate_distance_unchecked() {
-  # Two lines become three: the formatted form of the longer expression.
-  sed -i '/^        let start =$/{N;s/\n            available\.checked_sub(distance)\.ok_or(Error::DistanceTooFar { distance, available })?;$/ available\n            .checked_sub(distance.min(available))\n            .ok_or(Error::DistanceTooFar { distance, available })?;/}' crates/inflate/src/lib.rs
+  sed -i 's/^            \.checked_sub(distance)$/            .checked_sub(distance.min(available))/' crates/inflate/src/lib.rs
 }
 plant_inflate_limit_ignored() {
-  sed -i 's/^    if wanted > limit {$/    if wanted > limit.saturating_add(usize::MAX) {/' crates/inflate/src/lib.rs
+  # The limit is held twice in Output::ensure, by its check and by the cap on growth: both go.
+  sed -i 's/^        if wanted > limit {$/        if wanted > limit.saturating_add(usize::MAX) {/' crates/inflate/src/lib.rs
+  sed -i 's/^            self\.grow_to(wanted\.max(step)\.max(4096)\.min(limit))?;$/            self.grow_to(wanted.max(step).max(4096).min(limit | usize::MAX))?;/' crates/inflate/src/lib.rs
 }
 plant_lzw_early_change_flipped() {
   sed -i 's/^        Self { msb_first: true, literal_bits: 8, early_change }$/        Self { msb_first: true, literal_bits: 8, early_change: !early_change }/' crates/lzw/src/lib.rs

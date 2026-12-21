@@ -471,3 +471,24 @@ fn options_reserve_and_skip_the_checksum_when_asked() {
     let out = zlib_with(&packed, capped, &mut 0);
     assert_eq!(out.data, data[..100]);
 }
+
+#[test]
+fn every_truncation_gives_a_prefix_of_the_output_and_says_so() {
+    // Text-like data (literals, back-references with extra bits, dynamic blocks), cut at every
+    // byte: what decodes must be the start of the true output, never bytes made up from the
+    // padding past the end, and the cut must be reported.
+    let data: Vec<u8> = (0..30_000u32)
+        .map(|i| {
+            b"the quick brown fox jumps over the lazy dog 0123456789"
+                [usize::try_from(i * i % 53).unwrap()]
+        })
+        .collect();
+    let packed = compress_to_vec(&data, 6);
+    let full = inflate(&packed, BIG);
+    assert_eq!((full.data.as_slice(), full.problem), (data.as_slice(), None));
+    for cut in 0..packed.len() - 1 {
+        let out = inflate(&packed[..cut], BIG);
+        assert!(data.starts_with(&out.data), "cut at {cut}: output that is not the data's start");
+        assert!(out.problem.is_some(), "cut at {cut}: no problem reported");
+    }
+}

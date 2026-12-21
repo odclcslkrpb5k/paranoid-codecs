@@ -238,6 +238,20 @@ On zlib-written fixtures (level 6, libpng's filter choice, as Pillow writes them
 
 The rest of the gap is inflate's block loop, about twice fdeflate's instructions.
 
+Step 3 (2026-12-20, the owner: "do the decompression-loop work first"): inflate's block loop.
+- The output became a buffer grown ahead of a write position.
+- Up to three literals are decoded per refill.
+- The distance code and extra bits are read inline, and the length and distance tables merged.
+- Overlapping runs are copied by slices.
+- Tried and measured slower: two-literal entries (fdeflate's), and the loop out of line.
+
+Results, best of five (instructions in docs/speed.txt):
+- zlib-written 1080p photo: 58 → 50 ms (png crate 36);
+- 4K screenshot: 68 → 64 ms (47);
+- 12 MP photo: 352 → 287 ms (about 210).
+
+PNG is now 1.27–1.4 times the crate's instructions on photos.
+
 ## 8. Milestones
 
 | | Milestone | State |
@@ -248,4 +262,4 @@ The rest of the gap is inflate's block loop, about twice fdeflate's instructions
 | C3 | Cartouche's adoption decision, on the C1 numbers | measured by Cartouche with threads: meets its bar; the owner's call |
 | C4 | `paranoid-inflate` and `paranoid-lzw` from Mainsheet; Mainsheet uses them | done (2026-12-20) |
 | C5 | PNG and GIF, equal to libpng and giflib (Cartouche's first) | done (2026-12-20): §4.1b–4.1d |
-| C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | steps 1–2 done; GIF meets Cartouche's bar |
+| C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | steps 1–3 done; GIF adopted by Cartouche |
