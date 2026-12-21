@@ -9,6 +9,8 @@ paranoid-png, and by Mainsheet's `FlateDecode` and pdf-syntax. It moved here fro
 let out = paranoid_inflate::zlib(&input, limit);       // out.data, out.problem
 let mut work = 0;
 let out = paranoid_inflate::zlib_metered(&input, limit, allowance, &mut work);
+let options = paranoid_inflate::Options { limit, max_work: allowance, reserve: limit, verify: false };
+let out = paranoid_inflate::zlib_with(&input, options, &mut work);
 ```
 
 ## Decisions
@@ -31,6 +33,17 @@ let out = paranoid_inflate::zlib_metered(&input, limit, allowance, &mut work);
     ordinary stream per input byte. A meter charging by bytes alone undercharged it by that
     factor.
   - `inflate` and `zlib` are the metered forms with no allowance.
+- **Callers that know more can say so (`zlib_with`, `Options`).** A caller that knows the exact
+  output size reserves it up front. A caller for which a wrong Adler-32 on whole data is no
+  damage skips computing it. *Why:* both are pure cost for PNG. Its size comes from its header,
+  and the png crate and browsers ignore the checksum. Growing the output copies it repeatedly,
+  and the checksum was 18% of a zlib-written screenshot. Callers that don't know keep the
+  defaults (`zlib`, `zlib_metered`: verify, reserve as needed).
+- **Adler-32 sixteen lanes at a time, in safe code.** Each lane keeps its byte sum and the sum of
+  its running sums. An exact identity folds them back into `a` and `b` per block of 5536 bytes,
+  short enough that no lane overflows. *Why:* the serial `b += a` chain is a dependency the CPU
+  cannot overlap; independent lanes vectorise. A property test checks it against the
+  byte-at-a-time sum on random and all-0xFF data of every length, block edges included.
 - **Table builds allocate nothing.** Symbols and code lengths live in fixed arrays, and a table
   is a fixed-size value. *Why:* a block's cost is then fixed and small, whatever lengths it
   declares. An allocation per block was most of an empty block's cost.

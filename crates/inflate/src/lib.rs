@@ -129,6 +129,29 @@ pub fn zlib(input: &[u8], limit: usize) -> Decoded {
 /// [`zlib`], metered as [`inflate_metered`] is.
 #[must_use]
 pub fn zlib_metered(input: &[u8], limit: usize, max_work: u64, work: &mut u64) -> Decoded {
+    zlib_with(input, Options { limit, max_work, reserve: 0, verify: true }, work)
+}
+
+/// How [`zlib_with`] inflates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    /// The most bytes of output kept.
+    pub limit: usize,
+    /// The work allowance for the blocks ([`inflate_metered`]).
+    pub max_work: u64,
+    /// Bytes of output to reserve before inflating (at most `limit`): a caller that knows the
+    /// size exactly (PNG does, from its header) saves the output's growth, copy by copy.
+    pub reserve: usize,
+    /// Compute the Adler-32 and report a mismatch. A caller that treats a wrong checksum on whole
+    /// data as no damage (PNG, as the png crate and browsers do) saves a pass over the output.
+    pub verify: bool,
+}
+
+/// A zlib stream inflated with `options`, its blocks' work added to `work`. As [`zlib`]
+/// otherwise: a raw deflate stream is accepted, ignoring `reserve`.
+#[must_use]
+pub fn zlib_with(input: &[u8], options: Options, work: &mut u64) -> Decoded {
+    let Options { limit, max_work, reserve, verify } = options;
     let header = input.get(..2).and_then(|h| <[u8; 2]>::try_from(h).ok());
     let Some([cmf, flg]) = header else {
         return Decoded { data: Vec::new(), problem: Some(Error::Truncated) };
@@ -147,6 +170,9 @@ pub fn zlib_metered(input: &[u8], limit: usize, max_work: u64, work: &mut u64) -
     }
     let body = input.get(2..).unwrap_or_default();
     let mut inflater = Inflater::new(body, limit, max_work);
+    if inflater.out.try_reserve_exact(reserve.min(limit)).is_err() {
+        return Decoded { data: Vec::new(), problem: Some(Error::AllocationFailed) };
+    }
     let ran = inflater.run();
     *work = work.saturating_add(inflater.spent);
     if let Err(problem) = ran {
@@ -157,6 +183,7 @@ pub fn zlib_metered(input: &[u8], limit: usize, max_work: u64, work: &mut u64) -
         body.get(end..).and_then(|t| t.get(..4)).and_then(|t| <[u8; 4]>::try_from(t).ok());
     let problem = match trailer {
         None => Some(Error::Truncated),
+        Some(_) if !verify => None,
         Some(bytes) => {
             let expected = u32::from_be_bytes(bytes);
             let computed = adler32(&inflater.out);
@@ -167,21 +194,57 @@ pub fn zlib_metered(input: &[u8], limit: usize, max_work: u64, work: &mut u64) -
 }
 
 /// Adler-32 (RFC 1950) of `data`.
+///
+/// Sixteen lanes at a time, which the compiler vectorises: for a block of `m` sixteen-byte
+/// chunks, lane `j` keeps `s[j]` (`sums`), the sum of its bytes, and `t[j]` (`runs`), the sum of
+/// `s[j]` after each chunk. Then, exactly, `a' = a + Σs[j]` and
+/// `b' = b + 16·m·a + 16·Σt[j] − Σ j·s[j]` (each byte adds to `b` the running `a` from where it
+/// stands; the identity regroups those sums by lane).
+/// Blocks are short enough that no lane overflows, and the sums are reduced after each.
 #[must_use]
 pub fn adler32(data: &[u8]) -> u32 {
     // Adler-32's modulus, fixed by RFC 1950: the largest prime below 2^16.
-    const MOD: u32 = 65521;
-    // 5552 bytes is the most that can be summed before the 32-bit sums could overflow.
-    let (mut a, mut b) = (1u32, 0u32);
-    for chunk in data.chunks(5552) {
-        for &byte in chunk {
-            a = a.wrapping_add(u32::from(byte));
-            b = b.wrapping_add(a);
+    const MOD: u64 = 65521;
+    // Chunks a block: 5552 bytes (zlib's NMAX, the most summed before 32-bit sums can overflow)
+    // rounded down to whole chunks. A lane's t stays below 255·m(m+1)/2 ≈ 1.5e7 < 2^32.
+    const BLOCK_CHUNKS: usize = 5552 / 16;
+    let (mut a, mut b) = (1u64, 0u64);
+    let (chunks, tail) = data.as_chunks::<16>();
+    for block in chunks.chunks(BLOCK_CHUNKS) {
+        let (mut sums, mut runs) = ([0u32; 16], [0u32; 16]);
+        for chunk in block {
+            for ((sum, run), &byte) in sums.iter_mut().zip(runs.iter_mut()).zip(chunk) {
+                *sum = sum.wrapping_add(u32::from(byte));
+                *run = run.wrapping_add(*sum);
+            }
         }
-        a %= MOD;
-        b %= MOD;
+        let chunk_count = u64::try_from(block.len()).unwrap_or(0);
+        let mut bytes_total = 0u64;
+        let mut runs_total = 0u64;
+        let mut weighted = 0u64;
+        let mut lane = 0u64;
+        for (&sum, &run) in sums.iter().zip(&runs) {
+            bytes_total = bytes_total.wrapping_add(u64::from(sum));
+            runs_total = runs_total.wrapping_add(u64::from(run));
+            weighted = weighted.wrapping_add(lane.wrapping_mul(u64::from(sum)));
+            lane = lane.wrapping_add(1);
+        }
+        // b grows by 16·m·a + 16·Σt − Σ j·s, modulo MOD: a multiple of MOD at least the weighted
+        // sum is added before it is taken away, so nothing goes below zero.
+        let grow =
+            chunk_count.wrapping_mul(16).wrapping_mul(a).wrapping_add(runs_total.wrapping_mul(16));
+        b = (b
+            .wrapping_add(grow)
+            .wrapping_add(MOD.wrapping_mul(weighted.div_ceil(MOD)))
+            .wrapping_sub(weighted))
+            % MOD;
+        a = a.wrapping_add(bytes_total) % MOD;
     }
-    b.wrapping_shl(16) | a
+    for &byte in tail {
+        a = a.wrapping_add(u64::from(byte)) % MOD;
+        b = b.wrapping_add(a) % MOD;
+    }
+    u32::try_from(b.wrapping_shl(16) | a).unwrap_or(0)
 }
 
 /// LSB-first bit reader over the input.

@@ -174,7 +174,7 @@ plant_alpha_bleeds() {
 # A tie between the left and upper predictors can never change the result (when they differ,
 # the corner wins), so the plant breaks the upper-versus-corner tie, which can.
 plant_png_paeth_tie() {
-  sed -i 's/^    } else if pb <= pc {$/    } else if pb < pc {/' crates/png/src/pixels.rs
+  sed -i 's/^    let up_or_corner = c ^ ((b ^ c) \& mask(pb <= pc));$/    let up_or_corner = c ^ ((b ^ c) \& mask(pb < pc));/' crates/png/src/pixels.rs
 }
 plant_png_key_ignored() {
   sed -i 's/\.all(|(k, v)| \*k == v))$/.all(|(k, v)| *k == !v))/' crates/png/src/pixels.rs

@@ -61,19 +61,20 @@ fn row_bytes(header: Header, width: u32) -> Option<u64> {
     Some(u64::from(width).checked_mul(u64::from(header.pixel_bits()))?.div_ceil(8))
 }
 
-/// The Paeth predictor (§9.4).
+/// The Paeth predictor (§9.4): the left, upper or corner byte, whichever is nearest to
+/// `left + up − corner`, ties going to left, then up. Chosen with masks, not branches: a photo's
+/// choices are unpredictable, and a branch mispredicted on most bytes cost about a fifth of a
+/// decode (Cartouche's profile, 2026-12-20).
+#[inline]
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let (a16, b16, c16) = (i16::from(a), i16::from(b), i16::from(c));
     let pa = b16.wrapping_sub(c16).unsigned_abs();
     let pb = a16.wrapping_sub(c16).unsigned_abs();
     let pc = a16.wrapping_add(b16).wrapping_sub(c16).wrapping_sub(c16).unsigned_abs();
-    if pa <= pb && pa <= pc {
-        a
-    } else if pb <= pc {
-        b
-    } else {
-        c
-    }
+    // All ones where the condition holds, zero where not.
+    let mask = |holds: bool| 0u8.wrapping_sub(u8::from(holds));
+    let up_or_corner = c ^ ((b ^ c) & mask(pb <= pc));
+    up_or_corner ^ ((a ^ up_or_corner) & mask(pa <= pb) & mask(pa <= pc))
 }
 
 /// Undoes filter `kind` on `line` (§9.2), the row above being `up` (zeros for a pass's first
@@ -371,7 +372,7 @@ pub(crate) fn decode(
             Cow::Owned(joined)
         }
     };
-    let decoded = meter.zlib(&input, raw_len)?;
+    let decoded = meter.zlib(&input, raw_len, true)?;
     drop(input);
     let mut raw = decoded.data;
     // Rows wholly inside the inflated data are decoded; past them, nothing.
@@ -379,7 +380,16 @@ pub(crate) fn decode(
     let mut complete = available == raw_len && !damaged;
     raw.try_reserve_exact(raw_len.saturating_sub(available)).map_err(|_e| Error::OutOfMemory)?;
     raw.resize(raw_len, 0);
-    let mut out = zeroed(out_len)?;
+    // An interlaced image's passes write all over it, so it starts zeroed. Otherwise rows come in
+    // order: the output grows a row at a time, zeroed in cache just before the row is written,
+    // not in a separate pass over the whole image.
+    let mut out = if header.interlaced {
+        zeroed(out_len)?
+    } else {
+        let mut out = Vec::new();
+        out.try_reserve_exact(out_len).map_err(|_e| Error::OutOfMemory)?;
+        out
+    };
     let expander = Expander::new(p, channels)?;
     let bpp = usize::from(header.pixel_bits().div_ceil(8)).max(1);
     let out_stride =
@@ -415,13 +425,19 @@ pub(crate) fn decode(
                 break 'passes;
             }
             let start = y.saturating_mul(out_stride);
-            if let Some(target) = out.get_mut(start..start.saturating_add(out_stride)) {
+            let end = start.saturating_add(out_stride);
+            if out.len() < end {
+                out.resize(end, 0);
+            }
+            if let Some(target) = out.get_mut(start..end) {
                 expander.put(line, pass_width, pass, target);
             }
             up = line;
             y = y.saturating_add(pass.dy);
         }
     }
+    // Rows never reached are zero.
+    out.resize(out_len, 0);
     let raster = Raster::new(size, channels, out).map_err(|_e| too_large)?;
     Ok(Image { raster, complete })
 }

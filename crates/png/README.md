@@ -93,10 +93,18 @@ if info.animation.is_some() {
   is allocated. Allocation is fallible (`try_reserve`). *Why:* the limits checked first are the
   bound. `try_reserve` only turns an impossible size into an error instead of an abort; under
   overcommit it is not a bound itself.
+- **Image data's zlib checksum is not computed.** A wrong checksum on whole data is no damage
+  here, so computing it buys nothing. The png crate skips it by default too. Metadata (ICC, XMP)
+  is still verified: a profile that fails its checksum is left out. *Why:* the checksum pass was
+  18% of a zlib-written screenshot's decode. A test pins each half of the policy.
 - **Speed in safe Rust.** These choices are measured against the png crate on `tools/speed`
   fixtures (docs/plan.md §7a):
   - unfiltering is specialised on the pixel's size by a const generic, so the left and corner
     pixels stay in registers;
+  - the Paeth predictor chooses with masks, not branches, because a photo's choices are
+    unpredictable;
+  - the inflated data is reserved at its exact size;
+  - a non-interlaced image's output grows a row at a time, not zeroed in a pass of its own;
   - CRC-32 is sliced by 8;
   - pixels of a size fixed at compile time are unpacked with `as_chunks::<N>`, so no chunking
     can be asked for zero, and that path has no panic site.

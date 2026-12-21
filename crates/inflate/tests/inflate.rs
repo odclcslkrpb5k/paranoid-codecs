@@ -418,3 +418,56 @@ fn literals_stop_at_the_limit_whatever_capacity_the_output_has() {
         assert_eq!(out.problem, Some(Error::OutputLimit { limit }), "limit {limit}");
     }
 }
+
+/// Adler-32 a byte at a time, as RFC 1950 writes it: the reference for the lane-parallel one.
+fn adler32_plain(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+proptest! {
+    #[test]
+    fn adler32_equals_the_byte_at_a_time_sum(
+        data in proptest::collection::vec(any::<u8>(), 0..20_000),
+        fill in any::<bool>(),
+    ) {
+        // Random bytes, or all 0xFF (the largest sums: the overflow case).
+        let data = if fill { vec![0xFF; data.len()] } else { data };
+        prop_assert_eq!(adler32(&data), adler32_plain(&data));
+    }
+}
+
+#[test]
+fn adler32_holds_across_many_blocks() {
+    for len in [0, 15, 16, 17, 5535, 5536, 5537, 5552, 11_072, 100_003, 1 << 20] {
+        let data: Vec<u8> = (0..len).map(|i: usize| u8::try_from(i * 7 % 251).unwrap()).collect();
+        assert_eq!(adler32(&data), adler32_plain(&data), "length {len}");
+        let full = vec![0xFF; len];
+        assert_eq!(adler32(&full), adler32_plain(&full), "0xFF, length {len}");
+    }
+}
+
+#[test]
+fn options_reserve_and_skip_the_checksum_when_asked() {
+    use paranoid_inflate::{Options, zlib_with};
+    let data: Vec<u8> = (0..10_000u32).map(|i| u8::try_from(i % 97).unwrap()).collect();
+    let mut packed = compress_to_vec_zlib(&data, 6);
+    let last = packed.len() - 1;
+    packed[last] ^= 1;
+    let verified = Options { limit: BIG, max_work: u64::MAX, reserve: 0, verify: true };
+    let out = zlib_with(&packed, verified, &mut 0);
+    assert!(matches!(out.problem, Some(Error::ChecksumMismatch { .. })));
+    // Unverified: the same data, and no problem; the reservation changes nothing but capacity.
+    let unverified = Options { reserve: data.len(), verify: false, ..verified };
+    let out = zlib_with(&packed, unverified, &mut 0);
+    assert_eq!((out.data.as_slice(), out.problem), (data.as_slice(), None));
+    assert!(out.data.capacity() >= data.len());
+    // A reservation past the limit reserves only the limit.
+    let capped = Options { limit: 100, reserve: usize::MAX, ..unverified };
+    let out = zlib_with(&packed, capped, &mut 0);
+    assert_eq!(out.data, data[..100]);
+}

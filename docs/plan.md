@@ -224,6 +224,20 @@ GIF 12 MP 160 against 145, the 60-frame animation 305 against 279. What remains 
 inflate's cost per symbol on literal-heavy data (about 60 instructions a literal; fdeflate, the
 png crate's, about half that, decoding two literals per table lookup).
 
+Step 2 (2026-12-20, Cartouche's profile on Pillow-written files; the owner chose the cheap fixes
+before any inflate rework):
+- a lane-parallel Adler-32;
+- a branch-free Paeth predictor;
+- `paranoid_inflate::zlib_with`, so PNG reserves its exact size and skips the checksum it would
+  ignore;
+- a non-interlaced output grown a row at a time.
+
+On zlib-written fixtures (level 6, libpng's filter choice, as Pillow writes them), best of five:
+- 1080p photo: 64 → 58 ms (the png crate 37);
+- 4K screenshot: 80 → 68 ms (46).
+
+The rest of the gap is inflate's block loop, about twice fdeflate's instructions.
+
 ## 8. Milestones
 
 | | Milestone | State |
@@ -234,4 +248,4 @@ png crate's, about half that, decoding two literals per table lookup).
 | C3 | Cartouche's adoption decision, on the C1 numbers | measured by Cartouche with threads: meets its bar; the owner's call |
 | C4 | `paranoid-inflate` and `paranoid-lzw` from Mainsheet; Mainsheet uses them | done (2026-12-20) |
 | C5 | PNG and GIF, equal to libpng and giflib (Cartouche's first) | done (2026-12-20): §4.1b–4.1d |
-| C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | step 1 done |
+| C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | steps 1–2 done; GIF meets Cartouche's bar |

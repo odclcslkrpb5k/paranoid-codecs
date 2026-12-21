@@ -104,6 +104,15 @@ fn probe_reads_the_header_and_the_metadata() {
     let info = probe(&png(&s), Limits::default()).unwrap();
     assert_eq!(info.xmp.as_deref(), Some(&b"<x/>"[..]));
     assert_eq!(info.icc, None);
+    // A profile whose zlib checksum fails is left out too: metadata is verified, though image
+    // data is not (a wrong checksum on whole image data is no damage).
+    let mut iccp = b"p\0\0".to_vec();
+    iccp.extend(miniz_oxide::deflate::compress_to_vec_zlib(b"a profile", 6));
+    let last = iccp.len() - 1;
+    iccp[last] ^= 1;
+    let mut s = image(0, 8, 2, 2, 1);
+    s.extra = vec![chunk(b"iCCP", &iccp)];
+    assert_eq!(probe(&png(&s), Limits::default()).unwrap().icc, None);
 }
 
 #[test]
