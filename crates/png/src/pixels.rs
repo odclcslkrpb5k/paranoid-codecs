@@ -144,17 +144,16 @@ struct Expander {
     depth: u8,
     channels: usize,
     /// For indexed images: each index's RGBA (black, opaque past the palette, as libpng gives).
-    lut: Vec<[u8; 4]>,
+    lut: [[u8; 4]; 256],
     /// The `tRNS` key of grey or RGB, at the stored depth.
     key: Option<[u16; 3]>,
 }
 
 impl Expander {
-    fn new(p: &Parsed, channels: Channels) -> Result<Self, Error> {
-        let mut lut = Vec::new();
+    fn new(p: &Parsed, channels: Channels) -> Self {
+        // A fixed 256 entries, so a byte's index needs no bounds check.
+        let mut lut = [[0, 0, 0, 255]; 256];
         if p.header.colour == ColourType::Indexed {
-            lut.try_reserve_exact(256).map_err(|_e| Error::OutOfMemory)?;
-            lut.resize(256, [0, 0, 0, 255]);
             for (slot, &[r, g, b]) in lut.iter_mut().zip(&p.palette) {
                 *slot = [r, g, b, 255];
             }
@@ -164,13 +163,13 @@ impl Expander {
                 }
             }
         }
-        Ok(Self {
+        Self {
             colour: p.header.colour,
             depth: p.header.depth,
             channels: channels.count(),
             lut,
             key: p.key,
-        })
+        }
     }
 
     /// A grey sample of fewer than 8 bits scaled to 8 (libpng's `png_do_expand`); 8 bits as is;
@@ -227,6 +226,19 @@ impl Expander {
                 // Stored as output: copied.
                 for (o, v) in row.iter_mut().zip(line) {
                     *o = *v;
+                }
+            }
+            // Not interlaced: whole rows of fixed-size pixels, with no stepping.
+            (8, ColourType::Indexed) if pass.dx == 1 && self.channels == 3 => {
+                for (out, &index) in row.as_chunks_mut::<3>().0.iter_mut().zip(line) {
+                    let [r, g, b, _] =
+                        self.lut.get(usize::from(index)).copied().unwrap_or_default();
+                    *out = [r, g, b];
+                }
+            }
+            (8, ColourType::Indexed) if pass.dx == 1 && self.channels == 4 => {
+                for (out, &index) in row.as_chunks_mut::<4>().0.iter_mut().zip(line) {
+                    *out = self.lut.get(usize::from(index)).copied().unwrap_or_default();
                 }
             }
             (8, ColourType::Indexed) => {
@@ -400,7 +412,7 @@ pub(crate) fn decode(
         out.try_reserve_exact(out_len).map_err(|_e| Error::OutOfMemory)?;
         out
     };
-    let expander = Expander::new(p, channels)?;
+    let expander = Expander::new(p, channels);
     let bpp = usize::from(header.pixel_bits().div_ceil(8)).max(1);
     let out_stride =
         usize::try_from(width).map_err(|_e| too_large)?.saturating_mul(channels.count());
