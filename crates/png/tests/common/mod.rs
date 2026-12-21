@@ -117,7 +117,8 @@ fn pack(values: &[u16], depth: u8) -> Vec<u8> {
     }
 }
 
-fn paeth(a: u8, b: u8, c: u8) -> u8 {
+/// The Paeth predictor as the specification writes it (§9.4).
+pub(crate) fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let p = i16::from(a) + i16::from(b) - i16::from(c);
     let (pa, pb, pc) =
         ((p - i16::from(a)).abs(), (p - i16::from(b)).abs(), (p - i16::from(c)).abs());

@@ -106,8 +106,11 @@ if info.animation.is_some() {
   fixtures (docs/plan.md §7a):
   - unfiltering is specialised on the pixel's size by a const generic, so the left and corner
     pixels stay in registers;
-  - the Paeth predictor chooses with masks, not branches, because a photo's choices are
-    unpredictable;
+  - the Paeth predictor is `stb_image`'s form (the png crate's too): a threshold, a minimum and
+    maximum, two comparisons and two conditional moves. Each byte's prediction waits on the one
+    to its left, so the chain's length is a Paeth row's speed. It took a real photo's grey decode
+    from 68 to 48 ms. No branches, because a photo's choices are unpredictable. A test checks
+    all 2^24 inputs against the specification's form;
   - the inflated data is reserved at its exact size;
   - samples whose output is a plain copy (8 bits) or a high byte (16 bits, no transparency key)
     skip the per-pixel path;

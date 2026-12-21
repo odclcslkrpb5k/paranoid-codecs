@@ -186,7 +186,7 @@ plant_alpha_bleeds() {
 # A tie between the left and upper predictors can never change the result (when they differ,
 # the corner wins), so the plant breaks the upper-versus-corner tie, which can.
 plant_png_paeth_tie() {
-  sed -i 's/^    let up_or_corner = c ^ ((b ^ c) \& mask(pb <= pc));$/    let up_or_corner = c ^ ((b ^ c) \& mask(pb < pc));/' crates/png/src/pixels.rs
+  sed -i 's/^    let chosen = if t <= lo { hi } else { below };$/    let chosen = if t < lo { hi } else { below };/' crates/png/src/pixels.rs
 }
 plant_png_key_ignored() {
   sed -i 's/\.all(|(k, v)| \*k == v))$/.all(|(k, v)| *k == !v))/' crates/png/src/pixels.rs
@@ -270,7 +270,7 @@ plants=(
   "lzw_bit_order_flipped|tests|gif_decodes_a_tutorials_frame"
   "threads_outside_their_module|clippy|threads only in crates/jpeg/src/parallel.rs"
   "alpha_bleeds|tests|a_transparent_pixels_colour_never_bleeds"
-  "png_paeth_tie|tests|samples differ"
+  "png_paeth_tie|tests|Paeth differs at row"
   "png_key_ignored|tests|samples differ"
   "png_crc_unchecked|tests|libpng refuses it, we call it whole"
   "png_sequence_unchecked|tests|an_invalid_animation_leaves_the_default_image"

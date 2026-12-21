@@ -10,11 +10,14 @@
 //! paranoid-codecs-bench png-fixture KIND W H SEED                   a PNG on stdout (KIND: rgb,
 //!     rgba, grey, grey16, palette, screenshot, screenshot-palette, screenshot-palette4)
 //! paranoid-codecs-bench gif-fixture KIND W H SEED                   a GIF on stdout
+//! paranoid-codecs-bench png-from-pnm FILE                           a binary PPM or PGM as a PNG
 //! ```
 //!
 //! For PNG and GIF, `crate` is the png 0.18.1 or gif 0.14.2 crate, as Cartouche calls it today;
 //! their encoders write the fixtures (png's default `Balanced` compression and adaptive filters,
-//! as a photo or screenshot tool would leave them).
+//! as a photo or screenshot tool would leave them). `png-from-pnm` writes a real photograph the
+//! same way: an encoder's adaptive filters choose mostly Paeth on one, which the synthetic photos
+//! do not show.
 //!
 //! `jdec` is jpeg-decoder 0.3.2 with default features off and `platform_independent` on (its
 //! scalar build, no `unsafe` SIMD: docs/plan.md §7); asked for the
@@ -372,6 +375,42 @@ fn png_fixture(kind: &str, width: u32, height: u32, seed: u64) -> Result<Vec<u8>
     Ok(out)
 }
 
+/// A binary PPM (`P6`) or PGM (`P5`) of 8-bit samples, as `djpeg` writes it, encoded as an RGB
+/// or grey PNG by the png crate (its defaults: `Balanced` compression, adaptive filters).
+fn png_from_pnm(data: &[u8]) -> Result<Vec<u8>, String> {
+    // The header: magic, width, height and maximum value, separated by whitespace; then one
+    // whitespace byte and the samples.
+    let mut fields = Vec::new();
+    let mut at = 0;
+    while fields.len() < 4 {
+        while data.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        let start = at;
+        while data.get(at).is_some_and(|b| !b.is_ascii_whitespace()) {
+            at += 1;
+        }
+        fields.push(std::str::from_utf8(&data[start..at]).map_err(|e| e.to_string())?);
+    }
+    let samples = data.get(at + 1..).ok_or("no samples")?;
+    let n = |s: &str| s.parse::<u32>().map_err(|_e| format!("not a number: {s}"));
+    let (width, height) = (n(fields[1])?, n(fields[2])?);
+    let colour = match (fields[0], fields[3]) {
+        ("P6", "255") => png::ColorType::Rgb,
+        ("P5", "255") => png::ColorType::Grayscale,
+        _ => return Err("not an 8-bit P6 or P5".to_owned()),
+    };
+    let mut out = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut out, width, height);
+        e.set_color(colour);
+        e.set_depth(png::BitDepth::Eight);
+        let mut w = e.write_header().map_err(|e| e.to_string())?;
+        w.write_image_data(samples).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
 fn gif_fixture(kind: &str, width: u32, height: u32, seed: u64) -> Result<Vec<u8>, String> {
     let w = u16::try_from(width).map_err(|e| e.to_string())?;
     let h = u16::try_from(height).map_err(|e| e.to_string())?;
@@ -435,6 +474,10 @@ fn run(args: &[String]) -> Result<Vec<u8>, String> {
             } else {
                 gif_fixture(kind, w, h, seed)
             }
+        }
+        [_, cmd, file] if cmd == "png-from-pnm" => {
+            let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+            png_from_pnm(&data)
         }
         [_, cmd, decoder, eighths, file] if cmd == "decode" => {
             let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;

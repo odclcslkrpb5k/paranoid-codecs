@@ -14,7 +14,7 @@
 mod common;
 
 use common::{
-    Spec, before_data, chunk, compressed_parts, ihdr, libpng, png, samples_per_pixel, value,
+    Spec, before_data, chunk, compressed_parts, ihdr, libpng, paeth, png, samples_per_pixel, value,
 };
 use paranoid_png::{
     Blend, ColourType, Dispose, Error, Frames, Limits, decode, decode_metered, probe,
@@ -792,4 +792,60 @@ fn frames_can_own_their_data_and_live_as_long_as_they_like() {
     assert!(first.is_some());
     assert_eq!(first, borrowed.next_frame().unwrap());
     assert_eq!(next(), None);
+}
+
+/// Every (left, up, corner) the Paeth predictor can see, decoded and compared with the
+/// specification's form. The rows above run through every ordered pair of bytes (a de Bruijn
+/// sequence: the Lyndon words of lengths 1 and 2 in order, closed by its first byte), so (corner,
+/// up) takes all 65 536 values along a row. Under each, a Paeth row whose output is all `k`
+/// makes `k` the left byte: 256 such pairs of rows see all 2^24 inputs.
+#[test]
+fn paeth_predicts_as_the_specification_for_every_input() {
+    let mut up = Vec::new();
+    for i in 0u16..256 {
+        up.push(i as u8);
+        for j in i + 1..256 {
+            up.extend([i as u8, j as u8]);
+        }
+    }
+    up.push(0);
+    let mut seen = vec![false; 1 << 16];
+    for pair in up.windows(2) {
+        seen[usize::from(pair[0]) << 8 | usize::from(pair[1])] = true;
+    }
+    assert!(seen.iter().all(|&s| s), "the rows above miss a pair");
+    let width = up.len();
+    let (mut raw, mut expected) = (Vec::new(), Vec::new());
+    for k in 0..=255u8 {
+        raw.push(0);
+        raw.extend_from_slice(&up);
+        expected.extend_from_slice(&up);
+        raw.push(4);
+        raw.push(k.wrapping_sub(paeth(0, up[0], 0)));
+        for x in 1..width {
+            raw.push(k.wrapping_sub(paeth(k, up[x], up[x - 1])));
+        }
+        expected.extend(std::iter::repeat_n(k, width));
+    }
+    let mut header = (width as u32).to_be_bytes().to_vec();
+    header.extend_from_slice(&512u32.to_be_bytes());
+    // 8-bit grey, deflate, adaptive filtering, not interlaced.
+    header.extend_from_slice(&[8, 0, 0, 0, 0]);
+    let mut data = SIGNATURE.to_vec();
+    data.extend(chunk(b"IHDR", &header));
+    // Stored blocks: compressing 33 MB costs more than the test in a debug build.
+    data.extend(chunk(b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 0)));
+    data.extend(chunk(b"IEND", &[]));
+    let image = decode(&data, Limits::default()).unwrap();
+    assert!(image.complete);
+    let got = image.raster.samples();
+    if let Some(at) = got.iter().zip(&expected).position(|(g, e)| g != e) {
+        let (y, x) = (at / width, at % width);
+        panic!(
+            "Paeth differs at row {y}, column {x}: left {}, up {}, corner {}",
+            y / 2,
+            up[x],
+            up[x.saturating_sub(1)]
+        );
+    }
 }

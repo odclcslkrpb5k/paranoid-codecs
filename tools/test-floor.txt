@@ -11,5 +11,5 @@ paranoid-jpeg::headers 14
 paranoid-lzw::lzw 12
 paranoid-pixels::pyramid 9
 paranoid-png::conformance 2
-paranoid-png::decode 15
+paranoid-png::decode 16
 paranoid-png::meter 1

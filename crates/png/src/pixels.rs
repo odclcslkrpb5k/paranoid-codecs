@@ -62,19 +62,25 @@ fn row_bytes(header: Header, width: u32) -> Option<u64> {
 }
 
 /// The Paeth predictor (§9.4): the left, upper or corner byte, whichever is nearest to
-/// `left + up − corner`, ties going to left, then up. Chosen with masks, not branches: a photo's
-/// choices are unpredictable, and a branch mispredicted on most bytes cost about a fifth of a
-/// decode (Cartouche's profile, 2026-12-20).
+/// `left + up − corner`, ties going to left, then up. In `stb_image`'s form, which the png crate
+/// also uses: with `t = 3·corner − left − up`, the answer is the larger of left and up when
+/// `t` is at most the smaller, the smaller when the larger is at most `t`, and otherwise the
+/// corner. Each byte's prediction waits on the byte to its left, so the chain's length sets the
+/// speed of a Paeth row: this one is a subtraction, a minimum and maximum, two comparisons and
+/// two selects, against three absolute differences and masks before (a real photograph, mostly
+/// Paeth rows, unfiltered at about 4 ns a byte that way). Both selects compile to conditional
+/// moves, not branches: a photo's choices are unpredictable. `tests/decode.rs` checks every one
+/// of the 2^24 inputs against the specification's form.
 #[inline]
 fn paeth(a: u8, b: u8, c: u8) -> u8 {
     let (a16, b16, c16) = (i16::from(a), i16::from(b), i16::from(c));
-    let pa = b16.wrapping_sub(c16).unsigned_abs();
-    let pb = a16.wrapping_sub(c16).unsigned_abs();
-    let pc = a16.wrapping_add(b16).wrapping_sub(c16).wrapping_sub(c16).unsigned_abs();
-    // All ones where the condition holds, zero where not.
-    let mask = |holds: bool| 0u8.wrapping_sub(u8::from(holds));
-    let up_or_corner = c ^ ((b ^ c) & mask(pb <= pc));
-    up_or_corner ^ ((a ^ up_or_corner) & mask(pa <= pb) & mask(pa <= pc))
+    // At most 3·255 and at least −2·255: within an i16.
+    let t = c16.wrapping_mul(3).wrapping_sub(a16).wrapping_sub(b16);
+    let (lo, hi) = (a16.min(b16), a16.max(b16));
+    let below = if hi <= t { lo } else { c16 };
+    let chosen = if t <= lo { hi } else { below };
+    // One of a, b or c: a byte.
+    u8::try_from(chosen).unwrap_or(0)
 }
 
 /// Undoes filter `kind` on `line` (§9.2), the row above being `up` (zeros for a pass's first

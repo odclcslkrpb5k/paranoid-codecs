@@ -272,6 +272,22 @@ In-process medians of 9, this machine (Xeon E-2186G), ours against the png crate
 Tried and not kept: a 12-bit fast table again, on wall time (no change), and 16-byte words (no
 faster than 8).
 
+Step 5 (2026-12-21). Cartouche's run at a1c8257 still had 8-bit photos at about 1.9 times the
+crate's time on its laptop, with RGB and grey hit harder than RGBA. Its photos are real ones,
+and on a real photo an encoder's adaptive filters choose mostly Paeth, which the synthetic
+fixtures do not. On the owner's bacon photo (9 MP), written the same way, unfiltering took about
+40 of 130 ms.
+- Paeth now uses `stb_image`'s form, with a shorter chain from byte to byte. A test checks all
+  2^24 inputs.
+- `tools/speed` gained `photo-bacon-rgb` and `photo-bacon-grey`, so the gate holds the case.
+
+Results (in-process medians, this machine, ours against the crate):
+- bacon RGB: 130 → 108 ms (81);
+- bacon grey: 68 → 48 (39).
+
+Instructions there are 1.17 times the crate's. The rest of the wall-time gap is inflate's
+instructions per cycle.
+
 ## 8. Milestones
 
 | | Milestone | State |

@@ -13,6 +13,7 @@ paranoid-codecs-bench png-fixture KIND W H SEED           a PNG (rgb, rgba, grey
                                                           screenshot, screenshot-palette,
                                                           screenshot-palette4)
 paranoid-codecs-bench gif-fixture KIND W H SEED           a GIF (photo, screenshot, animation)
+paranoid-codecs-bench png-from-pnm FILE                   a PNG of an 8-bit PPM or PGM
 ```
 
 ## Decisions
@@ -34,8 +35,12 @@ paranoid-codecs-bench gif-fixture KIND W H SEED           a GIF (photo, screensh
   *Why:* fixtures made deterministically from a seed need no download and no licence, and they
   cover the shapes that matter: photographic noise, long runs, and palettes.
   - Cartouche's own fixtures are written by Pillow (zlib, mostly Paeth), and there our PNG ratio
-    is worse.
-  - A Pillow- or zlib-written fixture belongs here too (docs/plan.md §7a).
+    was worse.
+  - The exception is one real photograph: `photo-bacon-rgb` and `photo-bacon-grey` are the
+    owner's bacon photo (already a JPEG fixture), decoded by `djpeg` and written by the png
+    crate's encoder (`png-from-pnm`). *Why:* on a real photo an encoder's adaptive filters choose
+    mostly Paeth, and the synthetic photos do not. A slow Paeth went unseen until Cartouche's
+    photographs showed it (2026-12-21); these rows keep it in the gate.
 - **Lint exceptions are wider than in the codecs.** It may index, do arithmetic and use `as` in
   fixture generation, under one `#[expect]` with a reason. *Why:* a mistake here makes a wrong
   fixture, not a hazard. The harness never sees untrusted input.
