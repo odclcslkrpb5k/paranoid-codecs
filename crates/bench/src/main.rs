@@ -10,8 +10,9 @@
 //! paranoid-codecs-bench png-fixture KIND W H SEED                   a PNG on stdout (KIND: rgb,
 //!     rgba, grey, grey16, palette, screenshot, screenshot-palette, screenshot-palette4)
 //! paranoid-codecs-bench gif-fixture KIND W H SEED                   a GIF on stdout
-//! paranoid-codecs-bench png-from-pnm FILE [rgba|grey16]             a binary PPM or PGM as a PNG
-//!     (`rgba`: a PPM as RGBA, every pixel opaque; `grey16`: a PGM at 16 bits, each byte doubled)
+//! paranoid-codecs-bench png-from-pnm FILE [rgba|grey16|avg]         a binary PPM or PGM as a PNG
+//!     (`rgba`: a PPM as RGBA, every pixel opaque; `grey16`: a PGM at 16 bits, each byte doubled;
+//!     `avg`: every row Avg-filtered, as ImageMagick writes some photos)
 //! ```
 //!
 //! For PNG and GIF, `crate` is the png 0.18.1 or gif 0.14.2 crate, as Cartouche calls it today;
@@ -379,7 +380,9 @@ fn png_fixture(kind: &str, width: u32, height: u32, seed: u64) -> Result<Vec<u8>
 /// A binary PPM (`P6`) or PGM (`P5`) of 8-bit samples, as `djpeg` writes it, encoded as an RGB
 /// or grey PNG by the png crate (its defaults: `Balanced` compression, adaptive filters). With
 /// `rgba`, a PPM becomes RGBA with every pixel opaque, as most RGBA photographs are; with
-/// `grey16`, a PGM becomes 16-bit grey, each sample `v` as `v·257` (both bytes `v`).
+/// `grey16`, a PGM becomes 16-bit grey, each sample `v` as `v·257` (both bytes `v`); with `avg`,
+/// every row is Avg-filtered (`magick`, through libpng, chose Avg for 1079 of 1080 rows of
+/// one of Cartouche's photos).
 fn png_from_pnm(data: &[u8], as_kind: &str) -> Result<Vec<u8>, String> {
     // The header: magic, width, height and maximum value, separated by whitespace; then one
     // whitespace byte and the samples.
@@ -400,7 +403,7 @@ fn png_from_pnm(data: &[u8], as_kind: &str) -> Result<Vec<u8>, String> {
     let (width, height) = (n(fields[1])?, n(fields[2])?);
     let eight = png::BitDepth::Eight;
     let (colour, depth, samples) = match (fields[0], fields[3], as_kind) {
-        ("P6", "255", "") => (png::ColorType::Rgb, eight, samples.to_vec()),
+        ("P6", "255", "" | "avg") => (png::ColorType::Rgb, eight, samples.to_vec()),
         ("P6", "255", "rgba") => (
             png::ColorType::Rgba,
             eight,
@@ -419,6 +422,9 @@ fn png_from_pnm(data: &[u8], as_kind: &str) -> Result<Vec<u8>, String> {
         let mut e = png::Encoder::new(&mut out, width, height);
         e.set_color(colour);
         e.set_depth(depth);
+        if as_kind == "avg" {
+            e.set_filter(png::Filter::Avg);
+        }
         let mut w = e.write_header().map_err(|e| e.to_string())?;
         w.write_image_data(&samples).map_err(|e| e.to_string())?;
     }

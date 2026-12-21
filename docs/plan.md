@@ -297,6 +297,11 @@ state lost at 4-byte pixels, and at 2-byte pixels both forms were slow. Paeth's 
 - RGBA: 157 → 142 (103).
 RGB and 8-bit grey are unchanged.
 
+Cartouche's 1080p photo was written by ImageMagick (libpng, zlib level 9) with 1079 of its 1080
+rows Avg-filtered. An Avg-only bacon photo (`photo-bacon-rgb-avg`) shows Avg's unfiltering
+costing almost nothing next to inflating, so that photo's gap is inflate's. The row stays in
+the gate.
+
 ## 8. Milestones
 
 | | Milestone | State |
