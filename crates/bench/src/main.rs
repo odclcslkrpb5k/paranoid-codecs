@@ -7,7 +7,8 @@
 //! paranoid-codecs-bench sampling FILE                               "2x2,1x1,1x1" and the like
 //! paranoid-codecs-bench png <ours|crate> FILE                       one PNG decode (EXPAND, STRIP_16)
 //! paranoid-codecs-bench gif <ours|crate> FILE                       every GIF frame, as RGBA
-//! paranoid-codecs-bench png-fixture KIND W H SEED                   a PNG on stdout
+//! paranoid-codecs-bench png-fixture KIND W H SEED                   a PNG on stdout (KIND: rgb,
+//!     rgba, grey, grey16, palette, screenshot, screenshot-palette, screenshot-palette4)
 //! paranoid-codecs-bench gif-fixture KIND W H SEED                   a GIF on stdout
 //! ```
 //!
@@ -334,6 +335,26 @@ fn png_fixture(kind: &str, width: u32, height: u32, seed: u64) -> Result<Vec<u8>
         "palette" | "screenshot-palette" => {
             let (indices, palette) = quantise(&rgb);
             (png::ColorType::Indexed, png::BitDepth::Eight, indices, Some(palette))
+        }
+        "screenshot-palette4" => {
+            // Sixteen colours, four bits a pixel (as Pillow writes a screenshot of few colours):
+            // one bit of red, two of green, one of blue.
+            let indices: Vec<u8> = rgb
+                .chunks_exact(3)
+                .map(|p| ((p[0] >> 7) << 3) | ((p[1] >> 6) << 1) | (p[2] >> 7))
+                .collect();
+            let packed = indices
+                .chunks(width as usize)
+                .flat_map(|row| {
+                    row.chunks(2)
+                        .map(|pair| (pair[0] << 4) | pair.get(1).copied().unwrap_or(0))
+                        .collect::<Vec<u8>>()
+                })
+                .collect();
+            let palette = (0..16u8)
+                .flat_map(|i| [(i >> 3) * 255, ((i >> 1) & 3) * 85, (i & 1) * 255])
+                .collect();
+            (png::ColorType::Indexed, png::BitDepth::Four, packed, Some(palette))
         }
         _ => return Err(format!("no PNG fixture {kind}")),
     };

@@ -113,6 +113,10 @@ if info.animation.is_some() {
     skip the per-pixel path;
   - palette indices are looked up in a fixed 256-entry table, so a byte's index needs no bounds
     check, and rows that are not interlaced are written as whole fixed-size pixels;
+  - pixels of 1, 2 or 4 bits (palettes, or grey with no key) expand through a table of each
+    stored byte's 2, 4 or 8 output pixels, built once per image: one fixed-size copy per byte.
+    Pillow writes screenshots of few colours this way, and a 4-bit one took 2.5 times the png
+    crate's instructions before;
   - a non-interlaced image's output grows a row at a time, not zeroed in a pass of its own;
   - CRC-32 is sliced by 8;
   - pixels of a size fixed at compile time are unpacked with `as_chunks::<N>`, so no chunking

@@ -147,6 +147,11 @@ struct Expander {
     lut: [[u8; 4]; 256],
     /// The `tRNS` key of grey or RGB, at the stored depth.
     key: Option<[u16; 3]>,
+    /// For pixels of 1, 2 or 4 bits (indexed, or grey with no key): each stored byte's output,
+    /// its 2, 4 or 8 pixels expanded in order (at most 8 RGBA pixels: 32 bytes). Empty
+    /// otherwise ([`Expander::packed_ready`]).
+    packed: [[u8; 32]; 256],
+    packed_ready: bool,
 }
 
 impl Expander {
@@ -163,12 +168,72 @@ impl Expander {
                 }
             }
         }
-        Self {
+        let mut expander = Self {
             colour: p.header.colour,
             depth: p.header.depth,
             channels: channels.count(),
             lut,
             key: p.key,
+            packed: [[0; 32]; 256],
+            packed_ready: false,
+        };
+        expander.build_packed();
+        expander
+    }
+
+    /// Fills [`Expander::packed`] when the pixels are 1, 2 or 4 bits and expand without a key:
+    /// 256 entries once an image, so a row costs one fixed-size copy a stored byte, not a step
+    /// per pixel (a 4-bit palette screenshot took 2.5 times the png crate's instructions before).
+    fn build_packed(&mut self) {
+        let shifts: &[u32] = match self.depth {
+            1 => &[7, 6, 5, 4, 3, 2, 1, 0],
+            2 => &[6, 4, 2, 0],
+            4 => &[4, 0],
+            _ => return,
+        };
+        let indexed = self.colour == ColourType::Indexed && matches!(self.channels, 3 | 4);
+        let grey = self.colour == ColourType::Grey && self.key.is_none() && self.channels == 1;
+        if !indexed && !grey {
+            return;
+        }
+        let mask = u8::MAX.wrapping_shr(8u32.saturating_sub(u32::from(self.depth)));
+        let mut packed = [[0u8; 32]; 256];
+        let mut byte = 0u8;
+        for entry in &mut packed {
+            let mut pixels = entry.chunks_exact_mut(self.channels.max(1));
+            for &shift in shifts {
+                let v = byte.wrapping_shr(shift) & mask;
+                let px = if indexed {
+                    self.lut.get(usize::from(v)).copied().unwrap_or_default()
+                } else {
+                    [self.eight(u16::from(v)), 0, 0, 0]
+                };
+                if let Some(out) = pixels.next() {
+                    for (o, p) in out.iter_mut().zip(px) {
+                        *o = p;
+                    }
+                }
+            }
+            byte = byte.wrapping_add(1);
+        }
+        self.packed = packed;
+        self.packed_ready = true;
+    }
+
+    /// Writes a row of packed pixels through [`Expander::packed`]: `OUT` output bytes for each
+    /// stored byte, the last stored byte's pixels cut to the row's end.
+    fn packed_row<const OUT: usize>(&self, line: &[u8], row: &mut [u8]) {
+        let (whole, rest) = row.as_chunks_mut::<OUT>();
+        let count = whole.len();
+        for (out, &byte) in whole.iter_mut().zip(line) {
+            let entry = self.packed.get(usize::from(byte));
+            if let Some(src) = entry.and_then(|e| e.first_chunk::<OUT>()) {
+                *out = *src;
+            }
+        }
+        let last = line.get(count).and_then(|&b| self.packed.get(usize::from(b)));
+        if let Some(src) = last.and_then(|e| e.get(..rest.len())) {
+            rest.copy_from_slice(src);
         }
     }
 
@@ -272,6 +337,18 @@ impl Expander {
                 3 => self.each::<6>(line, targets),
                 _ => self.each::<8>(line, targets),
             },
+            (1 | 2 | 4, _) if pass.dx == 1 && self.packed_ready => {
+                match (self.depth, self.channels) {
+                    (4, 1) => self.packed_row::<2>(line, row),
+                    (4, 3) => self.packed_row::<6>(line, row),
+                    (4, 4) | (1, 1) => self.packed_row::<8>(line, row),
+                    (2, 1) => self.packed_row::<4>(line, row),
+                    (2, 3) => self.packed_row::<12>(line, row),
+                    (2, 4) => self.packed_row::<16>(line, row),
+                    (1, 3) => self.packed_row::<24>(line, row),
+                    _ => self.packed_row::<32>(line, row),
+                }
+            }
             _ => {
                 // 1, 2 or 4 bits, grey or indexed: the samples of each byte, high bits first.
                 let shifts: &[u32] = match self.depth {

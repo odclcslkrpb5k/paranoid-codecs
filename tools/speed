@@ -57,6 +57,7 @@ png_fixtures=(
   "rgb-1080p rgb 1920 1080" "rgb-12mp rgb 4000 3000" "rgba-12mp rgba 4000 3000"
   "grey-12mp grey 4000 3000" "grey16-12mp grey16 4000 3000" "palette-12mp palette 4000 3000"
   "screenshot-4k screenshot 3840 2160" "screenshot-palette-4k screenshot-palette 3840 2160"
+  "screenshot-palette4-4k screenshot-palette4 3840 2160"
 )
 gif_fixtures=(
   "photo-12mp photo 4000 3000" "screenshot-4k screenshot 3840 2160"

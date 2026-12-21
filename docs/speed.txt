@@ -3,40 +3,41 @@
 ## no unsafe SIMD, docs/plan.md §7), and its column is its best of three runs (its count varies
 ## ~2% with its threads). Recorded 2026-12-20, C1 tuning step 7; PNG and GIF rows (C6 step 1)
 ## against the png 0.18.1 and gif 0.14.2 crates as Cartouche calls them, second column the format.
-## Re-recorded after C6 step 3 (inflate block loop, palette rows), 2026-12-20.
+## Re-recorded after C6 step 3 (inflate block loop, palette rows, packed pixels), 2026-12-20.
 # fixture                      scale  ours          jpeg-decoder  ours/theirs
-synthetic-12mp                 1/8   265330821     408258329     0.650
-synthetic-12mp                 2/8   353737989     475931449     0.743
-synthetic-12mp                 4/8   590240202     786685430     0.750
-synthetic-12mp                 8/8   1189030555    1989176572    0.598
-synthetic-12mp-progressive     1/8   317646567     1329071195    0.239
-synthetic-12mp-progressive     2/8   1096821648    1396660045    0.785
-synthetic-12mp-progressive     4/8   1333735033    1707351690    0.781
-synthetic-12mp-progressive     8/8   1932032812    2910023345    0.664
-synthetic-24mp                 1/8   528230119     785492732     0.672
-synthetic-24mp                 2/8   700208682     922659710     0.759
-synthetic-24mp                 4/8   1175144863    1539417198    0.763
-synthetic-24mp                 8/8   2371544989    4028687504    0.589
-synthetic-24mp-progressive     1/8   628610384     2649267065    0.237
-synthetic-24mp-progressive     2/8   2181485476    2785518789    0.783
-synthetic-24mp-progressive     4/8   2656340273    3399731488    0.781
-synthetic-24mp-progressive     8/8   3852740359    5889020110    0.654
-photo-bacon                    1/8   210656187     330394973     0.638
-photo-bacon                    2/8   277464193     381233489     0.728
-photo-bacon                    4/8   453578092     614571426     0.738
-photo-bacon                    8/8   900283435     1514090466    0.595
-photo-bacon-progressive        1/8   264251023     993592654     0.266
-photo-bacon-progressive        2/8   849702013     1044279722    0.814
-photo-bacon-progressive        4/8   1025816095    1276733793    0.803
-photo-bacon-progressive        8/8   1472452509    2177230865    0.676
-rgb-1080p                      png   388315069     297033736     1.307
-rgb-12mp                       png   2269356032    1750344239    1.297
-rgba-12mp                      png   3131854159    2412584223    1.298
-grey-12mp                      png   765921056     590510413     1.297
-grey16-12mp                    png   1471595630    1135242784    1.296
-palette-12mp                   png   868806574     753876649     1.152
-screenshot-4k                  png   379927283     296187930     1.283
-screenshot-palette-4k          png   320657081     298602905     1.074
-photo-12mp                     gif   1231354317    1087427184    1.132
-screenshot-4k                  gif   462010240     508928011     0.908
-animation-800x600              gif   2901072957    2578249803    1.125
+synthetic-12mp                 1/8   265330791     408244036     0.650
+synthetic-12mp                 2/8   353737959     475999816     0.743
+synthetic-12mp                 4/8   590240172     786656678     0.750
+synthetic-12mp                 8/8   1189030525    1988077633    0.598
+synthetic-12mp-progressive     1/8   317646537     1329078468    0.239
+synthetic-12mp-progressive     2/8   1096821618    1396724303    0.785
+synthetic-12mp-progressive     4/8   1333735003    1707355951    0.781
+synthetic-12mp-progressive     8/8   1932032782    2910024237    0.664
+synthetic-24mp                 1/8   528230089     781261400     0.676
+synthetic-24mp                 2/8   700208652     916672877     0.764
+synthetic-24mp                 4/8   1175144833    1547118320    0.760
+synthetic-24mp                 8/8   2371544959    4028686820    0.589
+synthetic-24mp-progressive     1/8   628610354     2649359406    0.237
+synthetic-24mp-progressive     2/8   2181485446    2785505429    0.783
+synthetic-24mp-progressive     4/8   2656340243    3399730486    0.781
+synthetic-24mp-progressive     8/8   3852740329    5889021510    0.654
+photo-bacon                    1/8   210656157     330400673     0.638
+photo-bacon                    2/8   277464163     381188502     0.728
+photo-bacon                    4/8   453578062     613950988     0.739
+photo-bacon                    8/8   900283405     1513932872    0.595
+photo-bacon-progressive        1/8   264250993     993585887     0.266
+photo-bacon-progressive        2/8   849701983     1044188060    0.814
+photo-bacon-progressive        4/8   1025816065    1277176605    0.803
+photo-bacon-progressive        8/8   1472452479    2177275563    0.676
+rgb-1080p                      png   388322459     297033697     1.307
+rgb-12mp                       png   2269357662    1750344200    1.297
+rgba-12mp                      png   3131855789    2412584184    1.298
+grey-12mp                      png   765922686     590510374     1.297
+grey16-12mp                    png   1471597260    1135242745    1.296
+palette-12mp                   png   868799204     753876610     1.152
+screenshot-4k                  png   379931433     296187891     1.283
+screenshot-palette-4k          png   320654823     298602876     1.074
+screenshot-palette4-4k         png   261427455     370840993     0.705
+photo-12mp                     gif   1231354287    1087427146    1.132
+screenshot-4k                  gif   462010210     508927973     0.908
+animation-800x600              gif   2901072927    2578249765    1.125

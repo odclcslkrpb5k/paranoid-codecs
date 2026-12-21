@@ -10,7 +10,8 @@ paranoid-codecs-bench png <ours|crate> FILE               a PNG, expanded as Car
 paranoid-codecs-bench gif <ours|crate> FILE               every GIF frame, as RGBA
 paranoid-codecs-bench synthetic W H SEED                  a photo-like PPM
 paranoid-codecs-bench png-fixture KIND W H SEED           a PNG (rgb, rgba, grey, grey16, palette,
-                                                          screenshot, screenshot-palette)
+                                                          screenshot, screenshot-palette,
+                                                          screenshot-palette4)
 paranoid-codecs-bench gif-fixture KIND W H SEED           a GIF (photo, screenshot, animation)
 ```
 
