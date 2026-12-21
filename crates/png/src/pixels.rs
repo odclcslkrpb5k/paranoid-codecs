@@ -72,8 +72,7 @@ fn row_bytes(header: Header, width: u32) -> Option<u64> {
 /// moves, not branches: a photo's choices are unpredictable. `tests/decode.rs` checks every one
 /// of the 2^24 inputs against the specification's form.
 #[inline]
-fn paeth(a: u8, b: u8, c: u8) -> u8 {
-    let (a16, b16, c16) = (i16::from(a), i16::from(b), i16::from(c));
+fn paeth_wide(a16: i16, b16: i16, c16: i16) -> u8 {
     // At most 3·255 and at least −2·255: within an i16.
     let t = c16.wrapping_mul(3).wrapping_sub(a16).wrapping_sub(b16);
     let (lo, hi) = (a16.min(b16), a16.max(b16));
@@ -130,13 +129,25 @@ fn unfilter_pixels<const B: usize>(kind: u8, up: &[u8], line: &mut [u8]) -> bool
             }
         }
         4 => {
-            let (mut left, mut corner) = ([0u8; B], [0u8; B]);
+            // Left and corner kept as i16 from pixel to pixel (as the png crate does): no
+            // widening on the chain, and a pixel's lanes in step, which the compiler can do
+            // together.
+            let (mut left, mut corner) = ([0i16; B], [0i16; B]);
             for (px, u) in pixels.iter_mut().zip(above) {
-                for (((b, l), c), u) in px.iter_mut().zip(&left).zip(&corner).zip(u) {
-                    *b = b.wrapping_add(paeth(*l, *u, *c));
+                let mut next = [0i16; B];
+                for i in 0..B {
+                    let (Some(b), Some(&l), Some(&c), Some(&up)) =
+                        (px.get_mut(i), left.get(i), corner.get(i), u.get(i))
+                    else {
+                        continue;
+                    };
+                    *b = b.wrapping_add(paeth_wide(l, i16::from(up), c));
+                    if let Some(n) = next.get_mut(i) {
+                        *n = i16::from(*b);
+                    }
                 }
-                left = *px;
-                corner = *u;
+                left = next;
+                corner = u.map(i16::from);
             }
         }
         _ => return false,

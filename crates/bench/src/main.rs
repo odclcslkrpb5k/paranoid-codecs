@@ -10,7 +10,8 @@
 //! paranoid-codecs-bench png-fixture KIND W H SEED                   a PNG on stdout (KIND: rgb,
 //!     rgba, grey, grey16, palette, screenshot, screenshot-palette, screenshot-palette4)
 //! paranoid-codecs-bench gif-fixture KIND W H SEED                   a GIF on stdout
-//! paranoid-codecs-bench png-from-pnm FILE                           a binary PPM or PGM as a PNG
+//! paranoid-codecs-bench png-from-pnm FILE [rgba|grey16]             a binary PPM or PGM as a PNG
+//!     (`rgba`: a PPM as RGBA, every pixel opaque; `grey16`: a PGM at 16 bits, each byte doubled)
 //! ```
 //!
 //! For PNG and GIF, `crate` is the png 0.18.1 or gif 0.14.2 crate, as Cartouche calls it today;
@@ -376,8 +377,10 @@ fn png_fixture(kind: &str, width: u32, height: u32, seed: u64) -> Result<Vec<u8>
 }
 
 /// A binary PPM (`P6`) or PGM (`P5`) of 8-bit samples, as `djpeg` writes it, encoded as an RGB
-/// or grey PNG by the png crate (its defaults: `Balanced` compression, adaptive filters).
-fn png_from_pnm(data: &[u8]) -> Result<Vec<u8>, String> {
+/// or grey PNG by the png crate (its defaults: `Balanced` compression, adaptive filters). With
+/// `rgba`, a PPM becomes RGBA with every pixel opaque, as most RGBA photographs are; with
+/// `grey16`, a PGM becomes 16-bit grey, each sample `v` as `v·257` (both bytes `v`).
+fn png_from_pnm(data: &[u8], as_kind: &str) -> Result<Vec<u8>, String> {
     // The header: magic, width, height and maximum value, separated by whitespace; then one
     // whitespace byte and the samples.
     let mut fields = Vec::new();
@@ -395,18 +398,29 @@ fn png_from_pnm(data: &[u8]) -> Result<Vec<u8>, String> {
     let samples = data.get(at + 1..).ok_or("no samples")?;
     let n = |s: &str| s.parse::<u32>().map_err(|_e| format!("not a number: {s}"));
     let (width, height) = (n(fields[1])?, n(fields[2])?);
-    let colour = match (fields[0], fields[3]) {
-        ("P6", "255") => png::ColorType::Rgb,
-        ("P5", "255") => png::ColorType::Grayscale,
-        _ => return Err("not an 8-bit P6 or P5".to_owned()),
+    let eight = png::BitDepth::Eight;
+    let (colour, depth, samples) = match (fields[0], fields[3], as_kind) {
+        ("P6", "255", "") => (png::ColorType::Rgb, eight, samples.to_vec()),
+        ("P6", "255", "rgba") => (
+            png::ColorType::Rgba,
+            eight,
+            samples.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect(),
+        ),
+        ("P5", "255", "") => (png::ColorType::Grayscale, eight, samples.to_vec()),
+        ("P5", "255", "grey16") => (
+            png::ColorType::Grayscale,
+            png::BitDepth::Sixteen,
+            samples.iter().flat_map(|&v| [v, v]).collect(),
+        ),
+        _ => return Err(format!("not an 8-bit P6 or P5, or not one as {as_kind}")),
     };
     let mut out = Vec::new();
     {
         let mut e = png::Encoder::new(&mut out, width, height);
         e.set_color(colour);
-        e.set_depth(png::BitDepth::Eight);
+        e.set_depth(depth);
         let mut w = e.write_header().map_err(|e| e.to_string())?;
-        w.write_image_data(samples).map_err(|e| e.to_string())?;
+        w.write_image_data(&samples).map_err(|e| e.to_string())?;
     }
     Ok(out)
 }
@@ -475,9 +489,9 @@ fn run(args: &[String]) -> Result<Vec<u8>, String> {
                 gif_fixture(kind, w, h, seed)
             }
         }
-        [_, cmd, file] if cmd == "png-from-pnm" => {
+        [_, cmd, file, rest @ ..] if cmd == "png-from-pnm" && rest.len() <= 1 => {
             let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-            png_from_pnm(&data)
+            png_from_pnm(&data, rest.first().map_or("", String::as_str))
         }
         [_, cmd, decoder, eighths, file] if cmd == "decode" => {
             let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;

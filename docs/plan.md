@@ -288,6 +288,15 @@ Results (in-process medians, this machine, ours against the crate):
 Instructions there are 1.17 times the crate's. The rest of the wall-time gap is inflate's
 instructions per cycle.
 
+Step 6 (2026-12-21). Cartouche's run at 894e515: RGB 241 → 187 ms and grey 101 → 73, but RGBA
+went from 253 to 277, and 16-bit grey stayed at 2.1 times the crate's time. Two new real-photo
+rows, an opaque RGBA photo and a 16-bit grey one, reproduced both: `stb_image`'s Paeth on `u8`
+state lost at 4-byte pixels, and at 2-byte pixels both forms were slow. Paeth's state is now
+`[i16; B]`, as the png crate keeps it. In-process, ours against the crate:
+- 16-bit grey: 120 → 70 ms (51);
+- RGBA: 157 → 142 (103).
+RGB and 8-bit grey are unchanged.
+
 ## 8. Milestones
 
 | | Milestone | State |

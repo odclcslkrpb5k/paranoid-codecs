@@ -108,9 +108,19 @@ if info.animation.is_some() {
     pixels stay in registers;
   - the Paeth predictor is `stb_image`'s form (the png crate's too): a threshold, a minimum and
     maximum, two comparisons and two conditional moves. Each byte's prediction waits on the one
-    to its left, so the chain's length is a Paeth row's speed. It took a real photo's grey decode
-    from 68 to 48 ms. No branches, because a photo's choices are unpredictable. A test checks
-    all 2^24 inputs against the specification's form;
+    to its left, so the chain's length is a Paeth row's speed. No branches, because a photo's
+    choices are unpredictable. A test checks all 2^24 inputs against the specification's form;
+  - Paeth's left and corner pixels are kept as `[i16; B]` from pixel to pixel, as the png crate
+    keeps them: no widening on the chain, and a pixel's lanes in step. On the bacon photo's
+    unfiltering (all Paeth rows):
+
+    | Pixel | Masks (before) | `stb_image`, `u8` state | `stb_image`, `i16` state (kept) |
+    |---|---|---|---|
+    | 1 byte | ~30 ms | ~16 | ~16 |
+    | 2 bytes (16-bit grey) | ~55 | ~60 | ~7 |
+    | 3 bytes | ~42 | ~14 | ~14 |
+    | 4 bytes | ~14 | ~33 | ~12 |
+
   - the inflated data is reserved at its exact size;
   - samples whose output is a plain copy (8 bits) or a high byte (16 bits, no transparency key)
     skip the per-pixel path;

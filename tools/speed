@@ -58,7 +58,8 @@ png_fixtures=(
   "grey-12mp grey 4000 3000" "grey16-12mp grey16 4000 3000" "palette-12mp palette 4000 3000"
   "screenshot-4k screenshot 3840 2160" "screenshot-palette-4k screenshot-palette 3840 2160"
   "screenshot-palette4-4k screenshot-palette4 3840 2160"
-  "photo-bacon-rgb from-pnm ppm 0" "photo-bacon-grey from-pnm pgm 0"
+  "photo-bacon-rgb from-pnm ppm 0" "photo-bacon-rgba from-pnm ppm rgba"
+  "photo-bacon-grey from-pnm pgm 0" "photo-bacon-grey16 from-pnm pgm grey16"
 )
 gif_fixtures=(
   "photo-12mp photo 4000 3000" "screenshot-4k screenshot 3840 2160"
@@ -69,7 +70,7 @@ make_other() { # png|gif name kind width height
   [[ -s $out ]] && return
   if [[ $3 == from-pnm ]]; then
     # A real photograph (the bacon photo, as djpeg decodes it, in colour or grey): its width
-    # field names the PNM kind. An encoder's adaptive filters choose mostly Paeth on a real
+    # field names the PNM kind, its height `rgba` (opaque RGBA) or `grey16` (16-bit grey). An encoder's adaptive filters choose mostly Paeth on a real
     # photo, which the synthetic photos do not show: Paeth's unfiltering went unmeasured until
     # Cartouche's photographs showed it (2026-12-21).
     local pnm=$dir/bacon.$4
@@ -77,7 +78,9 @@ make_other() { # png|gif name kind width height
     [[ $4 == pgm ]] && grey=(-grayscale)
     [[ -s $pnm ]] || { djpeg "${grey[@]}" -pnm "$dir/photo-bacon.jpg" >"$pnm.tmp" &&
       mv "$pnm.tmp" "$pnm"; }
-    "$bench" png-from-pnm "$pnm" >"$out.tmp" && mv "$out.tmp" "$out"
+    local as=()
+    [[ $5 != 0 ]] && as=("$5")
+    "$bench" png-from-pnm "$pnm" "${as[@]}" >"$out.tmp" && mv "$out.tmp" "$out"
     return
   fi
   "$bench" "$1-fixture" "$3" "$4" "$5" 7 >"$out.tmp" && mv "$out.tmp" "$out"
