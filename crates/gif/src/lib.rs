@@ -163,14 +163,17 @@ impl Frame {
         let mut out = Vec::new();
         out.try_reserve_exact(self.indices.len().saturating_mul(4))
             .map_err(|_e| Error::OutOfMemory)?;
-        for &index in &self.indices {
-            let px = if Some(index) == self.transparent {
-                [0, 0, 0, 0]
-            } else {
-                let [r, g, b] = self.palette.get(usize::from(index)).copied().unwrap_or([0, 0, 0]);
-                [r, g, b, 255]
-            };
-            out.extend_from_slice(&px);
+        // Each index's RGBA, looked up once a frame rather than once a pixel.
+        let mut lut = [[0u8, 0, 0, 255]; 256];
+        for (slot, &[r, g, b]) in lut.iter_mut().zip(&self.palette) {
+            *slot = [r, g, b, 255];
+        }
+        if let Some(slot) = self.transparent.and_then(|t| lut.get_mut(usize::from(t))) {
+            *slot = [0, 0, 0, 0];
+        }
+        out.resize(self.indices.len().saturating_mul(4), 0);
+        for (px, &index) in out.as_chunks_mut::<4>().0.iter_mut().zip(&self.indices) {
+            *px = lut.get(usize::from(index)).copied().unwrap_or_default();
         }
         if !self.complete() {
             let width = usize::from(self.rect.width);
@@ -583,9 +586,10 @@ impl<'a> Frames<'a> {
         }
         drop(data);
         let stored = decoded.data;
-        let mut indices = Vec::new();
-        indices.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
-        if d.interlaced {
+        let decoded = stored.len();
+        let indices = if d.interlaced {
+            let mut indices = Vec::new();
+            indices.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
             indices.resize(count, 0);
             let row = usize::from(d.rect.width);
             let width = NonZeroUsize::new(row).unwrap_or(NonZeroUsize::MIN);
@@ -595,10 +599,16 @@ impl<'a> Frames<'a> {
                     dst.copy_from_slice(from);
                 }
             }
+            indices
         } else {
-            indices.extend_from_slice(&stored);
+            // Already in display order: only the pixels never decoded are added.
+            let mut indices = stored;
+            indices
+                .try_reserve_exact(count.saturating_sub(decoded))
+                .map_err(|_e| Error::OutOfMemory)?;
             indices.resize(count, 0);
-        }
+            indices
+        };
         let palette = d.local.or_else(|| self.info.global_palette.clone()).unwrap_or_default();
         let dispose = match control.dispose {
             0 => Dispose::Unspecified,
@@ -616,7 +626,7 @@ impl<'a> Frames<'a> {
             dispose,
             user_input: control.user_input,
             indices,
-            decoded: stored.len(),
+            decoded,
         })
     }
 }

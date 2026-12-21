@@ -40,6 +40,11 @@ miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-
 # its SSSE3/NEON `unsafe` SIMD and makes it `forbid(unsafe_code)`, like ours. The owner's choice
 # (2026-12-20): we compare like with like and do not trade safety for speed (docs/plan.md §7).
 jpeg-decoder = { version = "=0.3.2", default-features = false, features = ["platform_independent"] }
+# The speed comparison only, likewise: the PNG and GIF decoders Cartouche uses today, at its pins
+# and features (png 0.18.1 with no default features, gif 0.14.2 with `std` only). Their encoders
+# also write the speed fixtures. Never a codec crate's dependency (tools/check-structure rule 5).
+png = { version = "=0.18.1", default-features = false }
+gif = { version = "=0.14.2", default-features = false, features = ["std"] }
 
 # The paranoid Rust rules (docs/plan.md §3). Every member opts in with `[lints] workspace = true`
 # (tools/check-structure enforces it); crates/lint-canary proves each lint below still fires.

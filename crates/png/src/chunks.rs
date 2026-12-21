@@ -9,13 +9,15 @@ pub(crate) const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 /// The largest chunk length the specification allows: 2^31 − 1 (§5.3).
 const MAX_CHUNK_LENGTH: u32 = 0x7FFF_FFFF;
 
-/// The CRC-32 table (ISO 3309, the polynomial 0xEDB88320 reflected), built at compile time.
-const CRC_TABLE: [u32; 256] = crc_table();
+/// The CRC-32 tables for slicing by 8 (ISO 3309, the polynomial 0xEDB88320 reflected), built at
+/// compile time: table 0 is the byte-at-a-time table; table k advances a byte through k more
+/// zero bytes, so eight input bytes are folded in with eight lookups and no loop-carried shifts.
+const CRC_TABLES: [[u32; 256]; 8] = crc_tables();
 
-const fn crc_table() -> [u32; 256] {
+const fn crc_tables() -> [[u32; 256]; 8] {
     // The reflected CRC-32 polynomial of ISO 3309 and ITU-T V.42, as PNG uses it (§5.3).
     const POLYNOMIAL: u32 = 0xEDB8_8320;
-    let mut table = [0u32; 256];
+    let mut tables = [[0u32; 256]; 8];
     let mut n = 0usize;
     while n < 256 {
         #[expect(
@@ -31,20 +33,56 @@ const fn crc_table() -> [u32; 256] {
         }
         #[expect(clippy::indexing_slicing, reason = "n < 256, the table's length, in a const fn")]
         {
-            table[n] = c;
+            tables[0][n] = c;
         }
         n = n.wrapping_add(1);
     }
-    table
+    let mut t = 1usize;
+    while t < 8 {
+        let mut n = 0usize;
+        while n < 256 {
+            #[expect(
+                clippy::indexing_slicing,
+                clippy::as_conversions,
+                clippy::arithmetic_side_effects,
+                reason = "1 <= t < 8 and n < 256, the tables' sizes, and a byte's index, in a const fn"
+            )]
+            {
+                let previous = tables[t - 1][n];
+                tables[t][n] = (previous >> 8) ^ tables[0][(previous & 0xFF) as usize];
+            }
+            n = n.wrapping_add(1);
+        }
+        t = t.wrapping_add(1);
+    }
+    tables
+}
+
+/// Table `t`'s entry for `byte`.
+fn crc_entry(t: usize, byte: u8) -> u32 {
+    CRC_TABLES.get(t).and_then(|table| table.get(usize::from(byte))).copied().unwrap_or(0)
 }
 
 /// The CRC-32 of `parts`, in order (§5.3: over the chunk type and data).
 pub(crate) fn crc32(parts: &[&[u8]]) -> u32 {
     let mut c = u32::MAX;
     for part in parts {
-        for &byte in *part {
-            let index = usize::from(u8::try_from((c ^ u32::from(byte)) & 0xFF).unwrap_or(0));
-            c = CRC_TABLE.get(index).copied().unwrap_or(0) ^ (c >> 8);
+        let (words, rest) = part.as_chunks::<8>();
+        for word in words {
+            let [a0, a1, a2, a3, b0, b1, b2, b3] = *word;
+            let [x0, x1, x2, x3] = (c ^ u32::from_le_bytes([a0, a1, a2, a3])).to_le_bytes();
+            c = crc_entry(7, x0)
+                ^ crc_entry(6, x1)
+                ^ crc_entry(5, x2)
+                ^ crc_entry(4, x3)
+                ^ crc_entry(3, b0)
+                ^ crc_entry(2, b1)
+                ^ crc_entry(1, b2)
+                ^ crc_entry(0, b3);
+        }
+        for &byte in rest {
+            let [low, ..] = (c ^ u32::from(byte)).to_le_bytes();
+            c = crc_entry(0, low) ^ (c >> 8);
         }
     }
     c ^ u32::MAX

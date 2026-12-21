@@ -395,3 +395,26 @@ fn every_block_is_charged_before_it_is_read() {
     assert_eq!(stopped.problem, Some(Error::WorkLimit));
     assert_eq!(work, 6 * DYNAMIC_BLOCK_WORK);
 }
+
+#[test]
+fn literals_stop_at_the_limit_whatever_capacity_the_output_has() {
+    // Random bytes of 64 values are mostly literals. At a limit of 5000 the output's capacity grows past
+    // it (a Vec doubles to 8192): the limit, not the capacity, must stop the literals.
+    let mut state = 0x1234_5678u32;
+    let data: Vec<u8> = (0..20_000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            // 64 symbols: Huffman-coded literals (fully random bytes would be stored blocks).
+            state.to_le_bytes()[0] & 63
+        })
+        .collect();
+    let packed = compress_to_vec_zlib(&data, 6);
+    assert_eq!(packed[2] & 0b110, 0b100, "the first block is dynamic, its bytes literals");
+    for limit in [5000, 4097, 1] {
+        let out = zlib(&packed, limit);
+        assert_eq!(out.data, data[..limit], "limit {limit}");
+        assert_eq!(out.problem, Some(Error::OutputLimit { limit }), "limit {limit}");
+    }
+}

@@ -1,29 +1,41 @@
 ## Instructions per decode, one decode a process, counted by callgrind (tools/speed). Only
 ## counts from this harness compare. jpeg-decoder is its scalar build (`platform_independent`:
 ## no unsafe SIMD, docs/plan.md §7), and its column is its best of three runs (its count varies
-## ~2% with its threads). Recorded 2026-12-20, C1 tuning step 7.
+## ~2% with its threads). Recorded 2026-12-20, C1 tuning step 7; PNG and GIF rows (C6 step 1)
+## against the png 0.18.1 and gif 0.14.2 crates as Cartouche calls them, second column the format.
 # fixture                      scale  ours          jpeg-decoder  ours/theirs
-synthetic-12mp                 1/8   264016571     408212530     0.647
-synthetic-12mp                 2/8   350764363     475989689     0.737
-synthetic-12mp                 4/8   588509832     786678362     0.748
-synthetic-12mp                 8/8   1186059183    1989165053    0.596
-synthetic-12mp-progressive     1/8   322033414     1329067736    0.242
-synthetic-12mp-progressive     2/8   1101048883    1396716656    0.788
-synthetic-12mp-progressive     4/8   1339205524    1706409577    0.785
-synthetic-12mp-progressive     8/8   1936262301    2910014002    0.665
-synthetic-24mp                 1/8   525617244     780501674     0.673
-synthetic-24mp                 2/8   698542213     920121259     0.759
-synthetic-24mp                 4/8   1171703618    1549833674    0.756
-synthetic-24mp                 8/8   2365630367    4028680575    0.587
-synthetic-24mp-progressive     1/8   637383722     2649342159    0.241
-synthetic-24mp-progressive     2/8   2194204984    2785492242    0.788
-synthetic-24mp-progressive     4/8   2667285005    3399427735    0.785
-synthetic-24mp-progressive     8/8   3861211714    5888987550    0.656
-photo-bacon                    1/8   209668426     330385746     0.635
-photo-bacon                    2/8   275231908     381231400     0.722
-photo-bacon                    4/8   452278222     614546219     0.736
-photo-bacon                    8/8   898052813     1514084963    0.593
-photo-bacon-progressive        1/8   267538991     993584741     0.269
-photo-bacon-progressive        2/8   852873221     1044290650    0.817
-photo-bacon-progressive        4/8   1029919718    1276729230    0.807
-photo-bacon-progressive        8/8   1475625380    2177270904    0.678
+synthetic-12mp                 1/8   265330815     408232574     0.650
+synthetic-12mp                 2/8   353737983     475988012     0.743
+synthetic-12mp                 4/8   590240196     786662068     0.750
+synthetic-12mp                 8/8   1189030549    1989176930    0.598
+synthetic-12mp-progressive     1/8   317646561     1329070944    0.239
+synthetic-12mp-progressive     2/8   1096821642    1396686938    0.785
+synthetic-12mp-progressive     4/8   1333735027    1707354988    0.781
+synthetic-12mp-progressive     8/8   1932032806    2910021763    0.664
+synthetic-24mp                 1/8   528230113     785321575     0.673
+synthetic-24mp                 2/8   700208676     932779286     0.751
+synthetic-24mp                 4/8   1175144857    1532504811    0.767
+synthetic-24mp                 8/8   2371544983    4028690575    0.589
+synthetic-24mp-progressive     1/8   628610378     2649392618    0.237
+synthetic-24mp-progressive     2/8   2181485470    2785506955    0.783
+synthetic-24mp-progressive     4/8   2656340267    3399452368    0.781
+synthetic-24mp-progressive     8/8   3852740353    5885400682    0.655
+photo-bacon                    1/8   210656181     330398643     0.638
+photo-bacon                    2/8   277464187     381232373     0.728
+photo-bacon                    4/8   453578086     614560157     0.738
+photo-bacon                    8/8   900283429     1513225327    0.595
+photo-bacon-progressive        1/8   264251017     993162141     0.266
+photo-bacon-progressive        2/8   849702007     1044270437    0.814
+photo-bacon-progressive        4/8   1025816089    1277489896    0.803
+photo-bacon-progressive        8/8   1472452503    2175223836    0.677
+rgb-1080p                      png   525420010     297033736     1.769
+rgb-12mp                       png   3062886002    1750344239    1.750
+rgba-12mp                      png   4349036842    2412584223    1.803
+grey-12mp                      png   1038347738    590510413     1.758
+grey16-12mp                    png   2907404846    1135242784    2.561
+palette-12mp                   png   1352725968    753876649     1.794
+screenshot-4k                  png   477283187     296187930     1.611
+screenshot-palette-4k          png   543120253     298602917     1.819
+photo-12mp                     gif   1231354338    1087427200    1.132
+screenshot-4k                  gif   462010261     508928027     0.908
+animation-800x600              gif   2901072211    2578249819    1.125

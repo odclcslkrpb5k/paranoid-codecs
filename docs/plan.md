@@ -203,6 +203,27 @@ build runs hand-written SSSE3 or NEON SIMD (`unsafe`) for the 8×8 IDCT and colo
 Matching that build would need `unsafe` code here. The owner decided (2026-12-20) not to trade
 safety for speed: paranoid-codecs stays free of `unsafe`, and its bar is the like-for-like build.
 
+## 7a. PNG and GIF speed (C6)
+
+Cartouche measured C5 (902dccc) in wall time: PNG about 4 times the png 0.18.1 crate's time,
+GIF about 1.4 times gif 0.14.2's. `tools/speed` now counts PNG and GIF rows too, against those
+crates as Cartouche calls them, on fixtures their own encoders write (photo-like and
+screenshot-like, every colour type, and an animation), and the gate holds ours to the recorded
+counts. Step 1 (2026-12-20), all safe Rust, output still exact:
+- inflate: eight-byte refills, an inline fast-table step in the block loop, run copies whole
+  periods at a time instead of byte by byte, a wider fast table (widths of 9 to 12 bits measured
+  within 1%: 10 kept), and table builds that allocate nothing;
+- PNG: unfiltering specialised on the pixel's size (a const generic: left and corner pixels in
+  registers), CRC-32 sliced by 8;
+- LZW and GIF: a literal's byte pushed directly; RGBA through a per-frame table; the indices of
+  an image that is not interlaced kept rather than copied.
+
+Wall time after step 1 (best of five, this machine, file read and checksum included on both
+sides): PNG 12 MP RGB 356 ms against 206, 4K screenshot 79 against 46, 1080p 65 against 39;
+GIF 12 MP 160 against 145, the 60-frame animation 305 against 279. What remains for PNG is
+inflate's cost per symbol on literal-heavy data (about 60 instructions a literal; fdeflate, the
+png crate's, about half that, decoding two literals per table lookup).
+
 ## 8. Milestones
 
 | | Milestone | State |
@@ -213,3 +234,4 @@ safety for speed: paranoid-codecs stays free of `unsafe`, and its bar is the lik
 | C3 | Cartouche's adoption decision, on the C1 numbers | measured by Cartouche with threads: meets its bar; the owner's call |
 | C4 | `paranoid-inflate` and `paranoid-lzw` from Mainsheet; Mainsheet uses them | done (2026-12-20) |
 | C5 | PNG and GIF, equal to libpng and giflib (Cartouche's first) | done (2026-12-20): §4.1b–4.1d |
+| C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | step 1 done |

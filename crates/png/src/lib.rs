@@ -233,7 +233,7 @@ const CRC_BYTE_WORK: u64 = 2;
 /// (paranoid-inflate charges each block as it reads it).
 const INFLATE_INPUT_WORK: u64 = 2;
 /// Units of work per byte inflated.
-const INFLATE_OUTPUT_WORK: u64 = 3;
+const INFLATE_OUTPUT_WORK: u64 = 2;
 /// Units of work per byte of filtered image data: unfiltered and unpacked.
 const UNFILTER_WORK: u64 = 3;
 /// Units of work per output sample written.

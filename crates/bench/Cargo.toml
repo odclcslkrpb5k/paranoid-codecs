@@ -23,6 +23,11 @@ threads = ["paranoid-jpeg/threads"]
 paranoid-jpeg.workspace = true
 # The decoder Cartouche uses today, and the bar for adopting ours (docs/plan.md §7).
 jpeg-decoder.workspace = true
+paranoid-png.workspace = true
+paranoid-gif.workspace = true
+# The PNG and GIF decoders Cartouche uses today, at its pins (docs/plan.md §7).
+png.workspace = true
+gif.workspace = true
 
 [lints]
 workspace = true

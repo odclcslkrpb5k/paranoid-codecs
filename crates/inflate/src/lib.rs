@@ -93,10 +93,10 @@ pub struct Decoded {
 /// Units of work charged for each stored or fixed-Huffman block, before it is read: its header.
 pub const BLOCK_WORK: u64 = 16;
 /// Units of work charged for each dynamic-Huffman block, before its tables are built: three
-/// tables of up to 512 fast entries each, about a microsecond. A stream of nothing but empty
+/// tables of up to 1024 fast entries each, about 1.5 microseconds. A stream of nothing but empty
 /// dynamic blocks spends about 11 bytes on each, so the per-block charge, not one per byte, is
 /// what keeps such a stream's cost in proportion to what it is charged.
-pub const DYNAMIC_BLOCK_WORK: u64 = 1024;
+pub const DYNAMIC_BLOCK_WORK: u64 = 1536;
 
 /// Inflates a raw deflate stream (no zlib header), keeping at most `limit` bytes of output.
 #[must_use]
@@ -199,6 +199,19 @@ impl<'a> Bits<'a> {
     }
 
     fn refill(&mut self) {
+        // Eight bytes at once where the input has them: the whole bytes that fit are counted;
+        // the bits of the next byte that also land in `buf` are its true bits, so loading them
+        // again later changes nothing.
+        if self.count <= 56
+            && let Some(word) = self.input.get(self.pos..).and_then(<[u8]>::first_chunk::<8>)
+        {
+            self.buf |= u64::from_le_bytes(*word).wrapping_shl(self.count);
+            // count <= 56: 1 to 7 whole bytes fit below bit 64.
+            let bytes = 63u32.saturating_sub(self.count) / 8;
+            self.count = self.count.saturating_add(bytes.saturating_mul(8));
+            self.pos = self.pos.saturating_add(usize::try_from(bytes).unwrap_or(0));
+            return;
+        }
         while self.count <= 56 {
             let Some(&byte) = self.input.get(self.pos) else { break };
             self.buf |= u64::from(byte).wrapping_shl(self.count);
@@ -222,9 +235,21 @@ impl<'a> Bits<'a> {
         Ok(value)
     }
 
+    /// Drops `n` (at most `count`, and below 64) bits.
+    #[inline]
     fn consume(&mut self, n: u32) {
-        self.buf = self.buf.checked_shr(n).unwrap_or(0);
+        // Every caller drops at most 32 bits it has counted: the shift never wraps.
+        self.buf = self.buf.wrapping_shr(n);
         self.count = self.count.saturating_sub(n);
+    }
+
+    /// Refills when fewer than 48 bits are buffered: then three fast-table codes (11 bits each)
+    /// can be read before the next refill.
+    #[inline]
+    fn top_up(&mut self) {
+        if self.count < 48 {
+            self.refill();
+        }
     }
 
     /// Up to 15 bits of lookahead, zero-padded past the end, and how many of them are real.
@@ -262,8 +287,8 @@ impl<'a> Bits<'a> {
 /// Building a table costs about 800 steps however the lengths are chosen, and allocates nothing.
 /// A stream of nothing but empty dynamic blocks still costs some 50 times more a byte than an
 /// ordinary one: [`DYNAMIC_BLOCK_WORK`] charges each block for that.
-struct Table {
-    fast: [u16; FAST_SIZE],
+struct Table<const FAST: usize = LITERAL_FAST> {
+    fast: [u16; FAST],
     /// How many codes have each length, 0..=15.
     count: [u16; 16],
     /// Symbols in canonical order: by code length, then by symbol. At most 288 (the fixed
@@ -277,12 +302,20 @@ const MAX_SYMBOLS: usize = 288;
 
 // Codes of up to 9 bits decode in one table step (zlib uses the same root size): the commonest
 // literal and length codes are the short ones, and 512 two-byte entries stay in L1 cache.
-const FAST_BITS: u32 = 9;
-const FAST_SIZE: usize = 1 << FAST_BITS;
+const FAST_BITS: u32 = 10;
+/// Entries of a literal/length or distance table: 2^10. Widths of 9 to 12 bits measured within 1%
+/// of each other on photographs and screenshots (C6, 2026-12-20); a code past the fast table is
+/// walked a bit at a time; 1024 two-byte entries (2 KiB) build quickly and sit in L1 cache.
+const LITERAL_FAST: usize = 1 << FAST_BITS;
+/// Entries of a code-length table: its codes are at most 7 bits (RFC 1951 §3.2.7).
+const CODE_LENGTH_FAST: usize = 1 << 7;
 // The longest Huffman code DEFLATE allows (RFC 1951 §3.2.7).
 const MAX_BITS: u32 = 15;
 
-impl Table {
+impl<const FAST: usize> Table<FAST> {
+    /// The bits the fast table covers.
+    const BITS: u32 = FAST.trailing_zeros();
+
     /// Builds the canonical Huffman code for `lengths` (RFC 1951 §3.2.2). Incomplete codes are
     /// allowed (the spec permits them, e.g. a single distance code); a pattern no symbol has
     /// fails as [`Error::BadSymbol`] if it ever appears. Over-subscribed codes are refused.
@@ -329,7 +362,7 @@ impl Table {
             return Err(Error::BadCodeLengths);
         }
         let mut symbols = [0u16; MAX_SYMBOLS];
-        let mut fast = [0u16; FAST_SIZE];
+        let mut fast = [0u16; FAST];
         for (symbol, &len) in lengths.iter().enumerate() {
             if len == 0 {
                 continue;
@@ -342,7 +375,7 @@ impl Table {
             let code = *slot;
             *slot = code.checked_add(1).ok_or(Error::BadCodeLengths)?;
             let bits = u32::from(len);
-            if bits > FAST_BITS {
+            if bits > Self::BITS {
                 continue;
             }
             let reversed = code.reverse_bits().checked_shr(32u32.saturating_sub(bits)).unwrap_or(0);
@@ -357,9 +390,17 @@ impl Table {
         Ok(Self { fast, count, symbols })
     }
 
+    /// The fast-table entry for the next bits of `buf`.
+    #[inline]
+    fn entry(&self, buf: u64) -> u16 {
+        let index = usize::try_from(buf & u64::try_from(FAST.wrapping_sub(1)).unwrap_or(0));
+        self.fast.get(index.unwrap_or(0)).copied().unwrap_or(0)
+    }
+
+    #[inline]
     fn decode(&self, bits: &mut Bits<'_>) -> Result<usize, Error> {
         let (lookahead, available) = bits.peek15();
-        let entry = self.fast.get(lookahead & (FAST_SIZE - 1)).copied().unwrap_or(0);
+        let entry = self.fast.get(lookahead & FAST.wrapping_sub(1)).copied().unwrap_or(0);
         let len = u32::from(entry & 0x0f);
         if entry != 0 && len <= available {
             bits.consume(len);
@@ -460,19 +501,7 @@ impl<'a> Inflater<'a> {
 
     /// Room for `n` more bytes within the limit, reserved without aborting.
     fn reserve(&mut self, n: usize) -> Result<(), Error> {
-        let wanted =
-            self.out.len().checked_add(n).ok_or(Error::OutputLimit { limit: self.limit })?;
-        if wanted > self.limit {
-            return Err(Error::OutputLimit { limit: self.limit });
-        }
-        if wanted > self.out.capacity() {
-            // Grow geometrically, never past the limit.
-            let target =
-                wanted.max(self.out.capacity().saturating_mul(2)).max(4096).min(self.limit);
-            let extra = target.saturating_sub(self.out.len());
-            self.out.try_reserve(extra).map_err(|_ignored| Error::AllocationFailed)?;
-        }
-        Ok(())
+        reserve(&mut self.out, self.limit, n)
     }
 
     fn stored(&mut self) -> Result<(), Error> {
@@ -513,7 +542,7 @@ impl<'a> Inflater<'a> {
                     _ => 8,
                 };
             }
-            (Table::build(&lengths)?, Table::build(&[5u8; 30])?)
+            (Table::<LITERAL_FAST>::build(&lengths)?, Table::<LITERAL_FAST>::build(&[5u8; 30])?)
         };
         let result = self.codes(&tables.0, &tables.1);
         self.fixed = Some(tables);
@@ -534,7 +563,7 @@ impl<'a> Inflater<'a> {
                 *slot = len;
             }
         }
-        let code_length_table = Table::build(&code_lengths)?;
+        let code_length_table = Table::<CODE_LENGTH_FAST>::build(&code_lengths)?;
 
         let total = literal_count.saturating_add(distance_count);
         // At most 286 + 30 lengths, on the stack: an empty block allocates nothing.
@@ -571,50 +600,109 @@ impl<'a> Inflater<'a> {
         if literal_lengths.get(256).copied().unwrap_or(0) == 0 {
             return Err(Error::BadCodeLengths);
         }
-        let literals = Table::build(literal_lengths)?;
-        let distances = Table::build(distance_lengths)?;
+        let literals = Table::<LITERAL_FAST>::build(literal_lengths)?;
+        let distances = Table::<LITERAL_FAST>::build(distance_lengths)?;
         self.codes(&literals, &distances)
     }
 
     fn codes(&mut self, literals: &Table, distances: &Table) -> Result<(), Error> {
-        loop {
-            let symbol = literals.decode(&mut self.bits)?;
-            if symbol < 256 {
-                self.reserve(1)?;
-                self.out.push(u8::try_from(symbol).map_err(|_ignored| Error::BadSymbol)?);
-                continue;
-            }
-            if symbol == 256 {
-                return Ok(());
-            }
-            let index = symbol.checked_sub(257).ok_or(Error::BadSymbol)?;
-            let base = LENGTH_BASE.get(index).copied().ok_or(Error::BadSymbol)?;
-            let extra = LENGTH_EXTRA.get(index).copied().ok_or(Error::BadSymbol)?;
-            let length = usize::from(base)
-                .saturating_add(usize::try_from(self.bits.take(u32::from(extra))?).unwrap_or(0));
+        codes(&mut self.out, self.limit, &mut self.bits, literals, distances)
+    }
+}
 
-            let dist_symbol = distances.decode(&mut self.bits)?;
-            let base = DIST_BASE.get(dist_symbol).copied().ok_or(Error::BadSymbol)?;
-            let extra = DIST_EXTRA.get(dist_symbol).copied().ok_or(Error::BadSymbol)?;
-            let distance = usize::from(base)
-                .saturating_add(usize::try_from(self.bits.take(u32::from(extra))?).unwrap_or(0));
+/// Room for `n` more bytes in `out` within `limit`, reserved without aborting.
+fn reserve(out: &mut Vec<u8>, limit: usize, n: usize) -> Result<(), Error> {
+    let wanted = out.len().checked_add(n).ok_or(Error::OutputLimit { limit })?;
+    if wanted > limit {
+        return Err(Error::OutputLimit { limit });
+    }
+    if wanted > out.capacity() {
+        // Grow geometrically, never past the limit.
+        let target = wanted.max(out.capacity().saturating_mul(2)).max(4096).min(limit);
+        let extra = target.saturating_sub(out.len());
+        out.try_reserve(extra).map_err(|_ignored| Error::AllocationFailed)?;
+    }
+    Ok(())
+}
 
-            let available = self.out.len();
-            let start = available
-                .checked_sub(distance)
-                .ok_or(Error::DistanceTooFar { distance, available })?;
-            let room = self.limit.saturating_sub(available);
-            let copy = length.min(room);
-            self.reserve(copy)?;
-            // Byte by byte: the source may overlap what this copy writes (distance < length).
-            for offset in 0..copy {
-                let byte =
-                    self.out.get(start.saturating_add(offset)).copied().ok_or(Error::BadSymbol)?;
-                self.out.push(byte);
+/// Appends `copy` bytes repeating `out` from `start`: a back-reference. When it overlaps itself
+/// (the distance shorter than the length), the source is the period from `start`, copied whole
+/// periods at a time, each pass twice the last: the output from `start` repeats with that
+/// period, so a source a whole number of periods back is the same bytes.
+fn copy_match(out: &mut Vec<u8>, limit: usize, start: usize, copy: usize) -> Result<(), Error> {
+    reserve(out, limit, copy)?;
+    let available = out.len();
+    let end = available.saturating_add(copy);
+    out.resize(end, 0);
+    let mut filled = available;
+    while filled < end {
+        let Some((head, tail)) = out.split_at_mut_checked(filled) else {
+            return Err(Error::BadSymbol);
+        };
+        let source = head.get(start..).unwrap_or_default();
+        let n = end.saturating_sub(filled).min(source.len());
+        if n == 0 {
+            return Err(Error::BadSymbol);
+        }
+        for (to, from) in tail.iter_mut().zip(source).take(n) {
+            *to = *from;
+        }
+        filled = filled.saturating_add(n);
+    }
+    Ok(())
+}
+
+/// The literal/length and distance codes of a Huffman block, to its end-of-block code. The output
+/// and the bit reader are separate arguments, so the compiler knows writing one leaves the other.
+fn codes(
+    out: &mut Vec<u8>,
+    limit: usize,
+    bits: &mut Bits<'_>,
+    literals: &Table,
+    distances: &Table,
+) -> Result<(), Error> {
+    loop {
+        bits.top_up();
+        // The fast table first, inline; a longer code, or the input's end, takes the
+        // general path.
+        let entry = literals.entry(bits.buf);
+        let len = u32::from(entry & 0x0f);
+        let symbol = if entry != 0 && len <= bits.count {
+            bits.consume(len);
+            usize::from(entry >> 4)
+        } else {
+            literals.decode(bits)?
+        };
+        if let Ok(byte) = u8::try_from(symbol) {
+            if out.len() >= out.capacity() || out.len() >= limit {
+                reserve(out, limit, 1)?;
             }
-            if copy < length {
-                return Err(Error::OutputLimit { limit: self.limit });
-            }
+            out.push(byte);
+            continue;
+        }
+        if symbol == 256 {
+            return Ok(());
+        }
+        let index = symbol.checked_sub(257).ok_or(Error::BadSymbol)?;
+        let base = LENGTH_BASE.get(index).copied().ok_or(Error::BadSymbol)?;
+        let extra = LENGTH_EXTRA.get(index).copied().ok_or(Error::BadSymbol)?;
+        let length = usize::from(base)
+            .saturating_add(usize::try_from(bits.take(u32::from(extra))?).unwrap_or(0));
+
+        let dist_symbol = distances.decode(bits)?;
+        let base = DIST_BASE.get(dist_symbol).copied().ok_or(Error::BadSymbol)?;
+        let extra = DIST_EXTRA.get(dist_symbol).copied().ok_or(Error::BadSymbol)?;
+        let distance = usize::from(base)
+            .saturating_add(usize::try_from(bits.take(u32::from(extra))?).unwrap_or(0));
+
+        let available = out.len();
+        let start =
+            available.checked_sub(distance).ok_or(Error::DistanceTooFar { distance, available })?;
+        let room = limit.saturating_sub(available);
+        let copy = length.min(room);
+        copy_match(out, limit, start, copy)?;
+        if copy < length {
+            return Err(Error::OutputLimit { limit });
         }
     }
 }

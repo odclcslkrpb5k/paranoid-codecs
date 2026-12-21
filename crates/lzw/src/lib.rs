@@ -184,6 +184,12 @@ impl Output {
         if entry.len == 0 {
             return Err(Error::BadCode { at });
         }
+        // A literal, with room already reserved: one byte, pushed.
+        if entry.len == 1 && self.data.len() < self.data.capacity() && self.data.len() < self.limit
+        {
+            self.data.push(entry.last);
+            return Ok(());
+        }
         let len = usize::from(entry.len);
         let room = self.limit.saturating_sub(self.data.len());
         let fits = len.min(room);

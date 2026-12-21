@@ -149,10 +149,11 @@ plant_threads_outside_their_module() {
 }
 # Inflate and LZW (moved from Mainsheet, whose plants these were).
 plant_inflate_distance_unchecked() {
-  sed -i 's/^                \.checked_sub(distance)$/                .checked_sub(distance.min(available))/' crates/inflate/src/lib.rs
+  # Two lines become three: the formatted form of the longer expression.
+  sed -i '/^        let start =$/{N;s/\n            available\.checked_sub(distance)\.ok_or(Error::DistanceTooFar { distance, available })?;$/ available\n            .checked_sub(distance.min(available))\n            .ok_or(Error::DistanceTooFar { distance, available })?;/}' crates/inflate/src/lib.rs
 }
 plant_inflate_limit_ignored() {
-  sed -i 's/^        if wanted > self\.limit {$/        if wanted > self.limit.saturating_add(usize::MAX) {/' crates/inflate/src/lib.rs
+  sed -i 's/^    if wanted > limit {$/    if wanted > limit.saturating_add(usize::MAX) {/' crates/inflate/src/lib.rs
 }
 plant_lzw_early_change_flipped() {
   sed -i 's/^        Self { msb_first: true, literal_bits: 8, early_change }$/        Self { msb_first: true, literal_bits: 8, early_change: !early_change }/' crates/lzw/src/lib.rs
@@ -200,7 +201,7 @@ plant_gif_pixels_unpaid() {
   sed -i 's/^const PIXEL_WORK: u64 = 6;$/const PIXEL_WORK: u64 = 6 >> 3;/' crates/gif/src/lib.rs
 }
 plant_gif_transparency_ignored() {
-  sed -i 's/^            let px = if Some(index) == self\.transparent {$/            let px = if Some(index) == self.transparent.map(|t| !t) {/' crates/gif/src/lib.rs
+  sed -i 's/^            \*slot = \[0, 0, 0, 0\];$/            *slot = [0, 0, 0, 255];/' crates/gif/src/lib.rs
 }
 plant_new_panic_site() {
   printf '\n#[must_use]\npub fn planted(v: &std::cell::RefCell<u8>) -> u8 {\n    let a = v.borrow_mut();\n    let b = v.borrow_mut();\n    a.wrapping_add(*b)\n}\n' >> crates/pixels/src/lib.rs

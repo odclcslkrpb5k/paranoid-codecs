@@ -5,7 +5,15 @@
 //! paranoid-codecs-bench decode <ours|jdec> <eighths: 1|2|4|8> FILE   one decode; prints a summary
 //! paranoid-codecs-bench synthetic WIDTH HEIGHT SEED                 a PPM on stdout
 //! paranoid-codecs-bench sampling FILE                               "2x2,1x1,1x1" and the like
+//! paranoid-codecs-bench png <ours|crate> FILE                       one PNG decode (EXPAND, STRIP_16)
+//! paranoid-codecs-bench gif <ours|crate> FILE                       every GIF frame, as RGBA
+//! paranoid-codecs-bench png-fixture KIND W H SEED                   a PNG on stdout
+//! paranoid-codecs-bench gif-fixture KIND W H SEED                   a GIF on stdout
 //! ```
+//!
+//! For PNG and GIF, `crate` is the png 0.18.1 or gif 0.14.2 crate, as Cartouche calls it today;
+//! their encoders write the fixtures (png's default `Balanced` compression and adaptive filters,
+//! as a photo or screenshot tool would leave them).
 //!
 //! `jdec` is jpeg-decoder 0.3.2 with default features off and `platform_independent` on (its
 //! scalar build, no `unsafe` SIMD: docs/plan.md §7); asked for the
@@ -14,6 +22,15 @@
     clippy::disallowed_methods,
     clippy::print_stderr,
     reason = "a command-line harness: it reads the file it is given and prints its result"
+)]
+#![expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::chunks_exact_to_as_chunks,
+    clippy::items_after_statements,
+    reason = "fixture generation in a harness (never shipped): synthetic pixels, where a mistake is a wrong fixture, not a hazard"
 )]
 
 use std::io::Write as _;
@@ -161,8 +178,243 @@ fn synthetic(width: u32, height: u32, seed: u64) -> Vec<u8> {
     out
 }
 
+/// The PNG decode Cartouche makes: palettes, low depths and `tRNS` expanded, 16 bits cut to 8.
+fn png_decode(decoder: &str, data: &[u8]) -> Result<String, String> {
+    match decoder {
+        "ours" => {
+            let image = paranoid_png::decode_metered(data, paranoid_png::Limits::default(), &mut 0)
+                .map_err(|e| e.to_string())?;
+            let size = image.raster.size();
+            Ok(summary(size.width(), size.height(), image.raster.samples()))
+        }
+        "crate" => {
+            let mut d = png::Decoder::new(std::io::Cursor::new(data));
+            d.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+            let mut reader = d.read_info().map_err(|e| e.to_string())?;
+            let len = reader.output_buffer_size().ok_or("no buffer size")?;
+            let mut buf = vec![0u8; len];
+            let frame = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+            let samples = buf.get(..frame.buffer_size()).ok_or("short frame")?;
+            Ok(summary(frame.width, frame.height, samples))
+        }
+        _ => Err(format!("no decoder {decoder}: ours or crate")),
+    }
+}
+
+/// Every GIF frame as RGBA, as Cartouche reads an animation.
+fn gif_decode(decoder: &str, data: &[u8]) -> Result<String, String> {
+    let mut sum = 0u64;
+    let mut frames = 0u32;
+    match decoder {
+        "ours" => {
+            let mut f = paranoid_gif::Frames::new(data, paranoid_gif::Limits::default())
+                .map_err(|e| e.to_string())?;
+            while let Some(frame) = f.next_frame().map_err(|e| e.to_string())? {
+                let rgba = frame.rgba().map_err(|e| e.to_string())?;
+                sum = sum.wrapping_add(checksum(rgba.samples()));
+                frames = frames.saturating_add(1);
+            }
+        }
+        "crate" => {
+            let mut options = gif::DecodeOptions::new();
+            options.set_color_output(gif::ColorOutput::RGBA);
+            let mut d = options.read_info(std::io::Cursor::new(data)).map_err(|e| e.to_string())?;
+            while let Some(frame) = d.read_next_frame().map_err(|e| e.to_string())? {
+                sum = sum.wrapping_add(checksum(&frame.buffer));
+                frames = frames.saturating_add(1);
+            }
+        }
+        _ => return Err(format!("no decoder {decoder}: ours or crate")),
+    }
+    Ok(format!("{frames} frames, checksum {sum:016x}"))
+}
+
+fn checksum(samples: &[u8]) -> u64 {
+    samples.iter().fold(0u64, |acc, &s| acc.wrapping_mul(31).wrapping_add(u64::from(s)))
+}
+
+/// A synthetic screenshot, RGB: flat panels in a few colours, thin borders, and rows of
+/// text-like strokes (short dark runs on light ground), as desktop captures are.
+fn screenshot(width: u32, height: u32, seed: u64) -> Vec<u8> {
+    let mut rng = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    const PANELS: [[u8; 3]; 6] = [
+        [246, 246, 246],
+        [32, 33, 36],
+        [230, 236, 245],
+        [255, 255, 255],
+        [60, 64, 72],
+        [212, 220, 230],
+    ];
+    let (w, h) = (width as usize, height as usize);
+    let mut out = vec![0u8; w * h * 3];
+    // Panels: a grid of rectangles, each one colour.
+    let cols = 7usize;
+    let rows = 5usize;
+    for (i, px) in out.chunks_exact_mut(3).enumerate() {
+        let (x, y) = (i % w, i / w);
+        let panel = (x * cols / w.max(1)) + (y * rows / h.max(1)) * cols;
+        let colour = PANELS[panel % PANELS.len()];
+        let border = x % (w / cols).max(1) == 0 || y % (h / rows).max(1) == 0;
+        px.copy_from_slice(&if border { [180, 186, 196] } else { colour });
+    }
+    // Text: lines of glyph-like strokes in every panel.
+    let mut y = 12usize;
+    while y + 12 < h {
+        let mut x = 8usize;
+        while x + 8 < w {
+            let word = 3 + (rng.next() % 9) as usize;
+            for g in 0..word {
+                let shape = rng.next();
+                for gy in 0..10 {
+                    for gx in 0..6 {
+                        if (shape >> ((gy * 6 + gx) % 64)) & 1 == 1 && (gx == 0 || gy % 3 == 0) {
+                            let at = ((y + gy) * w + x + g * 7 + gx) * 3;
+                            if let Some(px) = out.get_mut(at..at + 3) {
+                                px.copy_from_slice(&[24, 26, 30]);
+                            }
+                        }
+                    }
+                }
+            }
+            x += word * 7 + 9;
+        }
+        y += 18;
+    }
+    out
+}
+
+/// RGB samples of the photo-like image ([`synthetic`] without its PPM header).
+fn photo(width: u32, height: u32, seed: u64) -> Vec<u8> {
+    let ppm = synthetic(width, height, seed);
+    let header = format!("P6\n{width} {height}\n255\n").len();
+    ppm.get(header..).unwrap_or_default().to_vec()
+}
+
+/// RGB to a 3-3-2 palette index, and that palette.
+fn quantise(rgb: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    let indices =
+        rgb.chunks_exact(3).map(|p| (p[0] & 0xE0) | ((p[1] & 0xE0) >> 3) | (p[2] >> 6)).collect();
+    let palette = (0..=255u8).flat_map(|i| [i & 0xE0, (i << 3) & 0xE0, (i << 6) & 0xC0]).collect();
+    (indices, palette)
+}
+
+fn png_fixture(kind: &str, width: u32, height: u32, seed: u64) -> Result<Vec<u8>, String> {
+    let rgb = if kind.starts_with("screenshot") {
+        screenshot(width, height, seed)
+    } else {
+        photo(width, height, seed)
+    };
+    let (colour, depth, samples, palette): (
+        png::ColorType,
+        png::BitDepth,
+        Vec<u8>,
+        Option<Vec<u8>>,
+    ) = match kind {
+        "rgb" | "screenshot" => (png::ColorType::Rgb, png::BitDepth::Eight, rgb, None),
+        "rgba" => {
+            let rgba = rgb
+                .chunks_exact(3)
+                .enumerate()
+                .flat_map(|(i, p)| [p[0], p[1], p[2], (i % 251) as u8 | 0x80])
+                .collect();
+            (png::ColorType::Rgba, png::BitDepth::Eight, rgba, None)
+        }
+        "grey" => (
+            png::ColorType::Grayscale,
+            png::BitDepth::Eight,
+            rgb.iter().step_by(3).copied().collect(),
+            None,
+        ),
+        "grey16" => (
+            png::ColorType::Grayscale,
+            png::BitDepth::Sixteen,
+            rgb.chunks_exact(3).flat_map(|p| [p[0], p[1]]).collect(),
+            None,
+        ),
+        "palette" | "screenshot-palette" => {
+            let (indices, palette) = quantise(&rgb);
+            (png::ColorType::Indexed, png::BitDepth::Eight, indices, Some(palette))
+        }
+        _ => return Err(format!("no PNG fixture {kind}")),
+    };
+    let mut out = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut out, width, height);
+        e.set_color(colour);
+        e.set_depth(depth);
+        if let Some(p) = palette {
+            e.set_palette(p);
+        }
+        let mut w = e.write_header().map_err(|e| e.to_string())?;
+        w.write_image_data(&samples).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+fn gif_fixture(kind: &str, width: u32, height: u32, seed: u64) -> Result<Vec<u8>, String> {
+    let w = u16::try_from(width).map_err(|e| e.to_string())?;
+    let h = u16::try_from(height).map_err(|e| e.to_string())?;
+    let mut out = Vec::new();
+    let (_, palette) = quantise(&[]);
+    {
+        let mut e = gif::Encoder::new(&mut out, w, h, &palette).map_err(|e| e.to_string())?;
+        let frames: Vec<Vec<u8>> = match kind {
+            "photo" => vec![quantise(&photo(width, height, seed)).0],
+            "screenshot" => vec![quantise(&screenshot(width, height, seed)).0],
+            "animation" => {
+                // 60 frames of the same scene with a moving block, each frame whole.
+                let base = quantise(&photo(width, height, seed)).0;
+                (0..60)
+                    .map(|f| {
+                        let mut frame = base.clone();
+                        for y in 0..(height as usize / 4) {
+                            for x in 0..(width as usize / 4) {
+                                let at = (y + f * 3) * width as usize + x + f * 5;
+                                if let Some(p) = frame.get_mut(at) {
+                                    *p = 0xE0;
+                                }
+                            }
+                        }
+                        frame
+                    })
+                    .collect()
+            }
+            _ => return Err(format!("no GIF fixture {kind}")),
+        };
+        for indices in frames {
+            let frame = gif::Frame {
+                width: w,
+                height: h,
+                buffer: indices.into(),
+                delay: 4,
+                ..gif::Frame::default()
+            };
+            e.write_frame(&frame).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(out)
+}
+
 fn run(args: &[String]) -> Result<Vec<u8>, String> {
     match args {
+        [_, cmd, decoder, file] if cmd == "png" || cmd == "gif" => {
+            let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+            let line = if cmd == "png" {
+                png_decode(decoder, &data)?
+            } else {
+                gif_decode(decoder, &data)?
+            };
+            Ok(format!("{line}\n").into_bytes())
+        }
+        [_, cmd, kind, w, h, seed] if cmd == "png-fixture" || cmd == "gif-fixture" => {
+            let n = |s: &String| s.parse::<u32>().map_err(|_e| format!("not a number: {s}"));
+            let (w, h, seed) = (n(w)?, n(h)?, u64::from(n(seed)?));
+            if cmd == "png-fixture" {
+                png_fixture(kind, w, h, seed)
+            } else {
+                gif_fixture(kind, w, h, seed)
+            }
+        }
         [_, cmd, decoder, eighths, file] if cmd == "decode" => {
             let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
             let eighths = eighths.parse().map_err(|_e| format!("not a scale: {eighths}"))?;
