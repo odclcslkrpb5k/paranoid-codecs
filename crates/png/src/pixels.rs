@@ -150,7 +150,7 @@ struct Expander {
 }
 
 impl Expander {
-    fn new(p: &Parsed<'_>, channels: Channels) -> Result<Self, Error> {
+    fn new(p: &Parsed, channels: Channels) -> Result<Self, Error> {
         let mut lut = Vec::new();
         if p.header.colour == ColourType::Indexed {
             lut.try_reserve_exact(256).map_err(|_e| Error::OutOfMemory)?;
@@ -328,7 +328,7 @@ fn zeroed(len: usize) -> Result<Vec<u8>, Error> {
 
 /// Decodes `data` (the zlib stream of an image of `size`, in parts), paying for it first.
 pub(crate) fn decode(
-    p: &Parsed<'_>,
+    p: &Parsed,
     data: &[&[u8]],
     (width, height): (u32, u32),
     damaged: bool,

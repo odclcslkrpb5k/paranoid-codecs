@@ -33,6 +33,7 @@ mod pixels;
 use chunks::{Chunk, Walker};
 pub use paranoid_pixels::{Channels, Raster, Size};
 use std::fmt;
+use std::ops::Range;
 
 /// Why a PNG could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -320,9 +321,9 @@ struct Control {
 /// A frame found by the walk: its control, and its data (the `IDAT` run for a first frame that is
 /// the default image, its `fdAT` payloads otherwise).
 #[derive(Debug)]
-struct FoundFrame<'a> {
+struct FoundFrame {
     control: Control,
-    data: Vec<&'a [u8]>,
+    data: Vec<Range<usize>>,
     /// Its data was cut by a bad CRC or the end of the file.
     damaged: bool,
     /// Its data is the `IDAT` run (the first frame, when the default image is part of the
@@ -332,7 +333,7 @@ struct FoundFrame<'a> {
 
 /// What the walk found.
 #[derive(Debug)]
-struct Parsed<'a> {
+struct Parsed {
     header: Header,
     /// The palette, RGB, at most 256 entries.
     palette: Vec<[u8; 3]>,
@@ -340,11 +341,11 @@ struct Parsed<'a> {
     alphas: Vec<u8>,
     key: Option<[u16; 3]>,
     /// The `IDAT` run.
-    image_data: Vec<&'a [u8]>,
+    image_data: Vec<Range<usize>>,
     /// The `IDAT` run was cut by a bad CRC or the end of the file.
     image_damaged: bool,
     info: Info,
-    frames: Vec<FoundFrame<'a>>,
+    frames: Vec<FoundFrame>,
     /// Why the animation is invalid, if it is.
     animation_problem: Option<&'static str>,
 }
@@ -505,7 +506,7 @@ fn read_xmp(data: &[u8], meter: &mut Meter) -> Result<Option<Vec<u8>>, Error> {
 
 /// Walks every chunk, paying for each, and gathers what decoding and probing need.
 #[expect(clippy::too_many_lines, reason = "one match over the chunk types, read in order")]
-fn parse<'a>(data: &'a [u8], limits: Limits, meter: &mut Meter) -> Result<Parsed<'a>, Error> {
+fn parse(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Parsed, Error> {
     let mut walker = Walker::new(data)?;
     let first = walker.next_chunk().ok_or(Error::Truncated)??;
     if first.cut {
@@ -571,7 +572,7 @@ fn parse<'a>(data: &'a [u8], limits: Limits, meter: &mut Meter) -> Result<Parsed
                 if header.colour == ColourType::Indexed && p.palette.is_empty() {
                     return Err(Error::Corrupt("an indexed image with no PLTE before IDAT"));
                 }
-                push(&mut p.image_data, chunk.data)?;
+                push(&mut p.image_data, chunk.range(0))?;
                 p.image_damaged = true;
             } else if kind == b"fdAT"
                 && control.is_some()
@@ -579,7 +580,7 @@ fn parse<'a>(data: &'a [u8], limits: Limits, meter: &mut Meter) -> Result<Parsed
                 && u32_at(chunk.data, 0) == Some(sequence)
                 && let Some(frame) = p.frames.last_mut()
             {
-                push(&mut frame.data, chunk.data.get(4..).unwrap_or_default())?;
+                push(&mut frame.data, chunk.range(4))?;
                 frame.damaged = true;
             }
             break;
@@ -611,7 +612,7 @@ fn parse<'a>(data: &'a [u8], limits: Limits, meter: &mut Meter) -> Result<Parsed
                     return Err(Error::Corrupt("an indexed image with no PLTE before IDAT"));
                 }
                 seen_idat = true;
-                push(&mut p.image_data, chunk.data)?;
+                push(&mut p.image_data, chunk.range(0))?;
             }
             b"PLTE" => {
                 if seen_idat || !p.palette.is_empty() {
@@ -741,7 +742,7 @@ fn parse<'a>(data: &'a [u8], limits: Limits, meter: &mut Meter) -> Result<Parsed
                 // it waits for the IDAT run), so an fdAT before IDAT finds none.
                 match p.frames.last_mut() {
                     Some(frame) => {
-                        push(&mut frame.data, chunk.data.get(4..).unwrap_or_default())?;
+                        push(&mut frame.data, chunk.range(4))?;
                     }
                     None => p.animation_problem = Some("an fdAT chunk with no frame"),
                 }
@@ -815,7 +816,8 @@ pub fn decode_metered(data: &[u8], limits: Limits, work: &mut u64) -> Result<Ima
             return Err(Error::Truncated);
         }
         let size = (p.header.width, p.header.height);
-        pixels::decode(&p, &p.image_data, size, p.image_damaged, &mut meter)
+        let parts = parts(data, &p.image_data)?;
+        pixels::decode(&p, &parts, size, p.image_damaged, &mut meter)
     });
     *work = work.saturating_add(meter.spent);
     result
@@ -833,30 +835,54 @@ fn output_channels(colour: ColourType, transparency: bool) -> Channels {
     }
 }
 
+/// The pieces of `data` at `ranges` (the walk found them inside it).
+fn parts<'d>(data: &'d [u8], ranges: &[Range<usize>]) -> Result<Vec<&'d [u8]>, Error> {
+    let mut out = Vec::new();
+    out.try_reserve_exact(ranges.len()).map_err(|_e| Error::OutOfMemory)?;
+    out.extend(ranges.iter().filter_map(|r| data.get(r.clone())));
+    Ok(out)
+}
+
 /// An APNG's frames, decoded one at a time, in order.
-#[derive(Debug)]
-pub struct Frames<'a> {
-    parsed: Parsed<'a>,
+///
+/// It holds its data as any `D: AsRef<[u8]>`: a borrowed slice, or an owner such as
+/// `Arc<[u8]>`, so that a viewer can keep the frames of an animation it plays for as long as a
+/// window lives (Cartouche, 2026-12-20). What the walk found is kept as byte ranges into the data,
+/// so it borrows nothing from itself.
+pub struct Frames<D> {
+    data: D,
+    parsed: Parsed,
     next: usize,
     meter: Meter,
 }
 
-impl<'a> Frames<'a> {
+impl<D> fmt::Debug for Frames<D> {
+    /// The data is left out: it may be megabytes.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Frames")
+            .field("parsed", &self.parsed)
+            .field("next", &self.next)
+            .field("meter", &self.meter)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<D: AsRef<[u8]>> Frames<D> {
     /// The frames of an APNG.
     ///
     /// # Errors
     /// As [`probe`]; [`Error::Unsupported`] for a still PNG; [`Error::Corrupt`] for an APNG whose
     /// frame controls are invalid (show [`decode`]'s default image instead, as browsers do).
-    pub fn new(data: &'a [u8], limits: Limits) -> Result<Self, Error> {
+    pub fn new(data: D, limits: Limits) -> Result<Self, Error> {
         let mut meter = Meter { spent: 0, max: limits.max_work };
-        let parsed = parse(data, limits, &mut meter)?;
+        let parsed = parse(data.as_ref(), limits, &mut meter)?;
         if let Some(why) = parsed.animation_problem {
             return Err(Error::Corrupt(why));
         }
         if parsed.info.animation.is_none() {
             return Err(Error::Unsupported("a still PNG has no frames"));
         }
-        Ok(Self { parsed, next: 0, meter })
+        Ok(Self { data, parsed, next: 0, meter })
     }
 
     /// The frames found, in all (a truncated file may hold fewer than its animation control says).
@@ -886,13 +912,14 @@ impl<'a> Frames<'a> {
         let Some(found) = self.parsed.frames.get(self.next) else { return Ok(None) };
         self.next = self.next.saturating_add(1);
         let c = found.control;
-        let data = if found.default { &self.parsed.image_data } else { &found.data };
-        if data.is_empty() {
+        let ranges = if found.default { &self.parsed.image_data } else { &found.data };
+        if ranges.is_empty() {
             return Err(Error::Truncated);
         }
+        let parts = parts(self.data.as_ref(), ranges)?;
         let image = pixels::decode(
             &self.parsed,
-            data,
+            &parts,
             (c.width, c.height),
             found.damaged,
             &mut self.meter,

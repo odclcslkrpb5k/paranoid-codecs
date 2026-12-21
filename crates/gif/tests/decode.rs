@@ -352,3 +352,31 @@ fn a_refused_image_is_passed_over_whole_and_the_next_follows() {
     assert_eq!(next.indices, small.indices);
     assert_eq!(frames.next_frame(), Ok(None));
 }
+
+#[test]
+fn frames_can_own_their_data_and_live_as_long_as_they_like() {
+    // As Cartouche plays an animation: the frames boxed beside nothing, owning an Arc of the
+    // file, driven one call at a time.
+    let images = [image(5, 4, false, 1), image(3, 2, true, 2)];
+    let bytes = gif((5, 4), Some((3, palette(16, 1))), 0, Some(0), &images);
+    let mut borrowed = Frames::new(bytes.as_slice(), Limits::default()).unwrap();
+    let owned: std::sync::Arc<[u8]> = bytes.clone().into();
+    let mut frames = Frames::new(owned, Limits::default()).unwrap();
+    let mut next: Box<dyn FnMut() -> Option<paranoid_gif::Frame> + Send + 'static> =
+        Box::new(move || frames.next_frame().unwrap());
+    for _ in 0..2 {
+        assert_eq!(next(), borrowed.next_frame().unwrap());
+    }
+    assert_eq!(next(), None);
+}
+
+#[test]
+fn an_image_of_no_pixels_is_a_frame_with_its_control() {
+    let mut empty = image(1, 1, false, 9);
+    empty.width = 0;
+    empty.indices.clear();
+    empty.control = Some((2, false, 70, None));
+    let frame = first(&one(&empty)).unwrap().unwrap();
+    assert_eq!((frame.rect.width, frame.delay, frame.dispose), (0, 70, Dispose::Background));
+    assert!(frame.indices.is_empty() && frame.complete());
+}

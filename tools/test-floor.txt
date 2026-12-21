@@ -2,7 +2,7 @@
 # one is a decision recorded in the commit message. The meter binaries' one test returns at once in
 # a debug build; the gate's "work meters" step runs them in release.
 paranoid-gif::conformance 2
-paranoid-gif::decode 13
+paranoid-gif::decode 15
 paranoid-gif::meter 1
 paranoid-inflate::inflate 27
 paranoid-jpeg::conformance 3
@@ -11,5 +11,5 @@ paranoid-jpeg::headers 14
 paranoid-lzw::lzw 12
 paranoid-pixels::pyramid 9
 paranoid-png::conformance 2
-paranoid-png::decode 14
+paranoid-png::decode 15
 paranoid-png::meter 1

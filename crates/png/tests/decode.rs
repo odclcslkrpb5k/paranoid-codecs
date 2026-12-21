@@ -775,3 +775,21 @@ fn animation_chunks_count_only_where_apng_puts_them() {
     assert_ne!(frame.image.raster, whole.image.raster);
     assert_eq!(decode(cut, Limits::default()), decode(&good, Limits::default()));
 }
+
+#[test]
+fn frames_can_own_their_data_and_live_as_long_as_they_like() {
+    // As Cartouche plays an APNG: the frames boxed, owning an Arc of the file.
+    let canvas = image(2, 8, 8, 8, 1);
+    let f =
+        FrameSpec { spec: image(2, 8, 4, 4, 2), x: 2, y: 2, dispose: 0, blend: 1, delay: (1, 10) };
+    let bytes = apng(&canvas, None, &[f], 0);
+    let mut borrowed = Frames::new(bytes.as_slice(), Limits::default()).unwrap();
+    let owned: std::sync::Arc<[u8]> = bytes.clone().into();
+    let mut frames = Frames::new(owned, Limits::default()).unwrap();
+    let mut next: Box<dyn FnMut() -> Option<paranoid_png::Frame> + Send + 'static> =
+        Box::new(move || frames.next_frame().unwrap());
+    let first = next();
+    assert!(first.is_some());
+    assert_eq!(first, borrowed.next_frame().unwrap());
+    assert_eq!(next(), None);
+}

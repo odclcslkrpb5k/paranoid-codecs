@@ -56,6 +56,11 @@ if info.animation.is_some() {
   policies differ between viewers (canvas growth, clamped delays). The `Dispose` field reports
   what the file says: "previous" on the first frame is left for the caller to read as
   "background".
+- **`Frames` owns its data or borrows it (`Frames<D: AsRef<[u8]>>`).** What the walk found is
+  kept as byte ranges into the data, not slices of it. *Why:* as for paranoid-gif. A viewer keeps
+  an animation's frames in a `'static` box beside an `Arc<[u8]>` of the file. Borrowing from
+  that would take self-referential `unsafe` code, and re-walking for each frame would be
+  quadratic.
 - **An invalid animation is no animation.** Bad sequence numbers, a frame outside the canvas, an
   unknown dispose or blend op, or a first frame that is not the canvas all mean
   `Info::animation` is `None` and `Frames::new` returns `Corrupt`. *Why:* browsers show the

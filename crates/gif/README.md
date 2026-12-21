@@ -50,10 +50,18 @@ while let Some(frame) = frames.next_frame()? {
     data was passed over.
   - Patching each case was the wrong rung. One walker makes the disagreement impossible
     (Eliminate).
+- **`Frames` owns its data or borrows it (`Frames<D: AsRef<[u8]>>`).** Between frames it keeps
+  only a position into the data. *Why:* a viewer plays an animation for as long as a window
+  lives. Cartouche keeps it in a `'static` box beside an `Arc<[u8]>` of the file. A `Frames<'a>`
+  borrowing that `Arc` could only live there through self-referential `unsafe` code. Recreating
+  it for each frame and skipping ahead would be quadratic. A test boxes one as Cartouche does.
 - **A refused image does not end the file.** An image too large for the limits, or with an LZW
   code size outside 2 to 8, is an `Err` from `next_frame`. The next call goes on to the
   following image. *Why:* one bad frame should not hide the rest of an animation, and the caller
   decides whether to skip it.
+- **An image of no pixels is a frame.** Zero wide or high, it comes back as a frame with its
+  graphic control (its delay still counts) and no indices; only `Frame::rgba` refuses it. *Why:*
+  browsers keep such a frame's delay, and the caller decides how to draw nothing.
 - **Damage is not all-or-nothing.**
   - Data that ends early, or a code that names nothing, decodes up to the break.
   - Data past an image's pixels is ignored, as giflib does.

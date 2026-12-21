@@ -480,9 +480,28 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
 }
 
 /// A GIF's images, decoded one at a time, in order.
+///
+/// It holds its data as any `D: AsRef<[u8]>`: a borrowed slice, or an owner such as
+/// `Arc<[u8]>`, so that a viewer can keep the frames of an animation it plays for as long as a
+/// window lives (Cartouche, 2026-12-20). Between frames it keeps only a position into the data,
+/// so it borrows nothing from itself.
+pub struct Frames<D> {
+    data: D,
+    state: State,
+}
+
+impl<D> fmt::Debug for Frames<D> {
+    /// The data is left out: it may be megabytes.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Frames").field("state", &self.state).finish_non_exhaustive()
+    }
+}
+
+/// Where [`Frames`] stands: everything but the data.
 #[derive(Debug)]
-pub struct Frames<'a> {
-    reader: Reader<'a>,
+struct State {
+    /// The next byte to read.
+    pos: usize,
     info: Info,
     limits: Limits,
     meter: Meter,
@@ -491,45 +510,60 @@ pub struct Frames<'a> {
     done: bool,
 }
 
-impl<'a> Frames<'a> {
+impl<D: AsRef<[u8]>> Frames<D> {
     /// The images of `data`.
     ///
     /// # Errors
     /// As [`probe`].
-    pub fn new(data: &'a [u8], limits: Limits) -> Result<Self, Error> {
+    pub fn new(data: D, limits: Limits) -> Result<Self, Error> {
         let mut meter = Meter { spent: 0, max: limits.max_work };
-        let (reader, info) = read_screen(data, limits)?;
-        meter.walk(reader.pos, 1)?;
-        Ok(Self { reader, info, limits, meter, control: None, done: false })
+        let (pos, info) = {
+            let (reader, info) = read_screen(data.as_ref(), limits)?;
+            (reader.pos, info)
+        };
+        meter.walk(pos, 1)?;
+        let state = State { pos, info, limits, meter, control: None, done: false };
+        Ok(Self { data, state })
     }
 
     /// The screen and global palette (the counts [`probe`] adds are not filled in here).
     #[must_use]
     pub fn info(&self) -> &Info {
-        &self.info
+        &self.state.info
     }
 
     /// The loop count, once the extension carrying it has been passed.
     #[must_use]
     pub fn loops(&self) -> Option<u16> {
-        self.info.loops
+        self.state.info.loops
     }
 
     /// The work charged so far.
     #[must_use]
     pub fn spent(&self) -> u64 {
-        self.meter.spent
+        self.state.meter.spent
     }
 
     /// The next image; `None` after the trailer, or where the data ends or stops making sense
-    /// between images.
+    /// between images. An image of no pixels (0 wide or high) comes back as a frame, with its
+    /// control, and no indices.
     ///
     /// # Errors
     /// [`Error::TooLarge`] for an image past the limits; [`Error::Unsupported`] for an LZW code
-    /// size outside 2 to 8; [`Error::WorkLimit`]; [`Error::OutOfMemory`].
+    /// size outside 2 to 8; [`Error::WorkLimit`]; [`Error::OutOfMemory`]. After an error the
+    /// next call goes on to the following image.
     pub fn next_frame(&mut self) -> Result<Option<Frame>, Error> {
+        let mut reader = Reader { data: self.data.as_ref(), pos: self.state.pos };
+        let result = self.state.next_frame(&mut reader);
+        self.state.pos = reader.pos;
+        result
+    }
+}
+
+impl State {
+    fn next_frame(&mut self, reader: &mut Reader<'_>) -> Result<Option<Frame>, Error> {
         while !self.done {
-            match next_block(&mut self.reader, &mut self.meter)? {
+            match next_block(reader, &mut self.meter)? {
                 Block::Extension(Extension::Control(c)) => self.control = Some(c),
                 Block::Extension(Extension::Loops(n)) => {
                     self.info.loops = self.info.loops.or(Some(n));
