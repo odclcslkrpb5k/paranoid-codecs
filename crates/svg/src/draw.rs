@@ -315,7 +315,10 @@ impl<'s> Drawing<'s> {
                 "right" => x = Some(measure.width),
                 "top" => y = Some(0.0),
                 "bottom" => y = Some(measure.height),
-                "center" if x.is_none() && words == 0 => x = Some(half(measure.width)),
+                // (Of the side the other word is not.)
+                "center" if x.is_none() => {
+                    x = Some(half(measure.width));
+                }
                 "center" => y = Some(half(measure.height)),
                 _ => {
                     one = values.clone();

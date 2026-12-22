@@ -72,6 +72,7 @@ fn what_is_no_drawing_is_refused() {
     let little = Limits { max_side: 19, ..Limits::default() };
     let too_large = Err(Error::TooLarge { width: 20, height: 20 });
     assert_eq!(draw(&svg("", ""), little).0, too_large);
+    assert!(draw(&svg("", ""), Limits { max_side: 20, ..Limits::default() }).0.is_ok());
     assert_eq!(draw(&svg("", ""), Limits { max_pixels: 399, ..Limits::default() }).0, too_large);
     assert!(draw(&svg("", ""), Limits { max_pixels: 400, ..Limits::default() }).0.is_ok());
     let said: std::collections::BTreeSet<String> = [
@@ -187,6 +188,270 @@ fn styles_apply_in_their_order() {
     assert_eq!(rect("rect { fill: green; FILL: blue; fill : red ;; }", ""), RED);
 }
 
+/// How many columns of the middle row are painted, in all.
+fn wide(inside: &str) -> f64 {
+    let image = draw(&svg("width='20' height='20'", inside), Limits::default()).0.unwrap();
+    (0..20).map(|x| f64::from(at(&image, x, 10)[3]) / 255.0).sum()
+}
+
+#[test]
+fn sheets_are_read_past_what_is_odd_in_them() {
+    let rect = |sheet: &str| {
+        let rect = "<rect id='r' class='a' x-y='}' fill='blue' width='20' height='20'/>";
+        pixel(&format!("<style>{sheet}</style>{rect}"))
+    };
+    let blue = [0, 0, 255, 255];
+    for red in [
+        "<![CDATA[<!-- rect { fill: red } -->]]>",
+        "circle { fill: 'a}b'; stroke: \"}\" } rect { fill: red }",
+        "circle { fill: url(a;b}c) } rect { fill: red }",
+        "circle { /* } */ fill: green /* ; } */ } rect { fill: red }",
+        "[x-y='}'] { fill: red }",
+        "@media x { circle { fill: green } } rect { fill: red }",
+        "#r { fill: red } rect.a[x-y] { fill: green }",
+        "* { fill: red } nothing { fill: green }",
+        ".a { fill: red } rect { fill: green }",
+        "rect { fill: red !IMPORTANT } rect { fill: green }",
+        "rect { fill: red/* why */ }",
+    ] {
+        assert_eq!(rect(red), RED, "{red}");
+    }
+    for other in ["[x-y$=''] { fill: red }", "[x-y*=''] { fill: red }", "rect { fill: }"] {
+        assert_eq!(rect(other), blue, "{other}");
+    }
+    // Only one word makes a value important; with another it is no colour.
+    assert_ne!(rect("rect { fill: red !nonsense }"), RED);
+    // A selector has 16 parts at most.
+    let deep = |n: usize| {
+        let style = format!("<style>{} {{ fill: red }}</style>", vec!["g"; n].join(" "));
+        let inside = "<rect width='20' height='20'/>";
+        pixel(&format!("{style}{}{inside}{}", "<g>".repeat(20), "</g>".repeat(20)))
+    };
+    assert_eq!((deep(16), deep(17)), (RED, [0, 0, 0, 255]));
+}
+
+#[test]
+fn colours_come_out_as_written() {
+    let fill = |fill: &str| pixel(&format!("<rect width='20' height='20' fill='{fill}'/>"));
+    for (text, [r, g, b, a]) in [
+        ("#fa8072", [250, 128, 114, 255]),
+        ("Salmon", [250, 128, 114, 255]),
+        ("#1a2", [17, 170, 34, 255]),
+        ("rgb(100% 50% 0%)", [255, 128, 0, 255]),
+        ("rgb(300, -5, 7.4)", [255, 0, 7, 255]),
+        ("hsl(30, 100%, 50%)", [255, 128, 0, 255]),
+        ("hsl(200deg 50% 40%)", [51, 119, 153, 255]),
+        ("hsl(-160, 50%, 40%)", [51, 119, 153, 255]),
+        ("hsl(300, 100%, 25%)", [128, 0, 128, 255]),
+        ("hsl(300, 100%, 75%)", [255, 128, 255, 255]),
+        ("rgba(100, 50, 200, .5)", [100, 50, 199, 128]),
+        ("rgb(100 50 200 / 50%)", [100, 50, 199, 128]),
+        // No colours, and so what it was: black.
+        ("rgb(1x, 2, 3)", [0, 0, 0, 255]),
+        ("rgb(1, 2)", [0, 0, 0, 255]),
+        ("#12345", [0, 0, 0, 255]),
+        ("#ggg", [0, 0, 0, 255]),
+        ("salmons", [0, 0, 0, 255]),
+        // An element that is not there, and what to use instead.
+        ("url(#no)", NOTHING),
+        ("url(#no) none", NOTHING),
+        ("url(&quot;#no&quot;) red", RED),
+        ("url(#no) currentColor", [0, 0, 0, 255]),
+    ] {
+        assert_eq!(fill(text), [r, g, b, a], "{text}");
+    }
+}
+
+#[test]
+fn an_older_link_is_known_by_its_prefix_even_undeclared() {
+    let draw_with = |prefix: &str| {
+        let rect = "<defs><rect id='a' width='20' height='20' fill='red'/></defs>";
+        let file = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>{rect}<use {prefix}href='#a'/></svg>"
+        );
+        at(&draw(&file, Limits::default()).0.unwrap(), 10, 10)
+    };
+    assert_eq!((draw_with("xlink:"), draw_with("")), (RED, RED));
+    assert_eq!(draw_with("other:"), NOTHING);
+    // Among many names, each finds its own, the first of two alike.
+    let many: String = (0..200)
+        .map(|i| {
+            format!("<g id='n{}'><rect x='{}' width='1' height='20'/></g>", i * 37 % 200, i % 5)
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    for i in [0, 1, 99, 198, 199] {
+        // (The 37th power of a place is undone by the 173rd: 37 times 173 is 1 past 32 times 200.)
+        let place = i * 173 % 200 % 5;
+        let twice = format!("<defs>{many}<g id='n{i}'/></defs><use href='#n{i}'/>");
+        let image = draw(&svg("width='20' height='20'", &twice), Limits::default()).0.unwrap();
+        let columns: Vec<usize> = (0..20).filter(|&x| at(&image, x, 10)[3] > 0).collect();
+        assert_eq!(columns, [place], "n{i}");
+    }
+}
+
+#[test]
+fn font_sizes_by_name_measure_lengths() {
+    let em = |size: &str| {
+        wide(&format!("<g font-size='10'><rect font-size='{size}' width='1em' height='20'/></g>"))
+    };
+    for (size, pixels) in [
+        ("xx-small", 6.94),
+        ("x-small", 8.33),
+        ("small", 10.0),
+        ("medium", 12.0),
+        ("large", 14.4),
+        ("x-large", 17.28),
+        ("smaller", 8.33),
+        ("larger", 12.0),
+        ("1.5em", 15.0),
+        ("70%", 7.0),
+        ("2ex", 10.0),
+        ("9px", 9.0),
+        ("nonsense", 10.0),
+        ("-4", 10.0),
+    ] {
+        assert!((em(size) - pixels).abs() < 0.02, "{size}: {}", em(size));
+    }
+    let small = "<rect font-size='small' width='1em' height='20'/>";
+    assert!(
+        (wide(small) - 10.0).abs() < 0.02
+            && (wide(&small.replace("small", "1em")) - 12.0).abs() < 0.02
+    );
+    let largest = "<rect font-size='xx-large' width='.5em' height='20'/>";
+    assert!((wide(largest) - 10.37).abs() < 0.02);
+}
+
+#[test]
+fn numbers_and_units_are_read_as_svg_has_them() {
+    let width = |width: &str| wide(&format!("<rect width='{width}' height='20' fill='red'/>"));
+    for (text, pixels) in [
+        ("7", 7.0),
+        ("+7.", 7.0),
+        (".7e1", 7.0),
+        ("70e-1", 7.0),
+        ("0.07E+2", 7.0),
+        (" 7 ", 7.0),
+        ("35%", 7.0),
+        ("3pt", 4.0),
+        ("0.125in", 12.0),
+        ("0.5pc", 8.0),
+        ("2.54mm", 9.6),
+        ("0.254cm", 9.6),
+        // Not numbers, or units there are not: no width.
+        ("7e", 0.0),
+        (".", 0.0),
+        ("-", 0.0),
+        ("7 7", 0.0),
+        ("7furlongs", 0.0),
+        ("1e999", 0.0),
+    ] {
+        assert!((width(text) - pixels).abs() < 0.02, "{text}: {}", width(text));
+    }
+    // Neither across nor down: of the diagonal, over the root of 2. Here the root of (36 + 64) / 2.
+    let circle = "<svg viewBox='0 0 6 8' width='6' height='8' overflow='visible'>\
+                  <circle cx='10' cy='10.5' r='50%'/></svg>";
+    assert!((wide(circle) - 50.0f64.sqrt()).abs() < 0.1, "{}", wide(circle));
+    let moved = |how: &str| wide(&format!("<rect width='4' height='20' transform='{how}'/>"));
+    for (how, pixels) in [
+        ("", 4.0),
+        ("none", 4.0),
+        ("translate(18px)", 2.0),
+        ("translate(18 0)", 2.0),
+        ("rotate(180deg, 10, 10) scale(2,1)", 8.0),
+        ("scale(3)", 12.0),
+        ("scale(2),scale(2)", 16.0),
+        // Not transforms: as if there were none.
+        ("scale(3", 4.0),
+        ("scale 3", 4.0),
+        ("scale(1 2 3)", 4.0),
+        ("grow(3)", 4.0),
+        ("matrix(3 0 0 1 0)", 4.0),
+    ] {
+        assert!((moved(how) - pixels).abs() < 0.02, "{how}: {}", moved(how));
+    }
+    let boxed =
+        |of: &str| wide(&format!("<svg viewBox='{of}'><rect width='4' height='40'/></svg>"));
+    assert!((boxed("0 0 40 40") - 2.0).abs() < 0.02 && (boxed("0,0,10,10") - 8.0).abs() < 0.02);
+    for bad in ["", "0 0 0 40", "0 0 40 0", "0 0 -40 40", "0 0 40", "0 0 40 40 40", "0 0 x 40"] {
+        assert!((boxed(bad) - 4.0).abs() < 0.02, "{bad}: {}", boxed(bad));
+    }
+}
+
+#[test]
+fn what_is_inherited_can_be_set_back() {
+    // A shape within itself: a hole by one rule, none by the other.
+    let twice = "d='M0 0H20V20H0ZM5 5H15V15H5Z'";
+    let ring =
+        |own: &str| pixel(&format!("<g fill-rule='evenodd'><path {twice} fill='red' {own}/></g>"));
+    assert_eq!((ring(""), ring("fill-rule='nonzero'")), (NOTHING, RED));
+    assert_eq!(ring("fill-rule='inherit'"), NOTHING);
+    let line = |own: &str| {
+        wide(&format!(
+            "<g stroke-linecap='square' stroke='red' stroke-width='4'><path d='M8 10H12' {own}/></g>"
+        ))
+    };
+    assert!((line("") - 8.0).abs() < 0.02 && (line("stroke-linecap='butt'") - 4.0).abs() < 0.02);
+    // A corner's outer point is there with a miter, and not with a bevel.
+    let corner = |own: &str| {
+        pixel(&format!(
+            "<g stroke-linejoin='bevel' stroke='red' stroke-width='8' fill='none'>\
+             <path d='M-9 14.2H6.2V40' {own} transform='translate(0 0)'/></g>"
+        ))
+    };
+    assert_eq!(corner(""), NOTHING);
+    assert_eq!(corner("stroke-linejoin='miter'")[3], 41);
+    let order = |own: &str| {
+        pixel(&format!("<path d='M10 0V20H30' fill='red' stroke='green' stroke-width='9' {own}/>"))
+    };
+    assert_eq!(order(""), GREEN);
+    assert_eq!(order("paint-order='fill stroke'"), GREEN);
+    assert_eq!(order("paint-order='markers'"), GREEN);
+    assert_eq!(order("paint-order='stroke'"), RED);
+    assert_eq!(order("paint-order='markers stroke fill'"), RED);
+}
+
+#[test]
+fn origins_shapes_and_frames_at_their_edges() {
+    // Turned half round about its origin, a mark goes to the other side of it.
+    let mark = |origin: &str| {
+        let file = format!(
+            "<rect width='2' height='2' transform='rotate(180)' transform-origin='{origin}'/>"
+        );
+        let image = draw(&svg("width='20' height='20'", &file), Limits::default()).0.unwrap();
+        (0..400).find(|i| at(&image, i % 20, i / 20)[3] > 0).map(|i| (i % 20, i / 20))
+    };
+    for (origin, place) in [
+        ("center", (18, 18)),
+        ("center center", (18, 18)),
+        ("5", (8, 18)),
+        ("5 3", (8, 4)),
+        ("5 center", (8, 18)),
+        ("left center", (0, 18)),
+        ("center top", (18, 0)),
+        ("top center", (18, 0)),
+        ("25% 10px 9", (8, 18)),
+    ] {
+        let place = if place.0 == 0 || place.1 == 0 { None } else { Some(place) };
+        assert_eq!(mark(origin), place, "{origin}");
+    }
+    let line = "stroke='red' stroke-width='30' stroke-linecap='round'";
+    assert_eq!(pixel(&format!("<polyline points='9 9' {line}/>")), NOTHING);
+    assert_eq!(pixel(&format!("<rect y='10' width='20' height='0' {line}/>")), NOTHING);
+    assert_eq!(pixel(&format!("<polyline points='0 10 20 10' {line}/>")), RED);
+    assert_eq!(pixel("<ellipse cx='10' cy='10' rx='0' ry='9' fill='red'/>"), NOTHING);
+    assert_eq!(pixel("<ellipse cx='10' cy='10' rx='9' ry='9' fill='red'/>"), RED);
+    let framed = |size: &str| {
+        let rect = "<rect width='20' height='20' fill='red'/>";
+        pixel(&format!("<svg overflow='visible' {size}>{rect}</svg>"))
+    };
+    assert_eq!(framed("width='1' height='1'"), RED);
+    assert_eq!(
+        (framed("width='0' height='1'"), framed("width='1' height='0'")),
+        (NOTHING, NOTHING)
+    );
+}
+
 /// Every element bringing in the one before, twice: 2^40 rectangles in 4 KB.
 #[test]
 fn a_bomb_of_uses_ends_at_its_work_and_shows_a_part() {
@@ -271,6 +536,11 @@ fn work_is_counted_and_enough_is_enough() {
         // (Turning what is there into a picture is done, and counted, whatever is left.)
         assert!(spent <= work + 4 * 400 * 9, "{spent} of {work}");
     }
+    // What is only read counts too, and ends at the limit.
+    let long = svg("", &format!("<!--{}-->", "-x".repeat(500_000)));
+    let (image, spent) = draw(&long, Limits { max_work: 1_100_000, ..Limits::default() });
+    assert_eq!(image, Err(Error::WorkLimit));
+    assert!(spent < 1_300_000, "{spent}");
     let mut twice = 5;
     probe(file.as_bytes(), Limits::default(), &mut twice).unwrap();
     assert!(twice > 5 && twice < work);

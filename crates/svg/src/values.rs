@@ -84,9 +84,7 @@ impl<'v> Values<'v> {
         let mut part = 0;
         if bytes.get(end) == Some(&b'.') {
             part = digits(end.saturating_add(1));
-            if whole > 0 || part > 0 {
-                end = end.saturating_add(part).saturating_add(1);
-            }
+            end = end.saturating_add(part).saturating_add(1);
         }
         if whole == 0 && part == 0 {
             return None;
