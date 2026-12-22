@@ -33,4 +33,4 @@ paranoid-svg::render 20
 paranoid-svg::suite 1
 paranoid-font::cff 26
 paranoid-font::meter 1
-paranoid-font::truetype 24
+paranoid-font::truetype 25

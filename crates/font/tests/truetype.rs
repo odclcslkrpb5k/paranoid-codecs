@@ -243,6 +243,31 @@ fn fuel_bounds_the_work() {
     assert_eq!(font.outline(gid, &mut Fuel::new(5)), Err(Error::Exhausted));
 }
 
+/// Eight components in each glyph, eight glyphs deep: 16 million, none of which draws anything. Each is
+/// paid for, so the fuel ends it.
+#[test]
+fn components_are_paid_for_however_little_they_draw() {
+    let wide = |of: u16| {
+        let mut g = vec![0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0];
+        for i in 0..8 {
+            // Word args, xy values, and more components but for the last.
+            let flags = if i < 7 { 0x0023u16 } else { 0x0003 };
+            g.extend_from_slice(&flags.to_be_bytes());
+            g.extend_from_slice(&of.to_be_bytes());
+            g.extend_from_slice(&[0; 4]);
+        }
+        g
+    };
+    let glyphs: Vec<Vec<u8>> = (1..=8).map(wide).chain([vec![]]).collect();
+    let data = tiny(&glyphs, None);
+    let font = Font::parse(&data).unwrap();
+    assert_eq!(font.outline(0, &mut Fuel::new(10_000)), Err(Error::Exhausted));
+    // The last but one: itself, and eight components each read and drawn.
+    let mut fuel = Fuel::new(100);
+    assert_eq!(font.outline(7, &mut fuel), Ok(Outline::default()));
+    assert_eq!(fuel.remaining(), 100 - 17);
+}
+
 // --- simple glyphs, encoded and expected from the spec ----------------------------------------
 //
 // The flag bits are the OpenType spec's (`glyf` table, "Simple glyph description"); the
