@@ -208,6 +208,12 @@ with fonts handed in; (5) filters, patterns, markers, images.
 - Hostile: `use` bombs, loops, nesting, selectors that go back, rules times elements, long lists, layers;
   tests/render.rs and tests/meter.rs.
 
+### 4.1j paranoid-font (for C9's text, 2026-12-22)
+
+Mainsheet's font reader, copied by the owner's decision (docs/provenance.md): TrueType and CFF outlines,
+character maps, widths. Decisions: crates/font/README.md. Fonts are handed in by the caller of
+paranoid-svg as bytes; a drawing cannot name a file. Mainsheet may take this one in place of its own.
+
 ## 5. Gate
 
 `./check`, in the pinned Docker image (`./dev`): structure, hidden characters, secrets,

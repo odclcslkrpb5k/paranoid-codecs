@@ -25,6 +25,7 @@ paranoid-ccitt = { path = "../crates/ccitt" }
 paranoid-xml = { path = "../crates/xml" }
 paranoid-vector = { path = "../crates/vector" }
 paranoid-svg = { path = "../crates/svg" }
+paranoid-font = { path = "../crates/font" }
 paranoid-tiff = { path = "../crates/tiff" }
 # The inflate target's reference (as in paranoid-inflate's tests).
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
@@ -103,6 +104,13 @@ bench = false
 [[bin]]
 name = "svg"
 path = "fuzz_targets/svg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "font"
+path = "fuzz_targets/font.rs"
 test = false
 doc = false
 bench = false

@@ -1,0 +1,179 @@
+//! Fuel against the clock (docs/plan.md §3): every class of glyph, ordinary and hostile, timed in a
+//! release build (the gate runs this file with `--release`). None may take more than 60 nanoseconds a
+//! unit, which is a point or an operator with all it draws; paranoid-svg charges it as such.
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_precision_loss,
+    clippy::print_stderr,
+    clippy::disallowed_types,
+    clippy::disallowed_methods,
+    reason = "a test timing the reader: built fonts, a clock, and a printed table"
+)]
+
+use paranoid_font::{Error, Fuel, Outline, cff, truetype};
+use std::time::Instant;
+
+/// Reads one glyph.
+type Read<'f> = &'f dyn Fn(&mut Fuel) -> Result<Outline, Error>;
+
+/// The best of five: nanoseconds a unit, and the units.
+fn per_unit(read: Read<'_>) -> (f64, u64) {
+    const ALL: u64 = 1 << 21;
+    let (mut best, mut units) = (f64::MAX, 0);
+    for _ in 0..5 {
+        let mut fuel = Fuel::new(ALL);
+        let start = Instant::now();
+        let result = read(&mut fuel);
+        best = best.min(start.elapsed().as_nanos() as f64);
+        assert!(matches!(result, Ok(_) | Err(Error::Exhausted | Error::Malformed)), "{result:?}");
+        units = ALL - fuel.remaining();
+    }
+    (best / units as f64, units)
+}
+
+/// A TrueType font of these glyphs.
+fn truetype(glyphs: &[Vec<u8>]) -> truetype::Font<Vec<u8>> {
+    let mut glyf = Vec::new();
+    let mut loca = vec![0u8; 4];
+    for glyph in glyphs {
+        glyf.extend(glyph);
+        loca.extend((glyf.len() as u32).to_be_bytes());
+    }
+    let mut head = vec![0u8; 54];
+    head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+    head[51] = 1;
+    let count = (glyphs.len() as u16).to_be_bytes();
+    let maxp = [&[0, 0, 0x50, 0], &count[..]].concat();
+    let tables: [(&[u8; 4], Vec<u8>); 5] = [
+        (b"glyf", glyf),
+        (b"head", head),
+        (b"hhea", vec![0; 36]),
+        (b"loca", loca),
+        (b"maxp", maxp),
+    ];
+    let mut out = [&[0, 1, 0, 0, 0, 5][..], &[0; 6]].concat();
+    let mut at = 12 + 16 * tables.len() as u32;
+    for (tag, data) in &tables {
+        out.extend(tag.iter().chain(&[0; 4]));
+        out.extend(at.to_be_bytes().iter().chain(&(data.len() as u32).to_be_bytes()));
+        at += data.len() as u32;
+    }
+    for (_, data) in tables {
+        out.extend(data);
+    }
+    truetype::Font::parse(out).unwrap()
+}
+
+/// A CFF font of these charstrings, with these global subroutines.
+fn cff(glyphs: &[Vec<u8>], subroutines: &[Vec<u8>]) -> cff::Font<Vec<u8>> {
+    let index = |objects: &[Vec<u8>]| {
+        let mut out = (objects.len() as u16).to_be_bytes().to_vec();
+        if objects.is_empty() {
+            return out;
+        }
+        out.push(4);
+        let mut at = 1u32;
+        out.extend(at.to_be_bytes());
+        for object in objects {
+            at += object.len() as u32;
+            out.extend(at.to_be_bytes());
+        }
+        out.extend(objects.concat());
+        out
+    };
+    let build = |at: i32| {
+        let top = [&[29][..], &at.to_be_bytes(), &[17]].concat();
+        let start = [&[1, 0, 4, 4][..], &index(&[b"T".to_vec()]), &index(&[top]), &index(&[])];
+        [start.concat(), index(subroutines)].concat()
+    };
+    let start = build(build(0).len() as i32);
+    cff::Font::parse([start, index(glyphs)].concat()).unwrap()
+}
+
+#[test]
+fn no_class_of_glyph_costs_more_than_its_fuel() {
+    if cfg!(debug_assertions) {
+        // Timing means nothing unoptimised: the gate's "work meters" step runs this in release.
+        return;
+    }
+    let points = 60_000u16;
+    let simple = |flag: u8, contours: u16, delta: usize| {
+        let mut glyph = [&contours.to_be_bytes()[..], &[0; 8]].concat();
+        for i in 1..=contours {
+            glyph.extend((points / contours * i - 1).to_be_bytes());
+        }
+        glyph.extend([0, 0]);
+        glyph.extend(vec![flag; usize::from(points)]);
+        glyph.extend(vec![1; usize::from(points) * delta]);
+        glyph
+    };
+    // Eight components each, of the glyph after.
+    let composite = |of: u16| {
+        let mut glyph = vec![0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0];
+        for i in 0..8 {
+            let flags: u16 = if i < 7 { 0x0023 } else { 0x0003 };
+            glyph.extend([flags.to_be_bytes(), of.to_be_bytes(), [0, 1], [0, 1]].concat());
+        }
+        glyph
+    };
+    let tree: Vec<Vec<u8>> = (1..=7).map(composite).chain([vec![]]).collect();
+    let of_points: Vec<Vec<u8>> = vec![composite(1), simple(0x36, 1, 2)];
+    let (steps, curves) = (truetype(&[simple(0x37, 1, 2)]), truetype(&[simple(0x36, 1, 2)]));
+    let small = truetype(&[simple(0x37, points / 2, 2)]);
+    let (tree, of_points) = (truetype(&tree), truetype(&of_points));
+    let numbers = |n: usize, op: u8| [vec![140; n], vec![op]].concat();
+    let start = [140, 140, 21];
+    let glyph = |body: Vec<u8>| cff(&[vec![14], [&start[..], &body, &[14]].concat()], &[]);
+    // Each calls the next ten times.
+    let call = |n: u8| [139 - 107 + n, 29].repeat(10).into_iter().chain([11]).collect::<Vec<u8>>();
+    let calls: Vec<Vec<u8>> =
+        (1..=9).map(call).chain([[numbers(48, 5), vec![11]].concat()]).collect();
+    let calls = cff(&[vec![14], [&start[..], &[139 - 107, 29, 14]].concat()], &calls);
+    let classes: [(&str, Read<'_>); 11] = [
+        ("points on the curve", &|fuel| steps.outline(0, fuel)),
+        ("points off the curve", &|fuel| curves.outline(0, fuel)),
+        ("contours of two points", &|fuel| small.outline(0, fuel)),
+        ("components in components", &|fuel| tree.outline(0, fuel)),
+        ("one glyph many times", &|fuel| of_points.outline(0, fuel)),
+        ("lines", &{
+            let font = glyph(numbers(48, 5).repeat(1000));
+            move |fuel| font.outline(1, fuel)
+        }),
+        ("curves", &{
+            let font = glyph(numbers(48, 8).repeat(1000));
+            move |fuel| font.outline(1, fuel)
+        }),
+        ("numbers", &{
+            let font = glyph([numbers(48, 5)].concat().repeat(1000));
+            move |fuel| font.outline(1, fuel)
+        }),
+        ("roots and sums", &{
+            let font = glyph([140, 12, 26, 140, 12, 10, 12, 18].repeat(10_000));
+            move |fuel| font.outline(1, fuel)
+        }),
+        ("rolls", &{
+            let one = [vec![140; 40], [179, 140, 12, 30].repeat(500), numbers(0, 5)].concat();
+            let font = glyph(one.repeat(20));
+            move |fuel| font.outline(1, fuel)
+        }),
+        ("calls in calls", &|fuel| calls.outline(1, fuel)),
+    ];
+    let mut dearest = (0.0, "");
+    for (name, read) in classes {
+        let (ns, units) = per_unit(read);
+        eprintln!("{name:32} {units:>12} units {ns:>8.3} ns/unit");
+        if ns > dearest.0 {
+            dearest = (ns, name);
+        }
+    }
+    // And a font that is all tables, each looked for among them.
+    let data = std::fs::read("/opt/resvg-fonts/NotoSans-Regular.ttf").unwrap();
+    let start = Instant::now();
+    truetype::Font::parse(&data).unwrap();
+    eprintln!("a real font parsed in {:?}", start.elapsed());
+    assert!(dearest.0 <= 60.0, "{}: {:.3} ns/unit", dearest.1, dearest.0);
+}

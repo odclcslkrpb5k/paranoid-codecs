@@ -419,3 +419,14 @@ plant_svg_clipped_twice() {
   # A layer's own painting is clipped by what the layer is clipped by.
   sed -i 's/^        let result = paint(self, &Place { clip: None, \.\.\*place });$/        let result = paint(self, \&Place { clip: through[0], ..*place });/' crates/svg/src/apart.rs
 }
+# Fonts (docs/plan.md §4.1j).
+plant_font_components_free() {
+  # A glyph within a glyph costs nothing, so that eight deep multiply without end.
+  sed -i 's/^        fuel\.spend(1)?;$/        fuel.spend(u64::from(depth == 0))?;/;s/^            fuel\.spend(1)?;$/            fuel.spend(0)?;/' crates/font/src/truetype.rs
+}
+plant_font_accent_by_the_wrong_number() {
+  sed -i 's/^        (193, 200, 124),$/        (193, 200, 125),/' crates/font/src/cff.rs
+}
+plant_font_too_many_arguments() {
+  sed -i 's/^pub const MAX_STACK: usize = 48;$/pub const MAX_STACK: usize = 49;/' crates/font/src/cff.rs
+}

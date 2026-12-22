@@ -95,6 +95,7 @@ dependencies = [
  "libfuzzer-sys",
  "miniz_oxide",
  "paranoid-ccitt",
+ "paranoid-font",
  "paranoid-gif",
  "paranoid-inflate",
  "paranoid-jpeg",
@@ -106,6 +107,10 @@ dependencies = [
  "paranoid-vector",
  "paranoid-xml",
 ]
+
+[[package]]
+name = "paranoid-font"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-gif"

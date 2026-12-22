@@ -120,3 +120,6 @@ svg_gradient_ends_lost|tests|FAIL .* gradients_paint_what_their_stops_say
 svg_undrawn_in_silence|tests|FAIL .* what_is_not_drawn_yet
 svg_clip_loops|tests|FAIL .* (clips_and_masks|resvgs_drawings_look)
 svg_clipped_twice|tests|FAIL .* clips_and_masks_let_through
+font_components_free|tests|FAIL .* (components_nest|a_glyph_|fuel_|.*fuel)
+font_accent_by_the_wrong_number|tests|FAIL .* an_accented_glyph_is_composed_from_two
+font_too_many_arguments|tests|FAIL .* (dict_limits_sit_at_their_bounds|recursion_and_overflow_are_refused)

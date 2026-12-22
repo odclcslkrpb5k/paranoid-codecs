@@ -6,6 +6,7 @@ members = ["crates/*"]
 default-members = [
     "crates/bench",
     "crates/ccitt",
+    "crates/font",
     "crates/gif",
     "crates/inflate",
     "crates/jpeg",
@@ -41,6 +42,7 @@ paranoid-tiff = { path = "crates/tiff" }
 paranoid-xml = { path = "crates/xml" }
 paranoid-vector = { path = "crates/vector" }
 paranoid-svg = { path = "crates/svg" }
+paranoid-font = { path = "crates/font" }
 # Tests only: property tests for every parser (TS-16).
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 # Tests only: the reference inflate/deflate for paranoid-inflate's differential tests.

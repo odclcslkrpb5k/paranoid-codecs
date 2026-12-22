@@ -13,3 +13,4 @@ paranoid-tiff
 paranoid-xml
 paranoid-vector
 paranoid-svg
+paranoid-font
