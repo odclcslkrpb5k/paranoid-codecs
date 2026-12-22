@@ -87,7 +87,18 @@ fn child() {
                 &mut 0,
                 four,
             )
-            .map(drop)
+            .map(|image| {
+                // The first run to succeed has no room for threads: what it did on this one must
+                // be right too.
+                let sum = |image: &paranoid_jpeg::Image| {
+                    let samples = image.raster.samples().iter();
+                    samples.fold(0u64, |sum, &s| sum.wrapping_mul(31).wrapping_add(u64::from(s)))
+                };
+                let theirs = sum(&image);
+                drop(image);
+                let alone = decode(&jpeg, Scale::Full, Transform::Auto, false, limits).unwrap();
+                assert_eq!(theirs, sum(&alone));
+            })
         }
         _ => decode(&jpeg, Scale::Full, Transform::Auto, false, limits).map(drop),
     };

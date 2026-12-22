@@ -216,6 +216,10 @@ plant_inflate_fast_room_short() {
   sed -i 's/^const FAST_ROOM: usize = LITERALS_PER_REFILL + 258 + COPY_OVERRUN;$/const FAST_ROOM: usize = 258 + COPY_OVERRUN;/' crates/inflate/src/lib.rs
   sed -i 's/^    if at\.saturating_add(length)\.saturating_add(COPY_OVERRUN) > o\.len() {$/    if at.saturating_add(length) > o.len().saturating_add(usize::MAX >> 1) {/' crates/inflate/src/lib.rs
 }
+plant_inflate_match_short_of_bits() {
+  # The fast loop takes a match with fewer bits buffered than the longest one needs.
+  sed -i 's/^const MATCH_BITS: u32 = LITERAL_BITS + 5 /const MATCH_BITS: u32 = LITERAL_BITS - 5 /' crates/inflate/src/lib.rs
+}
 plant_inflate_parts_not_followed() {
   # The reader stops at the end of the first part instead of stepping into the next.
   sed -i 's/^        while self\.pos >= self\.input\.len() {$/        while self.pos >= self.input.len() \&\& self.rest.len() > usize::MAX - 1 {/' crates/inflate/src/lib.rs
@@ -352,13 +356,14 @@ plants=(
   "png_key_ignored|tests|samples differ"
   "png_crc_unchecked|tests|libpng refuses it, we call it whole"
   "png_sequence_unchecked|tests|an_invalid_animation_leaves_the_default_image"
-  "png_frame_unpaid|work meters \(release timing\)|20 000 one-pixel APNG frames: "
+  "png_frame_unpaid|tests|an_invalid_animation_leaves_the_default_image|s fixed cost and its pixels are charged"
   "png_metadata_unbounded|tests|past 16 MiB: left out"
   "inflate_blocks_free|tests|every_block_is_charged_before_it_is_read"
   "inflate_word_copy_overlapping|tests|inflates_what_miniz_oxide_deflates"
   "inflate_fast_distance_unchecked|tests|a_reference_before_the_start_is_refused"
   "inflate_fast_period_short|tests|inflates_what_miniz_oxide_deflates"
   "inflate_fast_room_short|tests|every_fuzz_seed_agrees_with_miniz_oxide"
+  "inflate_match_short_of_bits|tests|streams_no_encoder_writes_inflate"
   "inflate_parts_not_followed|tests|a_stream_in_parts_inflates_as_the_whole"
   "inflate_stored_read_ahead_kept|tests|inflates_what_miniz_oxide_deflates|a_stream_in_parts"
   "png_in_place_wrong_row_above|tests|samples differ"

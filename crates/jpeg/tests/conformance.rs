@@ -400,3 +400,94 @@ fn corrupted_scans_decode_as_libjpeg_turbo_decodes_them() {
         assert!(noticed >= 25, "{args:?}: {noticed} noticed");
     }
 }
+
+/// Restart markers out of order: the 20th interval's marker given every number, with and without
+/// its own after it, and stray bytes before it. libjpeg places what follows by the number
+/// (`jpeg_resync_to_restart`), and so do we.
+#[test]
+fn restart_markers_out_of_order_are_resolved_as_libjpeg_turbo_does() {
+    for args in [&["-grayscale", "-restart", "1b"][..], &["-sample", "2x1", "-restart", "2b"]] {
+        let jpeg = pipe("cjpeg", args, &pnm(96, 64, 3, &synthetic(96, 64, 3, 31)));
+        let markers: Vec<usize> = (0..jpeg.len() - 1)
+            .filter(|&i| jpeg[i] == 0xFF && (0xD0..=0xD7).contains(&jpeg[i + 1]))
+            .collect();
+        let at = markers[19];
+        assert_eq!(jpeg[at + 1], 0xD3);
+        let check = |name: &str, data: &[u8], whole: bool| {
+            let ours =
+                decode(data, Scale::Full, Transform::Auto, false, Limits::default()).unwrap();
+            assert_eq!(ours.complete, whole, "{args:?}, {name}");
+            let theirs = djpeg_portable(data).unwrap();
+            assert!(ours.raster.samples() == theirs.as_slice(), "{args:?}, {name}: samples differ");
+        };
+        for number in 0xD0..=0xD7u8 {
+            let mut replaced = jpeg.clone();
+            replaced[at + 1] = number;
+            check(&format!("{number:x} for d3"), &replaced, number == 0xD3);
+            // An extra marker ends an interval early: only the one due does no harm to order, and
+            // then its own comes one behind.
+            check(&format!("{number:x} before d3"), &inserted(&jpeg, at, &[0xFF, number]), false);
+        }
+        check("stray bytes before d3", &inserted(&jpeg, at, &[1, 2, 3, 4, 5, 6, 7, 8, 9]), false);
+        check("a marker no JPEG has before d3", &inserted(&jpeg, at, &[0xFF, 0x05]), false);
+        check("fill before d3", &inserted(&jpeg, at, &[0xFF; 5]), true);
+    }
+}
+
+/// Blocks whose first row holds only two, or four, equal coefficients: after the columns are
+/// transformed, a row's terms cancel if they are combined by anything but OR, and the shortcut
+/// for a row of zeros would be taken for one that is not. Each block codes its coefficients as
+/// (run, size 6) pairs.
+#[test]
+fn rows_of_equal_coefficients_are_not_taken_for_empty_ones() {
+    // The zigzag positions of row 0's columns 1 to 7 (T.81 Figure A.6).
+    const FIRST_ROW: [usize; 7] = [1, 5, 6, 14, 15, 27, 28];
+    let mut blocks: Vec<Vec<usize>> = Vec::new();
+    for (i, &a) in FIRST_ROW.iter().enumerate() {
+        blocks.extend(FIRST_ROW[i + 1..].iter().map(|&b| vec![a, b]));
+    }
+    blocks.push(FIRST_ROW[..4].to_vec());
+    let width = u16::try_from(blocks.len() * 8).unwrap().to_be_bytes();
+    let mut jpeg = vec![0xFF, 0xD8];
+    jpeg.extend(segment(0xDB, &[&[0][..], &[4; 64]].concat()));
+    jpeg.extend(segment(0xC0, &[8, 0, 8, width[0], width[1], 1, 1, 0x11, 0]));
+    // DC: one code, "0", for a difference of 0. AC: 18 codes of 5 bits, in this order.
+    let mut counts = [0u8; 16];
+    counts[0] = 1;
+    jpeg.extend(segment(0xC4, &[&[0x00][..], &counts, &[0]].concat()));
+    let symbols: Vec<u8> = (0..16).map(|run| run << 4 | 6).chain([0x00, 0xF0]).collect();
+    counts = [0; 16];
+    counts[4] = 18;
+    jpeg.extend(segment(0xC4, &[&[0x10][..], &counts, &symbols].concat()));
+    jpeg.extend(segment(0xDA, &[1, 1, 0, 0, 63, 0]));
+    // Bits, first to last.
+    let mut bits: Vec<u8> = Vec::new();
+    let mut put =
+        |value: usize, n: usize| bits.extend((0..n).rev().map(|i| (value >> i & 1) as u8));
+    for block in &blocks {
+        put(0, 1);
+        let mut k = 1;
+        for &position in block {
+            let mut run = position - k;
+            while run > 15 {
+                put(17, 5);
+                run -= 16;
+            }
+            // The code is the symbol's place; then 6 bits of value: 40.
+            put(run, 5);
+            put(40, 6);
+            k = position + 1;
+        }
+        put(16, 5);
+    }
+    for byte in bits.chunks(8) {
+        // Padded with ones, and an 0xFF stuffed.
+        let byte = (0..8).fold(0u8, |v, i| v << 1 | byte.get(i).copied().unwrap_or(1));
+        jpeg.push(byte);
+        if byte == 0xFF {
+            jpeg.push(0);
+        }
+    }
+    jpeg.extend_from_slice(&[0xFF, 0xD9]);
+    equals_djpeg("equal coefficients", &jpeg);
+}

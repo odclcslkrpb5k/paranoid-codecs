@@ -13,7 +13,9 @@
     reason = "a test: built inputs (and a thread feeding cjpeg's pipe), where a failure is a test failure"
 )]
 
-use paranoid_jpeg::{ColorSpace, Component, Error, Info, Limits, Scale, Transform, decode, probe};
+use paranoid_jpeg::{
+    ColorSpace, Component, Error, Info, Limits, Scale, Transform, decode, decode_metered, probe,
+};
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 
@@ -527,4 +529,127 @@ fn errors_say_what_happened() {
         Error::TooLarge { width: 2, height: 3 }.to_string(),
         "a 2×3 JPEG is larger than the limits allow"
     );
+}
+
+/// Each scan of `jpeg`: where its SOS marker starts, and where its data ends.
+fn scan_spans(jpeg: &[u8]) -> Vec<(usize, usize)> {
+    let ends =
+        |i: usize| jpeg[i] == 0xFF && jpeg[i + 1] != 0 && !(0xD0..=0xD7).contains(&jpeg[i + 1]);
+    (0..jpeg.len() - 1)
+        .filter(|&i| jpeg[i..i + 2] == [0xFF, 0xDA])
+        .map(|i| (i, (i + 2..jpeg.len() - 1).find(|&j| ends(j)).unwrap()))
+        .collect()
+}
+
+#[test]
+fn a_scan_needs_exactly_the_tables_it_reads() {
+    // Table 3 is never defined. A sequential scan reads both of its tables: naming it for either is
+    // an error, the first scan being all there is.
+    let sequential = cjpeg(24, 24, &["-grayscale"]);
+    assert!(corrupt(&full(&patched(&sequential, 0xDA, 2, &[0x30]))), "DC");
+    assert!(corrupt(&full(&patched(&sequential, 0xDA, 2, &[0x03]))), "AC");
+    // A progressive image's scans, whole: DC; bands; refinements of both.
+    let jpeg = cjpeg(24, 24, &["-grayscale", "-progressive"]);
+    let whole = full(&jpeg).unwrap();
+    let mut kinds = [0; 4];
+    for (start, _) in scan_spans(&jpeg) {
+        let (tables, dc, refines) = (start + 6, jpeg[start + 7] == 0, jpeg[start + 9] >> 4 > 0);
+        for (selector, reads) in [(0x30u8, dc && !refines), (0x03, !dc)] {
+            let mut data = jpeg.clone();
+            data[tables] = selector;
+            let got = full(&data);
+            if reads && start == scan_spans(&jpeg)[0].0 {
+                assert!(corrupt(&got), "the first scan, {selector:x}");
+            } else {
+                let got = got.unwrap();
+                assert_eq!(got.complete, !reads, "DC {dc}, refines {refines}, {selector:x}");
+                assert_eq!(got.raster == whole.raster, !reads, "DC {dc}, refines {refines}");
+            }
+        }
+        kinds[usize::from(dc) * 2 + usize::from(refines)] += 1;
+    }
+    assert!(kinds.iter().all(|&n| n > 0), "every kind of scan was tried: {kinds:?}");
+}
+
+#[test]
+fn a_lost_scan_costs_itself_and_no_other() {
+    let jpeg = cjpeg(40, 40, &["-grayscale", "-progressive"]);
+    let scans = scan_spans(&jpeg);
+    let (start, end) = scans[1];
+    // Refused by its header (Se past 63): as if it were not there, but for `complete`.
+    let mut refused = jpeg.clone();
+    refused[start + 8] = 64;
+    let without = [&jpeg[..start], &jpeg[end..]].concat();
+    let (refused, without) = (full(&refused).unwrap(), full(&without).unwrap());
+    assert_eq!(refused.raster, without.raster);
+    assert!(!refused.complete);
+    // The scans after it still count.
+    let cut = [&jpeg[..end], &[0xFF, 0xD9]].concat();
+    assert_ne!(refused.raster, full(&cut).unwrap().raster);
+    // Its marker gone: what is left of it is stray, which is noticed, after the first scan.
+    // Stuffed zeros alone are stray too. Before the first scan stray bytes cost nothing.
+    let whole = full(&jpeg).unwrap();
+    for stray in [&[7u8, 7][..], &[0xFF, 0x00], &[0xFF, 0x00, 0xFF, 0x00]] {
+        let after = full(&[&jpeg[..start], stray, &jpeg[start..]].concat()).unwrap();
+        assert_eq!((after.complete, &after.raster), (false, &whole.raster), "{stray:?}");
+        let first = scans[0].0;
+        let before = full(&[&jpeg[..first], stray, &jpeg[first..]].concat()).unwrap();
+        assert_eq!((before.complete, &before.raster), (true, &whole.raster), "{stray:?}");
+    }
+    // Fill before a marker is not stray.
+    let filled = full(&[&jpeg[..start], &[0xFF; 3], &jpeg[start..]].concat()).unwrap();
+    assert!(filled.complete);
+}
+
+/// What a decode reports is exactly what the README says each step costs, worked out here from the
+/// file: a charge lost or misplaced shows, where a test of bounds would not.
+#[test]
+fn the_work_reported_is_the_sum_of_its_steps() {
+    let progressive = cjpeg(64, 48, &["-grayscale", "-progressive"]);
+    // Whole, and ended after its second scan: whole, it has as many first scans of a band as
+    // refinements, and charges swapped between the two would balance.
+    let end = scan_spans(&progressive)[1].1;
+    let two_scans = [&progressive[..end], &[0xFF, 0xD9]].concat();
+    for (name, jpeg, progressive) in [
+        ("sequential", cjpeg(64, 48, &["-grayscale"]), false),
+        ("progressive", progressive, true),
+        ("two scans", two_scans, true),
+    ] {
+        // 64 by 48 grey: 48 blocks.
+        let blocks = 48u64;
+        let tables = jpeg.windows(2).filter(|w| *w == [0xFF, 0xC4]).count() as u64;
+        for (scale, side) in
+            [(Scale::Eighth, 1u64), (Scale::Quarter, 2), (Scale::Half, 4), (Scale::Full, 8)]
+        {
+            let samples = blocks * side * side;
+            // Bytes, twice; tables; the plane and the output allocated, a unit for 64 bytes each;
+            // the output converted, 4 a sample; every inverse DCT, 4 a sample.
+            let mut expected =
+                jpeg.len() as u64 * 2 + tables * 4096 + samples / 64 * 2 + samples * 4 * 2;
+            if progressive {
+                // The coefficients, 128 bytes a block; each block read again for its DCT.
+                expected += blocks * 128 / 64 + blocks * 16;
+            }
+            for (start, _) in scan_spans(&jpeg) {
+                let (band, refines) = (jpeg[start + 7] > 0, jpeg[start + 9] >> 4 > 0);
+                expected += match (progressive && band, refines) {
+                    // At 1/8 only DC counts: bands are not read.
+                    (true, _) if side == 1 => 0,
+                    (true, true) => blocks * 64,
+                    _ => blocks * 16,
+                };
+            }
+            let run = |max_work: u64| {
+                let mut work = 0;
+                let limits = Limits { max_work, ..Limits::default() };
+                let result =
+                    decode_metered(&jpeg, scale, Transform::Auto, false, limits, &mut work);
+                (result.map(drop), work)
+            };
+            assert_eq!(run(u64::MAX), (Ok(()), expected), "{name} at {scale:?}");
+            // An allowance of exactly that is enough; one less is not.
+            assert_eq!(run(expected).0, Ok(()));
+            assert_eq!(run(expected - 1).0, Err(Error::WorkLimit));
+        }
+    }
 }

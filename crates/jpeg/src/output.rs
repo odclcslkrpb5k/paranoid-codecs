@@ -32,13 +32,12 @@ struct Fill<'s, 'p> {
     space: Option<ColorSpace>,
     components: usize,
     width: usize,
-    ycc: &'s Ycc,
 }
 
 impl Fill<'_, '_> {
     /// Output rows from `first`, as many as whole rows fit in `samples`.
     fn rows(&self, first: usize, samples: &mut [u8]) -> Result<(), Error> {
-        let (components, width, ycc) = (self.components, self.width, self.ycc);
+        let (components, width) = (self.components, self.width);
         // A row of samples for each component (at most 4), and a row of sums.
         let mut rows = [const { Vec::new() }; 4];
         for row in rows.iter_mut().take(components) {
@@ -65,7 +64,7 @@ impl Fill<'_, '_> {
                     for (px, (((&l, &cb), &cr), &k)) in
                         out.as_chunks_mut::<4>().0.iter_mut().zip(pixels)
                     {
-                        let [r, g, b] = ycc.rgb(l, cb, cr);
+                        let [r, g, b] = ycc_pixel(l, cb, cr);
                         *px = [!r, !g, !b, k];
                     }
                 }
@@ -134,24 +133,15 @@ fn method(decoded: &Decoded, plane: &Plane, width: usize, fancy: bool) -> Result
 }
 
 /// Output row `y` of `src`: the plane's own row where it is full size, else upsampled into
-/// `buf`.
+/// `out`.
 fn upsampled<'a>(
     src: &Source<'a>,
     y: usize,
-    buf: &'a mut [u8],
+    out: &'a mut [u8],
     scratch: &mut Vec<u32>,
 ) -> &'a [u8] {
-    if src.method == Method::Full {
-        return src.row(y);
-    }
-    upsample(src, y, buf, scratch);
-    buf
-}
-
-/// Output row `y` of `src`, upsampled into `out`.
-fn upsample(src: &Source<'_>, y: usize, out: &mut [u8], scratch: &mut Vec<u32>) {
     match src.method {
-        Method::Full => copy_row(src.row(y), out),
+        Method::Full => return src.row(y),
         Method::H2V1Fancy => h2v1(src.row(y), out),
         Method::H1V2Fancy => {
             let (row, bias) = if y.is_multiple_of(2) { (y / 2, 1) } else { (y / 2, 2) };
@@ -172,12 +162,7 @@ fn upsample(src: &Source<'_>, y: usize, out: &mut [u8], scratch: &mut Vec<u32>) 
             }
         }
     }
-}
-
-fn copy_row(input: &[u8], out: &mut [u8]) {
-    for (slot, &v) in out.iter_mut().zip(input) {
-        *slot = v;
-    }
+    out
 }
 
 fn u(v: u8) -> u32 {
@@ -274,41 +259,11 @@ fn h2v2(row: &[u8], near: &[u8], out: &mut [u8], sums: &mut Vec<u32>) {
     }
 }
 
-/// jdmaster.c's sample range limit: `v` clamped to 0..=255, for `v` within -256..768 (a sample
-/// plus a colour term, -179..434, always is), as a table built when compiling.
-#[inline]
-fn sample_limit(v: i32) -> u8 {
-    #[expect(
-        clippy::indexing_slicing,
-        clippy::as_conversions,
-        clippy::cast_possible_truncation,
-        clippy::cast_possible_wrap,
-        clippy::cast_sign_loss,
-        reason = "a const table: i < 1024, values 0..=255"
-    )]
-    static LIMIT: [u8; 1024] = {
-        let mut t = [0u8; 1024];
-        let mut i = 0;
-        while i < 1024 {
-            let v = i as i32 - 256;
-            t[i] = if v < 0 {
-                0
-            } else if v > 255 {
-                255
-            } else {
-                v as u8
-            };
-            i += 1;
-        }
-        t
-    };
-    let i = usize::try_from(v.wrapping_add(256) & 1023).unwrap_or(0);
-    LIMIT.get(i).copied().unwrap_or(0)
-}
-
 /// A row of YCbCr to RGB, as jdcolor.c's tables compute it, but by their formulas inline (each
 /// table entry is `(FIX(k) × (c - 128) + ½) >> 16`, the same integers), so the loop is plain
-/// arithmetic the compiler can vectorise; clamped to 0..=255 as the range limit does.
+/// arithmetic the compiler can vectorise; clamped to 0..=255 as the range limit does:
+/// R = Y + 1.402 Cr', G = Y - 0.34414 Cb' - 0.71414 Cr', B = Y + 1.772 Cb', Cb' = Cb - 128.
+/// (With a pixel's arithmetic in a function of its own it took 6% more instructions.)
 fn ycc_row(y: &[u8], cb: &[u8], cr: &[u8], out: &mut [[u8; 3]]) {
     let clamp = |v: i32| u8::try_from(v.clamp(0, 255)).unwrap_or(0);
     for (px, ((&l, &b), &r)) in out.iter_mut().zip(y.iter().zip(cb).zip(cr)) {
@@ -327,13 +282,12 @@ fn ycc_row(y: &[u8], cb: &[u8], cr: &[u8], out: &mut [[u8; 3]]) {
     }
 }
 
-/// jdcolor.c's tables for YCbCr to RGB (`build_ycc_rgb_table`), in 16-bit fixed point:
-/// R = Y + 1.402 Cr', G = Y - 0.34414 Cb' - 0.71414 Cr', B = Y + 1.772 Cb', Cb' = Cb - 128.
-struct Ycc {
-    cr_r: [i32; 256],
-    cb_b: [i32; 256],
-    cr_g: [i32; 256],
-    cb_g: [i32; 256],
+/// One pixel of [`ycc_row`], for YCCK, which is rare.
+fn ycc_pixel(y: u8, cb: u8, cr: u8) -> [u8; 3] {
+    let mut out = [[0u8; 3]];
+    ycc_row(&[y], &[cb], &[cr], &mut out);
+    let [px] = out;
+    px
 }
 
 /// jdcolor.c's SCALEBITS, and FIX(x) = round(x × 2^16).
@@ -343,37 +297,6 @@ const FIX_1_40200: i32 = 91881;
 const FIX_1_77200: i32 = 116_130;
 const FIX_0_71414: i32 = 46802;
 const FIX_0_34414: i32 = 22554;
-
-impl Ycc {
-    fn new() -> Self {
-        let mut t = Self { cr_r: [0; 256], cb_b: [0; 256], cr_g: [0; 256], cb_g: [0; 256] };
-        for (i, x) in (0usize..256).zip(-128i32..128) {
-            let set = |table: &mut [i32; 256], v: i32| {
-                if let Some(slot) = table.get_mut(i) {
-                    *slot = v;
-                }
-            };
-            // x is -128..=127 and the multipliers below 2^17: the products are within ±2^24.
-            set(&mut t.cr_r, FIX_1_40200.wrapping_mul(x).wrapping_add(ONE_HALF) >> SCALEBITS);
-            set(&mut t.cb_b, FIX_1_77200.wrapping_mul(x).wrapping_add(ONE_HALF) >> SCALEBITS);
-            set(&mut t.cr_g, FIX_0_71414.wrapping_neg().wrapping_mul(x));
-            set(&mut t.cb_g, FIX_0_34414.wrapping_neg().wrapping_mul(x).wrapping_add(ONE_HALF));
-        }
-        t
-    }
-
-    /// One pixel to RGB, clamped as libjpeg's range limit does (its table: one load).
-    fn rgb(&self, y: u8, cb: u8, cr: u8) -> [u8; 3] {
-        let at = |t: &[i32; 256], i: u8| t.get(usize::from(i)).copied().unwrap_or(0);
-        let y = i32::from(y);
-        let clamp = sample_limit;
-        [
-            clamp(y.wrapping_add(at(&self.cr_r, cr))),
-            clamp(y.wrapping_add(at(&self.cb_g, cb).wrapping_add(at(&self.cr_g, cr)) >> SCALEBITS)),
-            clamp(y.wrapping_add(at(&self.cb_b, cb))),
-        ]
-    }
-}
 
 /// The planes of `decoded`, upsampled to the output size and interleaved, converted as
 /// `transform` and `invert` say.
@@ -418,7 +341,6 @@ pub(crate) fn assemble(
         (Transform::Force, 3) => Some(ColorSpace::YCbCr),
         (Transform::Force, _) => Some(ColorSpace::Ycck),
     };
-    let ycc = Ycc::new();
     let channels = Channels::new(u8::try_from(components).unwrap_or(4), false)
         .ok_or(Error::Unsupported("other than 1 to 4 components"))?;
     let too_large = Error::TooLarge { width: info.width, height: info.height };
@@ -429,7 +351,7 @@ pub(crate) fn assemble(
         None => repeated(len, 0u8)?,
     };
     let row_len = width.saturating_mul(components).max(1);
-    let fill = Fill { sources: &sources, space, components, width, ycc: &ycc };
+    let fill = Fill { sources: &sources, space, components, width };
     let band_rows = height.div_ceil(threads.max(1)).max(1);
     // Set by a band that could not have its row buffers; read once every band is done.
     let short = AtomicBool::new(false);

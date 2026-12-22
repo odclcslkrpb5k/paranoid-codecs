@@ -1,0 +1,6 @@
+# A test that hangs fails, instead of holding the gate until someone looks (2026-12-21: a planted
+# bug set three tests looping, and the run was judged inconclusive). nextest alone only reports a
+# slow test. The slowest honest one takes about 18 s (paranoid-jpeg::threads); two minutes leaves
+# room for a busy machine.
+[profile.default]
+slow-timeout = { period = "30s", terminate-after = 4 }

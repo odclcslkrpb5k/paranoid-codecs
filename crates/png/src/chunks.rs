@@ -7,9 +7,6 @@ use std::ops::Range;
 /// The PNG signature (§5.2).
 pub(crate) const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
-/// The largest chunk length the specification allows: 2^31 − 1 (§5.3).
-const MAX_CHUNK_LENGTH: u32 = 0x7FFF_FFFF;
-
 /// The CRC-32 tables for slicing by 8 (ISO 3309, the polynomial 0xEDB88320 reflected), built at
 /// compile time: table 0 is the byte-at-a-time table; table k advances a byte through k more
 /// zero bytes, so eight input bytes are folded in with eight lookups and no loop-carried shifts.
@@ -134,8 +131,9 @@ impl<'a> Walker<'a> {
     }
 
     /// The next chunk; `None` at the end of the data; an error for a chunk whose header is cut
-    /// short or whose length is past the specification's limit. A chunk whose data or CRC is cut
-    /// short comes back with what there is of its data, marked [`Chunk::cut`].
+    /// short. A chunk whose data or CRC is cut short comes back with what there is of its data,
+    /// marked [`Chunk::cut`]: a damaged length, past the specification's 2^31 - 1 or not, is one
+    /// such.
     pub(crate) fn next_chunk(&mut self) -> Option<Result<Chunk<'a>, Error>> {
         if self.rest.is_empty() {
             return None;
@@ -147,11 +145,6 @@ impl<'a> Walker<'a> {
         let (length, rest) = self.rest.split_first_chunk::<4>().ok_or(Error::Truncated)?;
         let length = u32::from_be_bytes(*length);
         let (kind, rest) = rest.split_first_chunk::<4>().ok_or(Error::Truncated)?;
-        // Of image data, all that follows is taken: only its length is damaged. A chunk of any
-        // other kind is lost with its length.
-        if length > MAX_CHUNK_LENGTH && kind != b"IDAT" {
-            return Err(Error::Corrupt("a chunk length past 2^31 - 1"));
-        }
         let start = self.len.saturating_sub(rest.len());
         let length = usize::try_from(length).map_err(|_e| Error::Truncated)?;
         let whole = rest

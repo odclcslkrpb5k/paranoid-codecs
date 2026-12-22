@@ -4,10 +4,11 @@
 paranoid-gif::conformance 2
 paranoid-gif::decode 15
 paranoid-gif::meter 1
+paranoid-inflate::generated 2
 paranoid-inflate::inflate 30
-paranoid-jpeg::conformance 6
+paranoid-jpeg::conformance 8
 paranoid-jpeg::decode 9
-paranoid-jpeg::headers 15
+paranoid-jpeg::headers 18
 paranoid-jpeg::memory 1
 paranoid-jpeg::meter 1
 paranoid-lzw::lzw 12

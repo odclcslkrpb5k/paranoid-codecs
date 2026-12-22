@@ -243,6 +243,7 @@ fn checksum(samples: &[u8]) -> u64 {
 /// text-like strokes (short dark runs on light ground), as desktop captures are.
 fn screenshot(width: u32, height: u32, seed: u64) -> Vec<u8> {
     let mut rng = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    // The panels' colours, from common desktops: light greys, white, and dark themes' near-blacks.
     const PANELS: [[u8; 3]; 6] = [
         [246, 246, 246],
         [32, 33, 36],

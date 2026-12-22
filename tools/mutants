@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Mutation testing (TS-5) of the product crates, in the build container:
-#   ./dev tools/mutants [PACKAGE...]      default: every codec crate
+#   ./dev tools/mutants [PACKAGE...] [-- OPTION...]   default: every codec crate
+# Options go to cargo mutants: `-- --file GLOB` for some files; and `paranoid-jpeg -- --features
+# threads --file crates/jpeg/src/parallel.rs`, since code behind a feature is not built, and so
+# not tested, without it.
 #
 # cargo-mutants builds each mutant in its own copy of the tree. A shared CARGO_TARGET_DIR would
 # make parallel copies overwrite each other's binaries and test the wrong build (TS-8; it
@@ -10,7 +13,17 @@ set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 unset CARGO_TARGET_DIR
-packages=("$@")
+packages=()
+options=()
+while (($# > 0)); do
+  if [[ "$1" == -- ]]; then
+    shift
+    options=("$@")
+    break
+  fi
+  packages+=("$1")
+  shift
+done
 if ((${#packages[@]} == 0)); then
   packages=(paranoid-pixels paranoid-jpeg paranoid-inflate paranoid-lzw paranoid-png paranoid-gif)
 fi
@@ -24,7 +37,7 @@ rm -rf .cache/mutants
 # failure of the run. A run that produced no outcomes is a failure.
 # --gitignore: each of the -j copies would otherwise carry .cache (corpora, renders, build
 # output: tens of GB), enough to fill the disk.
-cargo mutants "${args[@]}" --gitignore=true -j 3 --test-tool=nextest --timeout-multiplier 3 --output .cache/mutants || true
+cargo mutants "${args[@]}" "${options[@]}" --gitignore=true -j 3 --test-tool=nextest --timeout-multiplier 3 --output .cache/mutants || true
 out=.cache/mutants/mutants.out
 [[ -s "$out/outcomes.json" ]] || { printf 'mutants: the run produced no outcomes\n' >&2; exit 1; }
 printf 'mutants: %s caught, %s missed, %s timeouts, %s unviable (see %s/missed.txt)\n' \
