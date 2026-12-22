@@ -89,6 +89,16 @@ plant_script_not_executable() {
   chmod -x tools/mutants
 }
 
+plant_push_guard_allows_no_verify() {
+  sed -i "s/^no_verify=.*/no_verify='^planted-never-matches\$'/" .claude/hooks/guard-push
+}
+plant_push_guard_allows_force() {
+  sed -i "s/^rewrite=.*/rewrite='^planted-never-matches\$'/" .claude/hooks/guard-push
+}
+plant_wait_guard_allows_loops() {
+  sed -i "s/^loop=.*/loop='^planted-never-matches\$'/" .claude/hooks/guard-wait
+}
+
 # --- format and lints ----------------------------------------------------------------------
 plant_unformatted() {
   printf '\npub fn   planted( ) {}\n' >> crates/pixels/src/lib.rs
@@ -292,6 +302,22 @@ plant_gif_pixels_unpaid() {
 plant_gif_transparency_ignored() {
   sed -i 's/^            \*slot = \[0, 0, 0, 0\];$/            *slot = [0, 0, 0, 255];/' crates/gif/src/lib.rs
 }
+# CCITT (docs/plan.md §4.1e).
+plant_ccitt_code_wrong() {
+  # White runs of 20 and 21 exchanged: our encoder and decoder still agree, and libtiff does not.
+  sed -i 's/"0001000",/"PLANT",/; s/"0010111",/"0001000",/; s/"PLANT",/"0010111",/' crates/ccitt/src/codes.rs
+}
+plant_ccitt_first_element_passed_over() {
+  # An element above at the first pixel is taken for one the first code is already past.
+  sed -i 's/b == a0 \&\& !start/b == a0 \&\& (!start || b == 0)/' crates/ccitt/src/lib.rs
+}
+plant_ccitt_rows_free() {
+  sed -i 's/^const ROW_WORK: u64 = 16;$/const ROW_WORK: u64 = 16 >> 5;/' crates/ccitt/src/lib.rs
+}
+plant_ccitt_leftovers_made_rows() {
+  # What is left of a damaged row is read as a row of its own, and moves the page.
+  sed -i 's/ends == 0 \&\& self\.marks == Marks::Rows {/ends > 9 \&\& self.marks == Marks::Rows {/' crates/ccitt/src/lib.rs
+}
 plant_new_panic_site() {
   printf '\n#[must_use]\npub fn planted(v: &std::cell::RefCell<u8>) -> u8 {\n    let a = v.borrow_mut();\n    let b = v.borrow_mut();\n    a.wrapping_add(*b)\n}\n' >> crates/pixels/src/lib.rs
 }
@@ -316,6 +342,9 @@ plants=(
   "private_key_committed|secrets|docs/planted-key.txt:1:"
   "unquoted_shell_variable|shell scripts \(shellcheck\)|SC2086"
   "script_not_executable|shell scripts \(shellcheck\)|tools/mutants: committed as 100644, not executable"
+  "push_guard_allows_no_verify|push guard|FAIL: expected deny, got allow: git push --no-verify"
+  "push_guard_allows_force|push guard|FAIL: expected deny, got allow: git push --force"
+  "wait_guard_allows_loops|wait guard|FAIL: expected deny, got allow"
   "unformatted|format|^Diff in .*/crates/pixels/src/lib.rs"
   "indexing_in_jpeg|clippy|indexing may panic"
   "arithmetic_in_jpeg|clippy|arithmetic operation that can potentially result in unexpected side-effects"
@@ -373,6 +402,10 @@ plants=(
   "gif_interlace_misordered|tests|indices differ"
   "gif_surplus_data_damages|tests|damaged_data_decodes_to_where_it_breaks_and_says_so"
   "gif_pixels_unpaid|tests|work_is_charged_before_each_image"
+  "ccitt_code_wrong|tests|libtiff reads our encoder's codes otherwise"
+  "ccitt_first_element_passed_over|tests|pixels differ"
+  "ccitt_rows_free|tests|work_is_a_charge_for_each_row_and_each_bit"
+  "ccitt_leftovers_made_rows|tests|group_3_takes_hold_again"
   "gif_transparency_ignored|tests|rgba_shows_palette_colours_and_transparency"
 )
 
