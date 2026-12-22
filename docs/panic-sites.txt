@@ -10,7 +10,7 @@
 # Reviewed 2026-12-22, when the standard's panic-sites replaced our own script (every line anew):
 # - handle_error through push, insert, resize, extend and extend_from_slice, and in grow_one: a
 #   buffer that would have to grow. In every function here a try_reserve for all that is added comes
-#   first (in the caller for png's in_place, jpeg's h2v2 and mcu_blocks, lzw's add), so none
+#   first (in the caller for png's in_place, jpeg's h2v2 and mcu_blocks), so none
 #   grows. vec!, with_capacity, to_vec, collect and Box::new allocate by themselves: none is accepted.
 #   A second call of the same std function in a function listed here adds no line, nor does a
 #   try_reserve taken away: tests/memory.rs is what catches those.
@@ -87,9 +87,9 @@ paranoid-jpeg: paranoid_jpeg::decoder::mcu_blocks -> alloc::raw_vec::handle_erro
 paranoid-jpeg: paranoid_jpeg::idct::put_row -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <[u8]>::copy_from_slice)
 paranoid-jpeg: paranoid_jpeg::output::h2v2 -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-jpeg: paranoid_jpeg::push::<paranoid_jpeg::Component> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-lzw: <paranoid_lzw::Output>::string -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
-paranoid-lzw: <paranoid_lzw::Table>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-lzw: <paranoid_lzw::Table>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-lzw: <paranoid_lzw::Output>::long -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-lzw: paranoid_lzw::run::<false> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-lzw: paranoid_lzw::run::<true> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-pixels: <paranoid_pixels::pyramid::Pyramid>::level_for -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-pixels: paranoid_pixels::pyramid::halve -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-png: <alloc::raw_vec::RawVec<paranoid_png::pixels::Pass>>::grow_one -> alloc::raw_vec::handle_error

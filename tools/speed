@@ -66,6 +66,22 @@ gif_fixtures=(
   "photo-12mp photo 4000 3000" "screenshot-4k screenshot 3840 2160"
   "animation-800x600 animation 800 600"
 )
+# TIFF likewise, by the tiff crate. Name, `screenshot` or the photo's PNM, compression.
+tiff_fixtures=(
+  "photo-bacon-raw ppm raw" "photo-bacon-lzw ppm lzw" "photo-bacon-deflate ppm deflate"
+  "photo-bacon-grey-lzw pgm lzw" "screenshot-4k-lzw screenshot lzw"
+  "screenshot-4k-deflate screenshot deflate"
+)
+make_tiff() { # name kind compression
+  local out=$dir/$1.tiff
+  [[ -s $out ]] && return
+  if [[ $2 == screenshot ]]; then
+    "$bench" tiff-screenshot "$3" 3840 2160 7 >"$out.tmp"
+  else
+    "$bench" tiff-from-pnm "$dir/bacon.$2" "$3" >"$out.tmp"
+  fi
+  mv "$out.tmp" "$out"
+}
 make_other() { # png|gif name kind width height
   local out=$dir/$2.$1
   [[ -s $out ]] && return
@@ -89,20 +105,64 @@ make_other() { # png|gif name kind width height
 }
 for f in "${png_fixtures[@]}"; do IFS=' ' read -r n k w h <<<"$f"; make_other png "$n" "$k" "$w" "$h"; done
 for f in "${gif_fixtures[@]}"; do IFS=' ' read -r n k w h <<<"$f"; make_other gif "$n" "$k" "$w" "$h"; done
+for f in "${tiff_fixtures[@]}"; do IFS=' ' read -r n k w <<<"$f"; make_tiff "$n" "$k" "$w"; done
 
+# Every count is one process of its own, and instructions do not depend on what runs beside it: all
+# are made first, some at a time, each into a file named after it; the table then reads them.
+counts=$dir/counts
+key() { local IFS=' '; tr '/ ' '__' <<<"$*"; }
+measure() { # run-number bench-arguments...
+  local run=$1 out n
+  shift
+  out=$(valgrind --tool=callgrind --callgrind-out-file=/dev/null "$bench" "$@" 2>&1 >/dev/null) ||
+    { printf 'speed: %s failed:\n%s\n' "$*" "$out" >&2; return 1; }
+  n=$(sed -nE 's/^==[0-9]+== Collected : ([0-9]+)$/\1/p' <<<"$out")
+  [[ "$n" =~ ^[0-9]+$ ]] || { printf 'speed: %s gave no count\n' "$*" >&2; return 1; }
+  printf '%s\n' "$n" >"$counts/$(key "$@").$run"
+}
+export bench counts
+export -f key measure
+measure_all() { # [--ours-only]
+  local f s format n k w h run
+  rm -rf "$counts"
+  mkdir -p "$counts"
+  {
+    for f in "${fixtures[@]}"; do
+      for s in 1 2 4 8; do
+        printf '1 decode ours %s %s\n' "$s" "$dir/$f.jpg"
+        # jpeg-decoder's count varies by ~2% between runs (its threads): its best of three.
+        [[ ${1:-} == --ours-only ]] ||
+          for run in 1 2 3; do printf '%s decode jdec %s %s\n' "$run" "$s" "$dir/$f.jpg"; done
+      done
+    done
+    for format in png gif tiff; do
+      rows_of "$format"
+      for f in "${rows[@]}"; do
+        IFS=' ' read -r n k w h <<<"$f"
+        printf '1 %s ours %s\n' "$format" "$dir/$n.$format"
+        [[ ${1:-} == --ours-only ]] || printf '1 %s crate %s\n' "$format" "$dir/$n.$format"
+      done
+    done
+  } | xargs -P 6 -L 1 bash -c 'measure "$@"' measure
+}
+rows_of() { # format: its fixtures, in `rows`
+  case $1 in
+    png) rows=("${png_fixtures[@]}") ;;
+    gif) rows=("${gif_fixtures[@]}") ;;
+    tiff) rows=("${tiff_fixtures[@]}") ;;
+  esac
+}
+callgrind() { # bench arguments...: the count made, the lowest if there are several
+  cat "$counts/$(key "$@")".* | sort -n | head -1
+}
 count() { # decoder eighths file
   callgrind decode "$1" "$2" "$3"
-}
-callgrind() { # bench arguments...
-  local out
-  out=$(valgrind --tool=callgrind --callgrind-out-file=/dev/null "$bench" "$@" 2>&1 >/dev/null) ||
-    { printf 'speed: %s failed:\n%s\n' "$*" "$out" >&2; exit 1; }
-  sed -nE 's/^==[0-9]+== Collected : ([0-9]+)$/\1/p' <<<"$out"
 }
 
 table() { # [--ours-only]
   printf '# fixture                      scale  ours          jpeg-decoder  ours/theirs\n'
   local f s ours theirs
+  measure_all "${1:-}" || { printf 'speed: a count failed\n' >&2; exit 1; }
   for f in "${fixtures[@]}"; do
     for s in 1 2 4 8; do
       ours=$(count ours "$s" "$dir/$f.jpg")
@@ -110,17 +170,15 @@ table() { # [--ours-only]
         printf '%-30s %s/8   %s\n' "$f" "$s" "$ours"
         continue
       fi
-      # jpeg-decoder's count varies by ~2% between runs (its threads): its best of three.
-      theirs=$( (count jdec "$s" "$dir/$f.jpg"; count jdec "$s" "$dir/$f.jpg"; count jdec "$s" "$dir/$f.jpg") | sort -n | head -1)
+      theirs=$(count jdec "$s" "$dir/$f.jpg")
       printf '%-30s %s/8   %-13s %-13s %s\n' "$f" "$s" "$ours" "$theirs" \
         "$(awk -v a="$ours" -v b="$theirs" 'BEGIN { printf "%.3f", a / b }')"
     done
   done
-  # PNG and GIF: the second column names the format; "theirs" is the png or gif crate.
+  # The others: the second column names the format; "theirs" is the png, gif or tiff crate.
   local format n k w h rows
-  for format in png gif; do
-    # A copy, not a name reference: re-declaring a reference inside the loop writes through it.
-    if [[ $format == png ]]; then rows=("${png_fixtures[@]}"); else rows=("${gif_fixtures[@]}"); fi
+  for format in png gif tiff; do
+    rows_of "$format"
     for f in "${rows[@]}"; do
       IFS=' ' read -r n k w h <<<"$f"
       ours=$(callgrind "$format" ours "$dir/$n.$format")

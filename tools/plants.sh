@@ -247,7 +247,7 @@ plant_lzw_early_change_flipped() {
   sed -i 's/^        Self { msb_first: true, literal_bits: 8, early_change }$/        Self { msb_first: true, literal_bits: 8, early_change: !early_change }/' crates/lzw/src/lib.rs
 }
 plant_lzw_bit_order_flipped() {
-  sed -i 's/^        Codes { input, msb_first: variant\.msb_first, pos: 0, buf: 0, count: 0, consumed: 0 };$/        Codes { input, msb_first: !variant.msb_first, pos: 0, buf: 0, count: 0, consumed: 0 };/' crates/lzw/src/lib.rs
+  sed -i 's/^    if variant\.msb_first {$/    if variant.msb_first == (variant.literal_bits > 8) {/' crates/lzw/src/lib.rs
 }
 plant_alpha_bleeds() {
   sed -i 's/^    if !channels.alpha() {$/    if channels.count() > 0 {/' crates/pixels/src/pyramid.rs
@@ -277,7 +277,8 @@ plant_inflate_blocks_free() {
   sed -i 's/^                    self\.spend(DYNAMIC_BLOCK_WORK)?;$/                    self.spend(DYNAMIC_BLOCK_WORK >> 10)?;/' crates/inflate/src/lib.rs
 }
 plant_lzw_string_shifted() {
-  sed -i 's/^            position = position\.saturating_sub(1);$/            position = position.saturating_sub(1).max(1);/' crates/lzw/src/lib.rs
+  # A string's place in the output is one byte late.
+  sed -i 's/^        start = out\.pos;$/        start = out.pos.wrapping_add(1);/' crates/lzw/src/lib.rs
 }
 plant_gif_interlace_misordered() {
   sed -i 's/&\[(0, 8), (4, 8), (2, 4), (1, 2)\]/\&[(0, 8), (2, 4), (4, 8), (1, 2)]/' crates/gif/src/lib.rs
@@ -333,7 +334,8 @@ plant_tiff_bytes_read_for_nothing() {
   sed -i 's/^const INPUT_WORK: u64 = 4;$/const INPUT_WORK: u64 = 4 >> 3;/' crates/tiff/src/unpack.rs
 }
 plant_tiff_missing_strip_unnoticed() {
-  sed -i 's/^    let whole = sound \&\& data\.len() >= expected;$/    let whole = sound \&\& data.len() <= expected;/' crates/tiff/src/unpack.rs
+  # (Packed or not: each has its line.)
+  sed -i 's/^\( *let whole = .*\)data\.len() >= expected;$/\1data.len() <= expected;/' crates/tiff/src/unpack.rs
 }
 plant_bytes_pushed_unreserved() {
   # A Vec<u8> grows in code std holds compiled: once, no line of the inventory showed it.
@@ -341,4 +343,12 @@ plant_bytes_pushed_unreserved() {
 }
 plant_crate_without_panic_list() {
   sed -i '/^paranoid-tiff$/d' tools/panic-crates.txt
+}
+plant_lzw_table_cleared_whole() {
+  # 64 KB cleared for every image, a pixel each though they be (2026-12-22, before it was pushed).
+  sed -i 's/^    entries\.resize(codes_of(first_width), Entry::NONE);$/    entries.resize(codes_of(first_width).max(MAX_CODES), Entry::NONE);/' crates/lzw/src/lib.rs
+}
+plant_tiff_palette_in_planes() {
+  # A palette's index beside another sample, in planes, is taken for red.
+  sed -i 's/^    let planes = if layout\.planar \&\& !coloured {/    let planes = if layout.planar \&\& (!coloured || count > 1) {/' crates/tiff/src/convert.rs
 }

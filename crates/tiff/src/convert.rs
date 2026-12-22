@@ -31,17 +31,43 @@ fn stored(row: &[u8], i: usize, bits: u8, order: Order) -> Option<u16> {
     }
 }
 
-/// A stored sample as 8 bits: scaled up from fewer, rounded from 16 as libtiff does.
+/// A stored sample of 8 or 16 bits as 8, rounded as libtiff does.
 #[inline]
 fn eight(v: u16, bits: u8) -> u8 {
-    let v = match bits {
-        1 => v.saturating_mul(255),
-        2 => v.saturating_mul(85),
-        4 => v.saturating_mul(17),
-        16 => u16::try_from(u32::from(v).saturating_add(128) / 257).unwrap_or(255),
-        _ => v,
+    let v = if bits == 16 {
+        u16::try_from(u32::from(v).saturating_add(128) / 257).unwrap_or(255)
+    } else {
+        v
     };
     u8::try_from(v).unwrap_or(u8::MAX)
+}
+
+/// A row of 16-bit samples as 8 bits each.
+fn halve_depth(to: &mut [u8], row: &[u8], order: Order) {
+    for (to, &pair) in to.iter_mut().zip(row.as_chunks::<2>().0) {
+        *to = eight(order.u16(pair), 16);
+    }
+}
+
+/// A row of samples of `BITS` bits, `N` in a byte and the first in the high ones, as 8 bits each.
+fn spread<const BITS: u32, const N: usize>(to: &mut [u8], row: &[u8]) {
+    let full = u8::MAX.wrapping_shr(8u32.wrapping_sub(BITS));
+    let scale = u8::MAX.checked_div(full).unwrap_or(1);
+    let pixels = |to: &mut [u8], byte: u8| {
+        let mut left = byte;
+        for to in to {
+            *to = left.wrapping_shr(8u32.wrapping_sub(BITS)).wrapping_mul(scale);
+            left = left.wrapping_shl(BITS);
+        }
+    };
+    let (whole, rest) = to.as_chunks_mut::<N>();
+    let last = row.get(whole.len());
+    for (to, &byte) in whole.iter_mut().zip(row) {
+        pixels(to, byte);
+    }
+    if let Some(&byte) = last {
+        pixels(rest, byte);
+    }
 }
 
 /// The palette's colours, one for each index `bits` bits can say (`ColorMap`: every red, every
@@ -82,8 +108,8 @@ struct YCbCr {
     blue: i64,
     green_cb: i64,
     green_cr: i64,
-    /// Black and white of Y, Cb and Cr.
-    reference: [(i64, i64); 3],
+    /// Each value of Y, Cb and Cr moved to its range: lumas to 0..=255, chromas about 0 to 127.
+    moved: [[i64; 256]; 3],
 }
 
 impl YCbCr {
@@ -94,8 +120,10 @@ impl YCbCr {
             blue: 116_130,
             green_cb: 22_554,
             green_cr: 46_802,
-            reference: [(0, 255), (128, 255), (128, 255)],
+            moved: [[0; 256]; 3],
         };
+        // Black and white of each.
+        let mut reference = [(0i64, 255i64), (128, 255), (128, 255)];
         let fraction = |field: Option<Field<'_>>, i| {
             let (n, d) = field?.rational(i)?;
             i64::from(n).checked_mul(ONE)?.checked_div(i64::from(d))
@@ -113,7 +141,7 @@ impl YCbCr {
             this.green_cr = r.saturating_mul(this.red).checked_div(g).unwrap_or(0);
             this.green_cb = b.saturating_mul(this.blue).checked_div(g).unwrap_or(0);
         }
-        for (i, range) in [0usize, 2, 4].into_iter().zip(&mut this.reference) {
+        for (i, range) in [0usize, 2, 4].into_iter().zip(&mut reference) {
             let end = |i| fraction(fields.reference_black_white, i).map(|v| v / ONE);
             if let (Some(black), Some(white)) = (end(i), end(i.saturating_add(1)))
                 && white > black
@@ -121,19 +149,23 @@ impl YCbCr {
                 *range = (black, white);
             }
         }
+        for ((moved, (black, white)), full) in
+            this.moved.iter_mut().zip(reference).zip([255i64, 127, 127])
+        {
+            for (to, v) in moved.iter_mut().zip(0i64..) {
+                let scaled = v.saturating_sub(black).saturating_mul(full);
+                *to = scaled.checked_div(white.saturating_sub(black)).unwrap_or(0);
+            }
+        }
         this
     }
 
     fn rgb(&self, pixel: [u8; 3]) -> [u8; 3] {
-        // Each moved to its range: lumas to 0..=255, chromas about 0 to 127.
-        let mut moved = [0i64; 3];
-        for (((out, v), &(black, white)), full) in
-            moved.iter_mut().zip(pixel).zip(&self.reference).zip([255i64, 127, 127])
-        {
-            let scaled = i64::from(v).saturating_sub(black).saturating_mul(full);
-            *out = scaled.checked_div(white.saturating_sub(black)).unwrap_or(0);
+        let mut own = [0i64; 3];
+        for ((to, v), moved) in own.iter_mut().zip(pixel).zip(&self.moved) {
+            *to = moved.get(usize::from(v)).copied().unwrap_or(0);
         }
-        let [y, cb, cr] = moved;
+        let [y, cb, cr] = own;
         let half = ONE / 2;
         let add = |v: i64| {
             let sum = y.saturating_add(v.saturating_add(half) >> FRACTION);
@@ -194,7 +226,7 @@ impl Canvas<'_> {
 
     /// Puts a strip or tile in its place, its first pixel at (`x`, `y`); in planes of their own,
     /// `plane` is the sample it holds. True when some pixel was put.
-    fn place(&mut self, chunk: &Unpacked, x: usize, y: usize, plane: Option<usize>) -> bool {
+    fn place(&mut self, chunk: &Unpacked<'_>, x: usize, y: usize, plane: Option<usize>) -> bool {
         if self.layout.subsampling != (1, 1) {
             return self.place_subsampled(chunk, x, y);
         }
@@ -203,20 +235,51 @@ impl Canvas<'_> {
         let samples = usize::from(self.layout.chunk_samples());
         let channels = self.channels;
         let chunk_width = usize::try_from(self.layout.chunk_width).unwrap_or(usize::MAX);
+        let across = chunk_width.saturating_mul(channels);
         let palette = std::mem::take(&mut self.palette);
+        // The common layouts, whose samples lie as the image's do: a row at a time.
+        let alike = plane.is_none() && samples == channels && palette.is_empty();
+        let coloured = samples == 1 && !palette.is_empty();
         let mut any = false;
         let mut y = y;
         for row in chunk.data.chunks(chunk.stride.max(1)) {
             let Some(out) = self.row(x, y) else { break };
             y = y.saturating_add(1);
             any = true;
-            let pixels = out.chunks_exact_mut(channels.max(1)).take(chunk_width);
-            if bits == 8 && samples == channels && plane.is_none() && palette.is_empty() {
-                for (to, &from) in pixels.flatten().zip(row) {
-                    *to = from;
+            let width = out.len().min(across);
+            let Some(out) = out.get_mut(..width) else { break };
+            match bits {
+                8 if alike => {
+                    for (to, &from) in out.iter_mut().zip(row) {
+                        *to = from;
+                    }
+                    continue;
                 }
-                continue;
+                16 if alike => {
+                    halve_depth(out, row, order);
+                    continue;
+                }
+                1 if alike => {
+                    spread::<1, 8>(out, row);
+                    continue;
+                }
+                2 if alike => {
+                    spread::<2, 4>(out, row);
+                    continue;
+                }
+                4 if alike => {
+                    spread::<4, 2>(out, row);
+                    continue;
+                }
+                8 if coloured => {
+                    for (to, &v) in out.as_chunks_mut::<3>().0.iter_mut().zip(row) {
+                        *to = palette.get(usize::from(v)).copied().unwrap_or_default();
+                    }
+                    continue;
+                }
+                _ => {}
             }
+            let pixels = out.chunks_exact_mut(channels.max(1));
             // Counted by hand: `enumerate` carries an overflow panic.
             let mut at = 0usize;
             for pixel in pixels {
@@ -249,7 +312,7 @@ impl Canvas<'_> {
 
     /// [`Canvas::place`] for subsampled `YCbCr`: blocks of lumas, each with a Cb and a Cr after it,
     /// which every pixel of the block takes (as libtiff has it).
-    fn place_subsampled(&mut self, chunk: &Unpacked, x: usize, y: usize) -> bool {
+    fn place_subsampled(&mut self, chunk: &Unpacked<'_>, x: usize, y: usize) -> bool {
         let to = |v: u32| usize::try_from(v).unwrap_or(1).max(1);
         let (h, v) = (to(self.layout.subsampling.0), to(self.layout.subsampling.1));
         let lumas = h.saturating_mul(v);
@@ -290,15 +353,24 @@ impl Canvas<'_> {
             }
         }
         if self.layout.photometric == Photometric::WhiteIsZero {
-            for pixel in self.out.chunks_exact_mut(self.channels.max(1)) {
-                if let Some(grey) = pixel.first_mut() {
+            if self.channels == 1 {
+                for grey in &mut self.out {
                     *grey = !*grey;
+                }
+            } else {
+                for pixel in self.out.chunks_exact_mut(self.channels.max(1)) {
+                    if let Some(grey) = pixel.first_mut() {
+                        *grey = !*grey;
+                    }
                 }
             }
         }
         if self.layout.alpha == Some(Alpha { associated: true }) {
             for pixel in self.out.chunks_exact_mut(self.channels.max(1)) {
-                if let Some((&mut alpha, colours)) = pixel.split_last_mut() {
+                // (Opaque, a colour is stored as it is.)
+                if let Some((&mut alpha, colours)) = pixel.split_last_mut()
+                    && alpha != u8::MAX
+                {
                     for colour in colours {
                         *colour = divided(*colour, alpha);
                     }
@@ -362,7 +434,9 @@ pub(crate) fn image(
     };
     let tables = fields.jpeg_tables.map_or(&[][..], |f| f.raw());
     // A plane each for the samples kept; those past them are not looked at.
-    let planes = if layout.planar { usize::from(count) } else { 1 };
+    // (A palette's index is one plane, whatever is beside it.)
+    let coloured = layout.photometric == Photometric::Palette;
+    let planes = if layout.planar && !coloured { usize::from(count) } else { 1 };
     let (mut whole, mut any, mut i) = (true, false, 0usize);
     for plane in 0..planes {
         for down in 0..layout.down() {
@@ -380,7 +454,7 @@ pub(crate) fn image(
                 whole &= chunk.whole;
                 let x = usize::try_from(across.saturating_mul(layout.chunk_width));
                 let at = (x.unwrap_or(usize::MAX), usize::try_from(y).unwrap_or(usize::MAX));
-                any |= canvas.place(&chunk, at.0, at.1, layout.planar.then_some(plane));
+                any |= canvas.place(&chunk, at.0, at.1, (planes > 1).then_some(plane));
             }
         }
     }

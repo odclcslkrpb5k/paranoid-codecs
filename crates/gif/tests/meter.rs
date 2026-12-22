@@ -1,6 +1,7 @@
 //! The work meter against the clock (docs/plan.md §3), as for PNG: every class of input, ordinary
-//! and hostile, timed in a release build (the gate runs this file with `--release`); the dearest
-//! must be within 16 times the cheapest in nanoseconds per unit, and none above 4.
+//! and hostile, timed in a release build (the gate runs this file with `--release`). None may take
+//! more than 4 nanoseconds a unit, nor more than 4 times what an ordinary image does (noise, the
+//! first). Cheaper than charged is no danger: a run of one colour is copied at memory's speed.
 #![expect(
     clippy::unwrap_used,
     clippy::as_conversions,
@@ -112,9 +113,9 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
         eprintln!("{name:32} {units:>12} units {ns:>8.3} ns/unit");
         rates.push((ns, *name));
     }
-    let cheapest = rates.iter().map(|r| r.0).fold(f64::MAX, f64::min);
+    let ordinary = rates.first().unwrap().0;
     for (ns, name) in rates {
-        assert!(ns <= cheapest * 16.0, "{name}: {ns:.3} ns/unit, the cheapest {cheapest:.3}");
+        assert!(ns <= ordinary * 4.0, "{name}: {ns:.3} ns/unit, an ordinary image {ordinary:.3}");
         assert!(ns <= 4.0, "{name}: {ns:.3} ns/unit");
     }
 }

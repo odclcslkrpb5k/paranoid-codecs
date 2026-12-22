@@ -5,6 +5,7 @@ use crate::layout::{Compression, Layout, Photometric};
 use crate::{Error, Limits, Meter, joined};
 use paranoid_ccitt::{Coding, Params};
 use paranoid_jpeg::{Scale, Transform};
+use std::borrow::Cow;
 
 /// Units of work a strip or tile, however small: its decoder set up (LZW's table is the dearest).
 const CHUNK_WORK: u64 = 4096;
@@ -14,9 +15,10 @@ const INPUT_WORK: u64 = 4;
 const OUTPUT_WORK: u64 = 2;
 
 /// A strip or tile unpacked.
-pub(crate) struct Unpacked {
-    /// Its samples as the layout has them; for JPEG, 8 bits each, colours converted to RGB.
-    pub(crate) data: Vec<u8>,
+pub(crate) struct Unpacked<'a> {
+    /// Its samples as the layout has them; for JPEG, 8 bits each, colours converted to RGB. The
+    /// file's own bytes when they need nothing done.
+    pub(crate) data: Cow<'a, [u8]>,
     /// Bytes of a row.
     pub(crate) stride: usize,
     /// Nothing was missing or damaged.
@@ -27,14 +29,14 @@ pub(crate) struct Unpacked {
 ///
 /// # Errors
 /// [`Error::WorkLimit`] and [`Error::OutOfMemory`]; damage only makes it come back short.
-pub(crate) fn chunk(
-    packed: &[u8],
+pub(crate) fn chunk<'a>(
+    packed: &'a [u8],
     tables: &[u8],
     layout: &Layout,
     rows: u32,
     limits: Limits,
     meter: &mut Meter,
-) -> Result<Unpacked, Error> {
+) -> Result<Unpacked<'a>, Error> {
     let expected = layout.chunk_bytes(rows);
     let read = u64::try_from(packed.len()).unwrap_or(u64::MAX);
     meter.spend(
@@ -49,6 +51,12 @@ pub(crate) fn chunk(
         layout.compression,
         Compression::Huffman | Compression::Group3 { .. } | Compression::Group4 | Compression::Jpeg
     );
+    // (Differencing is LZW's and deflate's alone: Layout::new.)
+    if layout.compression == Compression::None && !layout.reversed {
+        let data = Cow::Borrowed(packed.get(..expected).unwrap_or(packed));
+        let whole = data.len() >= expected;
+        return Ok(Unpacked { data, stride, whole });
+    }
     let mut turned = Vec::new();
     let packed = if layout.reversed && !own_order {
         turned = joined(&[packed])?;
@@ -81,7 +89,7 @@ pub(crate) fn chunk(
         undo_differences(&mut data, stride, layout);
     }
     let whole = sound && data.len() >= expected;
-    Ok(Unpacked { data, stride, whole })
+    Ok(Unpacked { data: data.into(), stride, whole })
 }
 
 /// `PackBits` (TIFF 6.0 §9): a count, then that many bytes and one more as they are, or one byte
@@ -161,7 +169,7 @@ fn fax(
     stride: usize,
     limits: Limits,
     meter: &mut Meter,
-) -> Result<Unpacked, Error> {
+) -> Result<Unpacked<'static>, Error> {
     let coding = if layout.compression == Compression::Group4 {
         Coding::Group4
     } else if layout.compression == (Compression::Group3 { two_d: true }) {
@@ -189,12 +197,12 @@ fn fax(
             let decoded = usize::try_from(image.rows).unwrap_or(0).saturating_mul(image.stride);
             let mut data = image.data;
             data.truncate(decoded);
-            Ok(Unpacked { data, stride, whole: image.complete && image.rows == rows })
+            Ok(Unpacked { data: data.into(), stride, whole: image.complete && image.rows == rows })
         }
         Err(paranoid_ccitt::Error::WorkLimit) => Err(Error::WorkLimit),
         Err(paranoid_ccitt::Error::OutOfMemory) => Err(Error::OutOfMemory),
         Err(paranoid_ccitt::Error::Corrupt | paranoid_ccitt::Error::TooLarge { .. }) => {
-            Ok(Unpacked { data: Vec::new(), stride, whole: false })
+            Ok(Unpacked { data: Cow::Borrowed(&[]), stride, whole: false })
         }
     }
 }
@@ -208,10 +216,10 @@ fn jpeg(
     rows: u32,
     limits: Limits,
     meter: &mut Meter,
-) -> Result<Unpacked, Error> {
+) -> Result<Unpacked<'static>, Error> {
     let samples = usize::from(layout.chunk_samples());
     let stride = usize::try_from(layout.chunk_width).unwrap_or(usize::MAX).saturating_mul(samples);
-    let nothing = Unpacked { data: Vec::new(), stride, whole: false };
+    let nothing = Unpacked { data: Cow::Borrowed(&[]), stride, whole: false };
     // The tables, without their end marker, then the image, without its start marker.
     let both;
     let stream = match (tables.strip_suffix(&[0xFF, 0xD9]), packed.strip_prefix(&[0xFF, 0xD8])) {
@@ -247,7 +255,7 @@ fn jpeg(
         return Ok(nothing);
     }
     let whole = image.complete && size.height() >= rows;
-    Ok(Unpacked { data: image.raster.into_samples(), stride, whole })
+    Ok(Unpacked { data: image.raster.into_samples().into(), stride, whole })
 }
 
 /// Undoes horizontal differencing (TIFF 6.0 §14): each sample was stored less the one before it of

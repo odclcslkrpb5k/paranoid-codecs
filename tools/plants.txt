@@ -80,7 +80,7 @@ inflate_stored_read_ahead_kept|tests|inflates_what_miniz_oxide_deflates|a_stream
 png_in_place_wrong_row_above|tests|samples differ
 png_in_place_stale_rows|tests|damaged_image_data_decodes_to_where_it_breaks_and_says_so
 png_strip_first_row_clobbered|tests|samples differ
-lzw_string_shifted|tests|gif_decodes_a_tutorials_frame
+lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
 gif_interlace_misordered|tests|indices differ
 gif_surplus_data_damages|tests|damaged_data_decodes_to_where_it_breaks_and_says_so
 gif_pixels_unpaid|tests|work_is_charged_before_each_image
@@ -98,3 +98,5 @@ tiff_bytes_read_for_nothing|tests|work_is_charged_for_every_strip
 tiff_missing_strip_unnoticed|tests|a_file_cut_short_shows_what_is_there
 bytes_pushed_unreserved|panic sites (reviewed inventory)|new: .*paranoid_tiff::planted -> alloc::raw_vec::handle_error
 crate_without_panic_list|structure|paranoid-tiff is not listed
+lzw_table_cleared_whole|work meters (release timing)|20 000 one-pixel images: .* an ordinary image
+tiff_palette_in_planes|tests|FAIL .* every_depth_and_arrangement_of_samples

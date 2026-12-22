@@ -25,9 +25,11 @@ paranoid-jpeg.workspace = true
 jpeg-decoder.workspace = true
 paranoid-png.workspace = true
 paranoid-gif.workspace = true
-# The PNG and GIF decoders Cartouche uses today, at its pins (docs/plan.md §7).
+paranoid-tiff.workspace = true
+# The PNG, GIF and TIFF decoders ours were measured against, at Cartouche's pins (docs/plan.md §7).
 png.workspace = true
 gif.workspace = true
+tiff.workspace = true
 
 [lints]
 workspace = true

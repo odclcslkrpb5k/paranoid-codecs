@@ -11,7 +11,7 @@
 
 mod common;
 
-use common::{Entry, Form, Spec, Values, file, plain, read, samples, with, write};
+use common::{Entry, Form, Spec, Values, file, pack, plain, read, samples, with, write};
 use paranoid_tiff::{Colour, Error, Limits, decode, decode_metered, probe};
 use proptest::prelude::*;
 
@@ -91,6 +91,73 @@ fn the_first_page_that_is_no_reduced_copy_is_shown() {
     let end = data.len();
     data[end - 4..].copy_from_slice(&first);
     assert_eq!(pixels(&data).unwrap(), [5]);
+}
+
+/// Each depth with each arrangement of samples: together and in planes, more than the image
+/// shows, alpha, white as zero, and palettes; against the same worked out a sample at a time.
+#[test]
+fn every_depth_and_arrangement_of_samples_shows_the_same_values() {
+    let (width, height) = (13usize, 3usize);
+    // Photometric, its colours, extra samples, and what the first of those is said to be.
+    let arrangements = [
+        (0u16, 1usize, 0usize, 0u16),
+        (0, 1, 1, 2),
+        (1, 1, 1, 0),
+        (1, 1, 2, 2),
+        (2, 3, 0, 0),
+        (2, 3, 1, 2),
+        (2, 3, 2, 0),
+        (3, 1, 0, 0),
+        (3, 1, 1, 0),
+    ];
+    for bits in [1usize, 2, 4, 8, 16] {
+        for (photometric, colours, extra, kind) in arrangements {
+            let a_pixel = colours + extra;
+            // Under 8 bits, only a sample a pixel is accepted, as in libtiff.
+            if bits < 8 && a_pixel > 1 {
+                continue;
+            }
+            let values = samples(width * height * a_pixel, bits, 5);
+            let entries = 1usize << bits;
+            let map = samples(entries * 3, 16, 9);
+            let full = u32::from(u16::MAX >> (16 - bits));
+            let alpha = usize::from(kind == 2);
+            let mut expected = Vec::new();
+            for pixel in values.chunks(a_pixel) {
+                let eight = |v: u16| ((u32::from(v) * 255 + full / 2) / full) as u8;
+                if photometric == 3 {
+                    let entry = |plane| map.get(plane * entries + usize::from(pixel[0]));
+                    expected.extend((0..3).map(|plane| (entry(plane).unwrap() >> 8) as u8));
+                    continue;
+                }
+                expected.extend(
+                    pixel.iter().take(colours + alpha).enumerate().map(|(i, &v)| {
+                        if photometric == 0 && i == 0 { !eight(v) } else { eight(v) }
+                    }),
+                );
+            }
+            let mut fields =
+                plain(width as u32, height as u32, &vec![bits as u16; a_pixel], photometric);
+            if extra > 0 {
+                fields =
+                    with(fields, 338, Values::Short([vec![kind], vec![0; extra - 1]].concat()));
+            }
+            if photometric == 3 {
+                fields = with(fields, 320, Values::Short(map));
+            }
+            let order = Form { little: cfg!(target_endian = "little"), big: false };
+            let together = pack(&values, bits, width * a_pixel);
+            let data = file(order, &[(fields.clone(), vec![together])], true);
+            let what = format!("{bits} bits, photometric {photometric}, {extra} more of {kind}");
+            assert_eq!(pixels(&data).unwrap(), expected, "{what}");
+            let planes: Vec<Vec<u8>> = (0..a_pixel)
+                .map(|i| values.iter().skip(i).step_by(a_pixel).copied().collect::<Vec<u16>>())
+                .map(|plane| pack(&plane, bits, width))
+                .collect();
+            let data = file(order, &[(with(fields, 284, short(2)), planes)], true);
+            assert_eq!(pixels(&data).unwrap(), expected, "{what}, in planes");
+        }
+    }
 }
 
 /// Uncompressed `YCbCr`, chroma for each 2 by 2 pixels, against libtiff, which shows it but does not

@@ -23,9 +23,8 @@
 //! - Output is capped by the caller's `limit`; data that would exceed it stops there.
 //! - Broken data keeps everything decoded before the break, and [`Decoded::problem`] says why.
 //! - Memory is reserved with `try_reserve`, so an allocation failure is an error, not an abort.
-//! - Work is linear in the input and output: each code writes one string of at most 4096 bytes
-//!   straight into the output, back to front along its chain (each entry knows its length and
-//!   first byte, and extends an earlier one, so chains are short and never loop).
+//! - Work is linear in the input and output: each code writes one string of at most 4096 bytes,
+//!   copied from where the output already holds it.
 
 use std::fmt;
 
@@ -100,216 +99,287 @@ pub struct Decoded {
     pub problem: Option<Error>,
 }
 
-/// One table entry: the code of the string it extends (none for literals), its last byte, its
-/// first byte, and its length (0 for the clear and end codes, which have no string).
+/// A string of the table. Every string but a literal was written once already, when its code was
+/// defined, so it is kept as a place in the output, not as a chain of codes to walk: writing it
+/// costs its length and nothing more.
 #[derive(Clone, Copy)]
 struct Entry {
-    prefix: Option<u16>,
-    last: u8,
-    first: u8,
-    len: u16,
+    /// Its first [`WORD`] bytes, the first in the low byte; zeros past its end.
+    head: u64,
+    /// Where it begins in the output (nothing for a literal, which `head` holds whole), and its
+    /// length in the low [`LEN_BITS`] bits.
+    place: u64,
 }
 
-struct Table {
-    entries: Vec<Entry>,
-    width: u32,
-    early: u16,
-    clear: u16,
-    initial_width: u32,
-}
+/// The bytes of a string its entry holds itself.
+const WORD: usize = 8;
+/// Enough for the longest string: one byte more for each code of the table.
+const LEN_BITS: u32 = 13;
+/// The longest string copied a word at a time; a longer one is copied as one slice.
+const SHORT: usize = 32;
 
-impl Table {
-    fn new(variant: Variant) -> Result<Self, Error> {
-        let clear = variant.clear();
-        let mut entries = Vec::new();
-        entries.try_reserve_exact(MAX_CODES).map_err(|_ignored| Error::AllocationFailed)?;
-        entries.extend((0..clear).map(|c| {
-            let byte = u8::try_from(c).unwrap_or(0);
-            Entry { prefix: None, last: byte, first: byte, len: 1 }
-        }));
-        // Placeholders for the clear and end codes: never valid string codes.
-        entries.extend([Entry { prefix: None, last: 0, first: 0, len: 0 }; 2]);
-        let initial_width = u32::from(variant.literal_bits.clamp(2, 8)).saturating_add(1);
-        Ok(Self {
-            entries,
-            width: initial_width,
-            early: u16::from(variant.early_change),
-            clear,
-            initial_width,
-        })
+impl Entry {
+    const NONE: Self = Self { head: 0, place: 0 };
+
+    fn new(head: u64, start: usize, len: usize) -> Self {
+        let start = u64::try_from(start).unwrap_or(0).wrapping_shl(LEN_BITS);
+        Self { head, place: start | u64::try_from(len).unwrap_or(0) }
     }
 
-    fn end(&self) -> u16 {
-        self.clear.saturating_add(1)
+    #[inline]
+    fn len(self) -> usize {
+        usize::try_from(self.place & 1u64.wrapping_shl(LEN_BITS).wrapping_sub(1)).unwrap_or(0)
     }
 
-    fn reset(&mut self) {
-        self.entries.truncate(usize::from(self.clear.saturating_add(2)));
-        self.width = self.initial_width;
+    #[inline]
+    fn start(self) -> usize {
+        usize::try_from(self.place.wrapping_shr(LEN_BITS)).unwrap_or(usize::MAX)
     }
 
-    fn next(&self) -> u16 {
-        u16::try_from(self.entries.len()).unwrap_or(u16::MAX)
-    }
-
-    /// Adds the string of `prefix` extended by `last`, and widens codes when the next one needs
-    /// it. A string is at most one byte longer than its prefix, and the prefix is an earlier
-    /// entry: no chain is longer than the table, and none loops.
-    fn add(&mut self, prefix: u16, last: u8) {
-        if self.entries.len() < MAX_CODES
-            && let Some(&p) = self.entries.get(usize::from(prefix))
-        {
-            let len = p.len.saturating_add(1);
-            self.entries.push(Entry { prefix: Some(prefix), last, first: p.first, len });
-        }
-        let threshold = 1u32.wrapping_shl(self.width);
-        if u32::from(self.next().saturating_add(self.early)) >= threshold && self.width < MAX_WIDTH
-        {
-            self.width = self.width.saturating_add(1);
-        }
+    /// This string, last written at `start`, extended by the byte `last`: which is what the
+    /// output holds from there once the next string is written.
+    #[inline]
+    fn extended(self, start: usize, last: u8) -> Self {
+        let len = self.len();
+        let shift = u32::try_from(len.wrapping_mul(8)).unwrap_or(u32::MAX);
+        let head = self.head | u64::from(last).checked_shl(shift).unwrap_or(0);
+        Self::new(head, start, len.wrapping_add(1))
     }
 }
 
-/// Output capped at a limit, grown fallibly.
+/// Output capped at a limit, grown fallibly: a buffer zeroed ahead of the writing, and the
+/// position written up to.
 struct Output {
-    data: Vec<u8>,
+    buf: Vec<u8>,
+    pos: usize,
     limit: usize,
 }
 
 impl Output {
-    /// Appends the string of `code`, written from its last byte back along its chain, as much
-    /// of it as the limit allows; an error if not all of it fit, or if `code` has no string.
-    fn string(&mut self, table: &Table, code: u16, at: usize) -> Result<(), Error> {
-        let entry = table.entries.get(usize::from(code)).ok_or(Error::BadCode { at })?;
-        if entry.len == 0 {
-            return Err(Error::BadCode { at });
-        }
-        // A literal, with room already reserved: one byte, pushed.
-        if entry.len == 1 && self.data.len() < self.data.capacity() && self.data.len() < self.limit
+    /// Appends `entry`'s string, as much of it as the limit allows; an error if not all of it fit.
+    #[inline]
+    fn string(&mut self, entry: Entry) -> Result<(), Error> {
+        let len = entry.len();
+        if len <= WORD
+            && let Some(to) = self.buf.get_mut(self.pos..).and_then(<[u8]>::first_chunk_mut)
         {
-            self.data.push(entry.last);
+            // Zeros past its end: the next string overwrites them, or `finish` cuts them.
+            *to = entry.head.to_le_bytes();
+            self.pos = self.pos.wrapping_add(len);
             return Ok(());
         }
-        let len = usize::from(entry.len);
-        let room = self.limit.saturating_sub(self.data.len());
-        let fits = len.min(room);
-        let start = self.data.len();
-        let wanted = start.saturating_add(fits);
-        if wanted > self.data.capacity() {
-            let target =
-                wanted.max(self.data.capacity().saturating_mul(2)).max(1024).min(self.limit);
-            let extra = target.saturating_sub(start);
-            self.data.try_reserve(extra).map_err(|_ignored| Error::AllocationFailed)?;
+        self.long(entry, len)
+    }
+
+    fn long(&mut self, entry: Entry, len: usize) -> Result<(), Error> {
+        let fits = len.min(self.limit.saturating_sub(self.pos));
+        let end = self.pos.saturating_add(fits);
+        let ahead = end.saturating_add(WORD);
+        if ahead > self.buf.len() && self.buf.len() < self.limit {
+            let wanted = ahead.max(self.buf.len().saturating_mul(2)).max(1024).min(self.limit);
+            let extra = wanted.saturating_sub(self.buf.len());
+            self.buf.try_reserve(extra).map_err(|_ignored| Error::AllocationFailed)?;
+            self.buf.resize(wanted, 0);
         }
-        self.data.resize(wanted, 0);
-        let written = self.data.get_mut(start..).unwrap_or_default();
-        // Positions len - 1 down to 0; those past what fits are walked, not written.
-        let mut position = len;
-        let mut walk = Some(code);
-        while let Some(c) = walk {
-            let Some(e) = table.entries.get(usize::from(c)) else { break };
-            position = position.saturating_sub(1);
-            if let Some(slot) = written.get_mut(position) {
-                *slot = e.last;
+        if len <= WORD {
+            let to = self.buf.get_mut(self.pos..end).unwrap_or_default();
+            for (to, from) in to.iter_mut().zip(entry.head.to_le_bytes()) {
+                *to = from;
             }
-            walk = e.prefix;
+        } else {
+            self.copy(entry.start(), end, ahead);
         }
+        self.pos = end;
         if fits < len { Err(Error::OutputLimit { limit: self.limit }) } else { Ok(()) }
     }
 
-    fn finish(self, problem: Option<Error>) -> Decoded {
-        Decoded { data: self.data, problem }
+    /// Writes from `pos` to `end` what the output holds from `start`, which is a word or more
+    /// back: a string longer than a word begins at least its length less one back.
+    fn copy(&mut self, start: usize, end: usize, ahead: usize) {
+        let len = end.saturating_sub(self.pos);
+        if len <= SHORT && ahead <= self.buf.len() {
+            let mut at = 0usize;
+            while at < len {
+                let Some((head, tail)) = self.buf.split_at_mut_checked(self.pos.saturating_add(at))
+                else {
+                    return;
+                };
+                let from = head.get(start.saturating_add(at)..).and_then(<[u8]>::first_chunk);
+                let (Some(from), Some(to)) = (from, tail.first_chunk_mut::<WORD>()) else { return };
+                *to = *from;
+                at = at.saturating_add(WORD);
+            }
+            return;
+        }
+        // At most one byte of the string is not written yet when its copy begins: the last, which
+        // is its first (the code being defined).
+        let Some((head, tail)) = self.buf.split_at_mut_checked(self.pos) else { return };
+        let from = head.get(start..).unwrap_or_default();
+        let to = tail.get_mut(..len).unwrap_or_default();
+        for (to, &from) in to.iter_mut().zip(from) {
+            *to = from;
+        }
+        if let (Some(to), Some(&first)) = (to.get_mut(from.len()), from.first()) {
+            *to = first;
+        }
+    }
+
+    fn finish(mut self, problem: Option<Error>) -> Decoded {
+        self.buf.truncate(self.pos);
+        Decoded { data: self.buf, problem }
     }
 }
 
-/// A reader of variable-width codes, most or least significant bit first.
-struct Codes<'a> {
+/// A reader of variable-width codes, most (`MSB`) or least significant bit first.
+struct Codes<'a, const MSB: bool> {
     input: &'a [u8],
-    msb_first: bool,
+    /// The next byte to read into `buf`.
     pos: usize,
-    buf: u32,
+    /// Bits read ahead, the next one highest (`MSB`) or lowest. Past `count` of them may be more,
+    /// the same ones the next refill puts there again.
+    buf: u64,
     count: u32,
-    /// Bits consumed, for error positions.
-    consumed: usize,
 }
 
-impl Codes<'_> {
+impl<const MSB: bool> Codes<'_, MSB> {
+    /// The next code of `width` bits (1 to 12), or `None` when the input has fewer left.
+    #[inline]
     fn read(&mut self, width: u32) -> Option<u16> {
-        while self.count < width {
-            let byte = u32::from(*self.input.get(self.pos)?);
-            self.pos = self.pos.saturating_add(1);
-            if self.msb_first {
-                self.buf = self.buf.wrapping_shl(8) | byte;
-            } else {
-                self.buf |= byte.wrapping_shl(self.count);
+        if self.count < width {
+            self.refill();
+            if self.count < width {
+                return None;
             }
-            self.count = self.count.saturating_add(8);
         }
-        let mask = 1u32.wrapping_shl(width).wrapping_sub(1);
-        let code = if self.msb_first {
-            let shift = self.count.saturating_sub(width);
-            let code = self.buf.checked_shr(shift).unwrap_or(0) & mask;
-            self.buf &= 1u32.wrapping_shl(shift).wrapping_sub(1);
+        let code = if MSB {
+            let code = self.buf.wrapping_shr(64u32.wrapping_sub(width));
+            self.buf = self.buf.wrapping_shl(width);
             code
         } else {
-            let code = self.buf & mask;
-            self.buf = self.buf.checked_shr(width).unwrap_or(0);
+            let code = self.buf & 1u64.wrapping_shl(width).wrapping_sub(1);
+            self.buf = self.buf.wrapping_shr(width);
             code
         };
-        self.count = self.count.saturating_sub(width);
-        self.consumed = self.consumed.saturating_add(usize::try_from(width).unwrap_or(0));
-        u16::try_from(code).ok()
+        self.count = self.count.wrapping_sub(width);
+        u16::try_from(code & 0xFFFF).ok()
+    }
+
+    /// Reads whole bytes until 56 bits or more are there, or the input ends.
+    #[inline]
+    fn refill(&mut self) {
+        if let Some(&word) = self.input.get(self.pos..).and_then(<[u8]>::first_chunk) {
+            self.buf |= if MSB {
+                u64::from_be_bytes(word).wrapping_shr(self.count)
+            } else {
+                u64::from_le_bytes(word).wrapping_shl(self.count)
+            };
+            let bytes = 63u32.wrapping_sub(self.count) / 8;
+            self.pos = self.pos.wrapping_add(usize::try_from(bytes).unwrap_or(0));
+            // Every whole byte there was room for: 56 to 63 bits.
+            self.count = (self.count % 8).wrapping_add(56);
+            return;
+        }
+        while self.count < 56
+            && let Some(&byte) = self.input.get(self.pos)
+        {
+            let byte = u64::from(byte);
+            self.buf |= if MSB {
+                byte.wrapping_shl(56u32.wrapping_sub(self.count))
+            } else {
+                byte.wrapping_shl(self.count)
+            };
+            self.pos = self.pos.wrapping_add(1);
+            self.count = self.count.wrapping_add(8);
+        }
+    }
+
+    /// Where the last code read, of `width` bits, began, in bits.
+    fn last(&self, width: u32) -> usize {
+        let ahead = usize::try_from(self.count.saturating_add(width)).unwrap_or(0);
+        self.pos.saturating_mul(8).saturating_sub(ahead)
     }
 }
 
 /// Decodes LZW `input` of `variant`, keeping at most `limit` bytes of output.
 #[must_use]
 pub fn decode(input: &[u8], variant: Variant, limit: usize) -> Decoded {
-    let mut out = Output { data: Vec::new(), limit };
-    let mut table = match Table::new(variant) {
-        Ok(table) => table,
-        Err(e) => return out.finish(Some(e)),
-    };
-    let mut codes =
-        Codes { input, msb_first: variant.msb_first, pos: 0, buf: 0, count: 0, consumed: 0 };
-    let mut previous: Option<u16> = None;
+    if variant.msb_first {
+        run::<true>(input, variant, limit)
+    } else {
+        run::<false>(input, variant, limit)
+    }
+}
+
+fn run<const MSB: bool>(input: &[u8], variant: Variant, limit: usize) -> Decoded {
+    let mut out = Output { buf: Vec::new(), pos: 0, limit };
+    let mut entries = Vec::new();
+    if entries.try_reserve_exact(MAX_CODES).is_err() {
+        return out.finish(Some(Error::AllocationFailed));
+    }
+    let clear = variant.clear();
+    let early = u32::from(variant.early_change);
+    let first_code = clear.saturating_add(2);
+    let first_width = u32::from(variant.literal_bits.clamp(2, 8)).saturating_add(1);
+    // As many entries as there are codes of the width reached, no more: a file may hold a great many
+    // images of a pixel each, and clearing the whole table for each would cost far more than they do.
+    entries.resize(codes_of(first_width), Entry::NONE);
+    for (byte, entry) in (0..u64::from(clear)).zip(entries.iter_mut()) {
+        *entry = Entry::new(byte, 0, 1);
+    }
+    // The next code to be defined, and the width of the one to be read.
+    let (mut next, mut width) = (first_code, first_width);
+    // The string written last, and where; none (of no length) after a clear code.
+    let (mut previous, mut start) = (Entry::NONE, 0usize);
+    let mut codes = Codes::<MSB> { input, pos: 0, buf: 0, count: 0 };
     loop {
-        let at = codes.consumed;
-        let Some(code) = codes.read(table.width) else {
+        let Some(code) = codes.read(width) else {
             return out.finish(Some(Error::MissingEnd));
         };
-        if code == table.clear {
-            table.reset();
-            previous = None;
+        // The clear code is a power of two, and the end code the one after it.
+        if code & !1 == clear {
+            if code != clear {
+                return out.finish(None);
+            }
+            (next, width) = (first_code, first_width);
+            previous = Entry::NONE;
             continue;
         }
-        if code == table.end() {
-            return out.finish(None);
+        let defined = previous.len() > 0;
+        if code > next || (code == next && !defined) {
+            return out.finish(Some(Error::BadCode { at: codes.last(width) }));
         }
-        let next = table.next();
-        if code > next {
-            return out.finish(Some(Error::BadCode { at }));
-        }
-        if code < next {
-            let first = table.entries.get(usize::from(code)).map(|e| e.first);
-            if let Err(e) = out.string(&table, code, at) {
-                return out.finish(Some(e));
+        if defined && usize::from(next) < MAX_CODES {
+            // The previous string plus the first byte of this one; when this one is the string
+            // being defined (the KwKwK case), its first byte is the previous one's.
+            let of = if code == next { previous } else { entry(&entries, code) };
+            if let Some(slot) = entries.get_mut(usize::from(next)) {
+                *slot = previous.extended(start, of.head.to_le_bytes()[0]);
             }
-            if let (Some(p), Some(first)) = (previous, first) {
-                table.add(p, first);
-            }
-        } else {
-            // The code being defined (the KwKwK case): the previous string plus its own first
-            // byte, added first and then written like any other.
-            let Some(p) = previous else { return out.finish(Some(Error::BadCode { at })) };
-            let Some(first) = table.entries.get(usize::from(p)).map(|e| e.first) else {
-                return out.finish(Some(Error::BadCode { at }));
-            };
-            table.add(p, first);
-            if let Err(e) = out.string(&table, code, at) {
-                return out.finish(Some(e));
+            next = next.wrapping_add(1);
+            // Codes widen when the next one needs it.
+            if u32::from(next).wrapping_add(early) >= 1u32.wrapping_shl(width) && width < MAX_WIDTH
+            {
+                width = width.wrapping_add(1);
+                if entries.len() < codes_of(width) {
+                    entries.resize(codes_of(width), Entry::NONE);
+                }
             }
         }
-        previous = Some(code);
+        previous = entry(&entries, code);
+        start = out.pos;
+        if let Err(e) = out.string(previous) {
+            return out.finish(Some(e));
+        }
     }
+}
+
+/// How many codes there are of `width` bits, at most [`MAX_CODES`].
+fn codes_of(width: u32) -> usize {
+    1usize.wrapping_shl(width).min(MAX_CODES)
+}
+
+/// The entry of `code`.
+#[inline]
+fn entry(table: &[Entry], code: u16) -> Entry {
+    table.get(usize::from(code)).copied().unwrap_or(Entry::NONE)
 }

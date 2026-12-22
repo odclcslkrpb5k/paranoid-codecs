@@ -49,6 +49,8 @@ jpeg-decoder = { version = "=0.3.2", default-features = false, features = ["plat
 # also write the speed fixtures. Never a codec crate's dependency (tools/check-structure rule 5).
 png = { version = "=0.18.1", default-features = false }
 gif = { version = "=0.14.2", default-features = false, features = ["std"] }
+# Likewise for TIFF: Cartouche's decoder until paranoid-tiff, at its pin, without fax and JPEG.
+tiff = { version = "=0.11.3", default-features = false, features = ["deflate", "lzw"] }
 
 # The paranoid Rust rules (docs/plan.md §3). Every member opts in with `[lints] workspace = true`
 # (tools/check-structure enforces it); crates/lint-canary proves each lint below still fires.

@@ -207,6 +207,31 @@ fn png_decode(decoder: &str, data: &[u8]) -> Result<String, String> {
     }
 }
 
+/// The TIFF decode Cartouche makes, for 8 bits a sample.
+fn tiff_decode(decoder: &str, data: &[u8]) -> Result<String, String> {
+    match decoder {
+        "ours" => {
+            let image =
+                paranoid_tiff::decode_metered(data, paranoid_tiff::Limits::default(), &mut 0)
+                    .map_err(|e| e.to_string())?;
+            let size = image.raster.size();
+            Ok(summary(size.width(), size.height(), image.raster.samples()))
+        }
+        "crate" => {
+            let mut d = tiff::decoder::Decoder::new(std::io::Cursor::new(data))
+                .map_err(|e| e.to_string())?
+                .with_limits(tiff::decoder::Limits::unlimited());
+            let (width, height) = d.dimensions().map_err(|e| e.to_string())?;
+            let image = d.read_image().map_err(|e| e.to_string())?;
+            let tiff::decoder::DecodingResult::U8(samples) = image else {
+                return Err("not 8 bits a sample".to_owned());
+            };
+            Ok(summary(width, height, &samples))
+        }
+        _ => Err(format!("no decoder {decoder}: ours or crate")),
+    }
+}
+
 /// Every GIF frame as RGBA, as Cartouche reads an animation.
 fn gif_decode(decoder: &str, data: &[u8]) -> Result<String, String> {
     let mut sum = 0u64;
@@ -385,25 +410,9 @@ fn png_fixture(kind: &str, width: u32, height: u32, seed: u64) -> Result<Vec<u8>
 /// every row is Avg-filtered (`magick`, through libpng, chose Avg for 1079 of 1080 rows of
 /// one of Cartouche's photos).
 fn png_from_pnm(data: &[u8], as_kind: &str) -> Result<Vec<u8>, String> {
-    // The header: magic, width, height and maximum value, separated by whitespace; then one
-    // whitespace byte and the samples.
-    let mut fields = Vec::new();
-    let mut at = 0;
-    while fields.len() < 4 {
-        while data.get(at).is_some_and(u8::is_ascii_whitespace) {
-            at += 1;
-        }
-        let start = at;
-        while data.get(at).is_some_and(|b| !b.is_ascii_whitespace()) {
-            at += 1;
-        }
-        fields.push(std::str::from_utf8(&data[start..at]).map_err(|e| e.to_string())?);
-    }
-    let samples = data.get(at + 1..).ok_or("no samples")?;
-    let n = |s: &str| s.parse::<u32>().map_err(|_e| format!("not a number: {s}"));
-    let (width, height) = (n(fields[1])?, n(fields[2])?);
+    let ([magic, maximum], [width, height], samples) = pnm(data)?;
     let eight = png::BitDepth::Eight;
-    let (colour, depth, samples) = match (fields[0], fields[3], as_kind) {
+    let (colour, depth, samples) = match (magic, maximum, as_kind) {
         ("P6", "255", "" | "avg") => (png::ColorType::Rgb, eight, samples.to_vec()),
         ("P6", "255", "rgba") => (
             png::ColorType::Rgba,
@@ -430,6 +439,58 @@ fn png_from_pnm(data: &[u8], as_kind: &str) -> Result<Vec<u8>, String> {
         w.write_image_data(&samples).map_err(|e| e.to_string())?;
     }
     Ok(out)
+}
+
+/// RGB or grey samples of 8 bits as a TIFF of the tiff crate's: `raw`, or by `lzw` or `deflate`
+/// after horizontal differencing, as most writers have it.
+fn tiff_file(
+    grey: bool,
+    [width, height]: [u32; 2],
+    samples: &[u8],
+    compression: &str,
+) -> Result<Vec<u8>, String> {
+    use tiff::encoder::{Compression, DeflateLevel, Predictor, TiffEncoder, colortype};
+    let (compression, predictor) = match compression {
+        "raw" => (Compression::Uncompressed, Predictor::None),
+        "lzw" => (Compression::Lzw, Predictor::Horizontal),
+        "deflate" => (Compression::Deflate(DeflateLevel::default()), Predictor::Horizontal),
+        _ => return Err(format!("no compression {compression}: raw, lzw or deflate")),
+    };
+    let mut out = std::io::Cursor::new(Vec::new());
+    let mut e = TiffEncoder::new(&mut out)
+        .map_err(|e| e.to_string())?
+        .with_compression(compression)
+        .with_predictor(predictor);
+    if grey {
+        e.write_image::<colortype::Gray8>(width, height, samples)
+    } else {
+        e.write_image::<colortype::RGB8>(width, height, samples)
+    }
+    .map_err(|e| e.to_string())?;
+    Ok(out.into_inner())
+}
+
+/// A PNM's magic and maximum, its width and height, and its samples.
+type Pnm<'a> = ([&'a str; 2], [u32; 2], &'a [u8]);
+
+/// The header: magic, width, height and maximum value, separated by whitespace; then one
+/// whitespace byte and the samples.
+fn pnm(data: &[u8]) -> Result<Pnm<'_>, String> {
+    let mut fields = Vec::new();
+    let mut at = 0;
+    while fields.len() < 4 {
+        while data.get(at).is_some_and(u8::is_ascii_whitespace) {
+            at += 1;
+        }
+        let start = at;
+        while data.get(at).is_some_and(|b| !b.is_ascii_whitespace()) {
+            at += 1;
+        }
+        fields.push(std::str::from_utf8(&data[start..at]).map_err(|e| e.to_string())?);
+    }
+    let samples = data.get(at + 1..).ok_or("no samples")?;
+    let n = |s: &str| s.parse::<u32>().map_err(|_e| format!("not a number: {s}"));
+    Ok(([fields[0], fields[3]], [n(fields[1])?, n(fields[2])?], samples))
 }
 
 fn gif_fixture(kind: &str, width: u32, height: u32, seed: u64) -> Result<Vec<u8>, String> {
@@ -478,12 +539,12 @@ fn gif_fixture(kind: &str, width: u32, height: u32, seed: u64) -> Result<Vec<u8>
 
 fn run(args: &[String]) -> Result<Vec<u8>, String> {
     match args {
-        [_, cmd, decoder, file] if cmd == "png" || cmd == "gif" => {
+        [_, cmd, decoder, file] if ["png", "gif", "tiff"].contains(&cmd.as_str()) => {
             let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-            let line = if cmd == "png" {
-                png_decode(decoder, &data)?
-            } else {
-                gif_decode(decoder, &data)?
+            let line = match cmd.as_str() {
+                "png" => png_decode(decoder, &data)?,
+                "gif" => gif_decode(decoder, &data)?,
+                _ => tiff_decode(decoder, &data)?,
             };
             Ok(format!("{line}\n").into_bytes())
         }
@@ -495,6 +556,16 @@ fn run(args: &[String]) -> Result<Vec<u8>, String> {
             } else {
                 gif_fixture(kind, w, h, seed)
             }
+        }
+        [_, cmd, compression, w, h, seed] if cmd == "tiff-screenshot" => {
+            let n = |s: &String| s.parse::<u32>().map_err(|_e| format!("not a number: {s}"));
+            let (w, h) = (n(w)?, n(h)?);
+            tiff_file(false, [w, h], &screenshot(w, h, u64::from(n(seed)?)), compression)
+        }
+        [_, cmd, file, compression] if cmd == "tiff-from-pnm" => {
+            let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+            let ([magic, _], size, samples) = pnm(&data)?;
+            tiff_file(magic == "P5", size, samples, compression)
         }
         [_, cmd, file, rest @ ..] if cmd == "png-from-pnm" && rest.len() <= 1 => {
             let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;

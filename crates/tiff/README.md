@@ -37,6 +37,9 @@ other or different depths, inks other than CMYK.
   in 21 kinds of pixel, every compression, byte order, cut and option, and decodes them to the samples it
   was given; where libtiff can show the page, both show the same. JPEG pages are equal exactly. Two
   mistakes of libtiff's own are named there and in `tests/decode.rs`, and left out.
+- **Rows are copied, not samples placed,** where the samples lie as the image's do, which is nearly
+  always; uncompressed ones straight from the file. *Why:* placing them one at a time made an
+  uncompressed page take 4 times the instructions (docs/speed.txt).
 - **A sample said to be something else is not alpha.** `ExtraSamples` 0 is a mask or a spot colour, and is
   left out; without the tag, a fourth sample beside RGB is taken for alpha. *Why:* a mask read as alpha
   hides the picture.

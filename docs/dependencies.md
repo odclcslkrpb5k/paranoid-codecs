@@ -11,6 +11,7 @@ These are never linked into a consumer.
 |---|---|---|---|---|
 | `proptest` | =1.12.0 | every crate's tests | Property tests for every parser (TS-16), as in Mainsheet and Cartouche. `default-features = false`, `std` only. | quickcheck: less control over shrinking |
 | `jpeg-decoder` | =0.3.2 | `crates/bench` only (the speed comparison) | The decoder Cartouche uses today, at Cartouche's pin, default features off, in its scalar build (`platform_independent`: no `unsafe` SIMD, like ours); its instruction counts are the bar for Cartouche adopting ours (docs/plan.md §7). Never a codec crate's dependency (tools/check-structure rule 5). MIT/Apache-2.0. | Cartouche's recorded figures: counted another way (perf), on other builds |
+| `tiff` | =0.11.3 | `crates/bench` only (the speed comparison) | The TIFF decoder Cartouche used before paranoid-tiff, at its pin, with `deflate` and `lzw` only; its encoder writes the TIFF fixtures. It brings `half`, `zerocopy` and `quick-error`; none reaches a codec crate (tools/check-structure rule 5). MIT. | Cartouche's recorded figures: as for `jpeg-decoder` |
 | `libfuzzer-sys` | =0.4.13 | `fuzz/` (own workspace and lockfile) | cargo-fuzz's libFuzzer binding (TS-16); builds libFuzzer (C++) at build time, NCSA licence, a reviewed exception in deny.toml. Never shipped. | honggfuzz, afl.rs: the family standardised on cargo-fuzz |
 
 ## Tools in the dev image (`Dockerfile`)

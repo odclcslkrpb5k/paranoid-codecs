@@ -26,11 +26,11 @@ let gif = decode(&input, Variant::gif(min_code_size)?, limit);
   it. The GIF conformance test covers tables left full.
 - **Output is capped by the caller's `limit`, and partial results are kept.** *Why:* as for
   inflate. GIF passes the image's pixel count, and data past it is ignored.
-- **Each table entry knows its length and first byte.** A code's string is written straight into
-  the output, back to front along its chain; a literal is pushed directly. *Why:* the first
-  version built each string in a scratch buffer and reversed it. Writing in place is about twice
-  as fast on long strings. Since each entry extends an earlier one, a chain is never longer than
-  the table and never loops.
+- **A string is a place in the output, not a chain of codes.** Every string but a literal was
+  written once before its code can be used, so an entry keeps where, how long, and its first 8
+  bytes. A string of up to 8 bytes is one store; a longer one is copied. *Why:* walking a chain a
+  byte at a time took 1.5 to 3 times the instructions (docs/speed.txt), and there is no chain left that
+  could loop.
 - **Work is linear in input and output.** Each code writes one string of at most 4096 bytes.
   *Why:* paranoid-gif can then charge an image's LZW work from its data length and pixel count,
   before decoding it.
@@ -38,7 +38,9 @@ let gif = decode(&input, Variant::gif(min_code_size)?, limit);
   - round trips through a reference encoder in every variant;
   - the PDF specification's example;
   - a GIF tutorial's frame, which is independent data for the GIF variant;
-  - early change deciding when codes widen.
+  - early change deciding when codes widen;
+  - a model of whole strings and single bits (`tests/model.rs`), which the decoder must equal on
+    chosen and on arbitrary codes, errors and limits included. The decoder before this one did too.
 
   `Variant::gif` refuses code sizes outside 2 to 8. *Why:* round trips alone could not see a
   flipped bit order or early-change flag (encoder and decoder would agree). The planted bugs
