@@ -155,7 +155,7 @@ step "format" format
 step "clippy" clippy
 step "lint canary" tools/lint-canary
 step "dependencies (cargo-deny, whole graph)" tools/deny
-step "panic sites (reviewed inventory)" tools/panic-sites --check
+step "panic sites (reviewed inventory)" panic-sites --check
 step "tests" tests
 step "release build" release_build
 step "work meters (release timing)" work_meters

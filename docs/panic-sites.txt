@@ -1,69 +1,107 @@
-# Panic sites the release build leaves in the codec crates (tools/panic-sites). Each new line
-# is reviewed: removed, or recorded here with its reason.
+# Panic sites the release build leaves in the codec crates (panic-sites). Each new line is
+# reviewed: removed, or recorded here with its reason. A line names the function whose source makes
+# the call, the function that never returns, and the std function in between.
 #
 # Reviewed 2026-12-20, C0: none. Found and eliminated on the way: an ICC chunk counter that
 # overflowed past 255 chunks (a real panic), enumerate's inherited overflow checks, std's sort
 # and concat in the ICC assembly, a computed div_ceil divisor, and overflow checks in the
 # upsampling filters (now wrapping, which cannot differ for 8-bit sums).
 #
-# Reviewed 2026-12-21, when failed allocations and the threaded JPEG build were added to the list:
-# - RawVec grow_one and RawVecInner do_reserve_and_handle: std's own growth code behind push,
-#   resize and extend. Every one here follows a try_reserve for what it adds, so it never grows.
-#   A crate function allocating infallibly by itself (vec!, with_capacity, to_vec, Box::new)
-#   shows under its own name, and none is accepted. A push, resize or extend without its
-#   try_reserve does NOT add a line if its type is already here: tests/memory.rs is what catches it.
-# - jpeg+threads: std's scoped threads. A thread's few small records (handle_alloc_error), its ending
-#   (panic_cannot_unwind, abort, and a message to standard error), and the scope passing on a band's
-#   panic, which no band has. A thread the system refuses is no panic: Builder::spawn_scoped returns
-#   it, and the bands run on the caller's thread.
-# Reviewed 2026-12-22, when copy_from_slice's was added to the entry points:
-# - len_mismatch_fail in jpeg's idct: the target is cut to the source's own length on the line before.
-#   Four others were replaced by loops; here a loop, or a fixed-size store, took 1.5 to 3% more
-#   instructions.
-ccitt: <alloc::raw_vec::RawVec<u32>>::grow_one -> alloc::raw_vec::handle_error
-ccitt: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error
-gif: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error
-jpeg+threads: <alloc::raw_vec::RawVec<(u8, u8, &[u8])>>::grow_one -> alloc::raw_vec::handle_error
-jpeg+threads: <alloc::raw_vec::RawVec<(usize, usize, usize)>>::grow_one -> alloc::raw_vec::handle_error
-jpeg+threads: <alloc::raw_vec::RawVec<paranoid_jpeg::Component>>::grow_one -> alloc::raw_vec::handle_error
-jpeg+threads: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::Plane>>::grow_one -> alloc::raw_vec::handle_error
-jpeg+threads: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::ScanPart>>::grow_one -> alloc::raw_vec::handle_error
-jpeg+threads: <alloc::raw_vec::RawVec<paranoid_jpeg::output::Source>>::grow_one -> alloc::raw_vec::handle_error
-jpeg+threads: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error
-jpeg+threads: <std::sys::stdio::unix::Stderr as core::io::write::Write>::write_all -> core::slice::index::slice_index_fail
-jpeg+threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::bands<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
-jpeg+threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::bands<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
-jpeg+threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::beside<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
-jpeg+threads: core::ptr::drop_glue::<std::thread::lifecycle::Packet<()>> -> core::panicking::panic_cannot_unwind
-jpeg+threads: core::ptr::drop_glue::<std::thread::lifecycle::Packet<()>> -> std::process::abort
-jpeg+threads: paranoid_jpeg::decoder::finish -> alloc::alloc::handle_alloc_error
-jpeg+threads: paranoid_jpeg::decoder::finish -> core::panicking::panic_cannot_unwind
-jpeg+threads: paranoid_jpeg::decoder::finish -> core::panicking::panic_fmt
-jpeg+threads: paranoid_jpeg::decoder::finish -> std::panic::resume_unwind
-jpeg+threads: paranoid_jpeg::decoder::idct_into -> core::slice::copy_from_slice_impl::len_mismatch_fail
-jpeg+threads: paranoid_jpeg::metered -> alloc::alloc::handle_alloc_error
-jpeg+threads: paranoid_jpeg::metered -> core::panicking::panic_cannot_unwind
-jpeg+threads: paranoid_jpeg::metered -> core::panicking::panic_fmt
-jpeg+threads: paranoid_jpeg::metered -> std::panic::resume_unwind
-jpeg+threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}> -> alloc::alloc::handle_alloc_error
-jpeg+threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}> -> core::panicking::panic_cannot_unwind
-jpeg+threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}> -> core::panicking::panic_fmt
-jpeg+threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}> -> std::panic::resume_unwind
-jpeg: <alloc::raw_vec::RawVec<(u8, u8, &[u8])>>::grow_one -> alloc::raw_vec::handle_error
-jpeg: <alloc::raw_vec::RawVec<(usize, usize, usize)>>::grow_one -> alloc::raw_vec::handle_error
-jpeg: <alloc::raw_vec::RawVec<paranoid_jpeg::Component>>::grow_one -> alloc::raw_vec::handle_error
-jpeg: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::Plane>>::grow_one -> alloc::raw_vec::handle_error
-jpeg: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::ScanPart>>::grow_one -> alloc::raw_vec::handle_error
-jpeg: <alloc::raw_vec::RawVec<paranoid_jpeg::output::Source>>::grow_one -> alloc::raw_vec::handle_error
-jpeg: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error
-jpeg: paranoid_jpeg::decoder::idct_into -> core::slice::copy_from_slice_impl::len_mismatch_fail
-lzw: <alloc::raw_vec::RawVec<paranoid_lzw::Entry>>::grow_one -> alloc::raw_vec::handle_error
-lzw: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error
-pixels: <alloc::raw_vec::RawVec<paranoid_pixels::Raster>>::grow_one -> alloc::raw_vec::handle_error
-pixels: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error
-png: <alloc::raw_vec::RawVec<core::ops::range::Range<usize>>>::grow_one -> alloc::raw_vec::handle_error
-png: <alloc::raw_vec::RawVec<paranoid_png::FoundFrame>>::grow_one -> alloc::raw_vec::handle_error
-png: <alloc::raw_vec::RawVec<paranoid_png::pixels::Pass>>::grow_one -> alloc::raw_vec::handle_error
-png: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error
-tiff: <alloc::raw_vec::RawVec<[u8; 3: usize]>>::grow_one -> alloc::raw_vec::handle_error
-tiff: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error
+# Reviewed 2026-12-22, when the standard's panic-sites replaced our own script (every line anew):
+# - handle_error through push, insert, resize, extend and extend_from_slice, and in grow_one: a
+#   buffer that would have to grow. In every function here a try_reserve for all that is added comes
+#   first (in the caller for png's in_place, jpeg's h2v2 and mcu_blocks, lzw's add), so none
+#   grows. vec!, with_capacity, to_vec, collect and Box::new allocate by themselves: none is accepted.
+#   A second call of the same std function in a function listed here adds no line, nor does a
+#   try_reserve taken away: tests/memory.rs is what catches those.
+# - len_mismatch_fail in jpeg's put_row: the target is cut to the source's own length on the line
+#   before. A loop, or a fixed-size store, took 1.5 to 3% more instructions.
+# - jpeg with threads: std's scoped threads. A thread's few small records (handle_alloc_error; room
+#   for them is tried first), its ending (panic_cannot_unwind, abort, and a message to standard
+#   error, whose slicing is slice_index_fail), a reference count that overflowed (llvm.trap), and
+#   the scope passing on a band's panic, which no band has. A thread the system refuses is no panic:
+#   Builder::spawn_scoped returns it, and the bands run on the caller's thread.
+paranoid-ccitt: <paranoid_ccitt::Decoder>::begin_row -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-ccitt: <paranoid_ccitt::Decoder>::finish -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-gif: <paranoid_gif::State>::image -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-gif: <paranoid_gif::State>::image -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-inflate: <paranoid_inflate::Output>::grow_to -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-jpeg features=threads: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::Plane>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jpeg features=threads: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::ScanPart>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jpeg features=threads: <alloc::raw_vec::RawVec<paranoid_jpeg::output::Source>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jpeg features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::bands<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-jpeg features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::bands<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-jpeg features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::bands<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-jpeg features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::bands<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-jpeg features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::bands<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-jpeg features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::bands<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-jpeg features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::beside<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-jpeg features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::beside<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-jpeg features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_jpeg::parallel::beside<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-jpeg features=threads: paranoid_jpeg::assemble_icc -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-jpeg features=threads: paranoid_jpeg::decoder::mcu_blocks -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jpeg features=threads: paranoid_jpeg::idct::put_row -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <[u8]>::copy_from_slice)
+paranoid-jpeg features=threads: paranoid_jpeg::output::h2v2 -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::decoder::finish::{closure#1}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::bands::<paranoid_jpeg::output::assemble::{closure#3}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-jpeg features=threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-jpeg features=threads: paranoid_jpeg::push::<paranoid_jpeg::Component> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jpeg: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::Plane>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jpeg: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::ScanPart>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jpeg: <alloc::raw_vec::RawVec<paranoid_jpeg::output::Source>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jpeg: paranoid_jpeg::assemble_icc -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-jpeg: paranoid_jpeg::decoder::mcu_blocks -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jpeg: paranoid_jpeg::idct::put_row -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <[u8]>::copy_from_slice)
+paranoid-jpeg: paranoid_jpeg::output::h2v2 -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-jpeg: paranoid_jpeg::push::<paranoid_jpeg::Component> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-lzw: <paranoid_lzw::Output>::string -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-lzw: <paranoid_lzw::Table>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-lzw: <paranoid_lzw::Table>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-pixels: <paranoid_pixels::pyramid::Pyramid>::level_for -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-pixels: paranoid_pixels::pyramid::halve -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-png: <alloc::raw_vec::RawVec<paranoid_png::pixels::Pass>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-png: paranoid_png::parse -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-png: paranoid_png::parse -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::insert)
+paranoid-png: paranoid_png::parts -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-png: paranoid_png::pixels::decode -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-png: paranoid_png::pixels::in_place -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-png: paranoid_png::pixels::strip_in_place -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-png: paranoid_png::push::<core::ops::range::Range<usize>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-png: paranoid_png::push::<paranoid_png::FoundFrame> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-tiff: paranoid_tiff::convert::palette -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-tiff: paranoid_tiff::joined -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)

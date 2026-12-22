@@ -1,0 +1,12 @@
+# The builds whose panic sites are listed (panic-sites; the inventory is docs/panic-sites.txt).
+# tools/check-structure refuses a product crate missing here.
+paranoid-pixels
+# Twice: as Mainsheet builds it, and with the threads Cartouche asks for.
+paranoid-jpeg
+paranoid-jpeg features=threads
+paranoid-inflate
+paranoid-lzw
+paranoid-png
+paranoid-gif
+paranoid-ccitt
+paranoid-tiff

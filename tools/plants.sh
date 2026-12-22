@@ -335,3 +335,10 @@ plant_tiff_bytes_read_for_nothing() {
 plant_tiff_missing_strip_unnoticed() {
   sed -i 's/^    let whole = sound \&\& data\.len() >= expected;$/    let whole = sound \&\& data.len() <= expected;/' crates/tiff/src/unpack.rs
 }
+plant_bytes_pushed_unreserved() {
+  # A Vec<u8> grows in code std holds compiled: once, no line of the inventory showed it.
+  printf '\n/// Planted.\npub fn planted(v: &mut Vec<u8>) {\n    v.push(1);\n}\n' >> crates/tiff/src/lib.rs
+}
+plant_crate_without_panic_list() {
+  sed -i '/^paranoid-tiff$/d' tools/panic-crates.txt
+}

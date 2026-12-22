@@ -100,7 +100,7 @@ fn range_limit(x: W) -> u8 {
 
 // The loads and stores below index fixed 64-entry arrays with indices from loops over 0..8
 // (row × 8 + column): always in bounds, and inlined so the compiler sees it and removes the
-// checks. tools/panic-sites, in the gate, would show any check left.
+// checks. panic-sites, in the gate, would show any check left.
 
 /// A coefficient, dequantised when it was stored (`coef × quant`, which fits C's int exactly:
 /// 32767 × 65535 < 2^31).

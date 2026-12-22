@@ -63,13 +63,13 @@ RUN : paranoid-codecs-dev \
  && cargo deny --version && cargo nextest --version && cargo mutants --version
 
 # The standard's own gate tools (docs/tool-reviews.md), built from a reviewed commit: the
-# planted-bug runner and the small checks. The gate refuses a commit here with
+# planted-bug runner, the panic inventory and the small checks. The gate refuses a commit here with
 # no review on record.
-ARG PARANOID_TOOLS_REV=6281f36de5e8b85dabcc1c329f80ade6b20b0e44
+ARG PARANOID_TOOLS_REV=ffae2faebb04f066c1b4bc926e34b473a8d748bf
 RUN : paranoid-codecs-dev \
  && cargo install --quiet --locked --root /usr/local \
       --git https://github.com/odclcslkrpb5k/paranoid-typescript --rev "${PARANOID_TOOLS_REV}" \
-      prove-checks rust-checks \
+      prove-checks panic-sites rust-checks \
  && rm -rf /opt/cargo/registry /opt/cargo/git
 
 # Fuzzing (TS-16): cargo-fuzz built at an exact version with its own lockfile, and one pinned

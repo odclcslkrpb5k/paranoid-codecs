@@ -188,7 +188,7 @@ shellcheck, plants still apply, format, clippy, lint canary, cargo-deny over the
 panic sites (reviewed inventory, `docs/panic-sites.txt`), tests with a per-binary floor, release
 build, fuzz crate check. It stamps the tree; `.githooks/pre-push` refuses an unstamped tip.
 `prove-checks` plants one bug per control (tools/plants.sh) and checks that the gate fails at that
-step, for that reason. It and `rust-checks` are the standard's own tools
+step, for that reason. It, `panic-sites` and `rust-checks` are the standard's own tools
 (docs/tool-reviews.md).
 
 Conformance runs as a test (`crates/jpeg/tests/conformance.rs`): synthetic images encoded by

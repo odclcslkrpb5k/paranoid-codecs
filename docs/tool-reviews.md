@@ -4,6 +4,22 @@ The tools this gate takes from the standard (paranoid-typescript, tools/rust), a
 Dockerfile pins, each reviewed before adoption (AD-7). `rust-checks tool-reviews` refuses a pin with
 no review here. What each replaced, and any verdict that differs, is explained.
 
+## ffae2faebb04f066c1b4bc926e34b473a8d748bf
+
+From: 6281f36de5e8b85dabcc1c329f80ade6b20b0e44
+Ran: the whole difference read; `panic-sites` on this tree with 20 changes, 2026-12-22. It listed a
+new `vec!` in both builds of paranoid-jpeg, byte and wide pushes, `format!`, `with_capacity`,
+`Box::new`, `to_vec` and `collect`, in a private function and in a closure too; a function inlined by
+force, and one that only reserves, changed nothing.
+Found: nothing. Its author asked whether one of the three functions it knows by name can be reached by
+code that handles the failure. None can: in std 1.99.1 each returns no `Result` and ends the program
+itself. Not seen, as its README says: a generic function no listed crate calls, and `HashMap`, which
+clippy.toml bans here.
+
+What was replaced: tools/panic-sites. It listed std's growth functions once for a crate, so that a new
+unreserved push of a known type showed nowhere, and it never saw one of bytes. The builds are now
+tools/panic-crates.txt. `test-floor` also refuses a floor lower than the tests there are.
+
 ## 6281f36de5e8b85dabcc1c329f80ade6b20b0e44
 
 From: none
@@ -22,7 +38,8 @@ What was replaced:
 - Not adopted: `panic-sites`, at this commit. It lists a function once for each kind of panic, whether
   it calls the entry point itself or through std, so a new `vec!` in a function that already reserves
   adds no line: the plant infallible_allocation was not caught in the build without threads. Ours
-  names std's function for the latter, and catches it. Reported to the standard on 2026-12-22. It found
+  names std's function for the latter, and catches it. Reported to the standard on 2026-12-22, and
+  corrected in the commit above. It found
   that ours lacked `copy_from_slice`'s entry point, which is added.
 - `rust-checks`: tools/check-test-floor, the hidden-character scan in `check`, and two rules of
   tools/check-structure (members' lints and profiles; explained constants). It passes over constants

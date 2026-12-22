@@ -56,6 +56,15 @@ for dir in crates/*/; do
   grep -qx '## Decisions' "$readme" || bad "$readme: no \"## Decisions\" section"
 done
 
+# 1d. Every product crate is in the panic inventory's list: the inventory cannot tell that one is
+#     missing, and its panics would go unreviewed.
+for dir in crates/*/; do
+  dir=${dir%/}
+  is_fixture "$dir" && continue
+  name=$(sed -nE 's/^name = "([^"]+)"$/\1/p' "$dir/Cargo.toml" | head -n1)
+  grep -qxF "$name" tools/panic-crates.txt || bad "tools/panic-crates.txt: $name is not listed"
+done
+
 # 2. Every external requirement is an exact `=` pin (TC-3).
 awk '
   /^\[workspace\.dependencies\]$/ { deps = 1; next }

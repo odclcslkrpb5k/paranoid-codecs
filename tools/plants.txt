@@ -36,7 +36,7 @@ misspelled_lint|clippy|unknown lint: .clippy::dbg_macroo.
 lint_without_canary|lint canary|configured lints \(<\) and canary markers \(>\) differ
 lint_group_without_priority|lint canary|lint groups need a negative priority
 disallowed_license_in_dev_dependency|dependencies (cargo-deny, whole graph)|MPL-2.0
-new_panic_site|panic sites (reviewed inventory)|pixels: paranoid_pixels::planted -> core::cell::panic_already
+new_panic_site|panic sites (reviewed inventory)|new: .*paranoid_pixels::planted -> core::cell::panic_already
 failing_test|tests|planted
 deleted_test|tests|has [0-9]+ tests and a floor of [0-9]+
 rounding_differs_from_libjpeg|tests|samples differ
@@ -50,7 +50,7 @@ jpeg_fill_read_again|work meters (release timing)|0xFF
 jpeg_bad_code_unnoticed|tests|difference_of_more_than_eleven
 png_failing_data_dropped|tests|damaged_image_data_decodes
 png_nothing_decoded_shown|tests|damaged_image_data_decodes
-infallible_allocation|panic sites (reviewed inventory)|jpeg: paranoid_jpeg::metered -> alloc::raw_vec::handle_error
+infallible_allocation|panic sites (reviewed inventory)|new: .*paranoid-jpeg: paranoid_jpeg::output::assemble -> alloc::raw_vec::handle_error
 log_committed|structure|docs/planted.log: a log is committed
 limits_ignored|tests|limits_refuse_before_decoding
 truncation_unreported|tests|a_scan_that_runs_out_of_data_is_incomplete_though_the_file_ends_well
@@ -96,3 +96,5 @@ tiff_alpha_left_in|tests|samples_that_are_not_said_to_be_alpha
 tiff_checksum_unread|tests|a_last_strip_with_rows_to_spare
 tiff_bytes_read_for_nothing|tests|work_is_charged_for_every_strip
 tiff_missing_strip_unnoticed|tests|a_file_cut_short_shows_what_is_there
+bytes_pushed_unreserved|panic sites (reviewed inventory)|new: .*paranoid_tiff::planted -> alloc::raw_vec::handle_error
+crate_without_panic_list|structure|paranoid-tiff is not listed
