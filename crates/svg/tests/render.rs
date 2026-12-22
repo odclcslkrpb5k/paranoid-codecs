@@ -507,10 +507,49 @@ fn gradients_paint_what_their_stops_say_and_none_goes_on_for_ever() {
     // Seen from a side, that side is shorter.
     let aside = radial("fx='.25'");
     assert_eq!(aside, [230, 14, 94, 179, 247]);
+    // Beside the middle both ways, and beginning within a circle or past the last: worked out apart, by
+    // trying every circle for the greatest through the pixel.
+    for (own, expected) in [
+        ("fx='0.25' fy='0.3' fr='0.1' r='0.5'", [218, 54, 90, 171, 246]),
+        ("fx='0.6' fy='0.2' fr='0' r='0.5'", [245, 154, 105, 142, 240]),
+        ("fx='0.5' fy='0.5' fr='0.4' r='0.2'", [0, 221, 255, 158, 0]),
+    ] {
+        let got = radial(own);
+        let far = got.iter().zip(expected).any(|(a, b)| a.abs_diff(b) > 1);
+        assert!(!far, "{own}: {got:?}, not {expected:?}");
+    }
+    // Neither circle within the other: a cone, here from the left edge opening to the right, and nothing
+    // beside it.
+    let cone = "<radialGradient id='g' cx='.75' r='.25' fx='0'><stop/></radialGradient>\
+                <radialGradient id='h' cx='.75' r='.25' fx='0'>S</radialGradient>";
+    let cone = cone.replace('S', stops);
+    let rect = "<rect width='20' height='20' fill='url(#h)'/>";
+    let file = svg("width='20' height='20'", &format!("{cone}{rect}"));
+    let image = draw(&file, Limits::default()).0.unwrap();
+    // It is as wide as 1 to the root of 8 either way: at 15.5, 5.5 up and down from the middle.
+    let open: Vec<usize> = (0..20).filter(|&y| at(&image, 15, y)[3] > 0).collect();
+    assert_eq!(open, (5..=14).collect::<Vec<_>>());
+    assert!(
+        at(&image, 19, 10) == RED && at(&image, 1, 10)[3] == 255 && at(&image, 1, 2) == NOTHING
+    );
     // Faint stops, and the shape's own opacity on top.
     let faint =
         "<linearGradient id='g'><stop stop-color='red' stop-opacity='.5'/></linearGradient>";
     assert_eq!(row(faint, "fill-opacity='.5'")[2], [255, 0, 0, 64]);
+    // Mixed as light: worked out apart, by sRGB's own curve.
+    for (from, to, expected) in [
+        ("#ff0008", "lime", [[252, 44, 8], [221, 143, 6], [183, 192, 4], [130, 228, 2]]),
+        ("black", "rgb(20,60,255)", [[1, 4, 44], [6, 29, 143], [12, 43, 192], [17, 53, 228]]),
+    ] {
+        let gradient = format!(
+            "<linearGradient id='g' color-interpolation='linearRGB'><stop stop-color='{from}'/>\
+             <stop offset='1' stop-color='{to}'/></linearGradient>"
+        );
+        for (got, expected) in row(&gradient, "").iter().zip(expected) {
+            let far = got.iter().zip(expected).any(|(a, b)| a.abs_diff(b) > 1);
+            assert!(!far, "{from} to {to}: {got:?}, not {expected:?}");
+        }
+    }
     // Links: the nearest that says it; not for ever; not to itself; none without stops.
     let blue = [[0, 0, 255, 255]; 5];
     assert_eq!(row("<linearGradient id='g'/>", ""), blue);
@@ -592,6 +631,16 @@ fn clips_and_masks_let_through_what_they_say() {
     near(mask("x='.25' width='.25'", &white("")), 5.0);
     near(mask("maskContentUnits='objectBoundingBox'", &white("").replace("'20'", "'.25'")), 0.0);
     near(mask("width='0'", &white("")), 0.0);
+    near(mask("height='0'", &white("")), 0.0);
+    near(mask("height='.25' y='.4'", &white("")), 20.0);
+    // One that has no colour is masked by none; a layer's own opacity counts once.
+    near(
+        middle(
+            "<mask id='m'>W</mask>".replace('W', &white("")).as_str(),
+            "mask='url(#m)' opacity='.5'",
+        ),
+        20.0 * 128.0 / 255.0,
+    );
     near(mask("", ""), 0.0);
     near(mask("mask='url(#m)'", &white("")), 20.0);
     // Green is lighter than blue.
@@ -627,6 +676,54 @@ fn layers_blend_with_what_is_under_them() {
         let got = blend(mode);
         let far = got.iter().zip([r, g, b, 255]).any(|(a, b)| a.abs_diff(b) > 1);
         assert!(!far, "{mode}: {got:?}");
+    }
+    // The modes that mix the three colours, and the one with roots: worked out apart, by the formulas
+    // of W3C's Compositing and Blending 1.
+    let modes = ["soft-light", "hue", "saturation", "color", "luminosity"];
+    for (under, above, all) in [
+        (
+            "200,100,50",
+            "100,200,50",
+            [[191, 134, 26], [71, 171, 21], [200, 100, 50], [71, 171, 21], [229, 129, 79]],
+        ),
+        (
+            "40,250,10",
+            "250,240,20",
+            [[98, 252, 2], [186, 178, 0], [45, 246, 16], [186, 178, 0], [170, 255, 158]],
+        ),
+        (
+            "10,20,250",
+            "255,255,120",
+            [[36, 63, 250], [48, 48, 0], [24, 30, 159], [48, 48, 0], [238, 239, 255]],
+        ),
+        (
+            "90,90,90",
+            "30,200,120",
+            [[45, 125, 87], [90, 90, 90], [90, 90, 90], [0, 139, 74], [140, 140, 140]],
+        ),
+    ] {
+        for (mode, [r, g, b]) in modes.into_iter().zip(all) {
+            let got = on(
+                &format!("rgb({under})"),
+                &format!("fill='rgb({above})' style='mix-blend-mode:{mode}'"),
+            );
+            let far = got.iter().zip([r, g, b, 255]).any(|(a, b)| a.abs_diff(b) > 1);
+            assert!(!far, "{mode} of {above} on {under}: {got:?}, not {r} {g} {b}");
+        }
+    }
+    // Where neither covers all, each shows by itself too.
+    for (mode, expected) in [
+        ("multiply", [141, 114, 37, 194]),
+        ("soft-light", [176, 132, 42, 194]),
+        ("hue", [138, 143, 41, 194]),
+    ] {
+        let got = pixel(&format!(
+            "<rect width='20' height='20' fill='rgb(200,100,50)' fill-opacity='.6'/>\
+             <rect width='20' height='20' fill='rgb(100,200,50)' fill-opacity='.4' \
+             style='mix-blend-mode:{mode}'/>"
+        ));
+        let far = got.iter().zip(expected).any(|(a, b)| a.abs_diff(b) > 2);
+        assert!(!far, "{mode}: {got:?}, not {expected:?}");
     }
     // Only a style may ask for it.
     assert_eq!(on("red", "fill='blue' mix-blend-mode='multiply'"), [0, 0, 255, 255]);

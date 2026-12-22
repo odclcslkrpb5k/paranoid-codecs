@@ -25,6 +25,5 @@ painting/stroke-dashoffset/mm-units: dashes on a circle: ours end within 0.05 of
 painting/stroke-dashoffset/negative-value: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
 painting/stroke-dashoffset/percent-units: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
 painting/stroke-dashoffset/px-units: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
-paint-servers/radialGradient/focal-point-correction: a focal point past the circle is moved to its edge, as SVG 1.1 has it; resvg draws a cone
 masking/mask/recursive-on-child: masks that lead back to each other: which link is left out is not defined, as the drawing itself says
 masking/mask/recursive-on-self: masks that lead back to each other: which link is left out is not defined, as the drawing itself says

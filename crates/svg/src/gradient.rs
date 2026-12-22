@@ -9,10 +9,6 @@ use paranoid_vector::{Meter, Point, Transform};
 const COLOURS: usize = 1024;
 /// Units of work a colour kept.
 const COLOUR_WORK: u64 = 8;
-/// The nearest a focal point may be to the edge of the circle, of its radius: past it no colour is
-/// the nearest.
-const FOCAL_REACH: f64 = 0.9999;
-
 /// A colour somewhere along a gradient, at 0 to 1.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Stop {
@@ -84,14 +80,6 @@ impl Gradient {
         let Some(from_pixels) = to_pixels.inverse() else { return Ok(None) };
         let count = u64::try_from(COLOURS.saturating_add(stops.len())).unwrap_or(u64::MAX);
         meter.spend(count.saturating_mul(COLOUR_WORK))?;
-        let shape = match shape {
-            Shape::Linear => shape,
-            Shape::Radial { focus, radius } => {
-                let away = focus.x.hypot(focus.y);
-                let by = if away > FOCAL_REACH { FOCAL_REACH / away } else { 1.0 };
-                Shape::Radial { focus: Point::new(focus.x * by, focus.y * by), radius }
-            }
-        };
         let mixed = |stop: &Stop| {
             let part = |v: u8| f64::from(v) / 255.0;
             let [r, g, b] = stop.colour.rgb.map(part).map(|v| if light { to_light(v) } else { v });
@@ -147,10 +135,11 @@ impl Gradient {
         let step = (self.from_pixels.a, self.from_pixels.b);
         move || {
             let t = match self.shape {
-                Shape::Linear => p.x,
+                Shape::Linear => Some(p.x),
                 Shape::Radial { focus, radius } => between(p, focus, radius),
             };
             p = Point::new(p.x + step.0, p.y + step.1);
+            let Some(t) = t else { return [0; 4] };
             let t = match self.spread {
                 Spread::Pad if t < 0.0 => return self.ends[0],
                 Spread::Pad if t > 1.0 => return self.ends[1],
@@ -167,21 +156,30 @@ impl Gradient {
 }
 
 /// How far `p` is from the circle at `focus` of `radius` (0) to the unit circle (1): the greatest t whose
-/// circle, between those two and past them, goes through it and has a radius.
-fn between(p: Point, focus: Point, radius: f64) -> f64 {
+/// circle, between those two and past them, goes through it and has a radius. When neither circle is
+/// within the other all of them make a cone, and beside it there is none (SVG 2, 14.2.3).
+fn between(p: Point, focus: Point, radius: f64) -> Option<f64> {
     let (dx, dy) = (p.x - focus.x, p.y - focus.y);
     let grown = 1.0 - radius;
     // a·t² − 2b·t + c = 0.
     let a = focus.x * focus.x + focus.y * focus.y - grown * grown;
     let b = radius * grown - dx * focus.x - dy * focus.y;
     let c = dx * dx + dy * dy - radius * radius;
-    if a.abs() < 1e-9 {
-        return c / (2.0 * b);
+    let there = |t: &f64| radius + t * grown >= 0.0;
+    if a.abs() < 1e-9 && b.abs() < 1e-9 {
+        // One circle twice: before it within, after it without.
+        return Some(if c < 0.0 { -1.0 } else { 2.0 });
     }
-    let root = (b * b - a * c).max(0.0).sqrt();
-    let (one, other) = ((b + root) / a, (b - root) / a);
+    if a.abs() < 1e-9 {
+        return Some(c / (2.0 * b)).filter(there);
+    }
+    let square = b * b - a * c;
+    if square < 0.0 {
+        return None;
+    }
+    let (one, other) = ((b + square.sqrt()) / a, (b - square.sqrt()) / a);
     let (less, more) = if one < other { (one, other) } else { (other, one) };
-    if radius + more * grown >= 0.0 { more } else { less }
+    Some(more).filter(there).or(Some(less).filter(there))
 }
 
 /// Puts stops in order: none before 0 or after 1, nor before the one before it.
