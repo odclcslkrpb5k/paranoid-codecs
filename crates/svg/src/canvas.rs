@@ -77,6 +77,11 @@ impl Area {
         self.width.saturating_mul(self.height)
     }
 
+    /// The first pixel, across and down, and how many.
+    pub(crate) fn sides(&self) -> ((usize, usize), (usize, usize)) {
+        ((self.x, self.y), (self.width, self.height))
+    }
+
     fn rows(&self) -> std::ops::Range<usize> {
         self.y..self.y.saturating_add(self.height)
     }
@@ -134,7 +139,7 @@ pub(crate) fn part(a: u8, b: u8) -> u8 {
 
 /// `source` over `under`, both multiplied by their alpha.
 #[inline]
-fn over(source: [u8; 4], under: [u8; 4]) -> [u8; 4] {
+pub(crate) fn over(source: [u8; 4], under: [u8; 4]) -> [u8; 4] {
     let left = 255u8.wrapping_sub(source[3]);
     let mut out = source;
     for (to, under) in out.iter_mut().zip(under) {
@@ -186,6 +191,15 @@ impl Canvas {
     pub(crate) fn new(area: Area, meter: &mut Meter) -> Result<Self, Error> {
         spend(meter, area.pixels(), LAYER_WORK)?;
         Ok(Self { area, pixels: zeroed(area.pixels(), [0; 4])? })
+    }
+
+    /// One of these pixels, row by row: as many as the area has.
+    pub(crate) fn of(area: Area, pixels: Vec<[u8; 4]>) -> Option<Self> {
+        (pixels.len() == area.pixels()).then_some(Self { area, pixels })
+    }
+
+    pub(crate) fn into_pixels(self) -> Vec<[u8; 4]> {
+        self.pixels
     }
 
     pub(crate) fn area(&self) -> Area {

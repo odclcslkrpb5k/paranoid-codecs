@@ -69,6 +69,8 @@ pub(crate) struct Drawing<'s> {
     /// The elements `use` is bringing in, one within the other.
     used: Vec<usize>,
     pub(crate) complete: bool,
+    /// Pictures that filters keep while others within them are done.
+    pub(crate) held: usize,
 }
 
 fn read<'t>(data: &'t [u8], meter: &mut Meter) -> Result<paranoid_xml::Text<'t>, Error> {
@@ -155,6 +157,7 @@ fn render_metered(
         used: Vec::new(),
         measured: None,
         within: Vec::new(),
+        held: 0,
         complete: document.complete && text.problem.is_none(),
     };
     push(&mut drawing.layers, canvas)?;
@@ -231,7 +234,7 @@ impl<'s> Drawing<'s> {
         Ok(())
     }
 
-    fn element(&mut self, i: usize, around: &Place<'s, '_>) -> Result<(), Error> {
+    pub(crate) fn element(&mut self, i: usize, around: &Place<'s, '_>) -> Result<(), Error> {
         self.meter.spend(VISIT_WORK)?;
         let Some(tag) = self.document.elements.get(i).map(|element| element.tag) else {
             return Ok(());
@@ -281,6 +284,31 @@ impl<'s> Drawing<'s> {
             Tag::ClipPath
             | Tag::Defs
             | Tag::Filter
+            | Tag::FeBlend
+            | Tag::FeColorMatrix
+            | Tag::FeComponentTransfer
+            | Tag::FeComposite
+            | Tag::FeConvolveMatrix
+            | Tag::FeDiffuseLighting
+            | Tag::FeDisplacementMap
+            | Tag::FeDistantLight
+            | Tag::FeDropShadow
+            | Tag::FeFlood
+            | Tag::FeFuncA
+            | Tag::FeFuncB
+            | Tag::FeFuncG
+            | Tag::FeFuncR
+            | Tag::FeGaussianBlur
+            | Tag::FeImage
+            | Tag::FeMerge
+            | Tag::FeMergeNode
+            | Tag::FeMorphology
+            | Tag::FeOffset
+            | Tag::FePointLight
+            | Tag::FeSpecularLighting
+            | Tag::FeSpotLight
+            | Tag::FeTile
+            | Tag::FeTurbulence
             | Tag::LinearGradient
             | Tag::Marker
             | Tag::Mask
@@ -336,7 +364,7 @@ impl<'s> Drawing<'s> {
 
     /// The picture is not whole when an element asks for what is not drawn yet.
     fn note_undrawn(&mut self, given: &ByKey<&'s str>) {
-        let undrawn = [Key::Filter, Key::Marker, Key::MarkerStart, Key::MarkerMid, Key::MarkerEnd];
+        let undrawn = [Key::Marker, Key::MarkerStart, Key::MarkerMid, Key::MarkerEnd];
         let asks =
             |key| given.get(key).is_some_and(|v| !matches!(v.trim(), "none" | "normal" | ""));
         // What a `use` or marker is painted with, asked for by what it brings in.

@@ -431,6 +431,22 @@ plant_svg_missing_letters_in_silence() {
   # A letter no font has is left out, and the picture is called whole.
   sed -i 's/^        self\.complete = false;\n        Ok(own\.map/&/;/^        if let Some(found) = glyph(self, other) {$/,/^        Ok(own/s/^        self\.complete = false;$/        self.complete \&= true;/' crates/svg/src/text.rs
 }
+plant_svg_matrix_costs_as_one() {
+  # A filter's matrix of thousands of cells is charged as none.
+  sed -i '/^        let each = count(matrix\.values\.len())/s/(PLAIN_WORK)/(0)/' crates/svg/src/effects.rs
+}
+plant_svg_filter_frame_unbounded() {
+  # The frame a filter works on grows with the numbers in the file, not with the picture.
+  sed -i 's/^        let most = (((high\.x - low\.x) \/ 2\.0)\.max(1\.0), ((high\.y - low\.y) \/ 2\.0)\.max(1\.0));$/        let most = (9000.0f64, 9000.0f64);/' crates/svg/src/filter.rs
+}
+plant_svg_filter_loops() {
+  # An element shown by its own filter is filtered again, and again.
+  sed -i 's/^            if self\.within\.contains(&element) {$/            if self.within.contains(\&element) \&\& self.within.len() > 99 {/' crates/svg/src/filter.rs
+}
+plant_svg_filter_keeps_all() {
+  # Every picture a filter makes on its way is kept, however many.
+  sed -i 's/^const MAX_HELD: usize = 24;$/const MAX_HELD: usize = 24_000;/' crates/svg/src/filter.rs
+}
 # Fonts (docs/plan.md §4.1j).
 plant_font_components_free() {
   # A glyph within a glyph costs nothing, so that eight deep multiply without end.

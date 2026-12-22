@@ -19,8 +19,8 @@ what is not drawn yet.
 
 | | |
 |---|---|
-| Now | paths and basic shapes, fill, stroke, dashes; gradients; clip paths, masks, blending; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; text from left to right, along paths too; style sheets, `style`, `important`; colours of CSS 3 and 4 |
-| Next | text from right to left, from top to bottom, with marks; variable and coloured fonts; filters, patterns, markers, images |
+| Now | paths and basic shapes, fill, stroke, dashes; gradients; clip paths, masks, blending; filters; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; text from left to right, along paths too; style sheets, `style`, `important`; colours of CSS 3 and 4 |
+| Next | text from right to left, from top to bottom, with marks; variable and coloured fonts; patterns, markers, images |
 
 The scoreboard is resvg's own test suite: 1820 small drawings, each with its picture
 (`tests/suite.rs`). `tests/suite-not-yet.txt` lists those that wait for a later stage;
@@ -71,3 +71,16 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
 - **Letters are shaped by runs of one font and size.** *Why:* as browsers do; resvg also kerns across them.
 - **A place along a path is exact.** resvg finds it to within half a unit, so its letters stand a little
   otherwise there; `tests/suite-differs.txt` says by how much at most.
+- **A filter works on a frame,** the part of its region that can change what shows: at most four times the
+  picture. *Why:* a file may ask for any region and any radius. What is further from the picture than
+  half its size does not count, so a blur wider than that is a little too faint near the edge.
+- **No effect costs more for a larger radius.** Blurs are three running sums, the least and greatest are found
+  by blocks. A matrix is charged by its cells, noise by its octaves (12 at most).
+- **At most 24 pictures are kept between a filter's steps,** each let go after its last use. *Why:* a step may
+  name any step before it.
+- **At a slant a filter works in the element's own directions,** in pixels as large as the picture's, and the
+  result is laid on slanted.
+- **What a blur spreads past the edge of its frame is gone,** also for the next of its three passes. *Why:* as
+  browsers do; keeping it would take three times the work, for 2 levels of 255 at that edge.
+- **`BackgroundImage`, `FillPaint` and `StrokePaint` are names of nothing,** so what was made last is taken, as
+  browsers do.

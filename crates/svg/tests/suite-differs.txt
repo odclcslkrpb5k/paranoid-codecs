@@ -74,3 +74,9 @@ text/tref/link-to-a-non-text-element: (up to 47) `tref` (gone from SVG 2) brings
 text/tspan/mixed-font-size: (up to 34) letters of two sizes are not kerned with each other, as in browsers
 text/tspan/text-shaping-across-multiple-tspan-2: (up to 25) letters of two fonts are not kerned with each other, as in browsers
 text/text-decoration/tspan-decoration: (up to 3) edges a little apart: strokes thinner than a pixel, which ours cover exactly
+filters/feDiffuseLighting/complex-transform: (up to 27) at a slant: how many pixels a unit is while a filter works is not said; ours are as many as the picture's along each axis
+filters/feSpotLight/complex-transform: (up to 24) as filters/feDiffuseLighting/complex-transform
+filters/feFlood/complex-transform: (up to 7) as filters/feDiffuseLighting/complex-transform: edges
+filters/fePointLight/primitiveUnits=objectBoundingBox: a lamp's place is in `primitiveUnits` (Filter Effects 1, 9.20); resvg takes it as it is
+filters/feSpotLight/primitiveUnits=objectBoundingBox: a lamp's place is in `primitiveUnits` (Filter Effects 1, 9.21); resvg takes it as it is
+filters/feImage/self-recursive: (up to 65) a filter that shows what it is on: ours brings it in as any other element, without the filter

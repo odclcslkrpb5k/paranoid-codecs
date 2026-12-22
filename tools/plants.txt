@@ -123,6 +123,10 @@ svg_clipped_twice|tests|FAIL .* clips_and_masks_let_through
 svg_values_read_for_nothing|work meters (release timing)|a gradient of long values
 svg_fonts_sought_for_nothing|tests|FAIL .* fonts_are_asked_for_once_and_no_more
 svg_missing_letters_in_silence|tests|FAIL .* fonts_are_asked_for_once_and_no_more
+svg_matrix_costs_as_one|tests|FAIL .* size_is_not_paid_for_and_numbers_are
+svg_filter_frame_unbounded|tests|FAIL .* size_is_not_paid_for_and_numbers_are
+svg_filter_loops|tests|FAIL .* (filters_that_lead_back|resvgs_drawings_look)
+svg_filter_keeps_all|tests|FAIL .* many_and_nested_filters_end
 font_features_free|tests|FAIL .* a_lookup_asked_for_often_is_done_once
 font_components_free|tests|FAIL .* components_are_paid_for_however_little_they_draw
 font_accent_by_the_wrong_number|tests|FAIL .* an_accented_glyph_is_composed_from_two

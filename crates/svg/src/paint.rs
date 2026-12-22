@@ -213,32 +213,44 @@ impl<'s> Drawing<'s> {
     fn stop(&mut self, i: usize) -> Result<Stop, Error> {
         let given = self.given.of(i, &mut self.meter)?;
         let offset = given.get(Key::Offset).and_then(opacity).unwrap_or(0.0);
-        // Neither property is inherited, unless it says so: then it is what the element around says.
-        let mut text = given.get(Key::StopColor).map(str::trim);
+        let colour = self.said_colour(i, Key::StopColor, Key::StopOpacity, Colour::BLACK)?;
+        Ok(Stop { offset, colour })
+    }
+
+    /// The colour an element says by one property, with the opacity it says by another. Neither is
+    /// inherited, unless it says so: then it is what the element around says.
+    pub(crate) fn said_colour(
+        &mut self,
+        i: usize,
+        said: Key,
+        faintly: Key,
+        or: Colour,
+    ) -> Result<Colour, Error> {
+        let mut text = self.given.one(i, said, &mut self.meter)?.map(str::trim);
         let mut at = Some(i);
         while text == Some("inherit") {
             self.meter.spend(LINK_WORK)?;
             at = at.and_then(|i| self.document.elements.get(i)?.parent);
             text = None;
             if let Some(i) = at {
-                text = self.given.one(i, Key::StopColor, &mut self.meter)?.map(str::trim);
+                text = self.given.one(i, said, &mut self.meter)?.map(str::trim);
             }
         }
         let own = match text {
             Some(v) if v.eq_ignore_ascii_case("currentColor") => self.current(at.unwrap_or(i))?,
-            Some(v) => colour(&mut Values::new(v)).unwrap_or(Colour::BLACK),
-            None => Colour::BLACK,
+            Some(v) => colour(&mut Values::new(v)).unwrap_or(or),
+            None => or,
         };
-        let mut faint = given.get(Key::StopOpacity).map(str::trim);
+        let mut faint = self.given.one(i, faintly, &mut self.meter)?.map(str::trim);
         if faint == Some("inherit") {
             let around = self.document.elements.get(i).and_then(|e| e.parent);
             faint = None;
             if let Some(i) = around {
-                faint = self.given.one(i, Key::StopOpacity, &mut self.meter)?.map(str::trim);
+                faint = self.given.one(i, faintly, &mut self.meter)?.map(str::trim);
             }
         }
         let alpha = f64::from(own.alpha) / 255.0 * faint.and_then(opacity).unwrap_or(1.0);
-        Ok(Stop { offset, colour: Colour { alpha: byte(alpha), ..own } })
+        Ok(Colour { alpha: byte(alpha), ..own })
     }
 
     /// `color` where an element stands: its own, or the nearest around it.

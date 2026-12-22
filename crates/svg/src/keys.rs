@@ -17,25 +17,38 @@ macro_rules! keys {
 
 keys! {
     AlignmentBaseline "alignment-baseline" true
+    Amplitude "amplitude" false
+    Azimuth "azimuth" false
     BackgroundColor "background-color" true
+    BaseFrequency "baseFrequency" false
     BaselineShift "baseline-shift" true
+    Bias "bias" false
     Class "class" false
     ClipPath "clip-path" true
     ClipRule "clip-rule" true
     ClipPathUnits "clipPathUnits" false
     Color "color" true
     ColorInterpolation "color-interpolation" true
+    ColorInterpolationFilters "color-interpolation-filters" true
     Cx "cx" false
     Cy "cy" false
     D "d" false
+    DiffuseConstant "diffuseConstant" false
     Display "display" true
+    Divisor "divisor" false
     DominantBaseline "dominant-baseline" true
     Dx "dx" false
     Dy "dy" false
+    EdgeMode "edgeMode" false
+    Elevation "elevation" false
+    Exponent "exponent" false
     Fill "fill" true
     FillOpacity "fill-opacity" true
     FillRule "fill-rule" true
     Filter "filter" true
+    FilterUnits "filterUnits" false
+    FloodColor "flood-color" true
+    FloodOpacity "flood-opacity" true
     Font "font" true
     FontFamily "font-family" true
     FontKerning "font-kerning" true
@@ -52,10 +65,20 @@ keys! {
     Height "height" false
     Href "href" false
     Id "id" false
+    In "in" false
+    In2 "in2" false
+    Intercept "intercept" false
     Isolation "isolation" true
+    K1 "k1" false
+    K2 "k2" false
+    K3 "k3" false
+    K4 "k4" false
+    KernelMatrix "kernelMatrix" false
     Kerning "kerning" true
     LengthAdjust "lengthAdjust" false
     LetterSpacing "letter-spacing" true
+    LightingColor "lighting-color" true
+    LimitingConeAngle "limitingConeAngle" false
     Marker "marker" true
     MarkerEnd "marker-end" true
     MarkerMid "marker-mid" true
@@ -65,24 +88,42 @@ keys! {
     MaskContentUnits "maskContentUnits" false
     MaskUnits "maskUnits" false
     MixBlendMode "mix-blend-mode" true
+    Mode "mode" false
+    NumOctaves "numOctaves" false
     Offset "offset" false
     Opacity "opacity" true
+    Operator "operator" false
+    Order "order" false
     Overflow "overflow" true
     PaintOrder "paint-order" true
     Path "path" false
     PathLength "pathLength" false
     Points "points" false
+    PointsAtX "pointsAtX" false
+    PointsAtY "pointsAtY" false
+    PointsAtZ "pointsAtZ" false
+    PreserveAlpha "preserveAlpha" false
     PreserveAspectRatio "preserveAspectRatio" false
+    PrimitiveUnits "primitiveUnits" false
     R "r" false
+    Radius "radius" false
     RequiredExtensions "requiredExtensions" false
+    Result "result" false
     Rotate "rotate" false
     Rx "rx" false
     Ry "ry" false
+    Scale "scale" false
+    Seed "seed" false
     ShapeRendering "shape-rendering" true
     Side "side" false
+    Slope "slope" false
     Space "space" false
+    SpecularConstant "specularConstant" false
+    SpecularExponent "specularExponent" false
     SpreadMethod "spreadMethod" false
     StartOffset "startOffset" false
+    StdDeviation "stdDeviation" false
+    StitchTiles "stitchTiles" false
     StopColor "stop-color" true
     StopOpacity "stop-opacity" true
     Stroke "stroke" true
@@ -94,7 +135,11 @@ keys! {
     StrokeOpacity "stroke-opacity" true
     StrokeWidth "stroke-width" true
     Style "style" false
+    SurfaceScale "surfaceScale" false
     SystemLanguage "systemLanguage" false
+    TableValues "tableValues" false
+    TargetX "targetX" false
+    TargetY "targetY" false
     TextAnchor "text-anchor" true
     TextDecoration "text-decoration" true
     TextDecorationLine "text-decoration-line" true
@@ -103,6 +148,7 @@ keys! {
     Transform "transform" true
     TransformOrigin "transform-origin" true
     Type "type" false
+    Values "values" false
     ViewBox "viewBox" false
     Visibility "visibility" true
     Width "width" false
@@ -111,9 +157,12 @@ keys! {
     X "x" false
     X1 "x1" false
     X2 "x2" false
+    XChannelSelector "xChannelSelector" false
     Y "y" false
     Y1 "y1" false
     Y2 "y2" false
+    YChannelSelector "yChannelSelector" false
+    Z "z" false
 }
 
 impl Key {

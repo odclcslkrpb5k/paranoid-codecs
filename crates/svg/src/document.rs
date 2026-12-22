@@ -42,6 +42,31 @@ tags! {
     ClipPath "clipPath"
     Defs "defs"
     Ellipse "ellipse"
+    FeBlend "feBlend"
+    FeColorMatrix "feColorMatrix"
+    FeComponentTransfer "feComponentTransfer"
+    FeComposite "feComposite"
+    FeConvolveMatrix "feConvolveMatrix"
+    FeDiffuseLighting "feDiffuseLighting"
+    FeDisplacementMap "feDisplacementMap"
+    FeDistantLight "feDistantLight"
+    FeDropShadow "feDropShadow"
+    FeFlood "feFlood"
+    FeFuncA "feFuncA"
+    FeFuncB "feFuncB"
+    FeFuncG "feFuncG"
+    FeFuncR "feFuncR"
+    FeGaussianBlur "feGaussianBlur"
+    FeImage "feImage"
+    FeMerge "feMerge"
+    FeMergeNode "feMergeNode"
+    FeMorphology "feMorphology"
+    FeOffset "feOffset"
+    FePointLight "fePointLight"
+    FeSpecularLighting "feSpecularLighting"
+    FeSpotLight "feSpotLight"
+    FeTile "feTile"
+    FeTurbulence "feTurbulence"
     Filter "filter"
     G "g"
     Image "image"
@@ -65,6 +90,32 @@ tags! {
     Tref "tref"
     Tspan "tspan"
     Use "use"
+}
+
+impl Tag {
+    /// Whether it is a step of a filter.
+    pub(crate) fn is_primitive(self) -> bool {
+        matches!(
+            self,
+            Self::FeBlend
+                | Self::FeColorMatrix
+                | Self::FeComponentTransfer
+                | Self::FeComposite
+                | Self::FeConvolveMatrix
+                | Self::FeDiffuseLighting
+                | Self::FeDisplacementMap
+                | Self::FeDropShadow
+                | Self::FeFlood
+                | Self::FeGaussianBlur
+                | Self::FeImage
+                | Self::FeMerge
+                | Self::FeMorphology
+                | Self::FeOffset
+                | Self::FeSpecularLighting
+                | Self::FeTile
+                | Self::FeTurbulence
+        )
+    }
 }
 
 /// An attribute as the file has it.

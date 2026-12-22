@@ -6,6 +6,7 @@ use crate::canvas::{Area, Canvas, How, Mask, part};
 use crate::colour::byte;
 use crate::document::Tag;
 use crate::draw::{Bounds, Drawing, Place, TOLERANCE};
+use crate::filter::Wanted;
 use crate::gradient::to_light;
 use crate::keys::{ByKey, Key};
 use crate::shapes::shape;
@@ -47,6 +48,11 @@ impl<'s> Drawing<'s> {
         if opacity == 0 {
             return Ok(());
         }
+        let filters = match self.filters(given, place, paint)? {
+            Wanted::None => None,
+            Wanted::Nothing => return Ok(()),
+            Wanted::Steps(steps) => Some(steps),
+        };
         let mut clip = match self.clip_path(given, place, paint)? {
             Through::All => None,
             Through::Nothing => return Ok(()),
@@ -60,7 +66,11 @@ impl<'s> Drawing<'s> {
         let blend = given.get(Key::MixBlendMode).and_then(|v| Blend::named(v.trim()));
         let blend = blend.unwrap_or_default();
         let isolated = given.get(Key::Isolation).map(str::trim) == Some("isolate");
-        let plain = opacity == 255 && mask.is_none() && blend == Blend::Normal && !isolated;
+        let plain = opacity == 255
+            && mask.is_none()
+            && blend == Blend::Normal
+            && !isolated
+            && filters.is_none();
         let full = self.layers.len() > self.limits.max_layers;
         if (plain && (simple || clip.is_none())) || full {
             self.complete &= plain;
@@ -77,6 +87,14 @@ impl<'s> Drawing<'s> {
             return paint(self, &inner);
         }
         let through = [clip.as_ref(), mask.as_ref(), place.clip];
+        if let Some(steps) = filters {
+            if let Some(layer) = self.filtered(&steps, place, paint)?
+                && let Some(under) = self.layers.last_mut()
+            {
+                under.put(&layer, &How { opacity, blend, through }, &mut self.meter)?;
+            }
+            return Ok(());
+        }
         let mut area = self.layers.last().map_or(Area::new(self.side), Canvas::area);
         for mask in through.into_iter().flatten() {
             area = area.within(&mask.area());
@@ -93,7 +111,7 @@ impl<'s> Drawing<'s> {
 
     /// The box around all that `paint` draws, in the element's own space; `None` when it has no size
     /// one way.
-    fn bounds(
+    pub(crate) fn bounds(
         &mut self,
         place: &Place<'s, '_>,
         paint: Paint<'_, 's>,
@@ -118,7 +136,11 @@ impl<'s> Drawing<'s> {
     }
 
     /// The style an element has where it stands in the file.
-    fn style_of(&mut self, element: usize, view: (f64, f64)) -> Result<Style<'s>, Error> {
+    pub(crate) fn style_of(
+        &mut self,
+        element: usize,
+        view: (f64, f64),
+    ) -> Result<Style<'s>, Error> {
         let mut around = Vec::new();
         let mut at = Some(element);
         while let Some(i) = at {

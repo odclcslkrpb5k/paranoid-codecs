@@ -1,0 +1,1 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='48' height='32'><filter id='g'><feImage href='#r'/><feFlood flood-opacity='.2' result='x'/></filter><rect id='r' width='20' height='20' filter='blur(2px) drop-shadow(1px 2px 3px red) url(#g) sepia(40%) hue-rotate(20deg)'/></svg>

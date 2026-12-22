@@ -29,6 +29,15 @@ fn per_unit(file: &str, fonts: &Library<'_>) -> (f64, u64) {
     (best / units as f64, units)
 }
 
+/// A picture of many colours through these primitives.
+fn filter(primitives: &str) -> String {
+    format!(
+        "<radialGradient id='r' spreadMethod='repeat' r='.1'><stop stop-color='#fc4' stop-opacity='.3'/>\
+         <stop offset='1' stop-color='#24f'/></radialGradient><filter id='f'>{primitives}</filter>\
+         <rect width='100' height='100' fill='url(#r)' filter='url(#f)'/>"
+    )
+}
+
 /// Every class of file, by name: what is within the drawing.
 #[expect(clippy::too_many_lines, reason = "a list")]
 fn classes() -> Vec<(&'static str, String)> {
@@ -304,6 +313,96 @@ fn classes() -> Vec<(&'static str, String)> {
                 many(50_000, " "),
                 many(1000, "<use href='#t'/><text><textPath href='#p'>A</textPath></text>")
             ),
+        ),
+        ("a filter of many steps", filter(&many(1000, "<feOffset dx='1'/>"))),
+        ("a blur", filter(&many(9, "<feGaussianBlur stdDeviation='9'/>"))),
+        ("a small blur", filter(&many(9, "<feGaussianBlur stdDeviation='1.9'/>"))),
+        ("greatest", filter(&many(9, "<feMorphology operator='dilate' radius='7'/>"))),
+        ("a matrix", filter("<feConvolveMatrix kernelMatrix='1 1 1 1 1 1 1 1 1'/>")),
+        (
+            "a large matrix",
+            filter(&format!(
+                "<feConvolveMatrix order='9' edgeMode='wrap' kernelMatrix='{}'/>",
+                many(81, "1 ")
+            )),
+        ),
+        (
+            "a matrix of one",
+            filter("<feConvolveMatrix order='1' preserveAlpha='true' kernelMatrix='1'/>"),
+        ),
+        ("clouds", filter("<feTurbulence baseFrequency='.1'/>")),
+        (
+            "clouds of clouds",
+            filter("<feTurbulence baseFrequency='.1' numOctaves='9' stitchTiles='stitch'/>"),
+        ),
+        ("small clouds", {
+            let one = "<rect width='1' height='1' filter='url(#f)'/>";
+            format!("<filter id='f'><feTurbulence baseFrequency='.1'/></filter>{}", many(3000, one))
+        }),
+        (
+            "a spot light",
+            filter(
+                "<feSpecularLighting specularExponent='9'><feSpotLight z='9' specularExponent='3' limitingConeAngle='70'/></feSpecularLighting>",
+            ),
+        ),
+        (
+            "light from afar",
+            filter("<feDiffuseLighting><feDistantLight elevation='40'/></feDiffuseLighting>"),
+        ),
+        ("a matrix of colours", filter(&many(9, "<feColorMatrix type='hueRotate' values='9'/>"))),
+        (
+            "colours by table",
+            filter(&many(
+                9,
+                "<feComponentTransfer><feFuncR type='gamma' exponent='2'/></feComponentTransfer>",
+            )),
+        ),
+        ("tiles", filter(&many(9, "<feTile x='20' y='20' width='7' height='7'/>"))),
+        ("displaced", filter(&many(9, "<feDisplacementMap in2='SourceGraphic' scale='9'/>"))),
+        ("blended", filter(&many(9, "<feBlend mode='soft-light' in2='SourceGraphic'/>"))),
+        (
+            "by arithmetic",
+            filter(&many(
+                9,
+                "<feComposite operator='arithmetic' k1='.5' k2='.5' in2='SourceGraphic'/>",
+            )),
+        ),
+        ("shadows", filter(&many(9, "<feDropShadow dx='3' stdDeviation='3'/>"))),
+        (
+            "a filter at a slant",
+            format!(
+                "<filter id='f'><feOffset/></filter><g transform='rotate(30)'>{}</g>",
+                many(9, "<rect width='90' height='90' fill='red' filter='url(#f)'/>")
+            ),
+        ),
+        (
+            "small filters",
+            format!(
+                "<filter id='f'><feGaussianBlur stdDeviation='.1'/></filter>{}",
+                many(5000, "<rect width='1' height='1' filter='url(#f)'/>")
+            ),
+        ),
+        (
+            "functions",
+            format!("<rect width='1' height='1' filter='{}'/>", many(2000, "opacity(.9) ")),
+        ),
+        (
+            "names in merges",
+            filter(&format!(
+                "{}<feMerge>{}</feMerge>",
+                many(2000, "<feOffset width='1' result='a'/>"),
+                many(5000, "<feMergeNode in='b'/>")
+            )),
+        ),
+        (
+            "tables of many values",
+            filter(&many(
+                5,
+                &format!(
+                    "<feComponentTransfer><feFuncR type='table' tableValues='{}'/></feComponentTransfer>",
+                    many(50_000, "0 1 ")
+                ),
+            )),
         ),
         (
             "languages",
