@@ -108,8 +108,10 @@ paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::css::Rule>>::grow_one -> all
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::css::Simple>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::document::Attribute>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::document::Element>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::gradient::Stop>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <paranoid_svg::canvas::Canvas>::straight -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-svg: <paranoid_svg::draw::Drawing>::cover::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-svg: <paranoid_svg::gradient::Gradient>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_svg::document::borrow -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-svg: paranoid_svg::push::<paranoid_svg::canvas::Canvas> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::cover::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

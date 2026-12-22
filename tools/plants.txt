@@ -115,3 +115,6 @@ svg_use_loops|tests|FAIL .* (uses_that_bring_themselves_in|resvgs_drawings_look)
 svg_bomb_shows_nothing|tests|FAIL .* a_bomb_of_uses_ends_at_its_work
 svg_specificity_ignored|tests|FAIL .* styles_apply_in_their_order
 svg_drawing_not_as_listed|tests|shapes/rect/ch-values: Ok
+svg_gradient_links_unbounded|tests|FAIL .* gradients_paint_what_their_stops_say
+svg_gradient_ends_lost|tests|FAIL .* gradients_paint_what_their_stops_say
+svg_undrawn_in_silence|tests|FAIL .* what_is_not_drawn_yet

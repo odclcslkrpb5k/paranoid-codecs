@@ -2,6 +2,7 @@
 
 use crate::Error;
 use crate::colour::Colour;
+use crate::gradient::Gradient;
 use paranoid_vector::Meter;
 
 /// Units of work a pixel painted, and one made or put on another layer.
@@ -12,6 +13,14 @@ const LAYER_WORK: u64 = 4;
 pub(crate) struct Canvas {
     width: usize,
     pixels: Vec<[u8; 4]>,
+}
+
+/// What is painted with.
+#[derive(Debug)]
+pub(crate) enum Source<'g> {
+    Solid(Colour),
+    /// A gradient, and its opacity of 255.
+    Gradient(&'g Gradient, u8),
 }
 
 /// How much of each pixel may be painted, of 255.
@@ -37,6 +46,33 @@ fn over(source: [u8; 4], under: [u8; 4]) -> [u8; 4] {
         *to = to.saturating_add(part(under, left));
     }
     out
+}
+
+/// Puts on each pixel of a row what `source` gives for its share. (It is asked for every pixel, those
+/// without a share too.)
+fn lay(
+    row: &mut [[u8; 4]],
+    shares: &[u8],
+    clip: Option<&[u8]>,
+    mut source: impl FnMut(u8) -> [u8; 4],
+) {
+    let mut put = |pixel: &mut [u8; 4], share: u8| {
+        let source = source(share);
+        *pixel = match source[3] {
+            0 => *pixel,
+            255 => source,
+            _ => over(source, *pixel),
+        };
+    };
+    if let Some(clip) = clip {
+        for ((pixel, &share), &clip) in row.iter_mut().zip(shares).zip(clip) {
+            put(pixel, part(share, clip));
+        }
+    } else {
+        for (pixel, &share) in row.iter_mut().zip(shares) {
+            put(pixel, share);
+        }
+    }
 }
 
 fn zeroed<T: Copy>(len: usize, zero: T) -> Result<Vec<T>, Error> {
@@ -66,36 +102,36 @@ impl Canvas {
         Ok(())
     }
 
-    /// Paints `colour` on row `y` from `x` on, by `shares` and what `clip` lets through.
+    /// Paints `source` on row `y` from `x` on, by `shares` and what `clip` lets through.
     pub(crate) fn paint(
         &mut self,
         (x, y): (usize, usize),
         shares: &[u8],
-        colour: Colour,
+        source: &Source<'_>,
         clip: Option<&Mask>,
         meter: &mut Meter,
     ) -> Result<(), paranoid_vector::Error> {
-        meter.spend(u64::try_from(shares.len()).unwrap_or(u64::MAX).saturating_mul(PAINT_WORK))?;
+        let each = match source {
+            Source::Solid(_) => PAINT_WORK,
+            Source::Gradient(gradient, _) => gradient.pixel_work(),
+        };
+        meter.spend(u64::try_from(shares.len()).unwrap_or(u64::MAX).saturating_mul(each))?;
         let from = y.saturating_mul(self.width).saturating_add(x);
         let to = from.saturating_add(shares.len());
         let row = self.pixels.get_mut(from..to).unwrap_or_default();
-        let put = |pixel: &mut [u8; 4], share: u8| {
-            if share == 0 {
-                return;
-            }
-            let alpha = part(share, colour.alpha);
-            let [red, green, blue] = colour.rgb.map(|v| part(v, alpha));
-            let source = [red, green, blue, alpha];
-            *pixel = if alpha == 255 { source } else { over(source, *pixel) };
-        };
-        if let Some(clip) = clip {
-            let clip = clip.shares.get(from..to).unwrap_or_default();
-            for ((pixel, &share), &clip) in row.iter_mut().zip(shares).zip(clip) {
-                put(pixel, part(share, clip));
-            }
-        } else {
-            for (pixel, &share) in row.iter_mut().zip(shares) {
-                put(pixel, share);
+        let clip = clip.map(|clip| clip.shares.get(from..to).unwrap_or_default());
+        match source {
+            Source::Solid(colour) => lay(row, shares, clip, |share| {
+                let alpha = part(share, colour.alpha);
+                let [red, green, blue] = colour.rgb.map(|v| part(v, alpha));
+                [red, green, blue, alpha]
+            }),
+            Source::Gradient(gradient, opacity) => {
+                let mut next = gradient.row(x, y);
+                lay(row, shares, clip, |share| {
+                    let by = part(share, *opacity);
+                    next().map(|v| part(v, by))
+                });
             }
         }
         Ok(())

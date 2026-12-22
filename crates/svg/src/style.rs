@@ -97,7 +97,8 @@ fn paint(text: &str) -> Option<Paint<'_>> {
             "" => None,
             "none" => Some(Fallback::None),
             text if text.eq_ignore_ascii_case("currentColor") => Some(Fallback::Current),
-            _ => colour(&mut values).filter(|_| values.is_done()).map(Fallback::Colour),
+            // (What is wrong here makes all of it wrong.)
+            _ => Some(Fallback::Colour(colour(&mut values).filter(|_| values.is_done())?)),
         };
         return Some(Paint::Server(id, fallback));
     }

@@ -402,3 +402,13 @@ plant_svg_specificity_ignored() {
 plant_svg_drawing_not_as_listed() {
   sed -i '/^shapes\/rect\/ch-values/d' crates/svg/tests/suite-differs.txt
 }
+plant_svg_gradient_links_unbounded() {
+  sed -i 's/^const MAX_LINKS: usize = 32;$/const MAX_LINKS: usize = 32 << 6;/' crates/svg/src/paint.rs
+}
+plant_svg_gradient_ends_lost() {
+  sed -i 's/^        let ends = \[whole(mixed(first)), whole(mixed(last))\];$/        let ends = [whole(mixed(last)), whole(mixed(last))];/' crates/svg/src/gradient.rs
+}
+plant_svg_undrawn_in_silence() {
+  # Clip paths, masks and filters left out, and the picture called whole (2026-12-22).
+  sed -i 's/^        if undrawn\.into_iter()\.any(asks) {$/        if undrawn.into_iter().all(asks) {/' crates/svg/src/draw.rs
+}

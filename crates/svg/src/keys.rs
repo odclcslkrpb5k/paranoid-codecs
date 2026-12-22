@@ -21,6 +21,7 @@ keys! {
     ClipPath "clip-path" true
     ClipRule "clip-rule" true
     Color "color" true
+    ColorInterpolation "color-interpolation" true
     Cx "cx" false
     Cy "cy" false
     D "d" false
@@ -30,15 +31,22 @@ keys! {
     FillRule "fill-rule" true
     Filter "filter" true
     FontSize "font-size" true
+    Fr "fr" false
+    Fx "fx" false
+    Fy "fy" false
+    GradientTransform "gradientTransform" false
+    GradientUnits "gradientUnits" false
     Height "height" false
     Href "href" false
     Id "id" false
     Isolation "isolation" true
+    Marker "marker" true
     MarkerEnd "marker-end" true
     MarkerMid "marker-mid" true
     MarkerStart "marker-start" true
     Mask "mask" true
     MixBlendMode "mix-blend-mode" true
+    Offset "offset" false
     Opacity "opacity" true
     Overflow "overflow" true
     PaintOrder "paint-order" true
@@ -50,6 +58,9 @@ keys! {
     Rx "rx" false
     Ry "ry" false
     ShapeRendering "shape-rendering" true
+    SpreadMethod "spreadMethod" false
+    StopColor "stop-color" true
+    StopOpacity "stop-opacity" true
     Stroke "stroke" true
     StrokeDasharray "stroke-dasharray" true
     StrokeDashoffset "stroke-dashoffset" true

@@ -1,18 +1,19 @@
 //! Drawing: the walk through the elements.
 
 use crate::canvas::{Canvas, Mask};
-use crate::colour::{Colour, byte, colour};
+use crate::colour::{byte, colour};
 use crate::css::{Given, Sheet};
 use crate::document::{Document, Tag};
 use crate::keys::{ByKey, Key};
+use crate::paint::Ink;
 use crate::shapes::shape;
-use crate::style::{Paint, Style};
+use crate::style::Style;
 use crate::values::{Measure, Of, Values, ViewBox, transform};
 use crate::{Channels, Error, Image, Info, Limits, Raster, Size, push};
 use paranoid_vector::{Meter, Outline, Path, Point, Rule, Stroke, Transform, fill};
 
 /// How far, in pixels, lines may be from the curves they stand for.
-const TOLERANCE: f64 = 0.05;
+pub(crate) const TOLERANCE: f64 = 0.05;
 /// Units of work an element come to.
 const VISIT_WORK: u64 = 512;
 /// A drawing's side when nothing says what it is.
@@ -20,12 +21,12 @@ const DEFAULT_SIDE: f64 = 100.0;
 
 /// What holds for an element from those around it.
 #[derive(Clone, Copy)]
-struct Place<'s, 'c> {
-    style: Style<'s>,
+pub(crate) struct Place<'s, 'c> {
+    pub(crate) style: Style<'s>,
     /// From the element's space to pixels.
-    to_pixels: Transform,
+    pub(crate) to_pixels: Transform,
     /// What percentages are of.
-    view: (f64, f64),
+    pub(crate) view: (f64, f64),
     clip: Option<&'c Mask>,
     /// The size a `use` gives the `svg` or `symbol` it brings in.
     size: (Option<&'s str>, Option<&'s str>),
@@ -33,7 +34,7 @@ struct Place<'s, 'c> {
 }
 
 impl Place<'_, '_> {
-    fn measure(&self) -> Measure {
+    pub(crate) fn measure(&self) -> Measure {
         Measure {
             width: self.view.0,
             height: self.view.1,
@@ -43,17 +44,17 @@ impl Place<'_, '_> {
     }
 }
 
-struct Drawing<'s> {
-    document: &'s Document<'s>,
-    given: Given<'s>,
+pub(crate) struct Drawing<'s> {
+    pub(crate) document: &'s Document<'s>,
+    pub(crate) given: Given<'s>,
     limits: Limits,
-    meter: Meter,
+    pub(crate) meter: Meter,
     side: (usize, usize),
     /// The layers being painted, the last on top.
     layers: Vec<Canvas>,
     /// The elements `use` is bringing in, one within the other.
     used: Vec<usize>,
-    complete: bool,
+    pub(crate) complete: bool,
 }
 
 fn read<'t>(data: &'t [u8], meter: &mut Meter) -> Result<paranoid_xml::Text<'t>, Error> {
@@ -180,10 +181,11 @@ impl<'s> Drawing<'s> {
             return Ok(());
         }
         inner.style.root_font_size = inner.style.font_size;
+        self.note_undrawn(&given);
         if let Some(own) = given.get(Key::Transform).and_then(transform) {
             // About the middle, unless it says otherwise.
             let origin = given.get(Key::TransformOrigin).or(Some("50% 50%"));
-            inner.to_pixels = inner.to_pixels.after(&Self::about(origin, &own, &inner));
+            inner.to_pixels = inner.to_pixels.after(&Self::about(origin, &own, &inner.measure()));
         }
         if let Some(ground) =
             given.get(Key::BackgroundColor).and_then(|v| colour(&mut Values::new(v)))
@@ -252,10 +254,11 @@ impl<'s> Drawing<'s> {
         if !place.style.shown {
             return Ok(());
         }
+        self.note_undrawn(&given);
         if let Some(own) = given.get(Key::Transform) {
             // One that is wrong is as none.
             if let Some(own) = transform(own) {
-                let own = Self::about(given.get(Key::TransformOrigin), &own, &place);
+                let own = Self::about(given.get(Key::TransformOrigin), &own, &place.measure());
                 place.to_pixels = place.to_pixels.after(&own);
             }
         }
@@ -296,13 +299,12 @@ impl<'s> Drawing<'s> {
     }
 
     /// `own`, done about a `transform-origin`.
-    fn about(origin: Option<&str>, own: &Transform, place: &Place<'s, '_>) -> Transform {
-        let Point { x, y } = Self::origin(origin, place);
+    pub(crate) fn about(origin: Option<&str>, own: &Transform, measure: &Measure) -> Transform {
+        let Point { x, y } = Self::origin(origin, measure);
         Transform::translate(x, y).after(own).after(&Transform::translate(-x, -y))
     }
 
-    fn origin(text: Option<&str>, place: &Place<'s, '_>) -> Point {
-        let measure = place.measure();
+    fn origin(text: Option<&str>, measure: &Measure) -> Point {
         let Some(text) = text else { return Point::default() };
         let (mut x, mut y) = (None, None);
         let half = |v: f64| v / 2.0;
@@ -331,6 +333,25 @@ impl<'s> Drawing<'s> {
             words = words.saturating_add(1);
         }
         Point::new(x.unwrap_or(half(measure.width)), y.unwrap_or(half(measure.height)))
+    }
+
+    /// The picture is not whole when an element asks for what is not drawn yet.
+    fn note_undrawn(&mut self, given: &ByKey<&'s str>) {
+        let undrawn = [
+            Key::ClipPath,
+            Key::Mask,
+            Key::Filter,
+            Key::MixBlendMode,
+            Key::Marker,
+            Key::MarkerStart,
+            Key::MarkerMid,
+            Key::MarkerEnd,
+        ];
+        let asks =
+            |key| given.get(key).is_some_and(|v| !matches!(v.trim(), "none" | "normal" | ""));
+        if undrawn.into_iter().any(asks) {
+            self.complete = false;
+        }
     }
 
     /// The first child whose conditions hold, and only it.
@@ -482,11 +503,11 @@ impl<'s> Drawing<'s> {
 
     fn fill(&mut self, path: &Path, place: &Place<'s, '_>) -> Result<(), Error> {
         let style = &place.style;
-        let Some(colour) = self.paint(style.fill, style.fill_opacity, style) else {
+        let Some(ink) = self.ink(style.fill, style.fill_opacity, path, place)? else {
             return Ok(());
         };
         let outline = path.flatten(&place.to_pixels, TOLERANCE, &mut self.meter)?;
-        self.cover(&outline, style.fill_rule, colour, place)
+        self.cover(&outline, style.fill_rule, &ink, place)
     }
 
     fn stroke(
@@ -496,12 +517,12 @@ impl<'s> Drawing<'s> {
         place: &Place<'s, '_>,
     ) -> Result<(), Error> {
         let style = &place.style;
-        let Some(colour) = self.paint(style.stroke, style.stroke_opacity, style) else {
-            return Ok(());
-        };
         if style.stroke_width <= 0.0 {
             return Ok(());
         }
+        let Some(ink) = self.ink(style.stroke, style.stroke_opacity, path, place)? else {
+            return Ok(());
+        };
         let scale = place.to_pixels.stretch();
         let tolerance = TOLERANCE / scale;
         let mut outline = path.flatten(&Transform::IDENTITY, tolerance, &mut self.meter)?;
@@ -538,36 +559,17 @@ impl<'s> Drawing<'s> {
         };
         let mut outline = outline.stroked(&stroke, tolerance, &mut self.meter)?;
         outline.transform(&place.to_pixels);
-        self.cover(&outline, Rule::NonZero, colour, place)
-    }
-
-    /// The colour of a paint, or nothing to paint with.
-    fn paint(&mut self, paint: Paint<'s>, opacity: f64, style: &Style<'s>) -> Option<Colour> {
-        use crate::style::Fallback;
-        let paint = match paint {
-            Paint::Server(id, fallback) => {
-                if self.document.find(id).is_some() {
-                    // Not drawn yet.
-                    self.complete = false;
-                }
-                match fallback {
-                    Some(Fallback::Colour(colour)) => Paint::Colour(colour),
-                    Some(Fallback::Current) => Paint::Current,
-                    Some(Fallback::None) | None => Paint::None,
-                }
-            }
-            Paint::None | Paint::Colour(_) | Paint::Current => paint,
-        };
-        style.solid(paint, opacity)
+        self.cover(&outline, Rule::NonZero, &ink, place)
     }
 
     fn cover(
         &mut self,
         outline: &Outline,
         rule: Rule,
-        colour: Colour,
+        ink: &Ink,
         place: &Place<'s, '_>,
     ) -> Result<(), Error> {
+        let source = ink.source();
         let Some(canvas) = self.layers.last_mut() else { return Ok(()) };
         let crisp = place.style.crisp;
         let mut sharp = Vec::new();
@@ -578,9 +580,9 @@ impl<'s> Drawing<'s> {
             if crisp {
                 sharp.clear();
                 sharp.extend(row.iter().map(|&share| if share > 127 { 255 } else { 0 }));
-                return canvas.paint((x, y), &sharp, colour, place.clip, meter);
+                return canvas.paint((x, y), &sharp, &source, place.clip, meter);
             }
-            canvas.paint((x, y), row, colour, place.clip, meter)
+            canvas.paint((x, y), row, &source, place.clip, meter)
         })?;
         Ok(())
     }

@@ -125,6 +125,30 @@ fn a_damaged_drawing_shows_what_came_before() {
     }
 }
 
+/// Until each is drawn, a picture without it says so.
+#[test]
+fn what_is_not_drawn_yet_is_not_passed_over_in_silence() {
+    let whole = |inside: &str| {
+        draw(&svg("width='20' height='20'", inside), Limits::default()).0.unwrap().complete
+    };
+    let rect = |own: &str| format!("<rect width='20' height='20' {own}/>");
+    for own in [
+        "clip-path='url(#c)'",
+        "mask='url(#c)'",
+        "style='filter: blur(3px)'",
+        "mix-blend-mode='multiply'",
+        "marker='url(#c)'",
+        "marker-end='url(#c)'",
+    ] {
+        assert!(!whole(&rect(own)), "{own}");
+        assert!(!whole(&format!("<g {own}>{}</g>", rect(""))), "{own}");
+    }
+    assert!(!whole("<text>a</text>") && !whole("<image href='a.png'/>"));
+    let pattern = format!("<pattern id='p'/>{}", rect("fill='url(#p)'"));
+    assert!(!whole(&pattern));
+    assert!(whole(&rect("clip-path='none' mask='none' filter='none' mix-blend-mode='normal'")));
+}
+
 #[test]
 fn styles_apply_in_their_order() {
     let rect = |style: &str, attributes: &str| {
@@ -450,6 +474,71 @@ fn origins_shapes_and_frames_at_their_edges() {
         (framed("width='0' height='1'"), framed("width='1' height='0'")),
         (NOTHING, NOTHING)
     );
+}
+
+#[test]
+fn gradients_paint_what_their_stops_say_and_none_goes_on_for_ever() {
+    let row = |gradient: &str, rect: &str| {
+        let rect = format!("<rect width='20' height='20' fill='url(#g) blue' {rect}/>");
+        let image =
+            draw(&svg("width='20' height='20'", &format!("{gradient}{rect}")), Limits::default());
+        let image = image.0.unwrap();
+        assert!(image.complete);
+        [0, 5, 10, 15, 19].map(|x| at(&image, x, 10))
+    };
+    let reds = |row: [[u8; 4]; 5]| row.map(|[r, ..]| r);
+    let stops = "<stop offset='0' stop-color='black'/><stop offset='1' stop-color='red'/>";
+    let linear = |own: &str| {
+        reds(row(&format!("<linearGradient id='g' {own}>{stops}</linearGradient>"), ""))
+    };
+    let radial = |own: &str| {
+        reds(row(&format!("<radialGradient id='g' {own}>{stops}</radialGradient>"), ""))
+    };
+    // At the middle of each pixel.
+    assert_eq!(linear(""), [6, 70, 134, 198, 249]);
+    assert_eq!(linear("x1='.5'"), [0, 0, 13, 140, 242]);
+    assert_eq!(linear("x2='.5'"), [13, 140, 255, 255, 255]);
+    assert_eq!(linear("x2='.5' spreadMethod='repeat'"), [13, 140, 13, 140, 242]);
+    assert_eq!(linear("x2='.5' spreadMethod='reflect'"), [13, 140, 242, 115, 13]);
+    assert_eq!(linear("x1='.5' x2='1' spreadMethod='reflect'"), [242, 115, 13, 140, 242]);
+    assert_eq!(linear("x1='1' x2='0'"), [249, 185, 121, 57, 6]);
+    assert_eq!(linear("gradientUnits='userSpaceOnUse' x2='10'"), [13, 140, 255, 255, 255]);
+    assert_eq!(linear("x2='0'"), [255; 5]);
+    assert_eq!(linear("gradientTransform='scale(.5)'"), [13, 140, 255, 255, 255]);
+    // From the middle out; in row 10, half a pixel from it.
+    assert_eq!(radial(""), [243, 115, 18, 141, 243]);
+    assert_eq!(radial("r='.25'"), [255, 231, 36, 255, 255]);
+    assert_eq!(radial("fr='.25'")[1..4], [0, 0, 27]);
+    // Seen from a side, that side is shorter.
+    let aside = radial("fx='.25'");
+    assert_eq!(aside, [230, 14, 94, 179, 247]);
+    // Faint stops, and the shape's own opacity on top.
+    let faint =
+        "<linearGradient id='g'><stop stop-color='red' stop-opacity='.5'/></linearGradient>";
+    assert_eq!(row(faint, "fill-opacity='.5'")[2], [255, 0, 0, 64]);
+    // Links: the nearest that says it; not for ever; not to itself; none without stops.
+    let blue = [[0, 0, 255, 255]; 5];
+    assert_eq!(row("<linearGradient id='g'/>", ""), blue);
+    assert_eq!(row("<linearGradient id='g' href='#g'/>", ""), blue);
+    let around = "<linearGradient id='g' href='#h'/><radialGradient id='h' href='#g'/>";
+    assert_eq!(row(around, ""), blue);
+    let chain = |n: usize| {
+        let links: String = (1..n)
+            .map(|i| {
+                let name = if i == 1 { "g".to_owned() } else { format!("g{i}") };
+                format!("<linearGradient id='{name}' href='#g{}'/>", i + 1)
+            })
+            .collect::<Vec<_>>()
+            .concat();
+        row(&format!("{links}<linearGradient id='g{n}'>{stops}</linearGradient>"), "")
+    };
+    assert_eq!(reds(chain(32)), linear(""));
+    assert_eq!(chain(33), blue);
+    // Stops out of order, or out of bounds.
+    let odd = "<stop offset='.5' stop-color='red'/><stop offset='.2' stop-color='black'/>\
+               <stop offset='7' stop-color='lime'/><stop offset='-1' stop-color='red'/>";
+    let [first, .., last] = row(&format!("<linearGradient id='g'>{odd}</linearGradient>"), "");
+    assert_eq!((first, last), (RED, [0, 242, 0, 255]));
 }
 
 /// Every element bringing in the one before, twice: 2^40 rectangles in 4 KB.

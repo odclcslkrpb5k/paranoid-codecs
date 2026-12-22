@@ -27,19 +27,22 @@ fn per_unit(file: &str) -> (f64, u64) {
     (best / units as f64, units)
 }
 
-#[test]
-fn no_class_of_file_costs_more_than_it_is_charged() {
-    if cfg!(debug_assertions) {
-        // Timing means nothing unoptimised: the gate's "work meters" step runs this in release.
-        return;
-    }
+/// Every class of file, by name: what is within the drawing.
+#[expect(clippy::too_many_lines, reason = "a list")]
+fn classes() -> Vec<(&'static str, String)> {
     let many = |n: usize, one: &str| one.repeat(n);
     let rules: String =
         (0..300).map(|i| format!("g .c{i} [x] {{ fill: red }}")).collect::<Vec<_>>().concat();
     let ids: String =
         (0..60_000).rev().map(|i| format!("<g id='i{i}'/>")).collect::<Vec<_>>().concat();
     let uses = "<use href='#i7'/>".repeat(40_000);
-    let classes = [
+    let two = "<stop/><stop offset='1' stop-color='red'/>";
+    let linear =
+        format!("<linearGradient id='l' spreadMethod='reflect' x2='.1'>{two}</linearGradient>");
+    let radial = format!(
+        "<radialGradient id='r' spreadMethod='repeat' fx='.4' r='.1' fr='.05'>{two}</radialGradient>"
+    );
+    vec![
         ("nothing", String::new()),
         ("small rectangles", many(100_000, "<rect x='5' y='5' width='3' height='3'/>")),
         ("large rectangles", many(200, "<rect width='100' height='100'/>")),
@@ -99,15 +102,52 @@ fn no_class_of_file_costs_more_than_it_is_charged() {
             many(100_000, "<g fill='LightGoldenRodYellow' stroke='lightgoldenrodyello'/>"),
         ),
         (
+            "a linear gradient",
+            format!("{linear}{}", many(60, "<rect width='100' height='100' fill='url(#l)'/>")),
+        ),
+        (
+            "a radial gradient",
+            format!("{radial}{}", many(60, "<rect width='100' height='100' fill='url(#r)'/>")),
+        ),
+        (
+            "gradients on small shapes",
+            format!("{linear}{}", many(10_000, "<rect width='1' height='1' fill='url(#l)'/>")),
+        ),
+        (
+            "a gradient of many stops",
+            format!(
+                "<linearGradient id='m'>{}</linearGradient>{}",
+                many(50_000, "<stop offset='.5' stop-color='red'/>"),
+                many(5, "<rect width='1' height='1' fill='url(#m)'/>")
+            ),
+        ),
+        (
+            "a gradient deep within",
+            format!(
+                "{}<linearGradient id='d'><stop stop-color='inherit'/></linearGradient>{}<g>{}</g>",
+                many(900, "<g stop-color='inherit'>"),
+                many(900, "</g>"),
+                many(500, "<rect width='1' height='1' fill='url(#d)'/>")
+            ),
+        ),
+        (
             "languages",
             format!(
                 "<switch>{}</switch>",
                 many(2000, &format!("<g systemLanguage='{}'/>", many(200, "de,")))
             ),
         ),
-    ];
+    ]
+}
+
+#[test]
+fn no_class_of_file_costs_more_than_it_is_charged() {
+    if cfg!(debug_assertions) {
+        // Timing means nothing unoptimised: the gate's "work meters" step runs this in release.
+        return;
+    }
     let mut dearest = (0.0, "");
-    for (name, inside) in &classes {
+    for (name, inside) in &classes() {
         let head = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>";
         let (ns, units) = per_unit(&format!("{head}{inside}</svg>"));
         eprintln!("{name:32} {units:>12} units {ns:>8.3} ns/unit");

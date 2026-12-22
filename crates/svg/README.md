@@ -16,8 +16,8 @@ what is not drawn yet.
 
 | | |
 |---|---|
-| Now | paths and basic shapes, fill, stroke, dashes; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; style sheets, `style`, `important`; colours of CSS 3 and 4 |
-| Next | gradients; clip paths, masks, blending; text; filters, patterns, markers, images |
+| Now | paths and basic shapes, fill, stroke, dashes; gradients; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; style sheets, `style`, `important`; colours of CSS 3 and 4 |
+| Next | clip paths, masks, blending; text; filters, patterns, markers, images |
 
 The scoreboard is resvg's own test suite: 1820 small drawings, each with its picture
 (`tests/suite.rs`). `tests/suite-not-yet.txt` lists those that wait for a later stage;
@@ -42,5 +42,9 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
   `probe` has none.
 - **A value that is wrong is as if it were not there**, but in a style it still hides the one below it. *Why:* it
   is found wrong only where it is used. (CSS would fall back; no drawing seen needs it.)
+- **A gradient is 1024 colours,** mixed once, with its first and last beside them. *Why:* a pixel then costs a
+  place in a table, however many stops there are. Stops nearer than that show as one step, which no
+  picture up to 1000 pixels wide can tell.
+- **A gradient takes its parts from at most 32 others,** one linking to the next, and from none twice.
 - **Exact edges.** resvg samples each pixel; ours have the area covered (crates/vector/README.md), so an edge
   may differ by a few levels. `tests/suite.rs` allows 48 of 255 on one pixel in a thousand.
