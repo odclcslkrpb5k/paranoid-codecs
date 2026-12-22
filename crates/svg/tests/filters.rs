@@ -164,6 +164,23 @@ fn a_matrix_is_laid_on_turned_about() {
             alike(&ours, expected, 1.5, &format!("{mode} {tx} {ty}"));
         }
     }
+    // Alpha kept, the colours are those not multiplied by it.
+    let ours = filtered(
+        "<feConvolveMatrix order='3 2' kernelMatrix='1 2 0 -1 3 1' divisor='8' bias='.1' edgeMode='none' \
+         preserveAlpha='true'/>",
+    );
+    let expected = |x: i64, y: i64| {
+        let own = at(&source, x, y)[3];
+        let cells = (0..2i64).flat_map(|i| (0..3i64).map(move |j| (i, j)));
+        let all = sum(cells.map(|(i, j)| {
+            let [r, g, b, a] = at(&source, x - 1 + j, y - 1 + i);
+            let straight = |v: f64| if a > 0.0 { v / a } else { 0.0 };
+            ([straight(r), straight(g), straight(b), 0.0], matrix[((1 - i) * 3 + 2 - j) as usize])
+        }));
+        let of = |v: f64| (v / 8.0 + 0.1).clamp(0.0, 1.0) * own;
+        [of(all[0]), of(all[1]), of(all[2]), own]
+    };
+    alike(&ours, expected, 1.5, "alpha kept");
     // One that is wrong changes nothing.
     for wrong in ["order='0'", "order='2.5'", "order='4'", "order='-3'"] {
         let ours =
@@ -189,6 +206,12 @@ fn things_are_moved_and_repeated() {
          <feDisplacementMap in='SourceGraphic' in2='m' scale='8' xChannelSelector='R' yChannelSelector='G'/>",
     );
     alike(&ours, |x, y| at(&source, x + 4, y - 4), 1.0, "displaced");
+    // And the other two channels: blue a quarter on, alpha as opaque as it is.
+    let ours = filtered(
+        "<feFlood flood-color='#0000bf' result='m'/>\
+         <feDisplacementMap in='SourceGraphic' in2='m' scale='8' xChannelSelector='B' yChannelSelector='A'/>",
+    );
+    alike(&ours, |x, y| at(&source, x + 2, y + 4), 1.0, "displaced by the others");
 }
 
 /// How much there is of each picture, by the alpha of both.
@@ -414,6 +437,320 @@ fn strange_numbers_and_slants_do_no_harm() {
                 );
                 let limits = Limits { max_work: 1 << 28, ..Limits::default() };
                 try_draw(&file, limits, &mut 0).unwrap();
+            }
+        }
+    }
+}
+
+/// Four colours, one of them half clear, each in a quarter.
+const COLOURS: [[f64; 4]; 4] = [
+    [200.0, 100.0, 50.0, 1.0],
+    [10.0, 180.0, 240.0, 1.0],
+    [128.0, 128.0, 20.0, 1.0],
+    [250.0, 5.0, 90.0, 0.5],
+];
+
+/// The quarters through a `filter`; and what `change` makes of colours from 0 to 1.
+fn check_colours(filter: &str, change: &dyn Fn([f64; 3]) -> [f64; 3]) {
+    let quarter = |(i, [r, g, b, a]): (usize, &[f64; 4])| {
+        let (x, y) = (i % 2 * 20, i / 2 * 20);
+        format!("<rect x='{x}' y='{y}' width='20' height='20' fill='rgba({r},{g},{b},{a})'/>")
+    };
+    let quarters: Vec<String> = COLOURS.iter().enumerate().map(quarter).collect();
+    let (defs, value) = match filter.strip_prefix('<') {
+        Some(rest) => (
+            format!(
+                "<filter id='f' filterUnits='userSpaceOnUse' x='0' y='0' width='40' height='40'><{rest}</filter>"
+            ),
+            "url(#f)",
+        ),
+        None => (String::new(), filter),
+    };
+    let ours = draw(&format!("{defs}<g style='filter: {value}'>{}</g>", quarters.concat()));
+    for (i, [r, g, b, a]) in COLOURS.into_iter().enumerate() {
+        let expected = change([r, g, b].map(|v| v / 255.0));
+        let expected = expected.map(|v| v.clamp(0.0, 1.0) * 255.0 * a);
+        let ours = at(&ours, i as i64 % 2 * 20 + 10, i as i64 / 2 * 20 + 10);
+        for (ours, expected) in ours.iter().zip(expected) {
+            assert!((ours - expected).abs() <= 1.6, "{filter}, {i}: {ours}, not {expected}");
+        }
+    }
+}
+
+fn mixed(rows: [[f64; 3]; 3]) -> impl Fn([f64; 3]) -> [f64; 3] {
+    move |c| rows.map(|row| row[0] * c[0] + row[1] * c[1] + row[2] * c[2])
+}
+
+#[test]
+fn colours_become_what_the_specification_says() {
+    let grey = |v: f64| {
+        mixed([
+            [0.213 + 0.787 * v, 0.715 - 0.715 * v, 0.072 - 0.072 * v],
+            [0.213 - 0.213 * v, 0.715 + 0.285 * v, 0.072 - 0.072 * v],
+            [0.213 - 0.213 * v, 0.715 - 0.715 * v, 0.072 + 0.928 * v],
+        ])
+    };
+    check_colours("saturate(1.7)", &grey(1.7));
+    check_colours("saturate(30%)", &grey(0.3));
+    check_colours("grayscale(.4)", &grey(0.6));
+    let srgb = "color-interpolation-filters='sRGB'";
+    check_colours(&format!("<feColorMatrix {srgb} type='saturate' values='.3'/>"), &grey(0.3));
+    // More numbers than there may be, and it does nothing.
+    for wrong in
+        ["type='saturate' values='.3 .4'", "type='hueRotate' values='30 40'", "values='1 2'"]
+    {
+        check_colours(&format!("<feColorMatrix {srgb} {wrong}/>"), &|c| c);
+    }
+    for v in [0.4, 1.0] {
+        let less = 1.0 - v;
+        let sepia = mixed([
+            [0.393 + 0.607 * less, 0.769 - 0.769 * less, 0.189 - 0.189 * less],
+            [0.349 - 0.349 * less, 0.686 + 0.314 * less, 0.168 - 0.168 * less],
+            [0.272 - 0.272 * less, 0.534 - 0.534 * less, 0.131 + 0.869 * less],
+        ]);
+        check_colours(&format!("sepia({v})"), &sepia);
+    }
+    for degrees in [20.0f64, 135.0, 300.0] {
+        let (s, c) = degrees.to_radians().sin_cos();
+        let turned = mixed([
+            [
+                0.213 + c * 0.787 - s * 0.213,
+                0.715 - c * 0.715 - s * 0.715,
+                0.072 - c * 0.072 + s * 0.928,
+            ],
+            [
+                0.213 - c * 0.213 + s * 0.143,
+                0.715 + c * 0.285 + s * 0.140,
+                0.072 - c * 0.072 - s * 0.283,
+            ],
+            [
+                0.213 - c * 0.213 - s * 0.787,
+                0.715 - c * 0.715 + s * 0.715,
+                0.072 + c * 0.928 + s * 0.072,
+            ],
+        ]);
+        let (grad, rad, turn) = (degrees / 0.9, degrees.to_radians(), degrees / 360.0);
+        for angle in [
+            format!("{degrees}deg"),
+            format!("{grad}grad"),
+            format!("{rad}rad"),
+            format!("{turn}turn"),
+        ] {
+            check_colours(&format!("hue-rotate({angle})"), &turned);
+        }
+    }
+    check_colours("hue-rotate(0)", &|c| c);
+    // (Without a unit it is no angle, and all of the value is as if it were not there.)
+    check_colours("invert(1) hue-rotate(20)", &|c| c);
+    check_colours("brightness(1.3)", &|c| c.map(|v| v * 1.3));
+    check_colours("contrast(60%)", &|c| c.map(|v| (v - 0.5) * 0.6 + 0.5));
+    check_colours("invert(.8)", &|c| c.map(|v| 0.8 - 0.6 * v));
+    // In light's own amounts, unless it says otherwise.
+    let light = |v: f64| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    let back =
+        |v: f64| if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    let functions = |own: &str| {
+        let each = ["R", "G", "B"]
+            .map(|c| format!("<feFunc{c} type='linear' slope='.7' intercept='.1'/>"));
+        format!("<feComponentTransfer {own}>{}</feComponentTransfer>", each.concat())
+    };
+    check_colours(&functions(srgb), &|c| c.map(|v| 0.7 * v + 0.1));
+    for own in ["", "color-interpolation-filters='linearRGB'", "color-interpolation-filters='auto'"]
+    {
+        check_colours(&functions(own), &|c| c.map(|v| back(0.7 * light(v) + 0.1)));
+    }
+}
+
+/// How steep a surface is at a pixel, by the specification's nine tables: for each, a factor across and
+/// its matrix, and the same down.
+fn steepness(alpha: &dyn Fn(i64, i64) -> f64, x: i64, y: i64) -> (f64, f64) {
+    let last = SIDE as i64 - 1;
+    let across = |rows: &[(i64, f64)], (from, to, by): (i64, i64, f64)| -> f64 {
+        rows.iter()
+            .map(|(dy, w)| w * (alpha(x + to, y + dy) - alpha(x + from, y + dy)))
+            .sum::<f64>()
+            * by
+    };
+    let down = |columns: &[(i64, f64)], (from, to, by): (i64, i64, f64)| -> f64 {
+        columns
+            .iter()
+            .map(|(dx, w)| w * (alpha(x + dx, y + to) - alpha(x + dx, y + from)))
+            .sum::<f64>()
+            * by
+    };
+    let sides = |v: i64| match v {
+        0 => (vec![(0, 2.0), (1, 1.0)], 3.0, (0, 1), 1.0),
+        v if v == last => (vec![(-1, 1.0), (0, 2.0)], 3.0, (-1, 0), 1.0),
+        _ => (vec![(-1, 1.0), (0, 2.0), (1, 1.0)], 4.0, (-1, 1), 2.0),
+    };
+    let ((columns, wide, (left, right), long), (rows, high, (above, below), tall)) =
+        (sides(x), sides(y));
+    (
+        across(&rows, (left, right, 2.0 / high / long)),
+        down(&columns, (above, below, 2.0 / wide / tall)),
+    )
+}
+
+fn unit(v: [f64; 3]) -> [f64; 3] {
+    let long = v.iter().map(|v| v * v).sum::<f64>().sqrt();
+    v.map(|v| v / long)
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+
+#[test]
+fn light_falls_as_the_specification_says() {
+    let source = draw(SHAPES);
+    let alpha = |x: i64, y: i64| at(&source, x, y)[3] / 255.0;
+    let height = 3.0;
+    let normal = |x: i64, y: i64| {
+        let (dx, dy) = steepness(&alpha, x, y);
+        unit([-height * dx, -height * dy, 1.0])
+    };
+    // From afar: 30 degrees round, 50 up.
+    let (round, up) = (30.0f64.to_radians(), 50.0f64.to_radians());
+    let afar = [round.cos() * up.cos(), round.sin() * up.cos(), up.sin()];
+    let ours = filtered(
+        "<feDiffuseLighting surfaceScale='3' diffuseConstant='.9' lighting-color='#ff8000'>\
+         <feDistantLight azimuth='30' elevation='50'/></feDiffuseLighting>",
+    );
+    let lit = |x, y| {
+        let v = (0.9 * dot(normal(x, y), afar)).max(0.0) * 255.0;
+        [v.min(255.0), (v * 128.0 / 255.0).min(255.0), 0.0, 255.0]
+    };
+    alike(&ours, lit, 1.5, "from afar");
+    // From a lamp near by, shining to one side; and the shine of it.
+    let (lamp, aim) = ([12.0, 30.0, 14.0], [22.0, 16.0, 0.0]);
+    let way = unit([aim[0] - lamp[0], aim[1] - lamp[1], aim[2] - lamp[2]]);
+    let cone = 35.0f64.to_radians().cos();
+    let from = |x: i64, y: i64| {
+        unit([lamp[0] - x as f64, lamp[1] - y as f64, lamp[2] - height * alpha(x, y)])
+    };
+    let spot = "<feSpotLight x='12' y='30' z='14' pointsAtX='22' pointsAtY='16' specularExponent='4' limitingConeAngle='35'/>";
+    let ours = filtered(&format!(
+        "<feSpecularLighting surfaceScale='3' specularConstant='1.2' specularExponent='7' lighting-color='#fff'>{spot}</feSpecularLighting>"
+    ));
+    let shine = |x, y| {
+        let to = from(x, y);
+        let along = -dot(to, way);
+        let strength = if along >= cone { along.powf(4.0) } else { 0.0 };
+        let half = unit([to[0], to[1], to[2] + 1.0]);
+        [(1.2 * strength * dot(normal(x, y), half).max(0.0).powf(7.0)).min(1.0) * 255.0; 4]
+    };
+    alike(&ours, shine, 1.6, "a shine");
+    let ours = filtered(
+        "<feDiffuseLighting surfaceScale='3'><fePointLight x='12' y='30' z='14'/></feDiffuseLighting>",
+    );
+    let near = |x, y| {
+        let v = dot(normal(x, y), from(x, y)).max(0.0) * 255.0;
+        [v, v, v, 255.0]
+    };
+    alike(&ours, near, 1.5, "near by");
+}
+
+#[test]
+fn numbers_may_be_parts_of_the_box() {
+    // A box of 20 by 10 at 8, 6: each number of the one filter is what that of the other comes to.
+    let of = |units: &str, parts: &str| {
+        draw(&format!(
+            "<filter id='f' x='-1' y='-1' width='4' height='4' primitiveUnits='{units}' \
+             color-interpolation-filters='sRGB'>{parts}</filter>\
+             <rect x='8' y='6' width='20' height='10' rx='4' fill='#c84' filter='url(#f)'/>"
+        ))
+    };
+    let both = f64::midpoint(400.0, 100.0).sqrt();
+    let z = 0.5 * both;
+    for (part, own) in [
+        ("<feOffset dx='.25' dy='.5'/>".into(), "<feOffset dx='5' dy='5'/>".into()),
+        ("<feGaussianBlur stdDeviation='.1 .3'/>".into(), "<feGaussianBlur stdDeviation='2 3'/>".into()),
+        ("<feMorphology radius='.1 .3'/>".into(), "<feMorphology radius='2 3'/>".into()),
+        (
+            "<feFlood x='.5' y='.2' width='.25' height='.5'/>".into(),
+            "<feFlood x='18' y='8' width='5' height='5'/>".into(),
+        ),
+        (
+            "<feDiffuseLighting><fePointLight x='.75' y='.2' z='.5'/></feDiffuseLighting>".to_owned(),
+            format!("<feDiffuseLighting><fePointLight x='23' y='8' z='{z}'/></feDiffuseLighting>"),
+        ),
+        (
+            "<feDiffuseLighting><feSpotLight x='.75' y='.2' z='.5' pointsAtX='.1' pointsAtY='.9' specularExponent='2'/></feDiffuseLighting>"
+                .to_owned(),
+            format!(
+                "<feDiffuseLighting><feSpotLight x='23' y='8' z='{z}' pointsAtX='10' pointsAtY='15' specularExponent='2'/></feDiffuseLighting>"
+            ),
+        ),
+    ] {
+        let (ours, theirs) = (of("objectBoundingBox", &part), of("userSpaceOnUse", &own));
+        assert!(ours.iter().any(|v| v[3] > 0.0), "{part}");
+        alike(&ours, |x, y| at(&theirs, x, y), 0.0, &part);
+    }
+}
+
+#[test]
+fn turned_by_a_quarter_everything_is_the_same_but_turned() {
+    // The frame is then the element's own; its pixels fall on the picture's.
+    let of = |transform: &str, parts: &str| {
+        draw(&format!(
+            "<filter id='f' x='-1' y='-1' width='3' height='3' color-interpolation-filters='sRGB'>{parts}</filter>\
+             <g transform='{transform}'><g filter='url(#f)'><rect x='3' y='12' width='11' height='7' fill='#c84'/>\
+             <rect x='-9' y='15' width='20' height='2' fill='#26c'/></g></g>"
+        ))
+    };
+    for parts in [
+        "<feGaussianBlur stdDeviation='3 1'/>",
+        "<feOffset dx='6' dy='-4'/>",
+        "<feMorphology operator='dilate' radius='4 1'/>",
+        "<feDropShadow dx='5' dy='2' stdDeviation='1'/>",
+        "<feFlood x='4' y='9' width='12' height='3'/><feOffset dx='3'/>",
+        "<feTile x='4' y='12' width='5' height='3'/>",
+    ] {
+        let straight = of("", parts);
+        let last = SIDE as i64 - 1;
+        alike(&of("rotate(90 20 20)", parts), |x, y| at(&straight, y, last - x), 1.5, parts);
+        alike(
+            &of("rotate(180 20 20)", parts),
+            |x, y| at(&straight, last - x, last - y),
+            1.5,
+            parts,
+        );
+        alike(&of("matrix(-1 0 0 1 40 0)", parts), |x, y| at(&straight, last - x, y), 1.5, parts);
+    }
+}
+
+#[test]
+fn clouds_that_are_to_join_do() {
+    // (Two waves at least each way: of a single one the steps the specification prints join badly, and
+    // ours are those.)
+    // The step from the last pixel back to the first is between that before and that after it, or near.
+    for (kind, seed) in
+        [("fractalNoise", 1), ("fractalNoise", 5), ("fractalNoise", 9), ("fractalNoise", 23)]
+    {
+        for (fx, fy, octaves) in [("0.07", "0.11", 1), ("0.05", "0.04", 3), ("0.063", "0.09", 2)] {
+            let of = |stitch: &str| {
+                filtered(&format!(
+                    "<feTurbulence x='7' y='4' width='30' height='32' type='{kind}' seed='{seed}' \
+                     baseFrequency='{fx} {fy}' numOctaves='{octaves}' stitchTiles='{stitch}'/>"
+                ))
+            };
+            let clouds = of("stitch");
+            let value = |x: i64, y: i64| at(&clouds, x, y)[3];
+            let good = |[a, b, c, d]: [f64; 4]| {
+                let (before, seam, after) = (b - a, c - b, d - c);
+                seam > before.min(after) - 8.0 && seam < before.max(after) + 8.0
+            };
+            // (Without being told to they do not, or this would show nothing.)
+            let loose = of("noStitch");
+            let value_of = |x: i64| [35, 36, 7, 8].map(|column| at(&loose, column, x)[3]);
+            assert!((4..36).any(|y| !good(value_of(y))), "{fx} {fy} {octaves} {seed}");
+            for y in 4..36 {
+                let four = [value(35, y), value(36, y), value(7, y), value(8, y)];
+                assert!(good(four), "{fx} {fy} {octaves} {seed}, across at {y}: {four:?}");
+            }
+            for x in 7..37 {
+                let four = [value(x, 34), value(x, 35), value(x, 4), value(x, 5)];
+                assert!(good(four), "{fx} {fy} {octaves} {seed}, down at {x}: {four:?}");
             }
         }
     }

@@ -449,11 +449,11 @@ plant_svg_filter_keeps_all() {
 }
 plant_svg_picture_read_again() {
   # A picture a drawing carries is decoded anew each time it is shown.
-  sed -i 's/^        self\.pictures\.push_back(Kept { element, wanted, picture });$/        drop(Kept { element, wanted, picture });/' crates/svg/src/image.rs
+  sed -i 's/ kept\.element == element && kept\.wanted == wanted;$/ kept.element == element \&\& kept.wanted == (0, 0);/' crates/svg/src/image.rs
 }
 plant_svg_drawings_nest_free() {
-  # A drawing carried within a drawing begins again with all the levels there are.
-  sed -i 's/^            max_depth: self\.limits\.max_depth\.saturating_sub(place\.depth)\.saturating_sub(LEVELS),$/            max_depth: self.limits.max_depth + 0 * (place.depth + LEVELS),/' crates/svg/src/image.rs
+  # A drawing carried within a drawing has nearly all the levels there are.
+  sed -i 's/^            max_depth: self\.limits\.max_depth\.saturating_sub(place\.depth)\.saturating_sub(LEVELS),$/            max_depth: self.limits.max_depth.saturating_sub(place.depth \/ LEVELS),/' crates/svg/src/image.rs
 }
 plant_svg_tile_unbounded() {
   # A pattern's tile is made as large as the file says.
