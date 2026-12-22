@@ -65,3 +65,5 @@ png: <alloc::raw_vec::RawVec<core::ops::range::Range<usize>>>::grow_one -> alloc
 png: <alloc::raw_vec::RawVec<paranoid_png::FoundFrame>>::grow_one -> alloc::raw_vec::handle_error
 png: <alloc::raw_vec::RawVec<paranoid_png::pixels::Pass>>::grow_one -> alloc::raw_vec::handle_error
 png: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error
+tiff: <alloc::raw_vec::RawVec<[u8; 3: usize]>>::grow_one -> alloc::raw_vec::handle_error
+tiff: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error

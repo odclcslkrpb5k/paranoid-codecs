@@ -1,0 +1,26 @@
+[package]
+name = "paranoid-tiff"
+description = "TIFF decoding held to the Paranoid standard: strips and tiles in every common compression, metered work, damaged files read as far as they go, no panics, no dependencies outside this workspace."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# Tested from tests/, which have floors (tools/test-floor.txt); no unit tests here.
+test = false
+
+[dependencies]
+paranoid-pixels.workspace = true
+paranoid-ccitt.workspace = true
+paranoid-inflate.workspace = true
+paranoid-jpeg.workspace = true
+paranoid-lzw.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

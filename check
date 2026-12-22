@@ -121,7 +121,7 @@ tests() {
 # and not in the debug test run (where they return at once).
 work_meters() {
   cargo test --release --locked -p paranoid-png -p paranoid-gif -p paranoid-jpeg \
-    -p paranoid-ccitt --test meter
+    -p paranoid-ccitt -p paranoid-tiff --test meter
 }
 
 # The fuzz crate: outside the workspace, its own lockfile; checked on stable and denied here, run

@@ -91,3 +91,8 @@ ccitt_leftovers_made_rows|tests|group_3_takes_hold_again
 gif_transparency_ignored|tests|rgba_shows_palette_colours_and_transparency
 tool_pin_without_review|tool reviews|docs/tool-reviews.md has no "## 0123456789abcdef
 nul_hides_a_character|hidden characters|crates/pixels/src/lib.rs:[0-9]+: a literal U\+200B
+tiff_order_ignored|tests|FAIL .* every_form_of_file_reads_the_same
+tiff_alpha_left_in|tests|samples_that_are_not_said_to_be_alpha
+tiff_checksum_unread|tests|a_last_strip_with_rows_to_spare
+tiff_bytes_read_for_nothing|tests|work_is_charged_for_every_strip
+tiff_missing_strip_unnoticed|tests|a_file_cut_short_shows_what_is_there

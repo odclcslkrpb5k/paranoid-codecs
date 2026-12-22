@@ -101,6 +101,7 @@ dependencies = [
  "paranoid-lzw",
  "paranoid-pixels",
  "paranoid-png",
+ "paranoid-tiff",
 ]
 
 [[package]]
@@ -135,6 +136,17 @@ name = "paranoid-png"
 version = "0.1.0"
 dependencies = [
  "paranoid-inflate",
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-tiff"
+version = "0.1.0"
+dependencies = [
+ "paranoid-ccitt",
+ "paranoid-inflate",
+ "paranoid-jpeg",
+ "paranoid-lzw",
  "paranoid-pixels",
 ]
 

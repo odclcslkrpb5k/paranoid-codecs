@@ -216,6 +216,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-tiff"
+version = "0.1.0"
+dependencies = [
+ "paranoid-ccitt",
+ "paranoid-inflate",
+ "paranoid-jpeg",
+ "paranoid-lzw",
+ "paranoid-pixels",
+ "proptest",
+]
+
+[[package]]
 name = "png"
 version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

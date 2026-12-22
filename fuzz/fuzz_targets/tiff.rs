@@ -1,0 +1,17 @@
+//! TIFF on arbitrary bytes: probing and decoding under small limits. Never a panic; a decoded image
+//! has the probe's size and layout.
+#![no_main]
+
+use libfuzzer_sys::fuzz_target;
+use paranoid_tiff::{Limits, decode, probe};
+
+fuzz_target!(|data: &[u8]| {
+    // Small limits: a fuzzer's inputs are small, and big images only cost time.
+    let limits = Limits { max_side: 2048, max_pixels: 1 << 20, max_work: 1 << 27 };
+    let info = probe(data, limits);
+    let Ok(image) = decode(data, limits) else { return };
+    let info = info.expect("what decodes can be probed");
+    let size = image.raster.size();
+    assert_eq!((size.width(), size.height()), (info.width, info.height));
+    assert_eq!((image.colour, image.raster.channels().alpha()), (info.colour, info.alpha));
+});

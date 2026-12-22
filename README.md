@@ -26,6 +26,8 @@ Each crate's folder has a README describing the crate and justifying the decisio
   chunks; APNG frames with their placement, delay, dispose and blend.
 - **[`paranoid-ccitt`](crates/ccitt/README.md)**: CCITT fax, Group 3 (one- and two-dimensional) and
   Group 4, as PDF and TIFF carry them, equal to libtiff's output.
+- **[`paranoid-tiff`](crates/tiff/README.md)**: TIFF and BigTIFF, strips and tiles, uncompressed,
+  PackBits, LZW, deflate, fax and JPEG, equal to libtiff's output.
 - **[`paranoid-gif`](crates/gif/README.md)**: GIF images with their graphic control, indices equal to giflib's; RGBA
   on request.
 

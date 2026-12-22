@@ -317,3 +317,21 @@ plant_nul_hides_a_character() {
   # A NUL makes git, and once a checker, take the file for binary.
   printf '\n// planted \0 \xe2\x80\x8b here\n' >> crates/pixels/src/lib.rs
 }
+# TIFF (docs/plan.md §4.1f).
+plant_tiff_order_ignored() {
+  # Two-byte samples are read in one order whatever the file says.
+  sed -i 's/^        if self\.little { u16::from_le_bytes(b) } else { u16::from_be_bytes(b) }$/        if self.little { u16::from_le_bytes(b) } else { u16::from_ne_bytes(b) }/' crates/tiff/src/ifd.rs
+}
+plant_tiff_alpha_left_in() {
+  sed -i 's/^        if self\.layout\.alpha == Some(Alpha { associated: true }) {$/        if self.layout.alpha == Some(Alpha { associated: false }) {/' crates/tiff/src/convert.rs
+}
+plant_tiff_checksum_unread() {
+  sed -i 's/^        problem => Ok((decoded\.data, problem\.is_none())),$/        problem => Ok((decoded.data, problem != Some(paranoid_inflate::Error::Truncated))),/' crates/tiff/src/unpack.rs
+}
+plant_tiff_bytes_read_for_nothing() {
+  # A strip's bytes cost nothing, so that many strips may name the same ones.
+  sed -i 's/^const INPUT_WORK: u64 = 4;$/const INPUT_WORK: u64 = 4 >> 3;/' crates/tiff/src/unpack.rs
+}
+plant_tiff_missing_strip_unnoticed() {
+  sed -i 's/^    let whole = sound \&\& data\.len() >= expected;$/    let whole = sound \&\& data.len() <= expected;/' crates/tiff/src/unpack.rs
+}

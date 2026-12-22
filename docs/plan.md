@@ -145,9 +145,17 @@ Conformance: libtiff 4.7.0 through `tools/reference/fax.c`, in TIFF's 12 variant
 run length, and an encoder of the tests' own for the variants only PDF has. Every row is charged,
 since one bit can be a row, and every bit read.
 
+### 4.1f paranoid-tiff (C8, 2026-12-21)
+
+TIFF and BigTIFF for Cartouche, in place of the `tiff` crate, which has `unsafe` code. The first
+full-resolution page to 8-bit grey, RGB or CMYK, alpha last; strips and tiles through this workspace's
+own decoders. The crate's README has what is read and the decisions. Conformance: libtiff 4.7.0 through
+`tools/reference/tiff.c`, which writes the pages and shows them; files libtiff does not write come from
+a small writer in the tests.
+
 ### 4.1d Work meters (C5)
 
-`tests/meter.rs` in paranoid-png, paranoid-gif, paranoid-jpeg and paranoid-ccitt times every class of input, ordinary and
+`tests/meter.rs` in paranoid-png, paranoid-gif, paranoid-jpeg, paranoid-ccitt and paranoid-tiff times every class of input, ordinary and
 hostile (large images of each kind, one-byte chunks or sub-blocks, floods of empty deflate
 blocks, ancillary chunks, extensions or clear codes, metadata bombs, 20 000 one-pixel frames)
 in a release build, and requires the dearest within 16 times the cheapest in nanoseconds per
@@ -363,4 +371,7 @@ photo: 50 → 47 (50).
 | C4 | `paranoid-inflate` and `paranoid-lzw` from Mainsheet; Mainsheet uses them | done (2026-12-20) |
 | C5 | PNG and GIF, equal to libpng and giflib (Cartouche's first) | done (2026-12-20): §4.1b–4.1d |
 | C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | done (2026-12-21): PNG and GIF adopted by Cartouche |
-| C7 | CCITT fax, for Mainsheet's `CCITTFaxDecode` first; fax TIFFs later | done (2026-12-21): §4.1e; adoption is Mainsheet's |
+| C7 | CCITT fax, for Mainsheet's `CCITTFaxDecode` first; fax TIFFs later | done (2026-12-21): §4.1e; adopted by Mainsheet |
+| C8 | TIFF, in place of the `tiff` crate in Cartouche | done (2026-12-21): §4.1f; adoption is Cartouche's |
+| C9 | SVG, with an XML parser for the whole family (owner, 2026-12-21); where it lives is open | next |
+| C10 | WebP, in place of `image-webp` in Cartouche | after it |

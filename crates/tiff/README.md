@@ -1,0 +1,50 @@
+# paranoid-tiff
+
+TIFF decoding for untrusted files, held to the Paranoid standard: classic TIFF and BigTIFF, either byte
+order, strips and tiles. No `unsafe`; every limit is enforced and all work is metered. Its only
+dependencies are this workspace's own decoders.
+
+```rust
+use paranoid_tiff::{Limits, decode, probe};
+
+let info = probe(&bytes, Limits::default())?; // size, orientation, ICC, XMP
+let image = decode(&bytes, Limits::default())?;
+// image.raster: 8-bit samples; image.colour: Grey, Rgb or Cmyk; image.complete
+```
+
+## What it reads
+
+| | |
+|---|---|
+| Compression | none, PackBits, LZW (the old kind too), deflate, CCITT (modified Huffman, Group 3, Group 4), JPEG |
+| Pixels | grey and palette of 1, 2, 4, 8 and 16 bits; RGB, CMYK of 8 and 16; YCbCr of 8, subsampled or not |
+| Alpha | associated or not; given back not multiplied in |
+| Layout | samples together or in planes; differencing of 8 and 16 bits; either `FillOrder` |
+
+Refused by name: old-style JPEG (compression 6), CIE Lab, signed and floating-point samples, samples of
+other or different depths, inks other than CMYK.
+
+## Decisions
+
+- **The first page that is not a reduced copy.** `NewSubfileType` bit 0 marks thumbnails, which some
+  writers put first. *Why:* Cartouche shows one page; more can be offered when something needs them.
+- **Plain samples, 8 bits each.** Grey counts black as 0 whatever the file does, palettes and YCbCr
+  become RGB, associated alpha is divided out. CMYK stays CMYK. *Why:* the first are how the file is
+  encoded; turning ink into light is colour management, which is the caller's.
+- **16 bits are rounded to 8**, not cut. *Why:* it is nearer, it is what Cartouche had, and what libtiff
+  does for colour (for grey it cuts: one step apart at most).
+- **libtiff's pixels.** `tests/conformance.rs` has libtiff 4.7.0 (`tools/reference/tiff.c`) write pages
+  in 21 kinds of pixel, every compression, byte order, cut and option, and decodes them to the samples it
+  was given; where libtiff can show the page, both show the same. JPEG pages are equal exactly. Two
+  mistakes of libtiff's own are named there and in `tests/decode.rs`, and left out.
+- **A sample said to be something else is not alpha.** `ExtraSamples` 0 is a mask or a spot colour, and is
+  left out; without the tag, a fourth sample beside RGB is taken for alpha. *Why:* a mask read as alpha
+  hides the picture.
+- **Damage costs a strip or tile, not the image.** Each is coded alone: a damaged one keeps the rows
+  before the damage, and `complete` is false. A page of which none gives anything is an error. *Why:* the
+  owner's rule (2026-12-21): parsing an image isn't all-or-nothing.
+- **Deflate's checksum is verified**, unlike PNG's. *Why:* PNG has a checksum of its own for each chunk;
+  in TIFF this is the only sign that data still making sense is damaged.
+- **Bytes are charged every time they are read.** *Why:* a million strips may all name the same bytes.
+  Counts and offsets are bounded by the file's length before they are used, a chain of pages ends after
+  4096, and a tile is held to the image's limits: it may be far larger than the page.

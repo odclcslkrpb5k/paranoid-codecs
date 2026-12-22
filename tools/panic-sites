@@ -25,7 +25,7 @@ mode=${1:-print}
 record=docs/panic-sites.txt
 target=.cache/panic-sites-target
 # paranoid-jpeg twice: as Mainsheet builds it, and with the threads Cartouche asks for.
-crates=(paranoid-pixels paranoid-jpeg paranoid-jpeg+threads paranoid-inflate paranoid-lzw paranoid-png paranoid-gif paranoid-ccitt)
+crates=(paranoid-pixels paranoid-jpeg paranoid-jpeg+threads paranoid-inflate paranoid-lzw paranoid-png paranoid-gif paranoid-ccitt paranoid-tiff)
 
 # Panic entry points: core's panicking module, and the std and alloc functions that end in one.
 entries='core::panicking::|core::option::unwrap_failed|core::option::expect_failed|core::result::unwrap_failed|core::cell::panic_already|core::slice::index::slice_|core::str::slice_error_fail|alloc::raw_vec::capacity_overflow|alloc::raw_vec::handle_error|alloc::alloc::handle_alloc_error|core::slice::copy_from_slice_impl::|std::panic::resume_unwind|std::process::abort|core::panic::|std::panicking::begin_panic'
