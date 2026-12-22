@@ -87,7 +87,7 @@ let out = paranoid_inflate::zlib_with(&input, options, &mut work);
     the true output, so neither path can read past the input as data;
   - references before the start are tested with input left for the fast loop;
   - planted bugs in the distance check and the short-period copy are caught
-    (`tools/prove-checks`);
+    (`tools/plants.sh`);
   - fuzzing against `miniz_oxide` found one bug the same day: the room kept for a pass left out
     the literals before its match, so near the end of the grown output a match's last chunk
     was skipped. The room now covers the whole pass. Each match also checks its own room

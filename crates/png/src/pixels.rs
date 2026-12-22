@@ -260,7 +260,7 @@ impl Expander {
         }
         let last = line.get(count).and_then(|&b| self.packed.get(usize::from(b)));
         if let Some(src) = last.and_then(|e| e.get(..rest.len())) {
-            rest.copy_from_slice(src);
+            copy_bytes(rest, src);
         }
     }
 
@@ -575,6 +575,15 @@ fn strip_in_place(
     Ok(rows)
 }
 
+/// Copies `from` into `to`, one length wherever it is called, without `copy_from_slice`'s panic for
+/// lengths that differ.
+#[inline]
+fn copy_bytes(to: &mut [u8], from: &[u8]) {
+    for (t, f) in to.iter_mut().zip(from) {
+        *t = *f;
+    }
+}
+
 /// Moves the `len` bytes at `from` down to `to` (below `from`), the two possibly overlapping:
 /// in pieces as long as the gap between them, so each piece's source lies past its destination
 /// and no piece overwrites bytes not yet moved. No step can panic (`copy_within` could).
@@ -593,7 +602,7 @@ fn move_down(raw: &mut [u8], from: usize, to: usize, len: usize) {
         else {
             return;
         };
-        t.copy_from_slice(s);
+        copy_bytes(t, s);
         done = done.saturating_add(n);
     }
 }

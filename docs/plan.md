@@ -179,7 +179,9 @@ unit, and none above 4. Measured 2026-12-20: PNG 0.34â€“1.36 ns/unit, GIF 0.26â€
 shellcheck, plants still apply, format, clippy, lint canary, cargo-deny over the whole graph,
 panic sites (reviewed inventory, `docs/panic-sites.txt`), tests with a per-binary floor, release
 build, fuzz crate check. It stamps the tree; `.githooks/pre-push` refuses an unstamped tip.
-`tools/prove-checks` plants one bug per control and checks the gate fails at that step.
+`prove-checks` plants one bug per control (tools/plants.sh) and checks that the gate fails at that
+step, for that reason. It and `rust-checks` are the standard's own tools
+(docs/tool-reviews.md).
 
 Conformance runs as a test (`crates/jpeg/tests/conformance.rs`): synthetic images encoded by
 `cjpeg` in every configuration that matters (each sampling layout, progressive, restart

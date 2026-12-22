@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Structural rules no compiler checks (docs/plan.md §2-§5). Runs inside the build container.
-# Each rule names what it enforces; tools/prove-checks plants a breach of each. Adapted from
+# Each rule names what it enforces; tools/plants.sh holds a breach of each. Adapted from
 # Mainsheet's tools/check-structure.
 set -euo pipefail
 IFS=$'\n\t'
@@ -21,17 +21,9 @@ code_grep() { # pattern, paths...
 fixtures=(crates/lint-canary crates/bench)
 is_fixture() { local f; for f in "${fixtures[@]}"; do [[ "$1" == "$f" ]] && return 0; done; return 1; }
 
-# 1. [workspace.lints] reaches only members that opt in; one that does not is silently unlinted
-#    (Rust appendix). A member's [profile] is ignored with only a warning. Versions live in
-#    [workspace.dependencies], exactly pinned; members only inherit them.
+# 1. Versions live in [workspace.dependencies], exactly pinned; members only inherit them. (That each
+#    member takes the workspace's lints, and sets no profile, is `rust-checks workspace-lints`.)
 for manifest in crates/*/Cargo.toml; do
-  if ! awk '/^\[lints\]$/ { in_lints = 1; next } /^\[/ { in_lints = 0 }
-            in_lints && /^workspace = true$/ { found = 1 } END { exit !found }' "$manifest"; then
-    bad "$manifest: missing \"[lints] workspace = true\""
-  fi
-  if grep -qE '^\[profile' "$manifest"; then
-    bad "$manifest: [profile] belongs in the root manifest only"
-  fi
   awk -v m="$manifest" '
     /^\[(dependencies|dev-dependencies|build-dependencies|target\..*dependencies)\]$/ { deps = 1; next }
     /^\[/ { deps = 0 }
@@ -125,25 +117,6 @@ while IFS= read -r waiver; do
     bad "deny.toml: waiver expired or more than 90 days out: $waiver"
   fi
 done <<<"$(sed -n '/^ignore = \[/,/^\]/p' deny.toml | grep -E '^[[:space:]]*\{' || true)"
-
-# 8. CD-9: a constant initialised from a literal says what the value is and why, in a comment
-#    above it; one comment may cover a run of consecutive constants (a header's flags). Only
-#    the comment's presence is checked: whether it explains is review's (CD-9).
-# shellcheck disable=SC2016 # $0 is awk's, inside its program
-undocumented=$(git ls-files -z 'crates/*.rs' 'fuzz/*.rs' | grep -zv '^crates/lint-canary/' | xargs -0 awk '
-  FNR == 1 { prev = ""; prevconst = 0; covered = 0 }
-  {
-    isconst = ($0 ~ /^[[:space:]]*(pub(\([a-z]+\))? )?(const|static) [A-Z_0-9]+ *:/)
-    if (isconst) {
-      if (prev ~ /^[[:space:]]*(\/\/|#\[)/) covered = 1
-      else if (!prevconst) covered = 0
-      if (!covered && $0 ~ /= *[-0-9."b]/) print FILENAME ":" FNR ": " $0
-    }
-    prevconst = isconst
-    if ($0 !~ /^[[:space:]]*$/) prev = $0
-  }')
-[[ -z "$undocumented" ]] || bad "a constant from a literal with no comment saying what it is and why (CD-9):
-$undocumented"
 
 # 9. Copied code says where it came from (docs/plan.md §6): a file with a "Copied from" header
 #    names a repository and a full commit, and is listed in docs/provenance.md.

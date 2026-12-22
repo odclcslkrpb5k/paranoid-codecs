@@ -913,7 +913,7 @@ impl Output {
         self.ensure(fits)?;
         let end = self.pos.saturating_add(fits);
         if let (Some(to), Some(from)) = (self.buf.get_mut(self.pos..end), bytes.get(..fits)) {
-            to.copy_from_slice(from);
+            copy_bytes(to, from);
         }
         self.pos = end;
         if fits < bytes.len() { Err(Error::OutputLimit { limit: self.limit }) } else { Ok(()) }
@@ -1005,16 +1005,13 @@ impl Output {
     }
 }
 
-/// Copies `from` into `to` (the same length): a plain loop for a short copy, where calling
-/// `memcpy` costs more than the copy, and `copy_from_slice` for a long one.
+/// Copies `from` into `to`, as far as the shorter goes (both are one length wherever it is
+/// called): the compiler makes a `memcpy` of the loop, without `copy_from_slice`'s panic for
+/// lengths that differ.
 #[inline]
 fn copy_bytes(to: &mut [u8], from: &[u8]) {
-    if to.len() <= 32 {
-        for (t, f) in to.iter_mut().zip(from) {
-            *t = *f;
-        }
-    } else if let Some(from) = from.get(..to.len()) {
-        to.copy_from_slice(from);
+    for (t, f) in to.iter_mut().zip(from) {
+        *t = *f;
     }
 }
 

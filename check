@@ -37,15 +37,9 @@ text_files() {
   done < <(git ls-files -z --eol)
 }
 
+# Fuzz seeds are arbitrary bytes, left out by pathspec; an image is passed over only if it is one.
 hidden_characters() {
-  # shellcheck disable=SC2016 # perl code, quoted for perl
-  text_files | grep -zv '^fuzz/seeds/' | xargs -0 -r perl -ne '
-    if (/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|\xE2\x80[\x8B-\x8F\xAA-\xAE]|\xE2\x81[\xA0-\xA4\xA6-\xA9]|\xEF\xBB\xBF/) {
-      printf "%s:%d: hidden character\n", $ARGV, $.;
-      $bad = 1;
-    }
-    close ARGV if eof;
-    END { $? ||= $bad ? 1 : 0 }'
+  rust-checks hidden-chars --binary '*.png' --binary '*.jpg' ':!fuzz/seeds'
 }
 
 # SH-12: no shaped secrets in what would be pushed: cloud and GitHub tokens, Slack and OpenAI-style
@@ -88,6 +82,8 @@ shell_scripts() {
   ((${#scripts[@]} > 0)) || { printf 'no shell scripts found\n'; return 1; }
   printf '%s shell scripts\n' "${#scripts[@]}"
   shellcheck -- "${scripts[@]}" || bad=1
+  # The plants are sourced, not run, and so have no #! line.
+  shellcheck --shell=bash -- tools/plants.sh || bad=1
   return "$bad"
 }
 
@@ -114,7 +110,7 @@ format() {
 
 tests() {
   cargo nextest run --locked --no-fail-fast
-  tools/check-test-floor
+  rust-checks test-floor
   # Threads: decoding on them must change nothing but time (the threads test, which needs the
   # feature), and everything else must pass with it on too.
   cargo nextest run --locked --no-fail-fast -p paranoid-jpeg --features threads
@@ -145,13 +141,16 @@ committable_tree() {
 }
 tree=$(committable_tree || true)
 
+step "tool reviews" rust-checks tool-reviews Dockerfile 'PARANOID_TOOLS_REV='
+step "workspace lints" rust-checks workspace-lints
 step "structure" tools/check-structure
+step "explained constants" rust-checks constants --strict ':!crates/lint-canary'
 step "hidden characters" hidden_characters
 step "secrets" secrets
 step "shell scripts (shellcheck)" shell_scripts
 step "push guard" .claude/hooks/test-guard-push
 step "wait guard" .claude/hooks/test-guard-wait
-step "plants still apply" tools/prove-checks --applies-only
+step "plants still apply" prove-checks --applies-only
 step "format" format
 step "clippy" clippy
 step "lint canary" tools/lint-canary

@@ -1,4 +1,4 @@
-# Tests per test binary, at least (tools/check-test-floor). Raise when tests are added; lowering
+# Tests per test binary, at least (rust-checks test-floor). Raise when tests are added; lowering
 # one is a decision recorded in the commit message. The meter binaries' one test returns at once in
 # a debug build; the gate's "work meters" step runs them in release.
 paranoid-ccitt::conformance 5

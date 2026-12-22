@@ -1,22 +1,10 @@
-#!/usr/bin/env bash
-# Proves each gate control still bites (TS-5 for checkers): plants one bug per control in a copy
-# of the tree and asserts that ./check fails, at that control's step, for that reason.
-#   ./dev tools/prove-checks [--applies-only] [--shard K/N] [plant-name...]
+# shellcheck shell=bash
+# shellcheck disable=SC2329 # prove-checks calls each function by its name
 #
-# --applies-only checks only that each plant still changes the code, without running the gate:
-# seconds, so the gate runs it.
-#
-# One copy serves every plant in turn: before each, only files that differ from the tree are
-# rewritten (and whatever a plant added is removed), so cargo rebuilds only what changed. The copy
-# and its build cache stay under .cache/plants (TS-8). Framework adapted from Mainsheet's
-# tools/prove-checks.
-# shellcheck disable=SC2329 # each plant_* function is called by name, below
-set -euo pipefail
-IFS=$'\n\t'
-
-cd "$(dirname "$0")/.."
-root=$PWD
-work=.cache/plants
+# The planted bugs of tools/plants.txt, one function each, run at the top of a copy of the tree by the
+# standard's prove-checks (TS-5). A plant changes a value by arithmetic no lint can reason about,
+# keeps its line as rustfmt would have it, and keeps bindings used: one that fails at an earlier
+# step proves nothing. Definitions only: this file is sourced.
 
 # --- structure -----------------------------------------------------------------------------
 plant_unsafe_call() {
@@ -147,7 +135,8 @@ plant_rounding_differs_from_libjpeg() {
 }
 # Each component's IDCT at the scale's size: chroma upsampled where libjpeg-turbo decodes it larger.
 plant_chroma_always_upsampled() {
-  sed -i 's/^    let mut size = min;$/    let mut size = min;\n    if size > 0 {\n        return size;\n    }/' crates/jpeg/src/decoder.rs
+  # (Without a new return, which moved a line of the panic inventory: an earlier step.)
+  sed -i 's/^    while size < 8$/    while size < min.min(8)/' crates/jpeg/src/decoder.rs
 }
 # The defects of 2026-12-21, put back.
 plant_jpeg_last_table_wins() {
@@ -321,223 +310,10 @@ plant_ccitt_leftovers_made_rows() {
 plant_new_panic_site() {
   printf '\n#[must_use]\npub fn planted(v: &std::cell::RefCell<u8>) -> u8 {\n    let a = v.borrow_mut();\n    let b = v.borrow_mut();\n    a.wrapping_add(*b)\n}\n' >> crates/pixels/src/lib.rs
 }
-
-plants=(
-  "unsafe_call|structure|unsafe code: crates/pixels/src/lib.rs"
-  "unsafe_exception|structure|an unsafe_code exception"
-  "constant_unexplained|structure|PLANTED_SEED"
-  "no_panic_block_weakened|structure|crates/jpeg/src/lib.rs: does not start with the no-panic block"
-  "crate_without_workspace_lints|structure|crates/planted/Cargo.toml: missing"
-  "crate_without_readme|structure|crates/lzw has no README.md"
-  "readme_without_decisions|structure|crates/png/README.md: no \"## Decisions\" section"
-  "crate_not_in_default_members|structure|crates/pixels is not in default-members"
-  "member_profile|structure|crates/pixels/Cargo.toml: \[profile\] belongs in the root manifest"
-  "inexact_pin|structure|not an exact pin: proptest"
-  "member_own_version|structure|crates/pixels/Cargo.toml: dependency not inherited"
-  "runtime_dependency|structure|paranoid-pixels depends on third-party crates at run time"
-  "expired_waiver|structure|waiver expired"
-  "copied_without_provenance|structure|copied code not listed in docs/provenance.md"
-  "lockfile_drift|structure|cannot update the lock file .* because --locked was passed"
-  "hidden_character|hidden characters|crates/pixels/src/lib.rs:[0-9]+: hidden character"
-  "private_key_committed|secrets|docs/planted-key.txt:1:"
-  "unquoted_shell_variable|shell scripts \(shellcheck\)|SC2086"
-  "script_not_executable|shell scripts \(shellcheck\)|tools/mutants: committed as 100644, not executable"
-  "push_guard_allows_no_verify|push guard|FAIL: expected deny, got allow: git push --no-verify"
-  "push_guard_allows_force|push guard|FAIL: expected deny, got allow: git push --force"
-  "wait_guard_allows_loops|wait guard|FAIL: expected deny, got allow"
-  "unformatted|format|^Diff in .*/crates/pixels/src/lib.rs"
-  "indexing_in_jpeg|clippy|indexing may panic"
-  "arithmetic_in_jpeg|clippy|arithmetic operation that can potentially result in unexpected side-effects"
-  "unwrap_in_pixels|clippy|used .unwrap\(\). on an .Option. value"
-  "thread_in_jpeg|clippy|use of a disallowed method .std::thread::spawn."
-  "misspelled_lint|clippy|unknown lint: .clippy::dbg_macroo."
-  "lint_without_canary|lint canary|configured lints \(<\) and canary markers \(>\) differ"
-  "lint_group_without_priority|lint canary|lint groups need a negative priority"
-  "disallowed_license_in_dev_dependency|dependencies \(cargo-deny, whole graph\)|MPL-2.0"
-  "new_panic_site|panic sites \(reviewed inventory\)|pixels: paranoid_pixels::planted -> core::cell::panic_already"
-  "failing_test|tests|planted"
-  "deleted_test|tests|has [0-9]+ tests, floor is [0-9]+"
-  "rounding_differs_from_libjpeg|tests|samples differ"
-  "chroma_always_upsampled|tests|samples differ"
-  "jpeg_last_table_wins|tests|a_table_redefined_between_scans"
-  "jpeg_adobe_before_jfif|tests|colour_markers_that_disagree"
-  "png_key_not_masked|tests|a_key_with_bits_above_the_depth"
-  "png_raw_deflate_accepted|tests|image_data_without_a_zlib_header"
-  "jpeg_restart_number_ignored|tests|corrupted_scans_decode"
-  "jpeg_fill_read_again|work meters \(release timing\)|0xFF"
-  "jpeg_bad_code_unnoticed|tests|difference_of_more_than_eleven"
-  "png_failing_data_dropped|tests|damaged_image_data_decodes"
-  "png_nothing_decoded_shown|tests|damaged_image_data_decodes"
-  "infallible_allocation|panic sites \(reviewed inventory\)|jpeg: paranoid_jpeg::metered -> alloc::raw_vec::handle_error"
-  "log_committed|structure|docs/planted.log: a log is committed"
-  "limits_ignored|tests|limits_refuse_before_decoding"
-  "truncation_unreported|tests|a_scan_that_runs_out_of_data_is_incomplete_though_the_file_ends_well"
-  "scan_visits_uncounted|tests|scans_visit_no_more_blocks_than_the_limits_allow"
-  "late_failure_unreported|tests|a_decode_that_fails_late_still_reports_its_work"
-  "band_rows_shifted|tests|threads_change_nothing_but_time"
-  "inflate_distance_unchecked|tests|a_reference_before_the_start_is_refused"
-  "inflate_limit_ignored|tests|the_limit_stops_output_exactly_there|a_bomb_is_stopped_at_the_limit"
-  "lzw_early_change_flipped|tests|early_change_decides_when_codes_widen"
-  "lzw_bit_order_flipped|tests|gif_decodes_a_tutorials_frame"
-  "threads_outside_their_module|clippy|threads only in crates/jpeg/src/parallel.rs"
-  "alpha_bleeds|tests|a_transparent_pixels_colour_never_bleeds"
-  "png_paeth_tie|tests|Paeth differs at row"
-  "png_key_ignored|tests|samples differ"
-  "png_crc_unchecked|tests|libpng refuses it, we call it whole"
-  "png_sequence_unchecked|tests|an_invalid_animation_leaves_the_default_image"
-  "png_frame_unpaid|tests|an_invalid_animation_leaves_the_default_image|s fixed cost and its pixels are charged"
-  "png_metadata_unbounded|tests|past 16 MiB: left out"
-  "inflate_blocks_free|tests|every_block_is_charged_before_it_is_read"
-  "inflate_word_copy_overlapping|tests|inflates_what_miniz_oxide_deflates"
-  "inflate_fast_distance_unchecked|tests|a_reference_before_the_start_is_refused"
-  "inflate_fast_period_short|tests|inflates_what_miniz_oxide_deflates"
-  "inflate_fast_room_short|tests|every_fuzz_seed_agrees_with_miniz_oxide"
-  "inflate_match_short_of_bits|tests|streams_no_encoder_writes_inflate"
-  "inflate_parts_not_followed|tests|a_stream_in_parts_inflates_as_the_whole"
-  "inflate_stored_read_ahead_kept|tests|inflates_what_miniz_oxide_deflates|a_stream_in_parts"
-  "png_in_place_wrong_row_above|tests|samples differ"
-  "png_in_place_stale_rows|tests|damaged_image_data_decodes_to_where_it_breaks_and_says_so"
-  "png_strip_first_row_clobbered|tests|samples differ"
-  "lzw_string_shifted|tests|gif_decodes_a_tutorials_frame"
-  "gif_interlace_misordered|tests|indices differ"
-  "gif_surplus_data_damages|tests|damaged_data_decodes_to_where_it_breaks_and_says_so"
-  "gif_pixels_unpaid|tests|work_is_charged_before_each_image"
-  "ccitt_code_wrong|tests|libtiff reads our encoder's codes otherwise"
-  "ccitt_first_element_passed_over|tests|pixels differ"
-  "ccitt_rows_free|tests|work_is_a_charge_for_each_row_and_each_bit"
-  "ccitt_leftovers_made_rows|tests|group_3_takes_hold_again"
-  "gif_transparency_ignored|tests|rgba_shows_palette_colours_and_transparency"
-)
-
-# Plants that rewrite what another plant matches: with the first in place, the gate's "plants
-# still apply" step skips the second (it would be stranded by the plant, not by a code change).
-strands=(
-  "misspelled_lint:lint_without_canary"
-)
-is_stranded() {
-  local pair
-  for pair in "${strands[@]}"; do
-    [[ "$pair" == "${CODECS_PLANTED:-}:$1" ]] && return 0
-  done
-  return 1
+plant_tool_pin_without_review() {
+  sed -i 's/^ARG PARANOID_TOOLS_REV=.*/ARG PARANOID_TOOLS_REV=0123456789abcdef0123456789abcdef01234567/' Dockerfile
 }
-applies_only=0
-if [[ "${1:-}" == --applies-only ]]; then
-  applies_only=1
-  shift
-fi
-shard=""
-if [[ "${1:-}" == --shard ]]; then
-  shard=${2:?--shard needs K/N}
-  shift 2
-  if ! [[ "$shard" =~ ^([0-9]+)/([0-9]+)$ ]] ||
-    ((BASH_REMATCH[1] < 1 || BASH_REMATCH[1] > BASH_REMATCH[2])); then
-    printf 'bad shard: %s\n' "$shard"
-    exit 2
-  fi
-fi
-selected=("$@")
-in_shard() {
-  [[ -z "$shard" ]] && return 0
-  local k=${shard%/*} n=${shard#*/}
-  (($1 % n == k - 1))
+plant_nul_hides_a_character() {
+  # A NUL makes git, and once a checker, take the file for binary.
+  printf '\n// planted \0 \xe2\x80\x8b here\n' >> crates/pixels/src/lib.rs
 }
-
-copy="$work/tree"
-((applies_only)) && copy="$work/applies"
-# Makes the copy hold exactly the tree's tracked files, as a repository with all of them staged.
-# A file is rewritten only if it differs, so it keeps its time otherwise and cargo sees no change.
-# The mode is copied too: a plant may change it, and the next plant must start from the tree's.
-sync_copy() {
-  local f
-  local -A tracked=()
-  mkdir -p "$copy"
-  [[ -d "$copy/.git" ]] || git -C "$copy" init --quiet
-  git -C "$copy" clean -fdq
-  while IFS= read -r -d '' f; do
-    tracked[$f]=1
-    if ! cmp -s -- "$f" "$copy/$f"; then
-      mkdir -p -- "$copy/$(dirname -- "$f")"
-      cp -- "$f" "$copy/$f"
-    fi
-    chmod --reference="$f" -- "$copy/$f"
-  done < <(git ls-files -z)
-  while IFS= read -r -d '' f; do
-    [[ -n "${tracked[$f]:-}" ]] || rm -f -- "$copy/$f"
-  done < <(git -C "$copy" ls-files -z)
-  find "$copy" -mindepth 1 \( -path "$copy/.git" -o -path "$copy/.cache" \) -prune \
-    -o -type d -empty -print0 | xargs -0 -r rmdir -p --ignore-fail-on-non-empty 2>/dev/null || true
-  git -C "$copy" add --all
-}
-is_selected() {
-  local s
-  ((${#selected[@]} == 0)) && return 0
-  for s in "${selected[@]}"; do [[ "$s" == "$1" ]] && return 0; done
-  return 1
-}
-for s in "${selected[@]}"; do
-  known=0
-  for entry in "${plants[@]}"; do [[ "${entry%%|*}" == "$s" ]] && known=1; done
-  if ((!known)); then printf 'unknown plant: %s\n' "$s"; exit 2; fi
-done
-
-# The unplanted tree must pass the first step: if it does not, every plant would fail there, for
-# the tree's fault, not the plant's (2026-12-20: 12 plants stopped at one uncommented constant).
-if ((!applies_only)); then
-  sync_copy
-  if ! (cd "$copy" && tools/check-structure) >"$work/base-structure.log" 2>&1; then
-    printf 'the tree itself fails the structure step; fix that first:\n'
-    sed 's/^/  /' "$work/base-structure.log"
-    exit 2
-  fi
-fi
-
-failures=0
-ran=0
-index=-1
-for entry in "${plants[@]}"; do
-  index=$((index + 1))
-  name=${entry%%|*}
-  rest=${entry#*|}
-  want=${rest%%|*}
-  reason=${rest#*|}
-  if ! is_selected "$name" || ! in_shard "$index"; then continue; fi
-  if ((applies_only)) && [[ "$name" == "${CODECS_PLANTED:-}" ]]; then continue; fi
-  if ((applies_only)) && is_stranded "$name"; then continue; fi
-  ran=$((ran + 1))
-  log="$work/$name.log"
-  sync_copy
-  before=$(git -C "$copy" write-tree)
-  (cd "$copy" && "plant_$name")
-  git -C "$copy" add --all
-  # A plant whose pattern no longer matches the code changes nothing, and would "fail" only
-  # because the gate passed: say so plainly.
-  if [[ "$(git -C "$copy" write-tree)" == "$before" ]]; then
-    printf 'FAIL  %-38s the plant changed nothing: its pattern no longer matches the code\n' "$name"
-    failures=1
-    continue
-  fi
-  ((applies_only)) && continue
-  set +e
-  # The gate's own "plants still apply" step skips the plant already in place (it cannot apply
-  # twice).
-  # A ceiling per run: a plant that makes the gate hang must show as a failure, not stall here.
-  (cd "$copy" && CODECS_PLANTED="$name" timeout 1200 ./check) >"$log" 2>&1
-  status=$?
-  set -e
-  got=$(grep '^== ' "$log" | tail -1 | sed 's/^== //' || true)
-  want_plain=${want//\\/}
-  if ((status != 0)) && [[ "$got" == "$want_plain" ]] && grep -Eq "$reason" "$log"; then
-    printf 'ok    %-38s exit %d at "%s"\n' "$name" "$status" "$got"
-  else
-    printf 'FAIL  %-38s exit %d at "%s", wanted a failure at "%s" matching /%s/ (log: %s)\n' \
-      "$name" "$status" "$got" "$want_plain" "$reason" "$log"
-    grep -E 'panicked at|FAILED|FAIL |^error|structure:' "$log" | head -12 | sed 's/^/      /' || true
-    failures=1
-  fi
-done
-cd "$root"
-sync_copy
-if ((ran == 0)); then printf 'no plants ran\n'; exit 2; fi
-((applies_only)) && ((failures == 0)) && printf 'every one of %d plants still applies\n' "$ran"
-exit "$failures"

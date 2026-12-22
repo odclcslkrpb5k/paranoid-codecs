@@ -1,7 +1,7 @@
 # paranoid-png
 
 PNG and APNG decoding for untrusted files, held to the Paranoid standard. The crate has no
-`unsafe` code and no panic sites (`tools/panic-sites` records none). It charges every unit of
+`unsafe` code and no panic sites (docs/panic-sites.txt lists only std's growth code, never reached). It charges every unit of
 work before doing it. Its only dependencies are `paranoid-inflate` and `paranoid-pixels` from
 this workspace.
 

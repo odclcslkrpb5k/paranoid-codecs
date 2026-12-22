@@ -60,5 +60,4 @@ exec docker run --rm --init "${tty[@]}" "${limits[@]}" \
   --volume "$PWD:/work" \
   -e HOME=/tmp \
   -e CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-auto}" \
-  -e CODECS_PLANTED="${CODECS_PLANTED:-}" \
   "$image" "$@"

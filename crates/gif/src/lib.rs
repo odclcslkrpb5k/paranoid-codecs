@@ -638,7 +638,10 @@ impl State {
             for (from, to) in stored.chunks(width.get()).zip(rows(d.rect.height, true)) {
                 let at = to.saturating_mul(row);
                 if let Some(dst) = indices.get_mut(at..at.saturating_add(from.len())) {
-                    dst.copy_from_slice(from);
+                    // A loop, which has no panic for lengths that differ (they do not).
+                    for (d, s) in dst.iter_mut().zip(from) {
+                        *d = *s;
+                    }
                 }
             }
             indices

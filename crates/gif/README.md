@@ -79,5 +79,6 @@ while let Some(frame) = frames.next_frame()? {
   each index is one lookup. *Why:* Cartouche's profile showed the per-pixel palette lookup at 12%
   of a large frame.
 - **No step that can panic.** Rows are stepped by a hand-written iterator (`Rows`), because
-  `step_by` asserts a non-zero step. Chunk widths are `NonZeroUsize`. *Why:* the crate's panic
-  inventory is empty, and the release build proves it (`tools/panic-sites`).
+  `step_by` asserts a non-zero step. Chunk widths are `NonZeroUsize`. *Why:* the
+  release build is searched for panics, and none is left but in std's growth code, which is never
+  reached (docs/panic-sites.txt).
