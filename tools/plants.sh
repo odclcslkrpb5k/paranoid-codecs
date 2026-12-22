@@ -352,3 +352,13 @@ plant_tiff_palette_in_planes() {
   # A palette's index beside another sample, in planes, is taken for red.
   sed -i 's/^    let planes = if layout\.planar \&\& !coloured {/    let planes = if layout.planar \&\& (!coloured || count > 1) {/' crates/tiff/src/convert.rs
 }
+# The gate's scope (tools/scope).
+plant_scope_forgets_dependents() {
+  sed -i 's/ --invert \([^ ]*\) --edges/ --depth 0 --package \1 --edges/' tools/scope
+}
+plant_scope_passes_over_an_unknown_path() {
+  sed -i 's/^    \*) echo all ;;$/    *) ;;/' tools/scope
+}
+plant_scope_misses_what_a_test_reads() {
+  sed -i 's/^    tools\/reference\/tiff\.c) echo paranoid-tiff ;;$/    tools\/reference\/tiff.c) ;;/' tools/scope
+}

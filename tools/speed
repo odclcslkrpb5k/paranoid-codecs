@@ -4,6 +4,7 @@
 #   ./dev tools/speed --record   and write docs/speed.txt
 #   ./dev tools/speed --check    count ours only, and fail if it takes more instructions than
 #                                recorded (by more than 1%) on any row: the gate step
+#   ./dev tools/speed --check FORMAT...   the rows of jpeg, png, gif or tiff only
 #
 # Instructions are counted by valgrind's callgrind, one decode a process, all threads: exact and
 # repeatable, in a container with no perf access. Only counts from this harness compare with each
@@ -21,6 +22,12 @@ set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 mode=${1:-print}
+formats=(jpeg png gif tiff)
+if (($# > 1)); then
+  [[ $mode == --check ]] || { printf 'speed: only --check takes formats\n' >&2; exit 2; }
+  formats=("${@:2}")
+fi
+wants() { local f; for f in "${formats[@]}"; do [[ $f == "$1" ]] && return; done; return 1; }
 record=docs/speed.txt
 dir=.cache/speed
 mkdir -p "$dir"
@@ -127,7 +134,7 @@ measure_all() { # [--ours-only]
   rm -rf "$counts"
   mkdir -p "$counts"
   {
-    for f in "${fixtures[@]}"; do
+    ! wants jpeg || for f in "${fixtures[@]}"; do
       for s in 1 2 4 8; do
         printf '1 decode ours %s %s\n' "$s" "$dir/$f.jpg"
         # jpeg-decoder's count varies by ~2% between runs (its threads): its best of three.
@@ -136,6 +143,7 @@ measure_all() { # [--ours-only]
       done
     done
     for format in png gif tiff; do
+      wants "$format" || continue
       rows_of "$format"
       for f in "${rows[@]}"; do
         IFS=' ' read -r n k w h <<<"$f"
@@ -163,7 +171,7 @@ table() { # [--ours-only]
   printf '# fixture                      scale  ours          jpeg-decoder  ours/theirs\n'
   local f s ours theirs
   measure_all "${1:-}" || { printf 'speed: a count failed\n' >&2; exit 1; }
-  for f in "${fixtures[@]}"; do
+  ! wants jpeg || for f in "${fixtures[@]}"; do
     for s in 1 2 4 8; do
       ours=$(count ours "$s" "$dir/$f.jpg")
       if [[ ${1:-} == --ours-only ]]; then
@@ -178,6 +186,7 @@ table() { # [--ours-only]
   # The others: the second column names the format; "theirs" is the png, gif or tiff crate.
   local format n k w h rows
   for format in png gif tiff; do
+    wants "$format" || continue
     rows_of "$format"
     for f in "${rows[@]}"; do
       IFS=' ' read -r n k w h <<<"$f"
@@ -217,5 +226,5 @@ case "$mode" in
          END { exit bad }' <(grep -v '^##' "$record") <(printf '%s\n' "$now") ||
       { printf 'speed: slower than recorded. Find why; a deliberate change records with --record.\n' >&2; exit 1; }
     printf 'speed: no row slower than recorded\n' ;;
-  *) printf 'usage: tools/speed [--record | --check]\n' >&2; exit 2 ;;
+  *) printf 'usage: tools/speed [--record | --check [FORMAT...]]\n' >&2; exit 2 ;;
 esac

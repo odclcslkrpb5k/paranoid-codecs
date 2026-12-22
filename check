@@ -3,6 +3,10 @@
 # first failure. Outside the build container it re-runs itself inside one. Adapted from
 # Mainsheet's ./check.
 #
+#   ./check          what the change since the last commit that passed can affect (tools/scope): the
+#                    whole tree for every step but the tests, the work meters and the speed
+#   ./check --full   those for every crate too
+#
 # It stamps .cache/gate/<tree> only when the files are exactly what git would commit (nothing
 # unstaged or untracked); .githooks/pre-push refuses to push a tip whose tree has no stamp.
 set -euo pipefail
@@ -17,10 +21,19 @@ fi
 # Build artifacts belong to the tree being checked (TS-8).
 export CARGO_TARGET_DIR="$PWD/.cache/target"
 
+case "${1:-}" in
+  '') scope=$(tools/scope) ;;
+  --full) scope=all ;;
+  *) printf 'usage: ./check [--full]\n' >&2; exit 2 ;;
+esac
+in_scope() { [[ "$scope" == all ]] || grep -qxF -- "$1" <<<"$scope"; }
+
 step() {
+  local begun=$SECONDS
   printf '\n== %s\n' "$1"
   shift
   "$@"
+  printf '(%s s)\n' "$((SECONDS - begun))"
 }
 
 # CD-7: no hidden characters in tracked text: C0 controls but tab, newline and carriage return;
@@ -109,19 +122,54 @@ format() {
 }
 
 tests() {
-  cargo nextest run --locked --no-fail-fast
+  # Every test is built whatever changed, as in a full run, and only the running is chosen.
+  local filter='all()' name
+  if [[ "$scope" != all ]]; then
+    filter='none()'
+    while IFS= read -r name; do
+      [[ -z "$name" || "$name" == paranoid-codecs-bench ]] || filter+=" + package(=$name)"
+    done <<<"$scope"
+  fi
+  if [[ "$filter" == 'none()' ]]; then
+    printf 'no crate with tests is affected\n'
+  else
+    cargo nextest run --locked --no-fail-fast -E "$filter"
+  fi
   rust-checks test-floor
   # Threads: decoding on them must change nothing but time (the threads test, which needs the
   # feature), and everything else must pass with it on too.
-  cargo nextest run --locked --no-fail-fast -p paranoid-jpeg --features threads
+  if in_scope paranoid-jpeg; then
+    cargo nextest run --locked --no-fail-fast -p paranoid-jpeg --features threads
+  fi
 }
 
 # The work meters against the clock (docs/plan.md §3): every class of input, ordinary and hostile,
 # must cost about the same time per unit charged. Timing needs a release build, so these run here
 # and not in the debug test run (where they return at once).
 work_meters() {
-  cargo test --release --locked -p paranoid-png -p paranoid-gif -p paranoid-jpeg \
-    -p paranoid-ccitt -p paranoid-tiff --test meter
+  local file name packages=()
+  for file in crates/*/tests/meter.rs; do
+    name=$(sed -nE 's/^name = "([^"]+)"$/\1/p' "${file%/tests/meter.rs}/Cargo.toml" | head -n1)
+    if in_scope "$name"; then packages+=(-p "$name"); fi
+  done
+  if ((${#packages[@]} == 0)); then
+    printf 'no crate with a meter is affected\n'
+    return
+  fi
+  cargo test --release --locked "${packages[@]}" --test meter
+}
+
+# The rows of the formats affected; all of them when the harness or the record changed.
+speed() {
+  local format formats=()
+  for format in jpeg png gif tiff; do
+    if in_scope paranoid-codecs-bench || in_scope "paranoid-$format"; then formats+=("$format"); fi
+  done
+  if ((${#formats[@]} == 0)); then
+    printf 'no format with a row is affected\n'
+    return
+  fi
+  tools/speed --check "${formats[@]}"
 }
 
 # The fuzz crate: outside the workspace, its own lockfile; checked on stable and denied here, run
@@ -141,6 +189,8 @@ committable_tree() {
 }
 tree=$(committable_tree || true)
 
+printf 'tests, meters and speed: %s\n' "$(tr '\n' ' ' <<<"${scope:-nothing affected}")"
+step "scope rules" tools/scope --test
 step "tool reviews" rust-checks tool-reviews Dockerfile 'PARANOID_TOOLS_REV='
 step "workspace lints" rust-checks workspace-lints
 step "structure" tools/check-structure
@@ -159,11 +209,12 @@ step "panic sites (reviewed inventory)" panic-sites --check
 step "tests" tests
 step "release build" release_build
 step "work meters (release timing)" work_meters
-step "speed (instructions, against docs/speed.txt)" tools/speed --check
+step "speed (instructions, against docs/speed.txt)" speed
 step "fuzz targets (check, cargo-deny)" fuzz_checks
 printf '\n== all checks passed\n'
 if [[ -n "$tree" && "$(committable_tree || true)" == "$tree" ]]; then
   mkdir -p .cache/gate
-  touch ".cache/gate/$tree"
+  # What was run for it, for whoever asks; that the file is there is what counts.
+  printf '%s\n' "${scope:-nothing affected}" >".cache/gate/$tree"
   printf 'stamped tree %s\n' "$tree"
 fi

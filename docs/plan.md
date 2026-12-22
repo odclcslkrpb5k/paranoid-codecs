@@ -187,6 +187,13 @@ unit, and none above 4. Measured 2026-12-20: PNG 0.34â€“1.36 ns/unit, GIF 0.26â€
 shellcheck, plants still apply, format, clippy, lint canary, cargo-deny over the whole graph,
 panic sites (reviewed inventory, `docs/panic-sites.txt`), tests with a per-binary floor, release
 build, fuzz crate check. It stamps the tree; `.githooks/pre-push` refuses an unstamped tip.
+
+What takes the time (the tests, the work meters and the speed counts) runs for the crates a change
+can affect: those that differ from the nearest commit that passed the gate, and every crate that
+depends on one (`tools/scope`; the owner, 2026-12-22). Everything else looks at the whole tree every
+time. A file the script does not know affects every crate, and its own step holds it to what the
+crates' tests read outside themselves. `./check --full` runs everything for every crate.
+
 `prove-checks` plants one bug per control (tools/plants.sh) and checks that the gate fails at that
 step, for that reason. It, `panic-sites` and `rust-checks` are the standard's own tools
 (docs/tool-reviews.md).

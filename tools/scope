@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# What a change can affect (docs/plan.md §5), so that the gate runs no more than that:
+#   tools/scope                the packages affected since the nearest commit that passed the gate,
+#                              one a line: `all`, or nothing for a change no package can feel
+#   tools/scope --of PATH...   the same, had those files changed
+#   tools/scope --test         check the rules below, against the crates as they are
+#
+# A package is affected when a file of its own changed, or a package it depends on is affected, for
+# its tests too. (paranoid-codecs-bench, which depends on every decoder and has no tests, is named
+# only when it or the recorded counts changed: then every row of tools/speed is to be counted.)
+# Three rules keep this honest:
+#   - A path not named below affects everything.
+#   - The commit it starts from passed the gate itself, whole or from one that had: so everything
+#     not run now has been run with these very files.
+#   - A crate's file that names a path outside its crate is held to the rules by --test: a change
+#     there must affect that crate.
+set -euo pipefail
+IFS=$'\n\t'
+cd "$(dirname "$0")/.."
+
+package() { sed -nE 's/^name = "([^"]+)"$/\1/p' "crates/$1/Cargo.toml" | head -n1; }
+
+# The package a path belongs to, `all`, or nothing: for what no test, timing or count reads, and the
+# steps of ./check that always look at the whole tree see to.
+owner() { # path
+  local crate
+  case $1 in
+    crates/*/*)
+      crate=${1#crates/}
+      crate=${crate%%/*}
+      # A crate that is gone: whatever used it changed as well, but take no chances.
+      if [[ -f crates/$crate/Cargo.toml ]]; then package "$crate"; else echo all; fi
+      ;;
+    tools/reference/fax.c) echo paranoid-ccitt ;;
+    tools/reference/gif-decode.c) echo paranoid-gif ;;
+    tools/reference/png-decode.c) echo paranoid-png ;;
+    tools/reference/tiff.c) echo paranoid-tiff ;;
+    fuzz/seeds/inflate/*) echo paranoid-inflate ;;
+    docs/speed.txt) echo paranoid-codecs-bench ;;
+    docs/* | README.md | CLAUDE.md | LICENSE | THIRD-PARTY-NOTICES.md | .gitignore) ;;
+    fuzz/* | .claude/* | .githooks/*) ;;
+    tools/plants.sh | tools/plants.txt | tools/test-floor.txt | tools/panic-crates.txt) ;;
+    tools/check-structure | tools/no-panic-block.rs | tools/lint-canary | tools/deny) ;;
+    tools/mutants | tools/fuzz | tools/soak | tools/soak-inner | tools/wait-for | tools/docker-clean) ;;
+    *) echo all ;;
+  esac
+}
+
+# Paths on standard input: the packages affected, or `all`.
+affected() {
+  local path owners
+  owners=$(while IFS= read -r path; do owner "$path"; done | sort -u)
+  [[ -n "$owners" ]] || return 0
+  if grep -qx all <<<"$owners"; then
+    echo all
+    return
+  fi
+  local name
+  while IFS= read -r name; do
+    cargo tree --locked --workspace --invert "$name" --edges normal,build,dev --prefix none
+  done <<<"$owners" | sed -nE 's/^(paranoid-[a-z0-9-]+) v.*/\1/p' | sort -u |
+    grep -vx paranoid-codecs-bench || true
+  grep -x paranoid-codecs-bench <<<"$owners" || true
+}
+
+# Every file that differs from the nearest commit whose tree passed the gate.
+changed() {
+  local commit tree
+  while IFS=' ' read -r commit tree; do
+    if [[ -e .cache/gate/$tree ]]; then
+      git diff --name-only --no-renames "$commit"
+      git ls-files --others --exclude-standard
+      return
+    fi
+  done < <(git log --max-count=200 --format='%H %T')
+  echo 'no commit that passed the gate'
+}
+
+expect() { # what, wanted, got
+  [[ "$2" == "$3" ]] && return
+  printf 'scope: %s affects "%s", expected "%s"\n' "$1" "$(tr '\n' ' ' <<<"$3")" "$(tr '\n' ' ' <<<"$2")"
+  bad=1
+}
+
+self_test() {
+  bad=0
+  local lzw=$'paranoid-gif\nparanoid-lzw\nparanoid-tiff'
+  expect 'lzw' "$lzw" "$(affected <<<crates/lzw/src/lib.rs)"
+  expect 'lzw with documents' "$lzw" "$(printf '%s\n' docs/plan.md crates/lzw/src/lib.rs | affected)"
+  expect 'a document' '' "$(affected <<<docs/plan.md)"
+  expect 'nothing' '' "$(affected </dev/null)"
+  expect 'the recorded counts' paranoid-codecs-bench "$(affected <<<docs/speed.txt)"
+  local path
+  for path in Dockerfile Cargo.lock Cargo.toml check dev rust-toolchain.toml tools/scope \
+    .config/nextest.toml fixtures/photo-bacon.jpg crates/gone/src/lib.rs something-new; do
+    expect "$path" all "$(printf '%s\n' "$path" crates/lzw/src/lib.rs | affected)"
+  done
+  # Paths outside its crate that a crate's files name.
+  local line file name got
+  while IFS= read -r line; do
+    file=${line%%:*}
+    path=$(grep -oE '(tools|fixtures|fuzz|docs)/.*' <<<"${line#*:}")
+    [[ -d $path ]] && path=$path/any
+    name=${file#crates/}
+    name=$(package "${name%%/*}")
+    got=$(affected <<<"$path")
+    if ! grep -qxE "all|$name" <<<"$got"; then
+      printf 'scope: %s reads %s, and a change there does not affect it\n' "$file" "$path"
+      bad=1
+    fi
+  done < <(grep -rnoE '"(\.\./)+[a-z][^"]*"' crates --include='*.rs' | grep -v '^crates/[a-z-]*/target/' |
+    sed -E 's/^([^:]+):[0-9]+:"(.*)"$/\1:\2/' | grep -E ':(\.\./)+(tools|fixtures|fuzz|docs)/' | sort -u)
+  ((bad == 0)) || return 1
+  printf 'scope: the rules hold\n'
+}
+
+case "${1:-}" in
+  '') changed | affected ;;
+  --of)
+    shift
+    printf '%s\n' "$@" | affected
+    ;;
+  --test) self_test ;;
+  *) printf 'usage: tools/scope [--of PATH... | --test]\n' >&2; exit 2 ;;
+esac
