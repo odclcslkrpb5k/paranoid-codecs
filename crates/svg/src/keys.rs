@@ -20,6 +20,7 @@ keys! {
     Class "class" false
     ClipPath "clip-path" true
     ClipRule "clip-rule" true
+    ClipPathUnits "clipPathUnits" false
     Color "color" true
     ColorInterpolation "color-interpolation" true
     Cx "cx" false
@@ -45,6 +46,9 @@ keys! {
     MarkerMid "marker-mid" true
     MarkerStart "marker-start" true
     Mask "mask" true
+    MaskType "mask-type" true
+    MaskContentUnits "maskContentUnits" false
+    MaskUnits "maskUnits" false
     MixBlendMode "mix-blend-mode" true
     Offset "offset" false
     Opacity "opacity" true
@@ -83,6 +87,13 @@ keys! {
     Y "y" false
     Y1 "y1" false
     Y2 "y2" false
+}
+
+impl Key {
+    /// Whether only a style may set it, not an attribute.
+    pub(crate) fn is_style_only(self) -> bool {
+        matches!(self, Self::BackgroundColor | Self::Isolation | Self::MixBlendMode)
+    }
 }
 
 /// The key named `name`, and whether it is a property.

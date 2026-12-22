@@ -51,7 +51,7 @@ pub(crate) struct Gradient {
 }
 
 /// A part of the way as light, not as it is stored, and back (sRGB).
-fn to_light(v: f64) -> f64 {
+pub(crate) fn to_light(v: f64) -> f64 {
     if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
 }
 

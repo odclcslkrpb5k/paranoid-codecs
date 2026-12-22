@@ -412,3 +412,10 @@ plant_svg_undrawn_in_silence() {
   # Clip paths, masks and filters left out, and the picture called whole (2026-12-22).
   sed -i 's/^        if undrawn\.into_iter()\.any(asks) {$/        if undrawn.into_iter().all(asks) {/' crates/svg/src/draw.rs
 }
+plant_svg_clip_loops() {
+  sed -i 's/^        if self\.within\.contains(&clip) {$/        if self.within.contains(\&clip) \&\& self.within.len() > 99 {/' crates/svg/src/apart.rs
+}
+plant_svg_clipped_twice() {
+  # A layer's own painting is clipped by what the layer is clipped by.
+  sed -i 's/^        let result = paint(self, &Place { clip: None, \.\.\*place });$/        let result = paint(self, \&Place { clip: through[0], ..*place });/' crates/svg/src/apart.rs
+}

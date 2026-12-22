@@ -1,17 +1,103 @@
 //! Pixels being painted: RGBA, 8 bits each, colours multiplied by alpha.
 
 use crate::Error;
+use crate::blend::{Blend, mix};
 use crate::colour::Colour;
 use crate::gradient::Gradient;
-use paranoid_vector::Meter;
+use paranoid_vector::{Meter, Point};
 
-/// Units of work a pixel painted, and one made or put on another layer.
+/// Units of work a pixel painted; made or put on another layer; and blended with what is there.
 const PAINT_WORK: u64 = 2;
 const LAYER_WORK: u64 = 4;
+const BLEND_WORK: u64 = 40;
+
+/// A part of the picture, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Area {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+}
+
+/// A number of pixels, no less than 0.
+fn whole(v: f64) -> usize {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`as` takes what is too large, less than 0 or no number for the nearest there is"
+    )]
+    let whole = v as usize;
+    whole
+}
+
+impl Area {
+    pub(crate) fn new((width, height): (usize, usize)) -> Self {
+        Self { x: 0, y: 0, width, height }
+    }
+
+    /// The pixels that a box between two corners touches, of these.
+    pub(crate) fn around(&self, low: Point, high: Point) -> Self {
+        let span = |low: f64, high: f64, from: usize, len: usize| {
+            let end = from.saturating_add(len);
+            let low = whole(low.floor()).max(from).min(end);
+            (low, whole(high.ceil()).max(low).min(end).saturating_sub(low))
+        };
+        let (x, width) = span(low.x, high.x, self.x, self.width);
+        let (y, height) = span(low.y, high.y, self.y, self.height);
+        Self { x, y, width, height }
+    }
+
+    /// The least that has both in it.
+    pub(crate) fn around_both(&self, other: &Self) -> Self {
+        let span = |a: usize, a_len: usize, b: usize, b_len: usize| {
+            let from = a.min(b);
+            let end = a.saturating_add(a_len).max(b.saturating_add(b_len));
+            (from, end.saturating_sub(from))
+        };
+        let (x, width) = span(self.x, self.width, other.x, other.width);
+        let (y, height) = span(self.y, self.height, other.y, other.height);
+        Self { x, y, width, height }
+    }
+
+    /// What both have.
+    pub(crate) fn within(&self, other: &Self) -> Self {
+        let span = |a: usize, a_len: usize, b: usize, b_len: usize| {
+            let from = a.max(b);
+            let end = a.saturating_add(a_len).min(b.saturating_add(b_len));
+            (from, end.saturating_sub(from))
+        };
+        let (x, width) = span(self.x, self.width, other.x, other.width);
+        let (y, height) = span(self.y, self.height, other.y, other.height);
+        Self { x, y, width, height }
+    }
+
+    fn pixels(&self) -> usize {
+        self.width.saturating_mul(self.height)
+    }
+
+    fn rows(&self) -> std::ops::Range<usize> {
+        self.y..self.y.saturating_add(self.height)
+    }
+
+    /// Where `len` pixels of row `y` from `x` on, which are in it, are among all.
+    fn place(&self, x: usize, y: usize, len: usize) -> std::ops::Range<usize> {
+        let row = y.saturating_sub(self.y).saturating_mul(self.width);
+        let from = row.saturating_add(x.saturating_sub(self.x));
+        from..from.saturating_add(len)
+    }
+
+    /// The part of row `y` from `x` on, `len` long, that is in it: where it begins, and how long it is.
+    fn part(&self, x: usize, y: usize, len: usize) -> Option<(usize, usize)> {
+        let row = Self { x, y, width: len, height: 1 }.within(self);
+        (row.pixels() > 0).then_some((row.x, row.width))
+    }
+}
 
 #[derive(Debug)]
 pub(crate) struct Canvas {
-    width: usize,
+    area: Area,
     pixels: Vec<[u8; 4]>,
 }
 
@@ -23,11 +109,20 @@ pub(crate) enum Source<'g> {
     Gradient(&'g Gradient, u8),
 }
 
-/// How much of each pixel may be painted, of 255.
+/// How much of each pixel shows, of 255; outside its area nothing.
 #[derive(Debug)]
 pub(crate) struct Mask {
-    width: usize,
+    area: Area,
     shares: Vec<u8>,
+}
+
+/// How a layer is put on what is under it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct How<'m> {
+    pub(crate) opacity: u8,
+    pub(crate) blend: Blend,
+    /// What of it shows: as far as all of these let it.
+    pub(crate) through: [Option<&'m Mask>; 3],
 }
 
 /// `a` of `b`, both of 255.
@@ -88,10 +183,13 @@ fn spend(meter: &mut Meter, pixels: usize, units: u64) -> Result<(), Error> {
 }
 
 impl Canvas {
-    pub(crate) fn new((width, height): (usize, usize), meter: &mut Meter) -> Result<Self, Error> {
-        let len = width.saturating_mul(height);
-        spend(meter, len, LAYER_WORK)?;
-        Ok(Self { width, pixels: zeroed(len, [0; 4])? })
+    pub(crate) fn new(area: Area, meter: &mut Meter) -> Result<Self, Error> {
+        spend(meter, area.pixels(), LAYER_WORK)?;
+        Ok(Self { area, pixels: zeroed(area.pixels(), [0; 4])? })
+    }
+
+    pub(crate) fn area(&self) -> Area {
+        self.area
     }
 
     /// Fills everything with `colour`, before anything is painted.
@@ -111,15 +209,17 @@ impl Canvas {
         clip: Option<&Mask>,
         meter: &mut Meter,
     ) -> Result<(), paranoid_vector::Error> {
+        let area = clip.map_or(self.area, |clip| clip.area.within(&self.area));
+        let Some((from, len)) = area.part(x, y, shares.len()) else { return Ok(()) };
+        let shares = shares.get(from.saturating_sub(x)..).unwrap_or_default();
+        let shares = shares.get(..len).unwrap_or_default();
         let each = match source {
             Source::Solid(_) => PAINT_WORK,
             Source::Gradient(gradient, _) => gradient.pixel_work(),
         };
-        meter.spend(u64::try_from(shares.len()).unwrap_or(u64::MAX).saturating_mul(each))?;
-        let from = y.saturating_mul(self.width).saturating_add(x);
-        let to = from.saturating_add(shares.len());
-        let row = self.pixels.get_mut(from..to).unwrap_or_default();
-        let clip = clip.map(|clip| clip.shares.get(from..to).unwrap_or_default());
+        meter.spend(u64::try_from(len).unwrap_or(u64::MAX).saturating_mul(each))?;
+        let row = self.pixels.get_mut(self.area.place(from, y, len)).unwrap_or_default();
+        let clip = clip.map(|clip| clip.row(from, y, len));
         match source {
             Source::Solid(colour) => lay(row, shares, clip, |share| {
                 let alpha = part(share, colour.alpha);
@@ -127,7 +227,7 @@ impl Canvas {
                 [red, green, blue, alpha]
             }),
             Source::Gradient(gradient, opacity) => {
-                let mut next = gradient.row(x, y);
+                let mut next = gradient.row(from, y);
                 lay(row, shares, clip, |share| {
                     let by = part(share, *opacity);
                     next().map(|v| part(v, by))
@@ -137,32 +237,55 @@ impl Canvas {
         Ok(())
     }
 
-    /// Puts `layer`, of the same size, on this one with `opacity`.
+    /// Puts `layer` on this one.
     pub(crate) fn put(
         &mut self,
         layer: &Self,
-        opacity: u8,
-        clip: Option<&Mask>,
+        how: &How<'_>,
         meter: &mut Meter,
     ) -> Result<(), Error> {
-        spend(meter, self.pixels.len(), LAYER_WORK)?;
-        let put = |under: &mut [u8; 4], &pixel: &[u8; 4], opacity: u8| {
-            if pixel[3] > 0 && opacity > 0 {
-                *under = over(pixel.map(|v| part(v, opacity)), *under);
-            }
-        };
-        if let Some(clip) = clip {
-            for ((under, pixel), &clip) in
-                self.pixels.iter_mut().zip(&layer.pixels).zip(&clip.shares)
-            {
-                put(under, pixel, part(opacity, clip));
-            }
-        } else {
-            for (under, pixel) in self.pixels.iter_mut().zip(&layer.pixels) {
-                put(under, pixel, opacity);
+        let mut area = layer.area.within(&self.area);
+        for mask in how.through.into_iter().flatten() {
+            area = area.within(&mask.area);
+        }
+        let each = if how.blend == Blend::Normal { LAYER_WORK } else { BLEND_WORK };
+        spend(meter, area.pixels(), each)?;
+        for y in area.rows() {
+            let row = |of: &Area| of.place(area.x, y, area.width);
+            let under = self.pixels.get_mut(row(&self.area)).unwrap_or_default();
+            let above = layer.pixels.get(row(&layer.area)).unwrap_or_default();
+            let through = how.through.map(|mask| mask.map(|mask| mask.row(area.x, y, area.width)));
+            for (i, (under, &pixel)) in (0..area.width).zip(under.iter_mut().zip(above)) {
+                if pixel[3] == 0 {
+                    continue;
+                }
+                let mut share = how.opacity;
+                for mask in through.into_iter().flatten() {
+                    share = part(share, mask.get(i).copied().unwrap_or(0));
+                }
+                let pixel = pixel.map(|v| part(v, share));
+                *under = if how.blend == Blend::Normal {
+                    over(pixel, *under)
+                } else {
+                    mix(how.blend, pixel, *under)
+                };
             }
         }
         Ok(())
+    }
+
+    /// What this lets through as a mask: its light, or its alpha alone.
+    pub(crate) fn into_mask(
+        self,
+        light: impl Fn([u8; 4]) -> u8,
+        meter: &mut Meter,
+    ) -> Result<Mask, Error> {
+        spend(meter, self.pixels.len(), LAYER_WORK.saturating_mul(4))?;
+        let mut shares = zeroed(self.pixels.len(), 0u8)?;
+        for (share, &pixel) in shares.iter_mut().zip(&self.pixels) {
+            *share = light(pixel);
+        }
+        Ok(Mask { area: self.area, shares })
     }
 
     /// The samples with alpha straight.
@@ -186,23 +309,53 @@ impl Canvas {
 
 impl Mask {
     /// Lets nothing through yet.
-    pub(crate) fn new((width, height): (usize, usize), meter: &mut Meter) -> Result<Self, Error> {
-        let len = width.saturating_mul(height);
-        spend(meter, len, LAYER_WORK)?;
-        Ok(Self { width, shares: zeroed(len, 0)? })
+    pub(crate) fn new(area: Area, meter: &mut Meter) -> Result<Self, Error> {
+        spend(meter, area.pixels(), LAYER_WORK)?;
+        Ok(Self { area, shares: zeroed(area.pixels(), 0)? })
     }
 
-    /// Opens row `y` from `x` on by `shares`, as far as `within` is open.
-    pub(crate) fn open(&mut self, (x, y): (usize, usize), shares: &[u8], within: Option<&Self>) {
-        let from = y.saturating_mul(self.width).saturating_add(x);
-        let to = from.saturating_add(shares.len());
-        let row = self.shares.get_mut(from..to).unwrap_or_default();
+    pub(crate) fn area(&self) -> Area {
+        self.area
+    }
+
+    /// A part of a row, which is in its area.
+    fn row(&self, x: usize, y: usize, len: usize) -> &[u8] {
+        self.shares.get(self.area.place(x, y, len)).unwrap_or_default()
+    }
+
+    /// Opens row `y` from `x` on by `shares`, where it is not open more already.
+    pub(crate) fn open(&mut self, (x, y): (usize, usize), shares: &[u8]) {
+        let Some((from, len)) = self.area.part(x, y, shares.len()) else { return };
+        let place = self.area.place(from, y, len);
+        let row = self.shares.get_mut(place).unwrap_or_default();
+        let shares = shares.get(from.saturating_sub(x)..).unwrap_or_default();
         for (slot, &share) in row.iter_mut().zip(shares) {
             *slot = share.max(*slot);
         }
-        let around = within.and_then(|mask| mask.shares.get(from..to));
-        for (slot, &around) in row.iter_mut().zip(around.unwrap_or_default()) {
-            *slot = part(*slot, around);
+    }
+
+    /// Opens as `other`, all of which is in its area, does.
+    pub(crate) fn open_as(&mut self, other: &Self, meter: &mut Meter) -> Result<(), Error> {
+        spend(meter, other.area.pixels(), LAYER_WORK)?;
+        for y in other.area.rows() {
+            self.open((other.area.x, y), other.row(other.area.x, y, other.area.width));
         }
+        Ok(())
+    }
+
+    /// Lets through only what `other` does too.
+    pub(crate) fn narrow(&mut self, other: &Self, meter: &mut Meter) -> Result<(), Error> {
+        let area = self.area.within(&other.area);
+        spend(meter, area.pixels(), LAYER_WORK)?;
+        let mut shares = zeroed(area.pixels(), 0u8)?;
+        for y in area.rows() {
+            let to = shares.get_mut(area.place(area.x, y, area.width)).unwrap_or_default();
+            let (a, b) = (self.row(area.x, y, area.width), other.row(area.x, y, area.width));
+            for ((to, &a), &b) in to.iter_mut().zip(a).zip(b) {
+                *to = part(a, b);
+            }
+        }
+        *self = Self { area, shares };
+        Ok(())
     }
 }

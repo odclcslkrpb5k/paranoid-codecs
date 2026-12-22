@@ -201,7 +201,7 @@ lines a row, the pixels each passes, pixels covered.
 ### 4.1i paranoid-svg (C9's third part, begun 2026-12-22)
 
 SVG to pixels. Decisions and their reasons: crates/svg/README.md. By stages: (1) shapes, fill, stroke,
-transforms, `use`, nested drawings, CSS: done; (2) gradients: done; (3) clip paths, masks, blending; (4) text,
+transforms, `use`, nested drawings, CSS: done; (2) gradients: done; (3) clip paths, masks, blending: done; (4) text,
 with fonts handed in; (5) filters, patterns, markers, images.
 - Reference: resvg 0.51.0's test suite, 1820 drawings with pictures, fetched by commit into the build image.
   Every drawing is right or listed, with a reason if it is meant to differ.

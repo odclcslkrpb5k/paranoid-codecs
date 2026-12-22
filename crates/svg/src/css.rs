@@ -390,7 +390,8 @@ impl<'s> Given<'s> {
             };
             let own = document.attributes(i);
             for attribute in own {
-                if let Some(key) = attribute.key {
+                // (Some properties are no attributes.)
+                if let Some(key) = attribute.key.filter(|key| !key.is_style_only()) {
                     offer(key, (false, 0, 0), attribute.value.as_ref());
                 }
             }

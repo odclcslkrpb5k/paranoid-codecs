@@ -31,6 +31,8 @@ pub(crate) struct Style<'s> {
     pub(crate) fill: Paint<'s>,
     pub(crate) fill_opacity: f64,
     pub(crate) fill_rule: Rule,
+    /// That of a shape in a clip path.
+    pub(crate) clip_rule: Rule,
     pub(crate) stroke: Paint<'s>,
     pub(crate) stroke_opacity: f64,
     pub(crate) stroke_width: f64,
@@ -58,6 +60,7 @@ impl Default for Style<'_> {
             fill: Paint::Colour(Colour::BLACK),
             fill_opacity: 1.0,
             fill_rule: Rule::NonZero,
+            clip_rule: Rule::NonZero,
             stroke: Paint::None,
             stroke_opacity: 1.0,
             stroke_width: 1.0,
@@ -184,6 +187,11 @@ impl<'s> Style<'s> {
             Some("evenodd") => style.fill_rule = Rule::EvenOdd,
             _ => {}
         }
+        match own(Key::ClipRule) {
+            Some("nonzero") => style.clip_rule = Rule::NonZero,
+            Some("evenodd") => style.clip_rule = Rule::EvenOdd,
+            _ => {}
+        }
         let length = |key, of| own(key).and_then(|v| measure.length(v, of));
         if let Some(v) = length(Key::StrokeWidth, Of::Both) {
             style.stroke_width = v;
@@ -198,7 +206,8 @@ impl<'s> Style<'s> {
             _ => {}
         }
         match own(Key::StrokeLinejoin) {
-            Some("miter" | "miter-clip" | "arcs") => style.join = Join::Miter,
+            Some("miter" | "arcs") => style.join = Join::Miter,
+            Some("miter-clip") => style.join = Join::MiterClip,
             Some("round") => style.join = Join::Round,
             Some("bevel") => style.join = Join::Bevel,
             _ => {}

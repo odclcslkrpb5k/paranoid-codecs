@@ -131,6 +131,77 @@ fn classes() -> Vec<(&'static str, String)> {
             ),
         ),
         (
+            "clip paths",
+            format!(
+                "<clipPath id='c'><circle r='90'/></clipPath>{}",
+                many(40, "<g clip-path='url(#c)'><rect width='1' height='1'/></g>")
+            ),
+        ),
+        (
+            "clip paths of many shapes",
+            format!(
+                "<clipPath id='c'>{}</clipPath><rect width='9' height='9' clip-path='url(#c)'/>",
+                many(60, "<circle r='90'/>")
+            ),
+        ),
+        (
+            "small clip paths",
+            format!(
+                "<clipPath id='c'><rect width='1' height='1'/></clipPath>{}",
+                many(20_000, "<rect width='1' height='1' clip-path='url(#c)'/>")
+            ),
+        ),
+        (
+            "clip paths of a box",
+            format!(
+                "<clipPath id='c' clipPathUnits='objectBoundingBox'><rect width='1' height='1'/></clipPath><g clip-path='url(#c)'>{}</g>",
+                many(20_000, "<rect width='1' height='1'/>")
+            ),
+        ),
+        (
+            "boxes in boxes",
+            format!(
+                "<clipPath id='c' clipPathUnits='objectBoundingBox'><rect width='.01' height='.01'/></clipPath>{}{}",
+                many(60, "<g clip-path='url(#c)'>"),
+                many(3000, "<rect width='1' height='1'/>")
+            ),
+        ),
+        (
+            "masks",
+            format!(
+                "<mask id='m'><rect width='100' height='100' fill='red'/></mask>{}",
+                many(20, "<rect width='100' height='100' mask='url(#m)'/>")
+            ),
+        ),
+        (
+            "masks as light",
+            format!(
+                "<mask id='m' color-interpolation='linearRGB'><rect width='100' height='100' fill='red'/></mask>{}",
+                many(5, "<rect width='100' height='100' mask='url(#m)'/>")
+            ),
+        ),
+        (
+            "blending, by part",
+            many(
+                20,
+                "<rect width='100' height='100' fill='red' fill-opacity='.5' style='mix-blend-mode:soft-light'/>",
+            ),
+        ),
+        (
+            "blending, by hue",
+            many(
+                20,
+                "<rect width='100' height='100' fill='#123456' fill-opacity='.5' style='mix-blend-mode:hue'/>",
+            ),
+        ),
+        (
+            "cut miters",
+            format!(
+                "<path stroke='red' stroke-linejoin='miter-clip' d='M0 0{}'/>",
+                many(100_000, "l9 1-9 1")
+            ),
+        ),
+        (
             "languages",
             format!(
                 "<switch>{}</switch>",

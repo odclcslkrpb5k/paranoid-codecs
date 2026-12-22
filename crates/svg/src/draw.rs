@@ -1,13 +1,15 @@
 //! Drawing: the walk through the elements.
 
-use crate::canvas::{Canvas, Mask};
-use crate::colour::{byte, colour};
+use crate::apart::frame;
+use crate::blend::Blend;
+use crate::canvas::{Area, Canvas, How, Mask};
+use crate::colour::colour;
 use crate::css::{Given, Sheet};
 use crate::document::{Document, Tag};
 use crate::keys::{ByKey, Key};
 use crate::paint::Ink;
 use crate::shapes::shape;
-use crate::style::Style;
+use crate::style::{Paint, Style};
 use crate::values::{Measure, Of, Values, ViewBox, transform};
 use crate::{Channels, Error, Image, Info, Limits, Raster, Size, push};
 use paranoid_vector::{Meter, Outline, Path, Point, Rule, Stroke, Transform, fill};
@@ -27,10 +29,10 @@ pub(crate) struct Place<'s, 'c> {
     pub(crate) to_pixels: Transform,
     /// What percentages are of.
     pub(crate) view: (f64, f64),
-    clip: Option<&'c Mask>,
+    pub(crate) clip: Option<&'c Mask>,
     /// The size a `use` gives the `svg` or `symbol` it brings in.
-    size: (Option<&'s str>, Option<&'s str>),
-    depth: usize,
+    pub(crate) size: (Option<&'s str>, Option<&'s str>),
+    pub(crate) depth: usize,
 }
 
 impl Place<'_, '_> {
@@ -44,14 +46,22 @@ impl Place<'_, '_> {
     }
 }
 
+/// The least and greatest corner of what was found so far.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Bounds(pub(crate) Option<(Point, Point)>);
+
 pub(crate) struct Drawing<'s> {
+    /// When set, nothing is painted: the box around all that would be is found.
+    pub(crate) measured: Option<Bounds>,
+    /// The clip paths and masks being worked out, one within the other.
+    pub(crate) within: Vec<usize>,
     pub(crate) document: &'s Document<'s>,
     pub(crate) given: Given<'s>,
-    limits: Limits,
+    pub(crate) limits: Limits,
     pub(crate) meter: Meter,
-    side: (usize, usize),
+    pub(crate) side: (usize, usize),
     /// The layers being painted, the last on top.
-    layers: Vec<Canvas>,
+    pub(crate) layers: Vec<Canvas>,
     /// The elements `use` is bringing in, one within the other.
     used: Vec<usize>,
     pub(crate) complete: bool,
@@ -126,7 +136,7 @@ fn render_metered(
     let (own_width, own_height) = size(&root)?;
     let whole = |v: u32| usize::try_from(v).map_err(|_e| Error::OutOfMemory);
     let side = (whole(picture.width())?, whole(picture.height())?);
-    let canvas = Canvas::new(side, meter)?;
+    let canvas = Canvas::new(Area::new(side), meter)?;
     let mut drawing = Drawing {
         document: &document,
         given,
@@ -135,6 +145,8 @@ fn render_metered(
         side,
         layers: Vec::new(),
         used: Vec::new(),
+        measured: None,
+        within: Vec::new(),
         complete: document.complete && text.problem.is_none(),
     };
     push(&mut drawing.layers, canvas)?;
@@ -162,8 +174,9 @@ fn render_metered(
     let mut layers = drawing.layers.into_iter();
     let mut canvas = layers.next().ok_or(Error::OutOfMemory)?;
     let mut last = Meter::new(u64::MAX);
+    let how = How { opacity: 255, blend: Blend::Normal, through: [None; 3] };
     for layer in layers {
-        canvas.put(&layer, 255, None, &mut last)?;
+        canvas.put(&layer, &how, &mut last)?;
     }
     let samples = canvas.straight(&mut last)?;
     meter.spent = meter.spent.saturating_add(last.spent);
@@ -198,43 +211,16 @@ impl<'s> Drawing<'s> {
             inner.to_pixels = inner.to_pixels.after(&fit);
             inner.view = (own.width, own.height);
         }
-        self.apart(&inner, |this, inner| this.children(0, inner))
+        self.apart(&given, &inner, false, &|this, inner| this.children(0, inner))
     }
 
-    fn children(&mut self, element: usize, place: &Place<'s, '_>) -> Result<(), Error> {
+    pub(crate) fn children(&mut self, element: usize, place: &Place<'s, '_>) -> Result<(), Error> {
         let mut child = self.document.elements.get(element).and_then(|e| e.first_child);
         while let Some(i) = child {
             self.element(i, place)?;
             child = self.document.elements.get(i).and_then(|e| e.next);
         }
         Ok(())
-    }
-
-    /// Draws with `paint` within a place, on a layer of its own if its opacity asks for one.
-    fn apart<'c>(
-        &mut self,
-        place: &Place<'s, 'c>,
-        paint: impl FnOnce(&mut Self, &Place<'s, 'c>) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        let opacity = byte(place.style.opacity);
-        if opacity == 255 {
-            return paint(self, place);
-        }
-        if opacity == 0 {
-            return Ok(());
-        }
-        if self.layers.len() > self.limits.max_layers {
-            self.complete = false;
-            return paint(self, place);
-        }
-        let layer = Canvas::new(self.side, &mut self.meter)?;
-        push(&mut self.layers, layer)?;
-        let result = paint(self, place);
-        let layer = self.layers.pop();
-        if let (Some(layer), Some(under)) = (layer, self.layers.last_mut()) {
-            under.put(&layer, opacity, place.clip, &mut self.meter)?;
-        }
-        result
     }
 
     fn element(&mut self, i: usize, around: &Place<'s, '_>) -> Result<(), Error> {
@@ -255,21 +241,21 @@ impl<'s> Drawing<'s> {
             return Ok(());
         }
         self.note_undrawn(&given);
-        if let Some(own) = given.get(Key::Transform) {
-            // One that is wrong is as none.
-            if let Some(own) = transform(own) {
-                let own = Self::about(given.get(Key::TransformOrigin), &own, &place.measure());
-                place.to_pixels = place.to_pixels.after(&own);
-            }
-        }
-        if place.to_pixels.inverse().is_none() {
+        // (A transform that is wrong is as none.)
+        if !Self::turn(&given, &mut place) {
             return Ok(());
         }
         match tag {
-            Tag::G | Tag::A => self.apart(&place, |this, place| this.children(i, place)),
-            Tag::Switch => self.apart(&place, |this, place| this.switch(i, place)),
-            Tag::Svg => self.apart(&place, |this, place| this.svg(i, &given, place, around.size)),
-            Tag::Use => self.apart(&place, |this, place| this.use_(i, &given, place)),
+            Tag::G | Tag::A => {
+                self.apart(&given, &place, false, &|this, place| this.children(i, place))
+            }
+            Tag::Switch => self.apart(&given, &place, false, &|this, place| this.switch(i, place)),
+            Tag::Svg => self.apart(&given, &place, false, &|this, place| {
+                this.svg(i, &given, place, around.size)
+            }),
+            Tag::Use => {
+                self.apart(&given, &place, false, &|this, place| this.use_(i, &given, place))
+            }
             Tag::Text | Tag::Image => {
                 // Not drawn yet.
                 self.complete = false;
@@ -337,16 +323,7 @@ impl<'s> Drawing<'s> {
 
     /// The picture is not whole when an element asks for what is not drawn yet.
     fn note_undrawn(&mut self, given: &ByKey<&'s str>) {
-        let undrawn = [
-            Key::ClipPath,
-            Key::Mask,
-            Key::Filter,
-            Key::MixBlendMode,
-            Key::Marker,
-            Key::MarkerStart,
-            Key::MarkerMid,
-            Key::MarkerEnd,
-        ];
+        let undrawn = [Key::Filter, Key::Marker, Key::MarkerStart, Key::MarkerMid, Key::MarkerEnd];
         let asks =
             |key| given.get(key).is_some_and(|v| !matches!(v.trim(), "none" | "normal" | ""));
         if undrawn.into_iter().any(asks) {
@@ -393,7 +370,7 @@ impl<'s> Drawing<'s> {
         }
         let mut inner = *place;
         inner.to_pixels = inner.to_pixels.after(&Transform::translate(x, y));
-        let frame = inner.to_pixels;
+        let at = inner.to_pixels;
         inner.view = (width, height);
         if let Some(own) = given.get(Key::ViewBox).and_then(ViewBox::read) {
             let fit = own.fit(width, height, given.get(Key::PreserveAspectRatio));
@@ -403,18 +380,15 @@ impl<'s> Drawing<'s> {
         if matches!(given.get(Key::Overflow).map(str::trim), Some("visible" | "auto")) {
             return self.children(i, &inner);
         }
-        // What lies outside its frame is cut off.
-        let mut path = Path::new();
-        path.move_to(Point::new(0.0, 0.0))?;
-        for (x, y) in [(width, 0.0), (width, height), (0.0, height)] {
-            path.line_to(Point::new(x, y))?;
+        if self.measured.is_some() {
+            return self.children(i, &inner);
         }
-        let outline = path.flatten(&frame, TOLERANCE, &mut self.meter)?;
-        let mut mask = Mask::new(self.side, &mut self.meter)?;
-        fill(&outline, Rule::NonZero, self.side, &mut self.meter, |y, x, row, _| {
-            mask.open((x, y), row, place.clip);
-            Ok(())
-        })?;
+        // What lies outside its frame is cut off.
+        let outline = frame((width, height))?.flatten(&at, TOLERANCE, &mut self.meter)?;
+        let Some(mut mask) = self.open(&outline, Rule::NonZero)? else { return Ok(()) };
+        if let Some(around) = place.clip {
+            mask.narrow(around, &mut self.meter)?;
+        }
         inner.clip = Some(&mask);
         self.children(i, &inner)
     }
@@ -473,7 +447,7 @@ impl<'s> Drawing<'s> {
             return Ok(());
         }
         // (Its own transform is SVG 2's, and resvg draws without it.)
-        self.apart(&place, |this, place| this.svg(i, &given, place, around.size))
+        self.apart(&given, &place, false, &|this, place| this.svg(i, &given, place, around.size))
     }
 
     fn shape(
@@ -485,12 +459,17 @@ impl<'s> Drawing<'s> {
         if !place.style.visible {
             return Ok(());
         }
-        let bytes = given.get(Key::D).or(given.get(Key::Points)).map_or(0, str::len);
-        self.meter.spend(u64::try_from(bytes).unwrap_or(u64::MAX).saturating_mul(16))?;
+        self.spend_shape(given)?;
         let Some(path) = shape(tag, given, &place.measure())? else { return Ok(()) };
         let length = given.get(Key::PathLength).and_then(|v| Values::new(v.trim()).number());
         let length = length.filter(|&length| length >= 0.0);
-        self.apart(place, |this, place| {
+        let style = &place.style;
+        let none = |paint| paint == Paint::None;
+        let simple = none(style.fill) || none(style.stroke);
+        self.apart(given, place, simple, &|this, place| {
+            if this.measured.is_some() {
+                return this.measure(&path, place);
+            }
             if place.style.stroke_first {
                 this.stroke(&path, length, place)?;
                 this.fill(&path, place)
@@ -499,6 +478,25 @@ impl<'s> Drawing<'s> {
                 this.stroke(&path, length, place)
             }
         })
+    }
+
+    /// Charges a shape for what it is written with.
+    pub(crate) fn spend_shape(&mut self, given: &ByKey<&'s str>) -> Result<(), Error> {
+        let bytes = given.get(Key::D).or(given.get(Key::Points)).map_or(0, str::len);
+        Ok(self.meter.spend(u64::try_from(bytes).unwrap_or(u64::MAX).saturating_mul(16))?)
+    }
+
+    /// Takes a shape into the box being found. (A stroke is no part of it.)
+    fn measure(&mut self, path: &Path, place: &Place<'s, '_>) -> Result<(), Error> {
+        let tolerance = TOLERANCE.min(0.01 * place.to_pixels.stretch());
+        let outline = path.flatten(&place.to_pixels, tolerance, &mut self.meter)?;
+        if let (Some(found), Some((low, high))) = (&mut self.measured, outline.bounds()) {
+            found.0 = Some(found.0.map_or((low, high), |(a, b)| {
+                let low = Point::new(low.x.min(a.x), low.y.min(a.y));
+                (low, Point::new(high.x.max(b.x), high.y.max(b.y)))
+            }));
+        }
+        Ok(())
     }
 
     fn fill(&mut self, path: &Path, place: &Place<'s, '_>) -> Result<(), Error> {
@@ -542,7 +540,8 @@ impl<'s> Drawing<'s> {
             // `pathLength` says how long the path is to be taken for.
             let mut by = 1.0;
             if let Some(length) = length {
-                by = outline.length() / length;
+                // (Taken for nothing, it is stretched beyond any path.)
+                by = if length > 0.0 { outline.length() / length } else { 1e12 };
                 for dash in &mut dashes {
                     *dash *= by;
                 }

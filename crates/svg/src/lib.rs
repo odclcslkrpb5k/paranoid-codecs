@@ -16,6 +16,8 @@
 //! fallibly and bounded by [`Limits`], and a damaged drawing shows what comes before the damage
 //! ([`Image::complete`] is then false, as it is when it uses something not drawn here yet).
 
+mod apart;
+mod blend;
 mod canvas;
 mod colour;
 mod css;

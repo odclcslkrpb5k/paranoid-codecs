@@ -21,6 +21,8 @@ pub enum Cap {
 pub enum Join {
     #[default]
     Miter,
+    /// A miter that is cut off square where it reaches the limit, not at the corner.
+    MiterClip,
     Round,
     Bevel,
 }
@@ -166,11 +168,24 @@ impl Pen<'_> {
             self.push(p)?;
         } else if self.stroke.join == Join::Round {
             self.arc(p, from, cross.abs().atan2(dot))?;
-        } else if self.stroke.join == Join::Miter {
+        } else if matches!(self.stroke.join, Join::Miter | Join::MiterClip) {
             // The miter's length over the width is 1 / sin of half the angle between the lines.
-            let reach = (2.0 / (1.0 + dot)).sqrt();
-            if reach <= self.stroke.miter_limit {
-                self.push(p.plus(from.plus(to).times(1.0 / (1.0 + dot))))?;
+            let (reach, limit) = ((2.0 / (1.0 + dot)).sqrt(), self.stroke.miter_limit);
+            let tip = from.plus(to).times(1.0 / (1.0 + dot));
+            if reach <= limit {
+                self.push(p.plus(tip))?;
+            } else if self.stroke.join == Join::MiterClip {
+                // How far along the miter's sides the limit is; those of a line going straight back
+                // never meet.
+                let part = (limit - 1.0 / reach) / (reach - 1.0 / reach);
+                let along = |side: Point, way: Point| {
+                    if reach.is_finite() { side.toward(tip, part) } else { side.plus(way) }
+                };
+                if part > 0.0 || !reach.is_finite() {
+                    let way = u.times(limit * self.half);
+                    self.push(p.plus(along(from, way)))?;
+                    self.push(p.plus(along(to, way)))?;
+                }
             }
         }
         self.push(p.plus(to))

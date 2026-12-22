@@ -132,18 +132,13 @@ fn what_is_not_drawn_yet_is_not_passed_over_in_silence() {
         draw(&svg("width='20' height='20'", inside), Limits::default()).0.unwrap().complete
     };
     let rect = |own: &str| format!("<rect width='20' height='20' {own}/>");
-    for own in [
-        "clip-path='url(#c)'",
-        "mask='url(#c)'",
-        "style='filter: blur(3px)'",
-        "mix-blend-mode='multiply'",
-        "marker='url(#c)'",
-        "marker-end='url(#c)'",
-    ] {
+    for own in ["style='filter: blur(3px)'", "marker='url(#c)'", "marker-end='url(#c)'"] {
         assert!(!whole(&rect(own)), "{own}");
         assert!(!whole(&format!("<g {own}>{}</g>", rect(""))), "{own}");
     }
     assert!(!whole("<text>a</text>") && !whole("<image href='a.png'/>"));
+    let cut = "<clipPath id='c'><text>a</text></clipPath>";
+    assert!(!whole(&format!("{cut}{}", rect("clip-path='url(#c)'"))));
     let pattern = format!("<pattern id='p'/>{}", rect("fill='url(#p)'"));
     assert!(!whole(&pattern));
     assert!(whole(&rect("clip-path='none' mask='none' filter='none' mix-blend-mode='normal'")));
@@ -539,6 +534,131 @@ fn gradients_paint_what_their_stops_say_and_none_goes_on_for_ever() {
                <stop offset='7' stop-color='lime'/><stop offset='-1' stop-color='red'/>";
     let [first, .., last] = row(&format!("<linearGradient id='g'>{odd}</linearGradient>"), "");
     assert_eq!((first, last), (RED, [0, 242, 0, 255]));
+}
+
+#[test]
+fn clips_and_masks_let_through_what_they_say() {
+    let red = "<rect width='20' height='20' fill='red'";
+    let middle = |defs: &str, own: &str| wide(&format!("{defs}{red} {own}/>"));
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 0.05, "{a}, not {b}");
+    let clip = |inside: &str| {
+        middle(&format!("<clipPath id='c'>{inside}</clipPath>"), "clip-path='url(#c)'")
+    };
+    near(clip("<rect x='3' width='4.5' height='20'/>"), 4.5);
+    // Together they open more, never twice as much; a stroke opens nothing, and colours do not matter.
+    near(clip("<rect x='3' width='4.5' height='20'/><rect x='3' width='8.5' height='20'/>"), 8.5);
+    near(clip("<rect width='5' height='20' fill='none' stroke='red' opacity='0'/>"), 5.0);
+    near(clip("<rect width='5' height='20' visibility='hidden'/>"), 0.0);
+    near(clip("<g><rect width='5' height='20'/></g>"), 0.0);
+    near(clip("<use href='#r'/><use href='#g'/>"), 0.0);
+    near(clip(""), 0.0);
+    // Not there, not a clip path, or its own: as if there were none.
+    for own in ["clip-path='url(#no)'", "clip-path='nonsense'", "mask='url(#no)'"] {
+        near(middle("", own), 20.0);
+    }
+    near(clip("<rect width='5' height='20' clip-path='url(#c)'/>"), 5.0);
+    // In parts of the element's box: here from 4 on, 12 wide.
+    let boxed = "<clipPath id='b' clipPathUnits='objectBoundingBox'>\
+                 <rect x='.25' width='.5' height='1'/></clipPath>";
+    let shape = "<rect x='4' width='12' height='20' fill='red'";
+    near(wide(&format!("{boxed}{shape} clip-path='url(#b)'/>")), 6.0);
+    // And the same around a group, whose box is that of all in it, however it is moved.
+    let two = "<rect width='6' height='20'/><rect width='6' height='20' transform='translate(6)'/>";
+    let group = format!("{boxed}<g clip-path='url(#b)' transform='translate(4)'>{two}</g>");
+    near(wide(&group), 6.0);
+    // A box without a height is no box.
+    near(
+        wide(&format!(
+            "{boxed}<path d='M0 10H20' stroke='red' stroke-width='9' clip-path='url(#b)'/>"
+        )),
+        0.0,
+    );
+    // Overlapping shapes in a group do not show twice through its edge.
+    let half = "<clipPath id='c'><rect x='9.5' width='1' height='20'/></clipPath>";
+    for times in [1, 9] {
+        let shapes = format!("{red}/>").repeat(times);
+        near(wide(&format!("{half}<g clip-path='url(#c)'>{shapes}</g>")), 1.0);
+    }
+    let mask = |attributes: &str, inside: &str| {
+        middle(&format!("<mask id='m' {attributes}>{inside}</mask>"), "mask='url(#m)'")
+    };
+    let white = |own: &str| format!("<rect width='20' height='20' fill='white' {own}/>");
+    near(mask("", &white("")), 20.0);
+    near(mask("", &white("width='5'").replacen("width='20' ", "", 1)), 5.0);
+    near(mask("", &white("opacity='.5'")), 20.0 * 128.0 / 255.0);
+    near(mask("", &white("fill='x'").replace("fill='white'", "")), 0.0);
+    near(mask("mask-type='alpha'", &white("").replace("white", "black")), 20.0);
+    near(mask("maskUnits='userSpaceOnUse' x='2' width='7'", &white("")), 7.0);
+    near(mask("x='.25' width='.25'", &white("")), 5.0);
+    near(mask("maskContentUnits='objectBoundingBox'", &white("").replace("'20'", "'.25'")), 0.0);
+    near(mask("width='0'", &white("")), 0.0);
+    near(mask("", ""), 0.0);
+    near(mask("mask='url(#m)'", &white("")), 20.0);
+    // Green is lighter than blue.
+    let light = |colour: &str| mask("", &white("").replace("white", colour)) / 20.0;
+    assert!((light("lime") - 0.7154).abs() < 0.01 && (light("blue") - 0.0721).abs() < 0.01);
+}
+
+#[test]
+fn layers_blend_with_what_is_under_them() {
+    let on = |under: &str, own: &str| {
+        pixel(&format!(
+            "<rect width='20' height='20' fill='{under}'/><rect width='20' height='20' {own}/>"
+        ))
+    };
+    let blend = |mode: &str| {
+        on("rgb(200,100,50)", &format!("fill='rgb(100,200,50)' style='mix-blend-mode:{mode}'"))
+    };
+    for (mode, [r, g, b]) in [
+        ("normal", [100, 200, 50]),
+        ("nonsense", [100, 200, 50]),
+        ("multiply", [78, 78, 10]),
+        ("screen", [222, 222, 90]),
+        ("darken", [100, 100, 50]),
+        ("lighten", [200, 200, 50]),
+        ("difference", [100, 100, 0]),
+        ("exclusion", [143, 143, 80]),
+        ("hard-light", [157, 188, 20]),
+        ("overlay", [188, 157, 20]),
+        ("color-dodge", [255, 255, 62]),
+        ("color-burn", [115, 57, 0]),
+        ("plus-lighter", [255, 255, 100]),
+    ] {
+        let got = blend(mode);
+        let far = got.iter().zip([r, g, b, 255]).any(|(a, b)| a.abs_diff(b) > 1);
+        assert!(!far, "{mode}: {got:?}");
+    }
+    // Only a style may ask for it.
+    assert_eq!(on("red", "fill='blue' mix-blend-mode='multiply'"), [0, 0, 255, 255]);
+    // In a group apart there is nothing under it.
+    let apart = "<rect width='20' height='20' fill='red'/><g style='isolation:isolate'>\
+                 <rect width='20' height='20' fill='lime' style='mix-blend-mode:multiply'/></g>";
+    assert_eq!(pixel(apart), [0, 255, 0, 255]);
+}
+
+/// Clip paths and masks that lead back to themselves, and those that are a tree: 2^40 of them.
+#[test]
+fn clips_and_masks_within_each_other_come_to_an_end() {
+    for tag in ["clipPath", "mask"] {
+        let own = if tag == "mask" { "mask" } else { "clip-path" };
+        let rect = |name: &str| {
+            format!("<rect width='20' height='20' fill='white' {own}='url(#{name})'/>")
+        };
+        let two = format!("<{tag} id='a'>{}</{tag}><{tag} id='b'>{}</{tag}>", rect("b"), rect("a"));
+        assert!((wide(&format!("{two}{}", rect("a"))) - 20.0).abs() < 0.05, "{tag}");
+        let mut all = format!("<{tag} id='n0'><rect width='1' height='1'/></{tag}>");
+        for i in 1..40 {
+            let before = rect(&format!("n{}", i - 1)).repeat(2);
+            all = [all, format!("<{tag} id='n{i}'>{before}</{tag}>")].concat();
+        }
+        let file = svg(
+            "width='20' height='20'",
+            &format!("<rect width='20' height='20'/>{all}{}", rect("n39")),
+        );
+        let limits = Limits { max_work: 1 << 24, ..Limits::default() };
+        let (image, work) = draw(&file, limits);
+        assert!(!image.unwrap().complete && work < 1 << 25, "{tag}: {work}");
+    }
 }
 
 /// Every element bringing in the one before, twice: 2^40 rectangles in 4 KB.
