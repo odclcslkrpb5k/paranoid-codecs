@@ -1,12 +1,15 @@
 # paranoid-svg
 
 SVG to pixels, for untrusted files, held to the Paranoid standard: no `unsafe`, no panic sites of
-its own, no dependencies outside this workspace (paranoid-xml, paranoid-vector, paranoid-pixels);
+its own, no dependencies outside this workspace (paranoid-xml, paranoid-vector,
+paranoid-font, paranoid-pixels);
 every limit is enforced and all work is metered. Nothing is fetched: no file, no address.
 
 ```rust
-let info = probe(data, Limits::default(), &mut work)?;            // its own size, in CSS pixels
-let image = render(data, size, Limits::default(), &mut work)?;    // RGBA, straight alpha
+let mut fonts = Library::new();                                         // or your own lookup: `Fonts`
+fonts.add(&file)?;
+let info = probe(data, Limits::default(), &mut work)?;                  // its own size, in CSS pixels
+let image = render(data, size, &fonts, Limits::default(), &mut work)?;  // RGBA, straight alpha
 ```
 
 `image.complete` is false when the file is damaged, when a limit left something out, and when it uses
@@ -16,8 +19,8 @@ what is not drawn yet.
 
 | | |
 |---|---|
-| Now | paths and basic shapes, fill, stroke, dashes; gradients; clip paths, masks, blending; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; style sheets, `style`, `important`; colours of CSS 3 and 4 |
-| Next | text; filters, patterns, markers, images |
+| Now | paths and basic shapes, fill, stroke, dashes; gradients; clip paths, masks, blending; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; text from left to right, along paths too; style sheets, `style`, `important`; colours of CSS 3 and 4 |
+| Next | text from right to left, from top to bottom, with marks; variable and coloured fonts; filters, patterns, markers, images |
 
 The scoreboard is resvg's own test suite: 1820 small drawings, each with its picture
 (`tests/suite.rs`). `tests/suite-not-yet.txt` lists those that wait for a later stage;
@@ -53,3 +56,18 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
   painted.
 - **Exact edges.** resvg samples each pixel; ours have the area covered (crates/vector/README.md), so an edge
   may differ by a few levels. `tests/suite.rs` allows 48 of 255 on one pixel in a thousand.
+- **Fonts come from the caller,** as bytes, by a trait of two questions: the nearest to what is asked, and one
+  that has a character. *Why:* a drawing then cannot open a file, and each app keeps the lookup it has.
+  `Library` answers both for fonts already in memory, as CSS matches them.
+- **Each question about fonts is asked once a drawing, and paid for.** *Why:* a drawing may ask for a
+  thousand families, or for thousands of characters no font has, and each time the caller looks through
+  everything it holds.
+- **An element's values are paid for each time they are read,** by their length, in the one place that hands
+  them out (`Given::of`). *Why:* a `use` may bring one element in thousands of times. Found by the clock:
+  a gradient of long values took 60 ns a unit, for 4 allowed.
+- **Text that needs more than is done here is drawn as well as it can be,** and the picture says it is not
+  whole: Arabic, Indic scripts, marks put on letters, vertical text, small capitals, variable and
+  coloured fonts.
+- **Letters are shaped by runs of one font and size.** *Why:* as browsers do; resvg also kerns across them.
+- **A place along a path is exact.** resvg finds it to within half a unit, so its letters stand a little
+  otherwise there; `tests/suite-differs.txt` says by how much at most.

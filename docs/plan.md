@@ -202,7 +202,8 @@ lines a row, the pixels each passes, pixels covered.
 
 SVG to pixels. Decisions and their reasons: crates/svg/README.md. By stages: (1) shapes, fill, stroke,
 transforms, `use`, nested drawings, CSS: done; (2) gradients: done; (3) clip paths, masks, blending: done; (4) text,
-with fonts handed in; (5) filters, patterns, markers, images.
+with fonts handed in: from left to right done; right to left, marks, vertical, variable and coloured fonts to
+come; (5) filters, patterns, markers, images.
 - Reference: resvg 0.51.0's test suite, 1820 drawings with pictures, fetched by commit into the build image.
   Every drawing is right or listed, with a reason if it is meant to differ.
 - Hostile: `use` bombs, loops, nesting, selectors that go back, rules times elements, long lists, layers;
@@ -211,7 +212,8 @@ with fonts handed in; (5) filters, patterns, markers, images.
 ### 4.1j paranoid-font (for C9's text, 2026-12-22)
 
 Mainsheet's font reader, copied by the owner's decision (docs/provenance.md): TrueType and CFF outlines,
-character maps, widths. Decisions: crates/font/README.md. Fonts are handed in by the caller of
+character maps, widths; and, written here, collections, metrics, names, kerning and ligatures, held to
+HarfBuzz's output for every pair of letters in nine fonts. Decisions: crates/font/README.md. Fonts are handed in by the caller of
 paranoid-svg as bytes; a drawing cannot name a file. Mainsheet may take this one in place of its own.
 
 ## 5. Gate

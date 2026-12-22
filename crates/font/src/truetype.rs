@@ -40,9 +40,42 @@ const VERSION_TRUE: u32 = u32::from_be_bytes(*b"true");
 
 /// A table's place in the data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct Span {
-    offset: usize,
-    len: usize,
+pub(crate) struct Span {
+    pub(crate) offset: usize,
+    pub(crate) len: usize,
+}
+
+/// A font's tables by their tags.
+#[derive(Debug, Clone)]
+pub(crate) struct Tables(Vec<([u8; 4], Span)>);
+
+impl Tables {
+    /// Reads the directory at `start`.
+    pub(crate) fn read(data: &[u8], start: usize) -> Result<Self, Error> {
+        let mut r = Reader::at(data, start)?;
+        r.skip(4)?;
+        let count = r.u16_be()?;
+        r.skip(6)?;
+        let mut tables = Vec::new();
+        for _ in 0..count {
+            let tag = r.array::<4>()?;
+            r.skip(4)?;
+            let (offset, len) = (r.offset()?, r.offset()?);
+            push(&mut tables, (tag, Span { offset, len }))?;
+        }
+        Ok(Self(tables))
+    }
+
+    /// Where the table `tag` is, if it is there and within the data.
+    pub(crate) fn get(&self, data: &[u8], tag: [u8; 4]) -> Option<Span> {
+        let span = self.0.iter().find(|(known, _)| *known == tag)?.1;
+        slice(data, span).ok().map(|_| span)
+    }
+
+    /// The bytes of the table `tag`; none if it is not there.
+    pub(crate) fn bytes<'d>(&self, data: &'d [u8], tag: [u8; 4]) -> &'d [u8] {
+        self.get(data, tag).and_then(|span| slice(data, span).ok()).unwrap_or_default()
+    }
 }
 
 /// A character map the font has, by platform and encoding.
@@ -90,26 +123,18 @@ impl<D: AsRef<[u8]>> Font<D> {
     /// [`Error::Unsupported`] for a CFF-flavoured or collection font; [`Error::Malformed`] or
     /// [`Error::Truncated`] when a needed table is missing or lies outside the data.
     pub fn parse(data: D) -> Result<Self, Error> {
-        let bytes = data.as_ref();
-        let mut r = Reader::new(bytes);
-        let version = r.u32_be()?;
+        let version = Reader::new(data.as_ref()).u32_be()?;
         if version != VERSION_1 && version != VERSION_TRUE {
             return Err(Error::Unsupported);
         }
-        let tables = r.u16_be()?;
-        r.skip(6)?;
-        let mut find = Vec::new();
-        for _ in 0..tables {
-            let tag = r.array::<4>()?;
-            r.skip(4)?;
-            let (offset, len) = (r.offset()?, r.offset()?);
-            push(&mut find, (tag, Span { offset, len }))?;
-        }
-        let table = |tag: &[u8; 4]| -> Result<Span, Error> {
-            let span =
-                find.iter().find(|(t, _)| t == tag).map(|&(_, s)| s).ok_or(Error::Malformed)?;
-            slice(bytes, span).map(|_| span)
-        };
+        let tables = Tables::read(data.as_ref(), 0)?;
+        Self::with(data, &tables, true)
+    }
+
+    /// Reads a font whose tables are found; its outlines may be elsewhere than in `glyf`.
+    pub(crate) fn with(data: D, tables: &Tables, needs_glyf: bool) -> Result<Self, Error> {
+        let bytes = data.as_ref();
+        let table = |tag: &[u8; 4]| tables.get(bytes, *tag).ok_or(Error::Malformed);
         let head = table(b"head")?;
         let mut h = Reader::new(slice(bytes, head)?);
         h.skip(18)?;
@@ -124,7 +149,8 @@ impl<D: AsRef<[u8]>> Font<D> {
         let mut hh = Reader::new(slice(bytes, hhea)?);
         hh.skip(34)?;
         let long_metrics = hh.u16_be()?;
-        let (glyf, loca) = (table(b"glyf")?, table(b"loca")?);
+        let (glyf, loca) =
+            if needs_glyf { (table(b"glyf")?, table(b"loca")?) } else { Default::default() };
         let hmtx = table(b"hmtx").unwrap_or_default();
         let cmaps =
             table(b"cmap").ok().and_then(|cmap| read_cmaps(bytes, cmap).ok()).unwrap_or_default();

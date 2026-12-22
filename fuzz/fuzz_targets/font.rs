@@ -1,9 +1,9 @@
-//! A font of arbitrary bytes, as TrueType and as CFF: never a panic, no more points than fuel, and the
+//! A font of arbitrary bytes, as TrueType, as CFF and as whatever a file holds, with its layout: never a panic, no more points than fuel, and the
 //! same outline twice.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_font::{Error, Fuel, Outline, cff, truetype};
+use paranoid_font::{Error, Face, Fuel, Glyph, Outline, cff, truetype};
 
 fn check(read: impl Fn(&mut Fuel) -> Result<Outline, Error>) {
     let mut fuel = Fuel::new(1 << 12);
@@ -29,6 +29,28 @@ fuzz_target!(|data: &[u8]| {
         let _ = font.advance(gid);
         check(|fuel| font.outline(gid, fuel));
         check(|fuel| font.outline(u16::from(c) % font.glyph_count().max(1), fuel));
+    }
+    if let Ok(face) = Face::parse(data, u32::from(a >> 6)) {
+        let (_, _) = (face.metrics(), face.style());
+        let mut names = 0;
+        face.families(|name| names += name.count());
+        assert!(names <= 1024 * 65_535);
+        let glyphs = |fuel: &mut Fuel| {
+            let ids = data.iter().take(24).map(|&byte| u16::from(byte % 8));
+            let glyph = |(cluster, id)| Glyph {
+                id,
+                cluster,
+                advance: face.advance(id).into(),
+                apart: cluster % 5 == 4,
+            };
+            let mut glyphs: Vec<Glyph> = ids.enumerate().map(glyph).collect();
+            let before = glyphs.len();
+            let result = face.shape(&mut glyphs, a & 8 == 0, a & 16 == 0, fuel);
+            assert!(glyphs.len() <= before && glyphs.is_sorted_by_key(|g| g.cluster));
+            (glyphs, result)
+        };
+        assert_eq!(glyphs(&mut Fuel::new(1 << 12)), glyphs(&mut Fuel::new(1 << 12)));
+        check(|fuel| face.outline(gid, fuel));
     }
     if let Ok(font) = cff::Font::parse(data) {
         assert!(font.matrix().iter().all(|v| v.is_finite()));

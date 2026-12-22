@@ -23,11 +23,15 @@
 #   Builder::spawn_scoped returns it, and the bands run on the caller's thread.
 paranoid-ccitt: <paranoid_ccitt::Decoder>::begin_row -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::finish -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-font: <alloc::raw_vec::RawVec<([u8; 4], paranoid_font::truetype::Span)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-font: <alloc::raw_vec::RawVec<(paranoid_font::truetype::CmapKind, paranoid_font::truetype::Span)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-font: <alloc::raw_vec::RawVec<(u16, paranoid_font::cff::Stack)>>::grow_one -> alloc::raw_vec::handle_error
-paranoid-font: <alloc::raw_vec::RawVec<paranoid_font::Op>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-font: <paranoid_font::cff::Font<&[u8]>>::parse -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-font: <paranoid_font::cff::Index>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-font: paranoid_font::cff::read_charset -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-font: paranoid_font::push::<core::option::Option<[f64; 6]>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-font: paranoid_font::push::<paranoid_font::Op> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-font: paranoid_font::push::<paranoid_font::cff::Private> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-font: paranoid_font::truetype::simple -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-font: paranoid_font::truetype::simple::{closure#2} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-gif: <paranoid_gif::State>::image -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
@@ -108,19 +112,32 @@ paranoid-png: paranoid_png::pixels::in_place -> alloc::raw_vec::handle_error (th
 paranoid-png: paranoid_png::pixels::strip_in_place -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-png: paranoid_png::push::<core::ops::range::Range<usize>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-png: paranoid_png::push::<paranoid_png::FoundFrame> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-svg: <alloc::raw_vec::RawVec<(f64, paranoid_vector::geometry::Point)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<(paranoid_svg::keys::Key, &str)>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<(paranoid_svg::style::Style, paranoid_vector::path::Path)>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_font::layout::Glyph>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::css::Declaration>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::css::Part>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::css::Rule>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::css::Simple>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::document::Attribute>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::document::Element>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::fonts::Entry>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::gradient::Stop>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::paint::Link>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Asked>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Char>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Open>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Set>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Span>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <paranoid_svg::canvas::Canvas>::straight -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-svg: <paranoid_svg::draw::Drawing>::cover::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-svg: <paranoid_svg::gradient::Gradient>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_svg::document::borrow -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
+paranoid-svg: paranoid_svg::fonts::owned -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
+paranoid-svg: paranoid_svg::push::<alloc::borrow::Cow<str>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_svg::push::<paranoid_svg::canvas::Canvas> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-svg: paranoid_svg::values::push_char -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
 paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::cover::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::cover::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::open::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

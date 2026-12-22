@@ -1,7 +1,7 @@
 //! Style sheets, as far as SVG files have them (CSS 2.1): types, classes, identifiers, attributes,
 //! `:first-child`, and elements within and right within others. What is not known matches nothing.
 
-use crate::document::Document;
+use crate::document::{Document, Tag};
 use crate::keys::{ByKey, Key, key};
 use crate::values::{Values, find};
 use crate::{Error, push};
@@ -9,6 +9,8 @@ use paranoid_vector::Meter;
 
 /// Units of work a selector tried on an element, and each part of it.
 const SELECTOR_WORK: u64 = 16;
+/// Units a byte of the values an element is given, each time they are read.
+const VALUE_BYTE_WORK: u64 = 8;
 /// The most parts, each of an element, a selector may have.
 const MAX_PARTS: usize = 16;
 
@@ -338,7 +340,15 @@ fn is(
     let own = document.attributes(element);
     let (name, test, wanted) = match *simple {
         Simple::Type(name) => return Ok(name == "*" || name == this.name),
-        Simple::FirstChild => return Ok(this.previous.is_none()),
+        Simple::FirstChild => {
+            // (Characters are no children.)
+            let mut before = this.previous.and_then(|i| document.elements.get(i));
+            while let Some(element) = before.filter(|element| element.tag == Tag::Characters) {
+                meter.spend(1)?;
+                before = element.previous.and_then(|i| document.elements.get(i));
+            }
+            return Ok(before.is_none());
+        }
         Simple::Never => return Ok(false),
         Simple::Id(id) => ("id", Test::Is, id),
         Simple::Class(class) => ("class", Test::Word, class),
@@ -382,6 +392,10 @@ impl<'s> Given<'s> {
     ) -> Result<Self, Error> {
         let mut this = Self { all: Vec::new(), ranges: Vec::new() };
         for i in 0..document.elements.len() {
+            if document.elements.get(i).is_some_and(|element| element.tag == Tag::Characters) {
+                push(&mut this.ranges, (this.all.len(), this.all.len()))?;
+                continue;
+            }
             let mut found: ByKey<(Weight, &'s str)> = ByKey::new();
             let mut offer = |key: Key, weight: Weight, value: &'s str| {
                 if found.get(key).is_none_or(|(known, _)| known <= weight) {
@@ -421,12 +435,41 @@ impl<'s> Given<'s> {
         Ok(this)
     }
 
-    pub(crate) fn of(&self, element: usize) -> ByKey<&'s str> {
+    /// What an element is given, whose reading is paid for here by its length: an element may be drawn
+    /// any number of times, and is then read as often. (Shapes, which may be long, are paid for where
+    /// they are read.)
+    pub(crate) fn of(&self, element: usize, meter: &mut Meter) -> Result<ByKey<&'s str>, Error> {
         let mut found = ByKey::new();
-        let range = self.ranges.get(element).copied().unwrap_or_default();
-        for &(key, value) in self.all.get(range.0..range.1).unwrap_or_default() {
+        let mut length = 0usize;
+        for &(key, value) in self.values(element) {
             found.set(key, value);
+            if !matches!(key, Key::D | Key::Points | Key::Style | Key::Class | Key::Id) {
+                length = length.saturating_add(value.len());
+            }
         }
-        found
+        Self::pay(length, meter)?;
+        Ok(found)
+    }
+
+    /// One value alone, paid for as in [`Self::of`].
+    pub(crate) fn one(
+        &self,
+        element: usize,
+        key: Key,
+        meter: &mut Meter,
+    ) -> Result<Option<&'s str>, Error> {
+        let found = self.values(element).iter().find(|value| value.0 == key).map(|value| value.1);
+        Self::pay(found.map_or(0, str::len), meter)?;
+        Ok(found)
+    }
+
+    fn values(&self, element: usize) -> &[(Key, &'s str)] {
+        let range = self.ranges.get(element).copied().unwrap_or_default();
+        self.all.get(range.0..range.1).unwrap_or_default()
+    }
+
+    fn pay(length: usize, meter: &mut Meter) -> Result<(), Error> {
+        let length = u64::try_from(length).unwrap_or(u64::MAX);
+        Ok(meter.spend(length.saturating_mul(VALUE_BYTE_WORK))?)
     }
 }

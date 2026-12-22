@@ -19,6 +19,8 @@ macro_rules! tags {
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub(crate) enum Tag {
             $($tag,)*
+            /// Characters, which are no element.
+            Characters,
             /// Not known, or in another namespace: nothing in it is drawn.
             Other,
         }
@@ -59,6 +61,9 @@ tags! {
     Switch "switch"
     Symbol "symbol"
     Text "text"
+    TextPath "textPath"
+    Tref "tref"
+    Tspan "tspan"
     Use "use"
 }
 
@@ -80,6 +85,8 @@ pub(crate) struct Element<'a> {
     pub(crate) next: Option<usize>,
     pub(crate) previous: Option<usize>,
     attributes: (usize, usize),
+    /// For characters: which, of the document's.
+    pub(crate) text: Option<usize>,
 }
 
 /// The elements in the file's order: the first is the outermost, and an element comes after its
@@ -90,6 +97,8 @@ pub(crate) struct Document<'a> {
     attributes: Vec<Attribute<'a>>,
     /// Identifiers in order, each with its element.
     ids: Vec<(&'a str, usize)>,
+    /// The characters in elements that may be text.
+    pub(crate) texts: Vec<Cow<'a, str>>,
     /// The text of each style sheet.
     pub(crate) sheets: Vec<Cow<'a, str>>,
     /// Whether the file was read to its end without an error.
@@ -102,6 +111,7 @@ impl<'a> Document<'a> {
             elements: Vec::new(),
             attributes: Vec::new(),
             ids: Vec::new(),
+            texts: Vec::new(),
             sheets: Vec::new(),
             complete: true,
         };
@@ -158,6 +168,16 @@ impl<'a> Document<'a> {
                 Kind::Text(text) => {
                     if open.is_some_and(|i| self.is_sheet(i)) {
                         push(&mut self.sheets, text)?;
+                    } else if let Some(parent) = open.filter(|&i| self.may_hold_text(i)) {
+                        meter.spend(ELEMENT_WORK)?;
+                        if self.elements.len() >= limits.max_elements {
+                            self.complete = false;
+                            return Ok(());
+                        }
+                        push(&mut self.texts, text)?;
+                        let which = self.texts.len().checked_sub(1);
+                        let from = self.attributes.len();
+                        self.append(Tag::Characters, "", Some(parent), from, which)?;
                     }
                 }
                 Kind::Comment(_) | Kind::Instruction { .. } | Kind::Doctype(_) => {}
@@ -166,7 +186,6 @@ impl<'a> Document<'a> {
     }
 
     fn element(&mut self, start: &Start<'_, 'a>, parent: Option<usize>) -> Result<usize, Error> {
-        let i = self.elements.len();
         let name = start.name();
         let known = matches!(name.namespace, Namespace::None | Namespace::Uri(SVG));
         let from = self.attributes.len();
@@ -177,7 +196,9 @@ impl<'a> Document<'a> {
                     Namespace::Undeclared => attribute.name.prefix == "xlink",
                     Namespace::None => false,
                 };
-            if attribute.name.namespace != Namespace::None && !href {
+            // (`xml:space` is the one of its kind that is used.)
+            let space = attribute.name.is(paranoid_xml::XML, "space");
+            if attribute.name.namespace != Namespace::None && !href && !space {
                 continue;
             }
             // A plain `href` goes before the older one.
@@ -188,21 +209,40 @@ impl<'a> Document<'a> {
             let found = key(name);
             push(
                 &mut self.attributes,
-                Attribute { name, value: borrow(attribute.value)?, key: found.map(|(key, _)| key) },
+                Attribute {
+                    name,
+                    value: borrow(attribute.value)?,
+                    key: found.map(|(key, _)| key).filter(|&key| space || key != Key::Space),
+                },
             )?;
         }
+        let tag = if known { Tag::of(name.local) } else { Tag::Other };
+        self.append(tag, name.local, parent, from, None)
+    }
+
+    /// Adds an element after all others, the last of its parent's children.
+    fn append(
+        &mut self,
+        tag: Tag,
+        name: &'a str,
+        parent: Option<usize>,
+        attributes: usize,
+        text: Option<usize>,
+    ) -> Result<usize, Error> {
+        let i = self.elements.len();
         let previous = parent.and_then(|p| self.elements.get(p)?.last_child);
         push(
             &mut self.elements,
             Element {
-                tag: if known { Tag::of(name.local) } else { Tag::Other },
-                name: name.local,
+                tag,
+                name,
                 parent,
                 first_child: None,
                 last_child: None,
                 next: None,
                 previous,
-                attributes: (from, self.attributes.len()),
+                attributes: (attributes, self.attributes.len()),
+                text,
             },
         )?;
         if let Some(previous) = previous.and_then(|p| self.elements.get_mut(p)) {
@@ -213,6 +253,12 @@ impl<'a> Document<'a> {
             parent.last_child = Some(i);
         }
         Ok(i)
+    }
+
+    /// Whether characters in an element may be drawn.
+    fn may_hold_text(&self, i: usize) -> bool {
+        let tag = self.elements.get(i).map(|element| element.tag);
+        matches!(tag, Some(Tag::Text | Tag::Tspan | Tag::TextPath | Tag::Tref | Tag::A))
     }
 
     /// Whether an element is a style sheet of a kind that is read.

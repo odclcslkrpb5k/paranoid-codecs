@@ -6,10 +6,12 @@ use crate::canvas::{Area, Canvas, How, Mask};
 use crate::colour::colour;
 use crate::css::{Given, Sheet};
 use crate::document::{Document, Tag};
+use crate::fonts::Fonts;
 use crate::keys::{ByKey, Key};
 use crate::paint::Ink;
 use crate::shapes::shape;
-use crate::style::{Paint, Style};
+use crate::style::{Paint, Style, is_spoken};
+use crate::text::Faces;
 use crate::values::{Measure, Of, Values, ViewBox, transform};
 use crate::{Channels, Error, Image, Info, Limits, Raster, Size, push};
 use paranoid_vector::{Meter, Outline, Path, Point, Rule, Stroke, Transform, fill};
@@ -58,6 +60,8 @@ pub(crate) struct Drawing<'s> {
     pub(crate) document: &'s Document<'s>,
     pub(crate) given: Given<'s>,
     pub(crate) limits: Limits,
+    pub(crate) fonts: &'s dyn Fonts,
+    pub(crate) faces: Faces<'s>,
     pub(crate) meter: Meter,
     pub(crate) side: (usize, usize),
     /// The layers being painted, the last on top.
@@ -80,7 +84,7 @@ pub(crate) fn probe(data: &[u8], limits: Limits, work: &mut u64) -> Result<Info,
         let text = read(data, &mut meter)?;
         let document = Document::read(&text.text, limits, &mut meter)?;
         let given = Given::new(&document, &Sheet::default(), &mut meter)?;
-        size(&given.of(0))
+        size(&given.of(0, &mut meter)?)
     })();
     *work = work.saturating_add(meter.spent);
     result.map(|(width, height)| Info { width, height })
@@ -106,6 +110,7 @@ fn size(given: &ByKey<&str>) -> Result<(f64, f64), Error> {
 pub(crate) fn render(
     data: &[u8],
     size: Size,
+    fonts: &dyn Fonts,
     limits: Limits,
     work: &mut u64,
 ) -> Result<Image, Error> {
@@ -114,7 +119,7 @@ pub(crate) fn render(
         return Err(Error::TooLarge { width, height });
     }
     let mut meter = Meter::new(limits.max_work);
-    let result = render_metered(data, size, limits, &mut meter);
+    let result = render_metered(data, size, fonts, limits, &mut meter);
     *work = work.saturating_add(meter.spent);
     result
 }
@@ -122,6 +127,7 @@ pub(crate) fn render(
 fn render_metered(
     data: &[u8],
     picture: Size,
+    fonts: &dyn Fonts,
     limits: Limits,
     meter: &mut Meter,
 ) -> Result<Image, Error> {
@@ -132,7 +138,7 @@ fn render_metered(
         sheet.add(css, meter)?;
     }
     let given = Given::new(&document, &sheet, meter)?;
-    let root = given.of(0);
+    let root = given.of(0, meter)?;
     let (own_width, own_height) = size(&root)?;
     let whole = |v: u32| usize::try_from(v).map_err(|_e| Error::OutOfMemory);
     let side = (whole(picture.width())?, whole(picture.height())?);
@@ -141,6 +147,8 @@ fn render_metered(
         document: &document,
         given,
         limits,
+        fonts,
+        faces: Faces::default(),
         meter: *meter,
         side,
         layers: Vec::new(),
@@ -186,7 +194,7 @@ fn render_metered(
 
 impl<'s> Drawing<'s> {
     fn root(&mut self, place: &Place<'s, '_>, size: (f64, f64)) -> Result<(), Error> {
-        let given = self.given.of(0);
+        let given = self.given.of(0, &mut self.meter)?;
         let mut inner = *place;
         inner.style = place.style.within(&given, place.view);
         inner.depth = 1;
@@ -232,7 +240,7 @@ impl<'s> Drawing<'s> {
             self.complete = false;
             return Ok(());
         }
-        let given = self.given.of(i);
+        let given = self.given.of(i, &mut self.meter)?;
         let mut place = *around;
         place.size = (None, None);
         place.depth = around.depth.saturating_add(1);
@@ -256,7 +264,8 @@ impl<'s> Drawing<'s> {
             Tag::Use => {
                 self.apart(&given, &place, false, &|this, place| this.use_(i, &given, place))
             }
-            Tag::Text | Tag::Image => {
+            Tag::Text => self.text(i, &given, &place),
+            Tag::Image => {
                 // Not drawn yet.
                 self.complete = false;
                 Ok(())
@@ -280,6 +289,10 @@ impl<'s> Drawing<'s> {
             | Tag::Stop
             | Tag::Style
             | Tag::Symbol
+            | Tag::TextPath
+            | Tag::Tref
+            | Tag::Tspan
+            | Tag::Characters
             | Tag::Other => Ok(()),
         }
     }
@@ -326,7 +339,10 @@ impl<'s> Drawing<'s> {
         let undrawn = [Key::Filter, Key::Marker, Key::MarkerStart, Key::MarkerMid, Key::MarkerEnd];
         let asks =
             |key| given.get(key).is_some_and(|v| !matches!(v.trim(), "none" | "normal" | ""));
-        if undrawn.into_iter().any(asks) {
+        // What a `use` or marker is painted with, asked for by what it brings in.
+        let around = |key| given.get(key).is_some_and(|v| v.trim().starts_with("context-"));
+        let around = around(Key::Fill) || around(Key::Stroke);
+        if undrawn.into_iter().any(asks) || around {
             self.complete = false;
         }
     }
@@ -336,12 +352,10 @@ impl<'s> Drawing<'s> {
         let mut child = self.document.elements.get(i).and_then(|e| e.first_child);
         while let Some(c) = child {
             self.meter.spend(VISIT_WORK)?;
-            let given = self.given.of(c);
+            let given = self.given.of(c, &mut self.meter)?;
             let known =
                 self.document.elements.get(c).is_some_and(|element| element.tag != Tag::Other);
-            let spoken = given.get(Key::SystemLanguage).is_none_or(|languages| {
-                languages.split(',').any(|l| l.trim() == "en" || l.trim().starts_with("en-"))
-            });
+            let spoken = given.get(Key::SystemLanguage).is_none_or(is_spoken);
             if known && spoken && given.get(Key::RequiredExtensions).is_none() {
                 return self.element(c, place);
             }
@@ -438,7 +452,7 @@ impl<'s> Drawing<'s> {
             self.complete = false;
             return Ok(());
         }
-        let given = self.given.of(i);
+        let given = self.given.of(i, &mut self.meter)?;
         let mut place = *around;
         place.size = (None, None);
         place.depth = around.depth.saturating_add(1);
@@ -456,7 +470,8 @@ impl<'s> Drawing<'s> {
         given: &ByKey<&'s str>,
         place: &Place<'s, '_>,
     ) -> Result<(), Error> {
-        if !place.style.visible {
+        // (One not seen is still in the box around what it is in.)
+        if !place.style.visible && self.measured.is_none() {
             return Ok(());
         }
         self.spend_shape(given)?;
@@ -471,11 +486,11 @@ impl<'s> Drawing<'s> {
                 return this.measure(&path, place);
             }
             if place.style.stroke_first {
-                this.stroke(&path, length, place)?;
-                this.fill(&path, place)
+                this.stroke(&path, &path, length, place)?;
+                this.fill(&path, &path, place)
             } else {
-                this.fill(&path, place)?;
-                this.stroke(&path, length, place)
+                this.fill(&path, &path, place)?;
+                this.stroke(&path, &path, length, place)
             }
         })
     }
@@ -487,7 +502,7 @@ impl<'s> Drawing<'s> {
     }
 
     /// Takes a shape into the box being found. (A stroke is no part of it.)
-    fn measure(&mut self, path: &Path, place: &Place<'s, '_>) -> Result<(), Error> {
+    pub(crate) fn measure(&mut self, path: &Path, place: &Place<'s, '_>) -> Result<(), Error> {
         let tolerance = TOLERANCE.min(0.01 * place.to_pixels.stretch());
         let outline = path.flatten(&place.to_pixels, tolerance, &mut self.meter)?;
         if let (Some(found), Some((low, high))) = (&mut self.measured, outline.bounds()) {
@@ -499,18 +514,25 @@ impl<'s> Drawing<'s> {
         Ok(())
     }
 
-    fn fill(&mut self, path: &Path, place: &Place<'s, '_>) -> Result<(), Error> {
+    /// Fills `path`; `boxed` is what its box is around.
+    pub(crate) fn fill(
+        &mut self,
+        path: &Path,
+        boxed: &Path,
+        place: &Place<'s, '_>,
+    ) -> Result<(), Error> {
         let style = &place.style;
-        let Some(ink) = self.ink(style.fill, style.fill_opacity, path, place)? else {
+        let Some(ink) = self.ink(style.fill, style.fill_opacity, boxed, place)? else {
             return Ok(());
         };
         let outline = path.flatten(&place.to_pixels, TOLERANCE, &mut self.meter)?;
         self.cover(&outline, style.fill_rule, &ink, place)
     }
 
-    fn stroke(
+    pub(crate) fn stroke(
         &mut self,
         path: &Path,
+        boxed: &Path,
         length: Option<f64>,
         place: &Place<'s, '_>,
     ) -> Result<(), Error> {
@@ -518,7 +540,7 @@ impl<'s> Drawing<'s> {
         if style.stroke_width <= 0.0 {
             return Ok(());
         }
-        let Some(ink) = self.ink(style.stroke, style.stroke_opacity, path, place)? else {
+        let Some(ink) = self.ink(style.stroke, style.stroke_opacity, boxed, place)? else {
             return Ok(());
         };
         let scale = place.to_pixels.stretch();

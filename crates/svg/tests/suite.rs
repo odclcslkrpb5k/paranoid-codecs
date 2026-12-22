@@ -2,7 +2,8 @@
 //! as it does and compared with its pictures. Each is right, or listed: in suite-not-yet.txt until
 //! what it needs is drawn, or in suite-differs.txt with why ours is meant to be different. A list that
 //! is out of date fails, so neither can hide anything. `RESVG_RECORD=path` writes the first anew;
-//! `RESVG_ONE=folder/name` shows the pixels of one.
+//! `RESVG_ONE=folder/name` shows the pixels of one;
+//! `RESVG_SHOW=path` writes there what ours look like where they differ.
 #![expect(
     clippy::unwrap_used,
     clippy::unwrap_in_result,
@@ -17,12 +18,40 @@
     reason = "a test: files read and compared, where a failure is a test failure"
 )]
 
-use paranoid_svg::{Limits, Size, probe, render};
+use paranoid_svg::{Family, Library, Limits, Size, probe, render};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 /// How far a pixel may be from resvg's, of 255: it samples edges, and ours are exact.
 const NEAR: i32 = 48;
+
+/// The fonts resvg draws them with, and which are the generic ones.
+fn fonts() -> &'static Library<'static> {
+    static FILES: LazyLock<Vec<Vec<u8>>> = LazyLock::new(|| {
+        let files =
+            std::fs::read_dir("/opt/resvg-fonts").unwrap().map(|entry| entry.unwrap().path());
+        let mut files: Vec<PathBuf> = files
+            .filter(|path| path.extension().is_some_and(|e| e == "ttf" || e == "otf"))
+            .collect();
+        files.sort();
+        files.iter().map(|path| std::fs::read(path).unwrap()).collect()
+    });
+    static FONTS: LazyLock<Library<'static>> = LazyLock::new(|| {
+        let mut fonts = Library::new();
+        for file in FILES.iter() {
+            fonts.add(file).unwrap();
+        }
+        fonts.set_generic(Family::Serif, "Noto Serif").unwrap();
+        fonts.set_generic(Family::SansSerif, "Noto Sans").unwrap();
+        fonts.set_generic(Family::Cursive, "Yellowtail").unwrap();
+        fonts.set_generic(Family::Fantasy, "Sedgwick Ave Display").unwrap();
+        fonts.set_generic(Family::Monospace, "Noto Mono").unwrap();
+        fonts.set_default("Noto Serif").unwrap();
+        fonts
+    });
+    &FONTS
+}
 
 fn drawings(folder: &Path, found: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(folder).unwrap() {
@@ -45,7 +74,8 @@ fn difference(svg: &Path) -> Result<f64, String> {
     if (size.width(), size.height()) != (theirs.size().width(), theirs.size().height()) {
         return Err(format!("{size:?}, not {:?}", theirs.size()));
     }
-    let ours = render(&data, size, Limits::default(), &mut 0).map_err(|e| e.to_string())?;
+    let ours =
+        render(&data, size, fonts(), Limits::default(), &mut 0).map_err(|e| e.to_string())?;
     // Both over white and over black: the greatest difference of either.
     let channels = theirs.channels().count();
     let over = |pixel: &[u8], ground: i32| {
@@ -78,7 +108,24 @@ fn difference(svg: &Path) -> Result<f64, String> {
             eprintln!("    theirs {}", row(theirs.samples(), channels).join(" "));
         }
     }
-    Ok(far.count() as f64 * 1000.0 / size.pixels() as f64)
+    let apart = far.count() as f64 * 1000.0 / size.pixels() as f64;
+    if let Ok(folder) = std::env::var("RESVG_SHOW")
+        && apart > 1.0
+    {
+        // Ours, for a look at it beside theirs.
+        let samples = ours.raster.into_samples();
+        let named = svg
+            .with_extension("")
+            .to_string_lossy()
+            .rsplit('/')
+            .take(2)
+            .collect::<Vec<_>>()
+            .join("@");
+        let file =
+            format!("{named}@{apart:.0}@{}@{}@{}", size.width(), size.height(), ours.complete);
+        std::fs::write(Path::new(&folder).join(file), samples).unwrap();
+    }
+    Ok(apart)
 }
 
 #[test]
@@ -102,6 +149,11 @@ fn resvgs_drawings_look_as_resvg_draws_them() {
     };
     let not_yet = list(include_str!("suite-not-yet.txt"));
     let differs = list(include_str!("suite-differs.txt"));
+    // A reason may begin with how far apart the two may be, in thousandths: `(up to 12)`.
+    let limit = |name: &str| -> f64 {
+        let limit = differs.get(name).and_then(|reason| reason.strip_prefix("(up to "));
+        limit.map_or(1000.0, |rest| rest.split_once(')').unwrap().0.parse().unwrap())
+    };
     assert!(differs.values().all(|reason| !reason.is_empty()), "a difference without its reason");
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let results: Vec<(String, Result<f64, String>)> = std::thread::scope(|scope| {
@@ -127,7 +179,8 @@ fn resvgs_drawings_look_as_resvg_draws_them() {
         if !good && !differs.contains_key(name.as_str()) {
             waiting.push(name.as_str());
         }
-        if good == listed {
+        let too_far = result.as_ref().is_ok_and(|apart| *apart > limit(name));
+        if good == listed || too_far {
             wrong.push(format!("{name}: {result:?}{}", if good { ", and listed" } else { "" }));
         }
     }

@@ -16,7 +16,9 @@ macro_rules! keys {
 }
 
 keys! {
+    AlignmentBaseline "alignment-baseline" true
     BackgroundColor "background-color" true
+    BaselineShift "baseline-shift" true
     Class "class" false
     ClipPath "clip-path" true
     ClipRule "clip-rule" true
@@ -27,11 +29,21 @@ keys! {
     Cy "cy" false
     D "d" false
     Display "display" true
+    DominantBaseline "dominant-baseline" true
+    Dx "dx" false
+    Dy "dy" false
     Fill "fill" true
     FillOpacity "fill-opacity" true
     FillRule "fill-rule" true
     Filter "filter" true
+    Font "font" true
+    FontFamily "font-family" true
+    FontKerning "font-kerning" true
     FontSize "font-size" true
+    FontStretch "font-stretch" true
+    FontStyle "font-style" true
+    FontVariant "font-variant" true
+    FontWeight "font-weight" true
     Fr "fr" false
     Fx "fx" false
     Fy "fy" false
@@ -41,6 +53,9 @@ keys! {
     Href "href" false
     Id "id" false
     Isolation "isolation" true
+    Kerning "kerning" true
+    LengthAdjust "lengthAdjust" false
+    LetterSpacing "letter-spacing" true
     Marker "marker" true
     MarkerEnd "marker-end" true
     MarkerMid "marker-mid" true
@@ -54,15 +69,20 @@ keys! {
     Opacity "opacity" true
     Overflow "overflow" true
     PaintOrder "paint-order" true
+    Path "path" false
     PathLength "pathLength" false
     Points "points" false
     PreserveAspectRatio "preserveAspectRatio" false
     R "r" false
     RequiredExtensions "requiredExtensions" false
+    Rotate "rotate" false
     Rx "rx" false
     Ry "ry" false
     ShapeRendering "shape-rendering" true
+    Side "side" false
+    Space "space" false
     SpreadMethod "spreadMethod" false
+    StartOffset "startOffset" false
     StopColor "stop-color" true
     StopOpacity "stop-opacity" true
     Stroke "stroke" true
@@ -75,12 +95,19 @@ keys! {
     StrokeWidth "stroke-width" true
     Style "style" false
     SystemLanguage "systemLanguage" false
+    TextAnchor "text-anchor" true
+    TextDecoration "text-decoration" true
+    TextDecorationLine "text-decoration-line" true
+    TextRendering "text-rendering" true
+    TextLength "textLength" false
     Transform "transform" true
     TransformOrigin "transform-origin" true
     Type "type" false
     ViewBox "viewBox" false
     Visibility "visibility" true
     Width "width" false
+    WordSpacing "word-spacing" true
+    WritingMode "writing-mode" true
     X "x" false
     X1 "x1" false
     X2 "x2" false
@@ -92,7 +119,14 @@ keys! {
 impl Key {
     /// Whether only a style may set it, not an attribute.
     pub(crate) fn is_style_only(self) -> bool {
-        matches!(self, Self::BackgroundColor | Self::Isolation | Self::MixBlendMode)
+        matches!(
+            self,
+            Self::BackgroundColor
+                | Self::Font
+                | Self::FontKerning
+                | Self::Isolation
+                | Self::MixBlendMode
+        )
     }
 }
 

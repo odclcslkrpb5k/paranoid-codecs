@@ -410,7 +410,7 @@ plant_svg_gradient_ends_lost() {
 }
 plant_svg_undrawn_in_silence() {
   # Clip paths, masks and filters left out, and the picture called whole (2026-12-22).
-  sed -i 's/^        if undrawn\.into_iter()\.any(asks) {$/        if undrawn.into_iter().all(asks) {/' crates/svg/src/draw.rs
+  sed -i 's/^        if undrawn\.into_iter()\.any(asks) || around {$/        if undrawn.into_iter().all(asks) || around {/' crates/svg/src/draw.rs
 }
 plant_svg_clip_loops() {
   sed -i 's/^        if self\.within\.contains(&clip) {$/        if self.within.contains(\&clip) \&\& self.within.len() > 99 {/' crates/svg/src/apart.rs
@@ -419,10 +419,26 @@ plant_svg_clipped_twice() {
   # A layer's own painting is clipped by what the layer is clipped by.
   sed -i 's/^        let result = paint(self, &Place { clip: None, \.\.\*place });$/        let result = paint(self, \&Place { clip: through[0], ..*place });/' crates/svg/src/apart.rs
 }
+plant_svg_values_read_for_nothing() {
+  # An element drawn often has its long values read again each time, and nothing is charged.
+  sed -i 's/^        Ok(meter\.spend(length\.saturating_mul(VALUE_BYTE_WORK))?)$/        Ok(meter.spend(length.min(1).saturating_mul(VALUE_BYTE_WORK))?)/' crates/svg/src/css.rs
+}
+plant_svg_fonts_sought_for_nothing() {
+  # The caller goes through all its fonts for each character that none has, for nothing.
+  sed -i 's/^            self\.meter\.spend(WITH_WORK)?;$/            self.meter.spend(WITH_WORK >> 12)?;/' crates/svg/src/text.rs
+}
+plant_svg_missing_letters_in_silence() {
+  # A letter no font has is left out, and the picture is called whole.
+  sed -i 's/^        self\.complete = false;\n        Ok(own\.map/&/;/^        if let Some(found) = glyph(self, other) {$/,/^        Ok(own/s/^        self\.complete = false;$/        self.complete \&= true;/' crates/svg/src/text.rs
+}
 # Fonts (docs/plan.md §4.1j).
 plant_font_components_free() {
   # A glyph within a glyph costs nothing, so that eight deep multiply without end.
   sed -i 's/^        fuel\.spend(1)?;$/        fuel.spend(u64::from(depth == 0))?;/;s/^            fuel\.spend(1)?;$/            fuel.spend(0)?;/' crates/font/src/truetype.rs
+}
+plant_font_features_free() {
+  # A font that names the same lookups over and over is gone through for nothing.
+  sed -i 's/^                fuel\.spend(4)?;$/                fuel.spend(0)?;/' crates/font/src/layout.rs
 }
 plant_font_accent_by_the_wrong_number() {
   sed -i 's/^        (193, 200, 124),$/        (193, 200, 125),/' crates/font/src/cff.rs

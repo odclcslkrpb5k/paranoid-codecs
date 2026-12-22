@@ -1,0 +1,1 @@
+<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='48' height='32'><path id='p' d='M2 20C9 2 20 40 40 9' pathLength='9'/><text><textPath xlink:href='#p' startOffset='1'>A<tspan x='3' dy='2'>B</tspan></textPath>x</text></svg>

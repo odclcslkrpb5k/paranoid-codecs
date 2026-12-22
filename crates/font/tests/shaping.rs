@@ -1,0 +1,262 @@
+//! Whole fonts against `HarfBuzz` (`hb-shape`), which browsers shape with: glyphs, ligatures, kerning and
+//! widths of words made of every pair of letters, in each font of resvg's drawings. And what a file
+//! says of itself.
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::disallowed_methods,
+    reason = "a test: real fonts and a reference, where a failure is a test failure"
+)]
+
+use paranoid_font::{Error, Face, Fuel, Glyph};
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+fn data(name: &str) -> Vec<u8> {
+    std::fs::read(Path::new("/opt/resvg-fonts").join(name)).unwrap()
+}
+
+/// Each line shaped: every glyph's number, the character it stands for and its advance.
+fn harfbuzz(font: &str, lines: &[String], features: &str) -> Vec<Vec<(u16, usize, i32)>> {
+    let mut child = Command::new("hb-shape")
+        .arg(Path::new("/opt/resvg-fonts").join(font))
+        .args(["--no-glyph-names", "--output-format=json", "--script=latn"])
+        .args(["--direction=ltr", "--cluster-level=1"])
+        .arg(format!("--features={features}"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = lines.join("\n") + "\n";
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let output = child.wait_with_output().unwrap();
+    writer.join().unwrap().unwrap();
+    assert!(output.status.success(), "hb-shape failed");
+    let number = |object: &str, key: &str| -> i32 {
+        let rest = object.split_once(&format!("\"{key}\":")).unwrap().1;
+        let end = rest.find([',', '}']).unwrap_or(rest.len());
+        rest.get(..end).unwrap().parse().unwrap()
+    };
+    let line = |line: &str| {
+        let objects = line.split('{').skip(1);
+        objects
+            .map(|o| {
+                let of = |key| number(o, key);
+                (of("g").try_into().unwrap(), of("cl").try_into().unwrap(), of("ax"))
+            })
+            .collect()
+    };
+    String::from_utf8(output.stdout).unwrap().lines().map(line).collect()
+}
+
+fn ours(face: &Face<'_>, line: &str, ligatures: bool, kerning: bool) -> Vec<(u16, usize, i32)> {
+    let mut glyphs: Vec<Glyph> = line
+        .chars()
+        .enumerate()
+        .map(|(cluster, c)| {
+            let id = face.glyph(c).unwrap_or(0);
+            Glyph { id, cluster, advance: i32::from(face.advance(id)), apart: false }
+        })
+        .collect();
+    face.shape(&mut glyphs, ligatures, kerning, &mut Fuel::new(1 << 20)).unwrap();
+    glyphs.into_iter().map(|g| (g.id, g.cluster, g.advance)).collect()
+}
+
+const FONTS: [&str; 9] = [
+    "NotoSans-Regular.ttf",
+    "NotoSans-Bold.ttf",
+    "NotoSans-Italic.ttf",
+    "NotoSerif-Regular.ttf",
+    "NotoMono-Regular.ttf",
+    "SourceSansPro-Regular.ttf",
+    "Yellowtail-Regular.ttf",
+    "SedgwickAveDisplay-Regular.ttf",
+    "MPLUS1p-Regular.ttf",
+];
+
+#[test]
+fn every_pair_of_letters_is_shaped_as_harfbuzz_shapes_it() {
+    let letters: Vec<char> = (' '..='~').chain("ÀÉßçñøþŁőπДя–’“€".chars()).collect();
+    // Each letter before every other, a line for each.
+    let mut lines: Vec<String> =
+        letters.iter().map(|a| letters.iter().flat_map(|b| [*a, *b]).collect()).collect();
+    lines.extend(
+        ["office affliction fjord fi ffi ffl ff Tj ft", "AVATAR To We. Yo, P."].map(str::to_owned),
+    );
+    for font in FONTS {
+        let data = data(font);
+        let face = Face::parse(&data, 0).unwrap();
+        for (features, ligatures, kerning) in [
+            ("-calt", true, true),
+            ("-calt,-liga,-clig", false, true),
+            ("-calt,-kern", true, false),
+        ] {
+            let theirs = harfbuzz(font, &lines, features);
+            assert_eq!(theirs.len(), lines.len());
+            for (line, theirs) in lines.iter().zip(theirs) {
+                let ours = ours(&face, line, ligatures, kerning);
+                for (a, b) in ours.iter().zip(&theirs) {
+                    assert_eq!(a, b, "{font} {features}: {line}");
+                }
+                assert_eq!(ours.len(), theirs.len(), "{font} {features}: {line}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_font_says_what_it_is() {
+    let of = |name: &str| {
+        let data = data(name);
+        let face = Face::parse(&data, 0).unwrap();
+        let mut families: Vec<String> = Vec::new();
+        face.families(|name| families.push(name.collect()));
+        families.sort();
+        families.dedup();
+        let (style, metrics) = (face.style(), face.metrics());
+        (families, (style.weight, style.width, style.italic), metrics, face.units_per_em())
+    };
+    let (families, style, metrics, em) = of("NotoSans-Regular.ttf");
+    assert_eq!((families, style, em), (vec!["Noto Sans".to_owned()], (400, 5, false), 1000));
+    assert_eq!((metrics.ascent, metrics.descent, metrics.x_height), (1069, -293, 536));
+    let (families, style, ..) = of("NotoSans-Black.ttf");
+    assert!(families.contains(&"Noto Sans".to_owned()), "{families:?}");
+    assert_eq!(style, (900, 5, false));
+    assert_eq!(of("NotoSans-Italic.ttf").1, (400, 5, true));
+    // Without its `OS/2` table a font is regular, and its other heights are worked out.
+    let (families, style, metrics, _) = of("NotoSansNoOS2.subset.ttf");
+    assert_eq!((families, style), (vec!["Noto Sans No OS2".to_owned()], (400, 5, false)));
+    assert!(metrics.x_height > 400 && metrics.subscript == 200 && metrics.superscript == 333);
+    // CFF outlines.
+    let data = data("CFF-and-SBIX.otf");
+    let face = Face::parse(&data, 0).unwrap();
+    let drawn = (0..300u16)
+        .filter(|&g| face.outline(g, &mut Fuel::new(1 << 16)).is_ok_and(|o| !o.ops.is_empty()));
+    assert!(drawn.count() > 0);
+}
+
+#[test]
+fn a_collection_holds_several_fonts() {
+    // Two fonts one after the other, their offsets moved, behind the header of a collection.
+    let fonts = [data("NotoSansNoOS2.subset.ttf"), data("NotoColorEmojiCBDT.subset.ttf")];
+    let mut out = [&b"ttcf"[..], &[0, 1, 0, 0], &2u32.to_be_bytes(), &[0; 8]].concat();
+    for (i, font) in fonts.iter().enumerate() {
+        let start = u32::try_from(out.len()).unwrap();
+        out.splice(12 + 4 * i..16 + 4 * i, start.to_be_bytes());
+        let mut font = font.clone();
+        let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
+        for t in 0..tables {
+            let at = 12 + 16 * t + 8;
+            let offset = u32::from_be_bytes(font[at..at + 4].try_into().unwrap()) + start;
+            font.splice(at..at + 4, offset.to_be_bytes());
+        }
+        out.extend(font);
+    }
+    let first = Face::parse(&out, 0).unwrap();
+    let alone = Face::parse(&fonts[0], 0).unwrap();
+    let glyph = first.glyph('T').unwrap();
+    assert_eq!(Some(glyph), alone.glyph('T'));
+    let fuel = || Fuel::new(1 << 16);
+    assert_eq!(first.outline(glyph, &mut fuel()), alone.outline(glyph, &mut fuel()));
+    assert_eq!(Face::parse(&out, 2).err(), Some(Error::Malformed));
+    assert_eq!(Face::parse(&fonts[0], 1).err(), Some(Error::Malformed));
+}
+
+/// Big-endian words.
+fn words(all: &[u16]) -> Vec<u8> {
+    all.iter().flat_map(|v| v.to_be_bytes()).collect()
+}
+
+/// `GSUB` of one script and one feature `liga`, which asks for `lookups` lookups of the list, with one
+/// lookup of `kind` whose only part is `part`.
+fn gsub(asked: &[u16], kind: u16, part: &[u8]) -> Vec<u8> {
+    let script = words(&[1, 0x4446, 0x4C54, 8, 4, 0, 0, 0xFFFF, 1, 0]);
+    let count = u16::try_from(asked.len()).unwrap();
+    let feature = [words(&[1, 0x6C69, 0x6761, 8, 0, count]), words(asked)].concat();
+    let list = [words(&[1, 4, kind, 0, 1, 8]), part.to_vec()].concat();
+    let at = |before: usize| u16::try_from(10 + before).unwrap();
+    let head = words(&[1, 0, 10, at(script.len()), at(script.len() + feature.len())]);
+    [head, script, feature, list].concat()
+}
+
+/// A real font with another `GSUB`.
+fn with_gsub(table: &[u8]) -> Vec<u8> {
+    let mut font = data("NotoSansNoOS2.subset.ttf");
+    let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    // In the place of one that is not needed here.
+    let find = |tag: &[u8]| (0..count).map(|i| 12 + 16 * i).find(|&at| &font[at..at + 4] == tag);
+    let at = find(b"GSUB").or_else(|| find(b"name")).unwrap();
+    let start = u32::try_from(font.len()).unwrap();
+    let len = u32::try_from(table.len()).unwrap();
+    font.splice(at..at + 4, *b"GSUB");
+    font.splice(at + 8..at + 12, start.to_be_bytes());
+    font.splice(at + 12..at + 16, len.to_be_bytes());
+    font.extend(table);
+    font
+}
+
+fn glyphs(ids: &[u16]) -> Vec<Glyph> {
+    let glyph = |(cluster, &id)| Glyph { id, cluster, advance: 0, apart: false };
+    ids.iter().enumerate().map(glyph).collect()
+}
+
+fn shape(font: &[u8], given: &[Glyph], fuel: u64) -> Result<Vec<(u16, usize)>, Error> {
+    let mut out = given.to_vec();
+    Face::parse(font, 0)?.shape(&mut out, true, true, &mut Fuel::new(fuel))?;
+    Ok(out.iter().map(|g| (g.id, g.cluster)).collect())
+}
+
+#[test]
+fn ligatures_and_single_forms_are_put_in() {
+    // 1 2 3 becomes 4, and 1 2 becomes 3: the longer goes first, as the font has it.
+    let coverage = words(&[1, 1, 1]);
+    let set = words(&[2, 6, 14, 4, 3, 2, 3, 3, 2, 2]);
+    let part = [words(&[1, 8, 1, 14]), coverage, set].concat();
+    let font = with_gsub(&gsub(&[0], 4, &part));
+    let done = |ids: &[u16]| shape(&font, &glyphs(ids), 1000).unwrap();
+    assert_eq!(done(&[1, 2, 3, 1, 2, 2]), [(4, 0), (3, 3), (2, 5)]);
+    assert_eq!(done(&[1, 2]), [(3, 0)]);
+    assert_eq!(done(&[1, 1, 3]), [(1, 0), (1, 1), (3, 2)]);
+    // Letters set apart from the one before are not joined to it.
+    let mut held = glyphs(&[1, 2, 3]);
+    held[1].apart = true;
+    assert_eq!(shape(&font, &held, 1000).unwrap(), [(1, 0), (2, 1), (3, 2)]);
+    held[1].apart = false;
+    held[2].apart = true;
+    assert_eq!(shape(&font, &held, 1000).unwrap(), [(3, 0), (3, 2)]);
+    // One glyph for another: by how far, and by a list, in a coverage of ranges.
+    let by = [words(&[1, 6, 0xFFFF]), words(&[2, 1, 2, 3, 0])].concat();
+    let font = with_gsub(&gsub(&[0], 1, &by));
+    assert_eq!(
+        shape(&font, &glyphs(&[1, 2, 3, 4]), 1000).unwrap(),
+        [(1, 0), (1, 1), (2, 2), (4, 3)]
+    );
+    let list = [words(&[2, 10, 2, 7, 9]), words(&[2, 1, 2, 3, 0])].concat();
+    let font = with_gsub(&gsub(&[0], 1, &list));
+    assert_eq!(
+        shape(&font, &glyphs(&[1, 2, 3, 4]), 1000).unwrap(),
+        [(1, 0), (7, 1), (9, 2), (4, 3)]
+    );
+}
+
+#[test]
+fn a_lookup_asked_for_often_is_done_once_and_every_asking_is_paid_for() {
+    let by = [words(&[1, 6, 1]), words(&[1, 3, 1, 2, 3])].concat();
+    let font = with_gsub(&gsub(&vec![0; 20_000], 1, &by));
+    // Done twice, 1 would become 3.
+    assert_eq!(shape(&font, &glyphs(&[1]), 1 << 20).unwrap(), [(2, 0)]);
+    assert_eq!(shape(&font, &glyphs(&[1]), 50_000), Err(Error::Exhausted));
+}
+
+#[test]
+fn tables_cut_short_change_nothing() {
+    let part = [words(&[1, 8, 1, 14]), words(&[1, 1, 1]), words(&[1, 4, 3, 2, 2])].concat();
+    let whole = gsub(&[0], 4, &part);
+    for len in 0..whole.len() {
+        let done = shape(&with_gsub(&whole[..len]), &glyphs(&[1, 2]), 1000).unwrap();
+        assert_eq!(done, [(1, 0), (2, 1)], "{len}");
+    }
+    assert_eq!(shape(&with_gsub(&whole), &glyphs(&[1, 2]), 1000).unwrap(), [(3, 0)]);
+}

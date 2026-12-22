@@ -23,13 +23,16 @@ mod colour;
 mod css;
 mod document;
 mod draw;
+mod fonts;
 mod gradient;
 mod keys;
 mod paint;
 mod shapes;
 mod style;
+mod text;
 mod values;
 
+pub use fonts::{Family, Font, Fonts, Library, NoFonts, Query};
 pub use paranoid_pixels::{Channels, Raster, Size};
 
 use std::fmt;
@@ -51,6 +54,8 @@ pub enum Error {
     OutOfMemory,
     /// In an encoding that is not read.
     Encoding,
+    /// No font could be read ([`Library::add`]).
+    NoFont,
 }
 
 impl fmt::Display for Error {
@@ -64,6 +69,7 @@ impl fmt::Display for Error {
             Self::WorkLimit => f.write_str("the drawing takes too much work"),
             Self::OutOfMemory => f.write_str("out of memory"),
             Self::Encoding => f.write_str("an encoding that is not read"),
+            Self::NoFont => f.write_str("no font that can be read"),
         }
     }
 }
@@ -131,13 +137,19 @@ pub fn probe(data: &[u8], limits: Limits, work: &mut u64) -> Result<Info, Error>
     draw::probe(data, limits, work)
 }
 
-/// Draws `data` as a picture of `size`, stretched to fill it. The work done is added to `work`,
-/// whatever the outcome.
+/// Draws `data` as a picture of `size`, stretched to fill it, its text with `fonts`. The work done is
+/// added to `work`, whatever the outcome.
 ///
 /// # Errors
 /// [`Error`], when there is nothing to show.
-pub fn render(data: &[u8], size: Size, limits: Limits, work: &mut u64) -> Result<Image, Error> {
-    draw::render(data, size, limits, work)
+pub fn render(
+    data: &[u8],
+    size: Size,
+    fonts: &dyn Fonts,
+    limits: Limits,
+    work: &mut u64,
+) -> Result<Image, Error> {
+    draw::render(data, size, fonts, limits, work)
 }
 
 pub(crate) fn push<T>(v: &mut Vec<T>, item: T) -> Result<(), Error> {

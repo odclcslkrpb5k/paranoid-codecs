@@ -2,6 +2,7 @@
 
 use crate::colour::{Colour, byte, colour};
 use crate::keys::{ByKey, Key};
+use crate::text::{Anchor, Baseline};
 use crate::values::{Measure, Of, Values, find};
 use paranoid_vector::{Cap, Join, Rule};
 
@@ -48,6 +49,21 @@ pub(crate) struct Style<'s> {
     pub(crate) root_font_size: f64,
     pub(crate) visible: bool,
     pub(crate) crisp: bool,
+    pub(crate) crisp_text: bool,
+    pub(crate) families: Option<&'s str>,
+    pub(crate) weight: u16,
+    /// 1 to 9; 5 is normal.
+    pub(crate) width: u16,
+    pub(crate) italic: bool,
+    pub(crate) small_caps: bool,
+    pub(crate) anchor: Anchor,
+    pub(crate) baseline: Baseline,
+    pub(crate) letter_spacing: f64,
+    pub(crate) word_spacing: f64,
+    pub(crate) kerning: bool,
+    pub(crate) vertical: bool,
+    /// Lines under, over and through text: asked for here or around.
+    pub(crate) lines: [bool; 3],
     // Not inherited.
     pub(crate) opacity: f64,
     pub(crate) shown: bool,
@@ -74,6 +90,19 @@ impl Default for Style<'_> {
             root_font_size: 12.0,
             visible: true,
             crisp: false,
+            crisp_text: false,
+            families: None,
+            weight: 400,
+            width: 5,
+            italic: false,
+            small_caps: false,
+            anchor: Anchor::Start,
+            baseline: Baseline::Alphabetic,
+            letter_spacing: 0.0,
+            word_spacing: 0.0,
+            kerning: true,
+            vertical: false,
+            lines: [false; 3],
             opacity: 1.0,
             shown: true,
         }
@@ -113,6 +142,11 @@ fn paint(text: &str) -> Option<Paint<'_>> {
     }
 }
 
+/// Whether a list of languages has English in it, which is the one taken to be the reader's.
+pub(crate) fn is_spoken(languages: &str) -> bool {
+    languages.split(',').any(|l| l.trim() == "en" || l.trim().starts_with("en-"))
+}
+
 /// An opacity: a number or a percentage.
 pub(crate) fn opacity(text: &str) -> Option<f64> {
     let mut values = Values::new(text);
@@ -143,7 +177,85 @@ fn font_size(text: &str, parent: f64, root: f64) -> Option<f64> {
     }
 }
 
+fn weight(text: &str, around: u16) -> Option<u16> {
+    Some(match text {
+        "normal" => 400,
+        "bold" => 700,
+        // (CSS Fonts 4, 2.2.1.)
+        "bolder" => match around {
+            0..350 => 400,
+            350..550 => 700,
+            _ => around.max(900),
+        },
+        "lighter" => match around {
+            0..100 => around,
+            100..550 => 100,
+            550..750 => 400,
+            _ => 700,
+        },
+        _ => text.parse().ok().filter(|weight| (1..=1000).contains(weight))?,
+    })
+}
+
+fn width(text: &str, around: u16) -> Option<u16> {
+    Some(match text {
+        "ultra-condensed" => 1,
+        "extra-condensed" => 2,
+        "condensed" => 3,
+        "semi-condensed" => 4,
+        "normal" => 5,
+        "semi-expanded" => 6,
+        "expanded" => 7,
+        "extra-expanded" => 8,
+        "ultra-expanded" => 9,
+        "narrower" => around.saturating_sub(1).max(1),
+        "wider" => around.saturating_add(1).min(9),
+        _ => return None,
+    })
+}
+
 impl<'s> Style<'s> {
+    /// Sets what `font` says all at once: slant, weight and width in any order, a size, and families.
+    fn font(&mut self, text: &'s str, around: &Self) {
+        let mut rest = text.trim();
+        let mut style = Self {
+            weight: 400,
+            width: 5,
+            italic: false,
+            small_caps: false,
+            kerning: true,
+            families: None,
+            ..*self
+        };
+        for _ in 0..5 {
+            let end = rest.bytes().position(|b| b.is_ascii_whitespace()).unwrap_or(rest.len());
+            let (word, after) = rest.split_at_checked(end).unwrap_or_default();
+            rest = after.trim_start();
+            match word {
+                "normal" => {}
+                "italic" | "oblique" => style.italic = true,
+                "small-caps" => style.small_caps = true,
+                _ => {
+                    if let Some(v) = weight(word, around.weight) {
+                        style.weight = v;
+                    } else if let Some(v) = width(word, around.width) {
+                        style.width = v;
+                    } else {
+                        // The size, and the height of a line, which is nothing here.
+                        let size = word.split('/').next().unwrap_or_default();
+                        let size = font_size(size, around.font_size, around.root_font_size);
+                        if let Some(size) = size.filter(|_| !rest.is_empty()) {
+                            style.font_size = size;
+                            style.families = Some(rest);
+                            *self = style;
+                        }
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
     /// The style of an element with `given` within one of this style.
     pub(crate) fn within(&self, given: &ByKey<&'s str>, view: (f64, f64)) -> Self {
         let mut style = Self { opacity: 1.0, shown: true, ..*self };
@@ -156,6 +268,10 @@ impl<'s> Style<'s> {
             font_size: self.font_size,
             root_font_size: self.root_font_size,
         };
+        if let Some(font) = own(Key::Font) {
+            style.font(font, self);
+            measure.font_size = style.font_size;
+        }
         if let Some(size) =
             own(Key::FontSize).and_then(|v| font_size(v, self.font_size, self.root_font_size))
         {
@@ -237,8 +353,85 @@ impl<'s> Style<'s> {
             Some("auto" | "geometricPrecision") => style.crisp = false,
             _ => {}
         }
-        style.shown = given.get(Key::Display).map(str::trim) != Some("none");
+        style.words(given, self, &measure);
+        style.shown = given.get(Key::Display).map(str::trim) != Some("none")
+            && given.get(Key::SystemLanguage).is_none_or(is_spoken);
         style
+    }
+
+    /// The properties of text.
+    fn words(&mut self, given: &ByKey<&'s str>, around: &Self, measure: &Measure) {
+        let own = |key| given.get(key).map(str::trim).filter(|&value| value != "inherit");
+        if let Some(families) = own(Key::FontFamily).filter(|v| !v.is_empty()) {
+            self.families = Some(families);
+        }
+        if let Some(v) = own(Key::FontWeight).and_then(|v| weight(v, around.weight)) {
+            self.weight = v;
+        }
+        if let Some(v) = own(Key::FontStretch).and_then(|v| width(v, around.width)) {
+            self.width = v;
+        }
+        match own(Key::FontStyle) {
+            Some("normal") => self.italic = false,
+            Some("italic" | "oblique") => self.italic = true,
+            _ => {}
+        }
+        match own(Key::FontVariant) {
+            Some("normal") => self.small_caps = false,
+            Some("small-caps") => self.small_caps = true,
+            _ => {}
+        }
+        match own(Key::TextAnchor) {
+            Some("start") => self.anchor = Anchor::Start,
+            Some("middle") => self.anchor = Anchor::Middle,
+            Some("end") => self.anchor = Anchor::End,
+            _ => {}
+        }
+        if let Some(v) = own(Key::DominantBaseline).and_then(Baseline::named) {
+            self.baseline = v;
+        }
+        let spacing = |key, slot: &mut f64| match own(key) {
+            Some("normal") => *slot = 0.0,
+            Some(v) => *slot = measure.length(v, Of::Width).unwrap_or(*slot),
+            None => {}
+        };
+        spacing(Key::LetterSpacing, &mut self.letter_spacing);
+        spacing(Key::WordSpacing, &mut self.word_spacing);
+        match own(Key::FontKerning) {
+            Some("none") => self.kerning = false,
+            Some("auto" | "normal") => self.kerning = true,
+            _ => {}
+        }
+        if let Some(v) = own(Key::Kerning) {
+            self.kerning = v == "auto" || measure.length(v, Of::Width) != Some(0.0);
+        }
+        match own(Key::TextRendering) {
+            Some("optimizeSpeed") => self.crisp_text = true,
+            Some("auto" | "geometricPrecision" | "optimizeLegibility") => self.crisp_text = false,
+            _ => {}
+        }
+        match own(Key::WritingMode) {
+            Some("tb" | "tb-rl" | "vertical-rl" | "vertical-lr") => self.vertical = true,
+            Some("lr" | "lr-tb" | "rl" | "rl-tb" | "horizontal-tb") => self.vertical = false,
+            _ => {}
+        }
+        if let Some(v) = own(Key::TextDecorationLine).or(own(Key::TextDecoration)) {
+            // (With anything else in it, it says nothing.)
+            let mut lines = self.lines;
+            let mut words = Values::new(v);
+            let mut known = true;
+            while known && !words.is_done() {
+                match words.word() {
+                    "underline" => lines[0] = true,
+                    "overline" => lines[1] = true,
+                    "line-through" => lines[2] = true,
+                    _ => known = false,
+                }
+            }
+            if known {
+                self.lines = lines;
+            }
+        }
     }
 
     /// `paint` as one colour, `opacity` in it; `None` for nothing, or an element's to say.

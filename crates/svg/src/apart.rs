@@ -129,7 +129,7 @@ impl<'s> Drawing<'s> {
         let mut style = Style::default();
         let mut outermost = true;
         for &i in around.iter().rev() {
-            style = style.within(&self.given.of(i), view);
+            style = style.within(&self.given.of(i, &mut self.meter)?, view);
             if std::mem::take(&mut outermost) {
                 style.root_font_size = style.font_size;
             }
@@ -148,8 +148,8 @@ impl<'s> Drawing<'s> {
         let Some(clip) = self.named(given, Key::ClipPath, Tag::ClipPath) else {
             return Ok(Through::All);
         };
-        let boxed =
-            self.given.of(clip).get(Key::ClipPathUnits).map(str::trim) == Some("objectBoundingBox");
+        let boxed = self.given.one(clip, Key::ClipPathUnits, &mut self.meter)?.map(str::trim)
+            == Some("objectBoundingBox");
         let mut bounds = Transform::IDENTITY;
         if boxed {
             let Some(found) = self.bounds(place, paint)? else { return Ok(Through::Nothing) };
@@ -184,7 +184,7 @@ impl<'s> Drawing<'s> {
         bounds: &Transform,
         place: &Place<'s, '_>,
     ) -> Result<Through, Error> {
-        let given = self.given.of(clip);
+        let given = self.given.of(clip, &mut self.meter)?;
         let style = self.style_of(clip, place.view)?;
         let mut around = Place { style, clip: None, ..*place };
         if !Self::turn(&given, &mut around) {
@@ -196,17 +196,8 @@ impl<'s> Drawing<'s> {
         while let Some(i) = child {
             self.meter.spend(STYLE_WORK)?;
             child = self.document.elements.get(i).and_then(|e| e.next);
-            let Some(part) = self.cut_shape(i, &around, true)? else { continue };
-            open = Some(match open {
-                None => part,
-                Some(open) => {
-                    let mut both =
-                        Mask::new(open.area().around_both(&part.area()), &mut self.meter)?;
-                    both.open_as(&open, &mut self.meter)?;
-                    both.open_as(&part, &mut self.meter)?;
-                    both
-                }
-            });
+            let part = self.cut_shape(i, &around, true)?;
+            open = self.both(open, part)?;
         }
         let Some(mut open) = open else { return Ok(Through::Nothing) };
         // The clip path may be clipped itself.
@@ -228,7 +219,7 @@ impl<'s> Drawing<'s> {
         may_use: bool,
     ) -> Result<Option<Mask>, Error> {
         let Some(tag) = self.document.elements.get(i).map(|e| e.tag) else { return Ok(None) };
-        let given = self.given.of(i);
+        let given = self.given.of(i, &mut self.meter)?;
         let mut place = *around;
         place.style = around.style.within(&given, around.view);
         if !place.style.shown || !Self::turn(&given, &mut place) {
@@ -244,23 +235,23 @@ impl<'s> Drawing<'s> {
             place.to_pixels = place.to_pixels.after(&Transform::translate(x, y));
             self.cut_shape(target, &place, false)?
         } else {
-            if tag == Tag::Text {
-                // Not drawn yet.
-                self.complete = false;
-            }
             if !place.style.visible {
                 return Ok(None);
             }
             self.spend_shape(&given)?;
-            let Some(path) = shape(tag, &given, &measure)? else { return Ok(None) };
-            let outline = path.flatten(&place.to_pixels, TOLERANCE, &mut self.meter)?;
-            self.open(&outline, place.style.clip_rule)?
+            if tag == Tag::Text {
+                self.text_open(i, &place)?
+            } else {
+                let Some(path) = shape(tag, &given, &measure)? else { return Ok(None) };
+                let outline = path.flatten(&place.to_pixels, TOLERANCE, &mut self.meter)?;
+                self.open(&outline, place.style.clip_rule)?
+            }
         };
         if let (Some(open), Some(own)) =
             (&mut open, self.named(&given, Key::ClipPath, Tag::ClipPath))
         {
             let mut bounds = Transform::IDENTITY;
-            if self.given.of(own).get(Key::ClipPathUnits).map(str::trim)
+            if self.given.one(own, Key::ClipPathUnits, &mut self.meter)?.map(str::trim)
                 == Some("objectBoundingBox")
             {
                 let Some(path) = shape(tag, &given, &measure)? else { return Ok(None) };
@@ -276,6 +267,22 @@ impl<'s> Drawing<'s> {
             }
         }
         Ok(open)
+    }
+
+    /// A mask open where either of two is.
+    pub(crate) fn both(
+        &mut self,
+        one: Option<Mask>,
+        other: Option<Mask>,
+    ) -> Result<Option<Mask>, Error> {
+        let (one, other) = match (one, other) {
+            (Some(one), Some(other)) => (one, other),
+            (one, other) => return Ok(one.or(other)),
+        };
+        let mut both = Mask::new(one.area().around_both(&other.area()), &mut self.meter)?;
+        both.open_as(&one, &mut self.meter)?;
+        both.open_as(&other, &mut self.meter)?;
+        Ok(Some(both))
     }
 
     /// A mask open where `outline` covers the picture; `None` when that is nowhere.
@@ -328,7 +335,7 @@ impl<'s> Drawing<'s> {
         place: &Place<'s, '_>,
         paint: Paint<'_, 's>,
     ) -> Result<Through, Error> {
-        let given = self.given.of(mask);
+        let given = self.given.of(mask, &mut self.meter)?;
         let units = |key| given.get(key).map(str::trim);
         let boxed = units(Key::MaskUnits) != Some("userSpaceOnUse");
         let boxed_content = units(Key::MaskContentUnits) == Some("objectBoundingBox");

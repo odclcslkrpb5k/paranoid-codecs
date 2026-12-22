@@ -7,20 +7,22 @@
     clippy::cast_precision_loss,
     clippy::print_stderr,
     clippy::disallowed_types,
+    clippy::disallowed_methods,
     reason = "a test timing the drawing: built files, a clock, and a printed table"
 )]
 
-use paranoid_svg::{Limits, Size, render};
+use paranoid_svg::{Library, Limits, Size, render};
 use std::time::Instant;
 
 /// The best of three: nanoseconds a unit, and the units.
-fn per_unit(file: &str) -> (f64, u64) {
+fn per_unit(file: &str, fonts: &Library<'_>) -> (f64, u64) {
     let (mut best, mut units) = (f64::MAX, 0);
     let limits = Limits { max_work: 1 << 28, ..Limits::default() };
     for _ in 0..3 {
         units = 0;
         let start = Instant::now();
-        let image = render(file.as_bytes(), Size::new(1000, 1000).unwrap(), limits, &mut units);
+        let image =
+            render(file.as_bytes(), Size::new(1000, 1000).unwrap(), fonts, limits, &mut units);
         best = best.min(start.elapsed().as_nanos() as f64);
         assert!(matches!(image, Ok(_) | Err(paranoid_svg::Error::WorkLimit)), "{image:?}");
     }
@@ -201,6 +203,108 @@ fn classes() -> Vec<(&'static str, String)> {
                 many(100_000, "l9 1-9 1")
             ),
         ),
+        ("a long text", format!("<text>{}</text>", many(50_000, "Abc de "))),
+        ("many texts", many(20_000, "<text x='5' y='9'>A</text>")),
+        ("tspans", format!("<text>{}</text>", many(20_000, "<tspan>A</tspan>"))),
+        (
+            "letters with places",
+            format!("<text x='{}'>{}</text>", many(5000, "1 "), many(5000, "A")),
+        ),
+        (
+            "places in places",
+            format!("{}{}", many(100, "<text><tspan x='1 2' dy='1'>"), many(3000, "A")),
+        ),
+        (
+            "tspans in tspans with places",
+            format!(
+                "<text>{}{}{}</text>",
+                many(100, "<tspan rotate='5'>"),
+                many(20_000, "A"),
+                many(100, "</tspan>")
+            ),
+        ),
+        ("a long list of places", format!("<text dx='{}'>A</text>", many(300_000, "1 "))),
+        (
+            "text on a long path",
+            format!(
+                "<path id='p' d='M0 0{}'/><text>{}</text>",
+                many(20_000, "h1v1"),
+                many(40, "<textPath href='#p'>Abc</textPath>")
+            ),
+        ),
+        (
+            "lengths of text",
+            format!("<text>{}</text>", many(3000, "<tspan textLength='50'>Ab</tspan>")),
+        ),
+        (
+            "lines with text",
+            many(3000, "<text text-decoration='underline' rotate='5'>Abcdef</text>"),
+        ),
+        (
+            "fonts by name",
+            (0..3000)
+                .map(|i| format!("<text font-family='f{i}'>A</text>"))
+                .collect::<Vec<_>>()
+                .concat(),
+        ),
+        (
+            "characters no font has",
+            format!(
+                "<text>{}</text>",
+                (0xE000..0xF000).filter_map(char::from_u32).collect::<String>()
+            ),
+        ),
+        ("words of white space", format!("<text>{}</text>", many(300_000, " \n"))),
+        (
+            "long properties, used often",
+            format!(
+                "<g id='a' systemLanguage='{0}' paint-order='{0}' text-decoration='{1}'/>{2}",
+                many(20_000, "de,"),
+                many(20_000, "underline "),
+                many(3000, "<use href='#a'/>")
+            ),
+        ),
+        (
+            "long attributes, used often",
+            format!(
+                "<rect id='a' x='{0}1' width='{0}1' height='{0}1' rx='{0}1'/>{1}",
+                many(50_000, " "),
+                many(3000, "<use href='#a'/>")
+            ),
+        ),
+        (
+            "a drawing within, of long values",
+            format!(
+                "<svg id='a' viewBox='{0}0 0 1 1' preserveAspectRatio='{0}none' width='1' height='1'/>{1}",
+                many(50_000, " "),
+                many(3000, "<use href='#a'/>")
+            ),
+        ),
+        (
+            "a gradient of long values",
+            format!(
+                "<linearGradient id='l' x1='{0}1' gradientTransform='{1}'>{two}<stop offset='{0}1' stop-color='{0}red'/></linearGradient>{2}",
+                many(50_000, " "),
+                many(5000, "scale(1)"),
+                many(3000, "<rect width='1' height='1' fill='url(#l)'/>")
+            ),
+        ),
+        (
+            "a mask of long values",
+            format!(
+                "<mask id='m' x='{0}0' y='{0}0' maskUnits='{0}' width='{0}1' height='1'><rect width='1' height='1'/></mask>{1}",
+                many(50_000, " "),
+                many(1000, "<rect width='1' height='1' mask='url(#m)'/>")
+            ),
+        ),
+        (
+            "a line of long values",
+            format!(
+                "<path id='p' pathLength='{0}5' d='M0 0H9'/><text><textPath id='t' startOffset='{0}1' textLength='{0}5' xlink:href='{0}#p'>AB</textPath></text>{1}",
+                many(50_000, " "),
+                many(1000, "<use href='#t'/><text><textPath href='#p'>A</textPath></text>")
+            ),
+        ),
         (
             "languages",
             format!(
@@ -217,10 +321,21 @@ fn no_class_of_file_costs_more_than_it_is_charged() {
         // Timing means nothing unoptimised: the gate's "work meters" step runs this in release.
         return;
     }
+    let folder = std::fs::read_dir("/opt/resvg-fonts").unwrap();
+    let files: Vec<Vec<u8>> = folder
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "ttf" || e == "otf"))
+        .map(|path| std::fs::read(path).unwrap())
+        .collect();
+    let mut fonts = Library::new();
+    for file in &files {
+        fonts.add(file).unwrap();
+    }
+    fonts.set_default("Noto Sans").unwrap();
     let mut dearest = (0.0, "");
     for (name, inside) in &classes() {
         let head = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>";
-        let (ns, units) = per_unit(&format!("{head}{inside}</svg>"));
+        let (ns, units) = per_unit(&format!("{head}{inside}</svg>"), &fonts);
         eprintln!("{name:32} {units:>12} units {ns:>8.3} ns/unit");
         if ns > dearest.0 {
             dearest = (ns, name);

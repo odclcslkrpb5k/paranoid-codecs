@@ -1,4 +1,5 @@
-# Drawings that are meant to look other than resvg's, and why.
+# Drawings that are meant to look other than resvg's, and why; `(up to 7)` is how many pixels in a
+# thousand may.
 painting/fill/rgba-0-127-0-50percent: CSS Color 4 allows a percentage for alpha beside numbers; resvg draws black
 shapes/rect/ch-values: `ch` is a unit of CSS, taken for half the font size; resvg draws nothing
 shapes/rect/rem-values: `rem` is a unit of CSS, the outermost font size; resvg draws nothing
@@ -27,3 +28,49 @@ painting/stroke-dashoffset/percent-units: dashes on a circle: ours end within 0.
 painting/stroke-dashoffset/px-units: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
 masking/mask/recursive-on-child: masks that lead back to each other: which link is left out is not defined, as the drawing itself says
 masking/mask/recursive-on-self: masks that lead back to each other: which link is left out is not defined, as the drawing itself says
+text/textPath/closed-path: (up to 19) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/dy-with-tiny-coordinates: (up to 15) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/link-to-rect: (up to 6) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/m-A-path: (up to 9) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/m-L-Z-path: (up to 11) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/method=stretch: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/alignment-baseline/middle-on-textPath: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/mixed-children-1: (up to 15) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/mixed-children-2: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/nested: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/path-with-ClosePath: (up to 11) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/path-with-subpaths: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/side=right: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/simple-case: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/spacing=auto: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/startOffset=-100: (up to 3) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/startOffset=10percent: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/startOffset=30: (up to 5) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/startOffset=5mm: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/lengthAdjust/text-on-path: (up to 4) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/tspan-with-absolute-position: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/tspan-with-relative-position: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/two-paths: (up to 13) places along the path: ours are exact, resvg's up to half a unit off
+text/alignment-baseline/two-textPath-with-middle-on-first: (up to 13) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-baseline-shift-and-rotate: (up to 11) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-baseline-shift: (up to 12) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-big-letter-spacing: (up to 4) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-coordinates-on-text: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-coordinates-on-textPath: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-error-path: (up to 3) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-filter: (up to 13) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-invalid-path-and-xlink-href: (up to 9) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-letter-spacing: (up to 8) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-path-and-xlink-href: (up to 9) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-path: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-rotate: (up to 9) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-transform-on-a-referenced-path: (up to 7) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-transform-outside-a-referenced-path: (up to 8) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/with-underline: (up to 9) places along the path: ours are exact, resvg's up to half a unit off
+structure/transform-origin/on-text-path: (up to 9) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/very-long-text: (up to 16) what follows a path that is too short: ours begins after the last letter on it
+text/font-size/negative-size: (up to 4) a size below 0 is no size (CSS Fonts 3, 3.5), so the text has the one around it
+text/tref/link-to-a-non-text-element: (up to 47) `tref` (gone from SVG 2) brings in the characters of texts alone
+text/tspan/mixed-font-size: (up to 34) letters of two sizes are not kerned with each other, as in browsers
+text/tspan/text-shaping-across-multiple-tspan-2: (up to 25) letters of two fonts are not kerned with each other, as in browsers
+text/text-decoration/tspan-decoration: (up to 3) edges a little apart: strokes thinner than a pixel, which ours cover exactly

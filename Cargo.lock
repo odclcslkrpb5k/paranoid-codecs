@@ -245,6 +245,7 @@ dependencies = [
 name = "paranoid-svg"
 version = "0.1.0"
 dependencies = [
+ "paranoid-font",
  "paranoid-pixels",
  "paranoid-png",
  "paranoid-vector",

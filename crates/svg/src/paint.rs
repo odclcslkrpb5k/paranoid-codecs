@@ -5,7 +5,7 @@ use crate::colour::{Colour, byte, colour};
 use crate::document::Tag;
 use crate::draw::{Drawing, Place, TOLERANCE};
 use crate::gradient::{Gradient, Shape, Spread, Stop, add_stop};
-use crate::keys::Key;
+use crate::keys::{ByKey, Key};
 use crate::style::{Fallback, Paint, opacity};
 use crate::values::{Measure, Of, Values, transform};
 use crate::{Error, push};
@@ -30,6 +30,13 @@ impl Ink {
             Self::Gradient(gradient, opacity) => Source::Gradient(gradient, *opacity),
         }
     }
+}
+
+/// A gradient, or one it links to.
+struct Link<'s> {
+    element: usize,
+    tag: Option<Tag>,
+    given: ByKey<&'s str>,
 }
 
 impl<'s> Drawing<'s> {
@@ -70,18 +77,19 @@ impl<'s> Drawing<'s> {
     }
 
     /// A gradient and those it links to, the nearest first.
-    fn links(&mut self, first: usize) -> Result<Vec<usize>, Error> {
-        let mut links = Vec::new();
+    fn links(&mut self, first: usize) -> Result<Vec<Link<'s>>, Error> {
+        let mut links: Vec<Link<'s>> = Vec::new();
         let mut next = Some(first);
         while let Some(i) = next {
             self.meter.spend(LINK_WORK)?;
             let tag = self.document.elements.get(i).map(|e| e.tag);
             let gradient = matches!(tag, Some(Tag::LinearGradient | Tag::RadialGradient));
-            if !gradient || links.len() >= MAX_LINKS || links.contains(&i) {
+            if !gradient || links.len() >= MAX_LINKS || links.iter().any(|link| link.element == i) {
                 break;
             }
-            push(&mut links, i)?;
-            let href = self.given.of(i).get(Key::Href);
+            let given = self.given.of(i, &mut self.meter)?;
+            push(&mut links, Link { element: i, tag, given })?;
+            let href = given.get(Key::Href);
             let id = href.and_then(|href| href.trim().strip_prefix('#'));
             next = id.and_then(|id| self.document.find(id));
         }
@@ -97,9 +105,8 @@ impl<'s> Drawing<'s> {
     ) -> Result<Option<Ink>, Error> {
         let links = self.links(element)?;
         // Each part is the nearest element's that says it, of the kinds that have it.
-        let tag_of = |i: usize| self.document.elements.get(i).map(|e| e.tag);
-        let tag = tag_of(element);
-        let any = |key| links.iter().find_map(|&i| self.given.of(i).get(key));
+        let tag = links.first().and_then(|link| link.tag);
+        let any = |key| links.iter().find_map(|link| link.given.get(key));
         let boxed = any(Key::GradientUnits).map(str::trim) != Some("userSpaceOnUse");
         let measure = if boxed {
             Measure { width: 1.0, height: 1.0, ..place.measure() }
@@ -108,8 +115,8 @@ impl<'s> Drawing<'s> {
         };
         // (One that is wrong is passed over for the next.)
         let own = |key, of| {
-            let mut alike = links.iter().filter(|&&i| tag_of(i) == tag);
-            alike.find_map(|&i| measure.length(self.given.of(i).get(key)?.trim(), of))
+            let mut alike = links.iter().filter(|link| link.tag == tag);
+            alike.find_map(|link| measure.length(link.given.get(key)?.trim(), of))
         };
         let length =
             |key, of, or: &str| own(key, of).or_else(|| measure.length(or, of)).unwrap_or(0.0);
@@ -137,8 +144,8 @@ impl<'s> Drawing<'s> {
             Some("repeat") => Spread::Repeat,
             _ => Spread::Pad,
         };
-        let turned = links.iter().find_map(|&i| {
-            let text = self.given.of(i).get(Key::GradientTransform)?.trim();
+        let turned = links.iter().find_map(|link| {
+            let text = link.given.get(Key::GradientTransform)?.trim();
             // (`none` is for styles, not for this.)
             transform(text).filter(|_| text != "none")
         });
@@ -149,7 +156,8 @@ impl<'s> Drawing<'s> {
         let mut at = Some(element);
         while let (Some(i), None) = (at, light) {
             self.meter.spend(LINK_WORK)?;
-            light = self.given.of(i).get(Key::ColorInterpolation).map(str::trim);
+            let said = self.given.one(i, Key::ColorInterpolation, &mut self.meter)?;
+            light = said.map(str::trim);
             at = self.document.elements.get(i).and_then(|e| e.parent);
         }
         let light = light == Some("linearRGB");
@@ -181,10 +189,10 @@ impl<'s> Drawing<'s> {
     }
 
     /// The stops of the first gradient of `links` that has any.
-    fn stops(&mut self, links: &[usize]) -> Result<Vec<Stop>, Error> {
+    fn stops(&mut self, links: &[Link<'_>]) -> Result<Vec<Stop>, Error> {
         let mut stops = Vec::new();
-        for &gradient in links {
-            let mut child = self.document.elements.get(gradient).and_then(|e| e.first_child);
+        for link in links {
+            let mut child = self.document.elements.get(link.element).and_then(|e| e.first_child);
             while let Some(i) = child {
                 self.meter.spend(LINK_WORK)?;
                 let Some(element) = self.document.elements.get(i) else { break };
@@ -203,7 +211,7 @@ impl<'s> Drawing<'s> {
     }
 
     fn stop(&mut self, i: usize) -> Result<Stop, Error> {
-        let given = self.given.of(i);
+        let given = self.given.of(i, &mut self.meter)?;
         let offset = given.get(Key::Offset).and_then(opacity).unwrap_or(0.0);
         // Neither property is inherited, unless it says so: then it is what the element around says.
         let mut text = given.get(Key::StopColor).map(str::trim);
@@ -211,7 +219,10 @@ impl<'s> Drawing<'s> {
         while text == Some("inherit") {
             self.meter.spend(LINK_WORK)?;
             at = at.and_then(|i| self.document.elements.get(i)?.parent);
-            text = at.and_then(|i| self.given.of(i).get(Key::StopColor)).map(str::trim);
+            text = None;
+            if let Some(i) = at {
+                text = self.given.one(i, Key::StopColor, &mut self.meter)?.map(str::trim);
+            }
         }
         let own = match text {
             Some(v) if v.eq_ignore_ascii_case("currentColor") => self.current(at.unwrap_or(i))?,
@@ -221,7 +232,10 @@ impl<'s> Drawing<'s> {
         let mut faint = given.get(Key::StopOpacity).map(str::trim);
         if faint == Some("inherit") {
             let around = self.document.elements.get(i).and_then(|e| e.parent);
-            faint = around.and_then(|i| self.given.of(i).get(Key::StopOpacity)).map(str::trim);
+            faint = None;
+            if let Some(i) = around {
+                faint = self.given.one(i, Key::StopOpacity, &mut self.meter)?.map(str::trim);
+            }
         }
         let alpha = f64::from(own.alpha) / 255.0 * faint.and_then(opacity).unwrap_or(1.0);
         Ok(Stop { offset, colour: Colour { alpha: byte(alpha), ..own } })
@@ -232,7 +246,7 @@ impl<'s> Drawing<'s> {
         let mut at = Some(element);
         while let Some(i) = at {
             self.meter.spend(LINK_WORK)?;
-            let given = self.given.of(i).get(Key::Color);
+            let given = self.given.one(i, Key::Color, &mut self.meter)?;
             if let Some(found) = given.and_then(|v| colour(&mut Values::new(v))) {
                 return Ok(found);
             }

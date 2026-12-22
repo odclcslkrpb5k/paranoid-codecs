@@ -5,7 +5,7 @@
     reason = "a test: built files, where a failure is a test failure"
 )]
 
-use paranoid_svg::{Error, Image, Info, Limits, Size, probe, render};
+use paranoid_svg::{Error, Image, Info, Limits, NoFonts, Size, probe, render};
 
 const HEAD: &str =
     "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink'";
@@ -16,7 +16,7 @@ fn svg(attributes: &str, inside: &str) -> String {
 
 fn draw(file: &str, limits: Limits) -> (Result<Image, Error>, u64) {
     let mut work = 0;
-    let image = render(file.as_bytes(), Size::new(20, 20).unwrap(), limits, &mut work);
+    let image = render(file.as_bytes(), Size::new(20, 20).unwrap(), &NoFonts, limits, &mut work);
     (image, work)
 }
 
@@ -61,7 +61,7 @@ fn a_drawing_has_its_own_size() {
 fn what_is_no_drawing_is_refused() {
     let refused = |data: &[u8]| {
         let size = Size::new(20, 20).unwrap();
-        let drawn = render(data, size, Limits::default(), &mut 0).unwrap_err();
+        let drawn = render(data, size, &NoFonts, Limits::default(), &mut 0).unwrap_err();
         assert_eq!(probe(data, Limits::default(), &mut 0), Err(drawn));
         drawn
     };
@@ -102,7 +102,8 @@ fn a_damaged_drawing_shows_what_came_before() {
     let start = svg("width='20' height='20'", "<rect width='20' height='20' fill='red'/>");
     let mut data = start.trim_end_matches("</svg>").as_bytes().to_vec();
     data.extend(b"\xFF<rect/></svg>");
-    let image = render(&data, Size::new(20, 20).unwrap(), Limits::default(), &mut 0).unwrap();
+    let image =
+        render(&data, Size::new(20, 20).unwrap(), &NoFonts, Limits::default(), &mut 0).unwrap();
     assert!(!image.complete);
     assert_eq!(at(&image, 10, 10), RED);
     // Values that are nonsense leave their own element out, or as if they were not there.
@@ -139,6 +140,7 @@ fn what_is_not_drawn_yet_is_not_passed_over_in_silence() {
     assert!(!whole("<text>a</text>") && !whole("<image href='a.png'/>"));
     let cut = "<clipPath id='c'><text>a</text></clipPath>";
     assert!(!whole(&format!("{cut}{}", rect("clip-path='url(#c)'"))));
+    assert!(!whole(&rect("fill='context-fill'")) && !whole(&rect("stroke='context-stroke'")));
     let pattern = format!("<pattern id='p'/>{}", rect("fill='url(#p)'"));
     assert!(!whole(&pattern));
     assert!(whole(&rect("clip-path='none' mask='none' filter='none' mix-blend-mode='normal'")));

@@ -3,6 +3,13 @@
 use crate::Error;
 use paranoid_vector::{Path, Point, Transform};
 
+/// Adds a character, if there is memory for it.
+pub(crate) fn push_char(text: &mut String, c: char) -> Result<(), Error> {
+    text.try_reserve(c.len_utf8()).map_err(|_e| Error::OutOfMemory)?;
+    text.push(c);
+    Ok(())
+}
+
 /// Where `word` first is in `text`. (That of `str` has panics no compiler can rule out.) The cost is up
 /// to the product of their lengths.
 pub(crate) fn find(text: &str, word: &str) -> Option<usize> {

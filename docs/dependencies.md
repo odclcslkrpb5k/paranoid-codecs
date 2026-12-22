@@ -16,6 +16,8 @@ These are never linked into a consumer.
 
 ## Tools in the dev image (`Dockerfile`)
 
+The build image also holds HarfBuzz's `hb-shape`, which tests compare paranoid-font's shaping with.
+
 Pinned as Mainsheet's are (base image by digest, apt snapshot, rustup and prebuilt tools by
 sha256), plus `libjpeg-turbo-progs` (`cjpeg`, `djpeg`, `jpegtran`: the conformance reference and
 the fixture encoder), `valgrind` (instruction counts for the speed gate), and `libpng-dev`,
