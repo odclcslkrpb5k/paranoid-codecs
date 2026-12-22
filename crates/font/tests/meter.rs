@@ -14,7 +14,7 @@
     reason = "a test timing the reader: built fonts, a clock, and a printed table"
 )]
 
-use paranoid_font::{Error, Fuel, Outline, cff, truetype};
+use paranoid_font::{Char, Error, Face, Fuel, Outline, Shaping, cff, truetype};
 use std::time::Instant;
 
 /// Reads one glyph.
@@ -175,5 +175,54 @@ fn no_class_of_glyph_costs_more_than_its_fuel() {
     let start = Instant::now();
     truetype::Font::parse(&data).unwrap();
     eprintln!("a real font parsed in {:?}", start.elapsed());
+    assert!(dearest.0 <= 60.0, "{}: {:.3} ns/unit", dearest.1, dearest.0);
+}
+
+/// The best of five: nanoseconds a unit, and the units, for setting text.
+fn per_unit_set(font: &[u8], text: &str, backward: bool) -> (f64, u64) {
+    const ALL: u64 = 1 << 22;
+    let face = Face::parse(font, 0).unwrap();
+    let text: Vec<Char> =
+        text.chars().enumerate().map(|(cluster, c)| Char { c, cluster, apart: false }).collect();
+    let script = if backward { *b"arab" } else { *b"latn" };
+    let how = Shaping { script, backward, ligatures: true, kerning: true, small_capitals: false };
+    let (mut best, mut units) = (f64::MAX, 0);
+    for _ in 0..5 {
+        let mut fuel = Fuel::new(ALL);
+        let start = Instant::now();
+        let result = face.shape(&text, how, &mut fuel);
+        best = best.min(start.elapsed().as_nanos() as f64);
+        assert!(matches!(result, Ok(_) | Err(Error::Exhausted)), "{result:?}");
+        units = ALL - fuel.remaining();
+    }
+    (best / units as f64, units)
+}
+
+#[test]
+fn no_class_of_text_costs_more_than_its_fuel() {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let file = |name: &str| std::fs::read(format!("/opt/resvg-fonts/{name}")).unwrap();
+    let (amiri, sans) = (file("Amiri-Regular.ttf"), file("NotoSans-Regular.ttf"));
+    let classes = [
+        ("Arabic", &amiri, "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ".repeat(200), true),
+        ("Arabic letters", &amiri, "سسسبببلللا".repeat(500), true),
+        ("one letter in Arabic", &amiri, "ا".to_owned(), true),
+        ("Arabic marks", &amiri, "\u{64E}\u{651}".repeat(3000), true),
+        ("Latin", &sans, "Office fjord AVATAR ".repeat(500), false),
+        ("Latin marks", &sans, "e\u{301}\u{323}\u{308}".repeat(1000), false),
+        ("marks on one letter", &sans, format!("e{}", "\u{301}".repeat(5000)), false),
+        ("one letter", &sans, "a".to_owned(), false),
+        ("what shows nothing", &sans, "\u{200D}\u{200C}".repeat(5000), false),
+    ];
+    let mut dearest = (0.0, "");
+    for (name, font, text, backward) in &classes {
+        let (ns, units) = per_unit_set(font, text, *backward);
+        eprintln!("{name:32} {units:>12} units {ns:>8.3} ns/unit");
+        if ns > dearest.0 {
+            dearest = (ns, *name);
+        }
+    }
     assert!(dearest.0 <= 60.0, "{}: {:.3} ns/unit", dearest.1, dearest.0);
 }

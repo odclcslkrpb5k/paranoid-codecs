@@ -35,9 +35,11 @@ Each crate's folder has a README describing the crate and justifying the decisio
 - **[`paranoid-vector`](crates/vector/README.md)**: not a codec either: paths, strokes and dashes to
   antialiased coverage, for the SVG renderer.
 - **[`paranoid-svg`](crates/svg/README.md)**: SVG to pixels: shapes, strokes, styles, gradients, clipping
-  patterns, masks, filters, markers, embedded images and simple text now; complex text to come.
+  patterns, masks, filters, markers, embedded images and text now; vertical text, variable and coloured fonts to come.
 - **[`paranoid-font`](crates/font/README.md)**: TrueType and CFF fonts, for the text in drawings: outlines,
-  character maps, widths, kerning and ligatures.
+  character maps, widths, and shaping of Latin, Arabic and the like, equal to HarfBuzz's.
+- **[`paranoid-unicode`](crates/unicode/README.md)**: the order of text of both directions, joining, marks,
+  composition.
 
 Two crates support the gate rather than the consumers:
 [the speed harness](crates/bench/README.md) and [the lint canary](crates/lint-canary/README.md).

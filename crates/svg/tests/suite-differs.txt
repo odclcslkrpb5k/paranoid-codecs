@@ -103,3 +103,6 @@ structure/image/preserveAspectRatio=xMinYMin-meet-on-svg: (up to 7) a drawing wi
 structure/image/preserveAspectRatio=xMinYMin-slice-on-svg: (up to 7) a drawing within is made in its own pixels and then put in its place, so its edges are softened by less than one
 painting/marker/with-an-image-child: (up to 18) a picture made smaller: ours is the average of what each pixel covers
 structure/image/recursive-2: (up to 44) nothing outside the file is looked for, itself neither
+text/direction/rtl: (up to 13) text from right to left starts at the right (SVG 2, 11.10.1), so it ends where this one begins
+text/unicode-bidi/bidi-override: (up to 16) an override turns all letters about, whatever they are (CSS Writing Modes 3, 2.2)
+text/letter-spacing/mixed-scripts: (up to 15) a full stop after Arabic is of its script (UAX 24), which has another in this font

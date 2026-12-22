@@ -13,7 +13,8 @@ use crate::shapes::shape;
 use crate::style::{Stage, Style};
 use crate::values::{Measure, Of, Values, path, transform};
 use crate::{Error, push};
-use paranoid_font::{Face, Fuel, Glyph, Op};
+use paranoid_font::{Char as Letter, Face, Fuel, Glyph, Op, Shaping};
+use paranoid_unicode::{Levels, compose, is_ignorable, is_mark, script, sort};
 use paranoid_vector::{Path, Point, Transform};
 
 /// Units of work a character, for each time all are gone through.
@@ -25,6 +26,10 @@ const WITH_WORK: u64 = 1 << 18;
 /// Units of work one of a font's fuel comes to, and the most fuel one glyph or line may take.
 const FUEL_WORK: u64 = 16;
 const MAX_FUEL: u64 = 1 << 18;
+/// The most fuel a character may take to set, beside that.
+const CHAR_FUEL: u64 = 1 << 13;
+/// How many characters are set in one go, if there is a space to part them at.
+const MAX_RUN: usize = 500;
 /// The most families asked for at a time.
 const MAX_FAMILIES: usize = 16;
 /// Units a font opened: its tables and names are read.
@@ -99,6 +104,8 @@ struct Span<'s> {
     steps: (f64, f64),
     raised: f64,
     baseline: Baseline,
+    /// What sets the direction of its text apart, as the character that says so.
+    order: Option<char>,
     /// How long it is to be, and whether its letters are stretched to be so.
     length: Option<(f64, bool)>,
     /// The `textPath` it is on.
@@ -120,20 +127,35 @@ struct Char {
     rotate: f64,
 }
 
-/// A glyph, sized.
+/// A letter with the marks on it, or several letters that are one glyph; sized.
 #[derive(Debug, Clone, Copy)]
 struct Set {
     font: usize,
-    id: u16,
+    /// Its glyphs, among all.
+    glyphs: (usize, usize),
     /// The first of its characters.
     char: usize,
     span: usize,
+    /// How far its characters and all those written before it say it is moved.
+    moved: (f64, f64),
     /// How wide it is, and how far it moves the next.
     width: f64,
     advance: f64,
     /// How much wider than its own it is drawn.
     stretch: f64,
     hidden: bool,
+}
+
+/// Characters set in one go: of one font, size, script and direction.
+#[derive(Clone, Copy, PartialEq)]
+struct Run {
+    font: usize,
+    size: f64,
+    level: u8,
+    script: [u8; 4],
+    ligatures: bool,
+    kerning: bool,
+    small_capitals: bool,
 }
 
 /// A text put in its place: parts of one look, in the order they are painted.
@@ -175,12 +197,11 @@ impl Line {
     }
 }
 
-/// Whether a character is of a script that is written from right to left, or whose letters change by
-/// those beside them.
+/// Whether a character is of a script whose letters are put together in ways that are not known here
+/// (Indic ones and those near them), or one of several that are one picture.
 fn needs_more(c: char) -> bool {
     matches!(u32::from(c),
-        0x0300..=0x036F | 0x0590..=0x08FF | 0x0900..=0x109F | 0x1780..=0x17FF
-        | 0x200D | 0x202A..=0x202E | 0x2066..=0x2069 | 0xFB1D..=0xFDFF | 0xFE00..=0xFE0F | 0xFE70..=0xFEFE)
+        0x0900..=0x109F | 0x1780..=0x17FF | 0x1A20..=0x1AAF | 0xA800..=0xABFF | 0x1F3FB..=0x1F3FF)
 }
 
 /// Letters of a script whose words are written in one go are not set apart.
@@ -285,13 +306,15 @@ impl<'s> Drawing<'s> {
             self.complete = false;
         }
         let outside = place.style.lines;
+        let own = self.given.of(element, &mut self.meter)?;
         let first = Span {
             style: place.style,
             lines: outside.map(|line| line.then_some(0)),
             steps: (0.0, 0.0),
             raised: 0.0,
             baseline: self.baseline(element, &place.style)?,
-            length: Self::wanted(&self.given.of(element, &mut self.meter)?, &place.measure()),
+            length: Self::wanted(&own, &place.measure()),
+            order: Self::order(&own, &place.style),
             path: None,
             element,
             from: 0,
@@ -323,6 +346,18 @@ impl<'s> Drawing<'s> {
             }
         }
         Ok(style.baseline)
+    }
+
+    /// What an element says of the direction of its text, whatever its letters are or beside them.
+    fn order(given: &ByKey<&'s str>, style: &Style<'s>) -> Option<char> {
+        let said = given.get(Key::UnicodeBidi).map(str::trim)?;
+        Some(match (said, style.backward) {
+            ("bidi-override" | "isolate-override", false) => '\u{202D}',
+            ("bidi-override" | "isolate-override", true) => '\u{202E}',
+            ("embed" | "isolate", false) => '\u{202A}',
+            ("embed" | "isolate", true) => '\u{202B}',
+            _ => return None,
+        })
     }
 
     /// How long an element says its text is to be.
@@ -375,7 +410,8 @@ impl<'s> Drawing<'s> {
             let measure = Measure { font_size: style.font_size, ..place.measure() };
             let baseline = self.baseline(i, &style)?;
             let length = Self::wanted(&given, &measure);
-            let mut inner = Span { style, baseline, length, ..span };
+            let order = Self::order(&given, &style).or(span.order);
+            let mut inner = Span { style, baseline, order, length, ..span };
             let next = all.spans.len();
             for (line, own) in inner.lines.iter_mut().zip(style.lines) {
                 if own {
@@ -569,8 +605,8 @@ impl<'s> Drawing<'s> {
         let found = self.fonts.find(&query);
         let found = self.opened(found)?;
         if let Some(open) = found.and_then(|i| self.faces.open.get(i)) {
-            // The form asked for is not drawn yet, nor are small capitals.
-            self.complete &= !open.face.varies() && !style.small_caps;
+            // The form asked for is not drawn yet.
+            self.complete &= !open.face.varies();
         }
         let i = self.faces.asked.len();
         let (families, weight, width, italic) =
@@ -635,11 +671,14 @@ impl<'s> Drawing<'s> {
     /// Does something with fuel, and takes what it used from the drawing's work.
     fn with_fuel<T>(
         meter: &mut paranoid_vector::Meter,
+        most: u64,
         run: impl FnOnce(&mut Fuel) -> Result<T, paranoid_font::Error>,
     ) -> Result<Option<T>, Error> {
-        let mut fuel = Fuel::new(MAX_FUEL);
+        let left = meter.max.saturating_sub(meter.spent) / FUEL_WORK;
+        let most = most.min(left.saturating_add(1));
+        let mut fuel = Fuel::new(most);
         let result = run(&mut fuel);
-        let used = MAX_FUEL.saturating_sub(fuel.remaining());
+        let used = most.saturating_sub(fuel.remaining());
         meter.spend(used.saturating_mul(FUEL_WORK))?;
         match result {
             Ok(done) => Ok(Some(done)),
@@ -669,23 +708,30 @@ impl<'s> Drawing<'s> {
             });
             let to = from.saturating_add(1).saturating_add(more.unwrap_or(rest.len()));
             self.meter.spend(count(to.saturating_sub(from)).saturating_mul(CHAR_WORK))?;
-            let mut glyphs = self.shaped(all, from, to)?;
-            self.space(all, &mut glyphs)?;
+            let (mut sets, glyphs) = self.shaped(all, from, to)?;
+            self.space(all, &mut sets)?;
             // From the least place a letter begins at to the greatest one ends at.
-            let (mut low, mut high, mut at) = (0.0f64, 0.0f64, 0.0);
-            for (n, glyph) in glyphs.iter().enumerate() {
-                if n > 0 {
-                    at += all.chars.get(glyph.char).map_or(0.0, |char| char.dx);
-                }
-                low = low.min(at);
-                at += glyph.advance;
-                high = high.max(at);
+            let (mut low, mut high, mut at) = (f64::INFINITY, f64::NEG_INFINITY, 0.0);
+            for set in &sets {
+                // (The first character's own move is the whole chunk's.)
+                let left = at + set.moved.0 - first.dx;
+                at += set.advance;
+                low = low.min(left);
+                high = high.max(left + set.advance);
             }
+            if sets.is_empty() {
+                (low, high) = (0.0, 0.0);
+            }
+            let all_moved = all.chars.get(from..to).unwrap_or_default().iter();
+            let all_moved = all_moved.fold((0.0, 0.0), |(x, y), char| (x + char.dx, y + char.dy));
             let anchor = all.spans.get(first.span).map_or(Anchor::Start, |s| s.style.anchor);
+            // (Text from right to left starts at the right.)
+            let backward = all.spans.get(first.span).is_some_and(|span| span.style.backward);
             let back = match anchor {
-                Anchor::Start => low,
                 Anchor::Middle => low.midpoint(high),
-                Anchor::End => high,
+                Anchor::Start if !backward => low,
+                Anchor::End if backward => low,
+                Anchor::Start | Anchor::End => high,
             };
             pen.x = first.x.unwrap_or(pen.x) - back;
             pen.y = first.y.unwrap_or(pen.y);
@@ -698,72 +744,229 @@ impl<'s> Drawing<'s> {
                 pen = Point::new(start + first.x.unwrap_or(0.0) - back, 0.0);
                 line = Some(found);
             }
-            let end = self.put(all, &glyphs, (from, to), pen, line.as_ref(), laid)?;
-            pen = end;
+            let end = self.put(all, (&sets, &glyphs), pen, line.as_ref(), laid)?;
+            pen = if line.is_some() {
+                end
+            } else {
+                Point::new(end.x + all_moved.0, end.y + all_moved.1)
+            };
             from = to;
         }
         Ok(())
     }
 
-    /// The glyphs of some characters, by runs of one font.
-    fn shaped(&mut self, all: &Gathered<'s>, from: usize, to: usize) -> Result<Vec<Set>, Error> {
-        let mut out: Vec<Set> = Vec::new();
-        let mut run: Vec<Glyph> = Vec::new();
-        // What the run is set in: the font, its size, and whether letters join and move together.
-        let mut of: Option<(usize, f64, bool, bool)> = None;
-        for i in from..=to {
-            let char = all.chars.get(i).filter(|_| i < to);
-            let mut next = None;
-            if let Some(char) = char
-                && let Some(span) = all.spans.get(char.span)
-            {
-                let style = &span.style;
-                let Some((font, id)) = self.font_of(char.c, style)? else {
-                    self.complete = false;
-                    continue;
-                };
-                let key = (font, style.font_size, style.letter_spacing == 0.0, style.kerning);
-                let advance =
-                    self.faces.open.get(font).map_or(0, |open| i32::from(open.face.advance(id)));
-                let apart =
-                    char.dx != 0.0 || char.dy != 0.0 || char.x.is_some() || char.y.is_some();
-                next = Some((key, Glyph { id, cluster: i, advance, apart }));
-            }
-            if next.map(|(key, _)| key) != of
-                && let Some((font, size, ligatures, kerning)) = of
-            {
-                if let Some(open) = self.faces.open.get(font) {
-                    let shaped = Self::with_fuel(&mut self.meter, |fuel| {
-                        open.face.shape(&mut run, ligatures, kerning, fuel)
-                    })?;
-                    self.complete &= shaped.is_some();
-                    let scale = size / f64::from(open.face.units_per_em());
-                    for glyph in &run {
-                        let span = all.chars.get(glyph.cluster).map_or(0, |char| char.span);
-                        let width = f64::from(glyph.advance) * scale;
-                        push(
-                            &mut out,
-                            Set {
-                                font,
-                                id: glyph.id,
-                                char: glyph.cluster,
-                                span,
-                                width,
-                                advance: width,
-                                stretch: 1.0,
-                                hidden: false,
-                            },
-                        )?;
-                    }
+    /// How deep in directions within directions each of some characters is: 0 is from left to right.
+    fn levels(&mut self, all: &Gathered<'s>, from: usize, to: usize) -> Result<Vec<u8>, Error> {
+        let chars = all.chars.get(from..to).unwrap_or_default();
+        let base = chars.first().and_then(|char| all.spans.get(char.span));
+        let base = base.is_some_and(|span| span.style.backward);
+        // (Their number twice: what elements say goes among them as characters that show nothing.)
+        self.meter.spend(count(chars.len()).saturating_mul(CHAR_WORK.saturating_mul(4)))?;
+        let mut text: Vec<char> = Vec::new();
+        let mut places: Vec<usize> = Vec::new();
+        let mut said: Option<char> = None;
+        for char in chars {
+            let own = all.spans.get(char.span).and_then(|span| span.order);
+            if own != said {
+                if said.is_some() {
+                    push(&mut text, '\u{202C}')?;
                 }
-                run.clear();
+                if let Some(own) = own {
+                    push(&mut text, own)?;
+                }
+                said = own;
             }
-            if let Some((key, glyph)) = next {
-                of = Some(key);
-                push(&mut run, glyph)?;
-            }
+            push(&mut places, text.len())?;
+            push(&mut text, char.c)?;
+        }
+        let known = Levels::new(&text, Some(u8::from(base))).map_err(|_e| Error::OutOfMemory)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(places.len()).map_err(|_e| Error::OutOfMemory)?;
+        // (Those that show nothing go with the one before them.)
+        let mut last = u8::from(base);
+        for place in places {
+            let own =
+                known.of.get(place).copied().filter(|&level| level != paranoid_unicode::REMOVED);
+            last = own.unwrap_or(last);
+            out.push(last);
         }
         Ok(out)
+    }
+
+    /// The letters of some characters, in the order they are seen, and all their glyphs.
+    fn shaped(
+        &mut self,
+        all: &Gathered<'s>,
+        from: usize,
+        to: usize,
+    ) -> Result<(Vec<Set>, Vec<Glyph>), Error> {
+        let levels = self.levels(all, from, to)?;
+        // The runs, in the order they are written: each with where it begins.
+        let mut runs: Vec<(Run, usize)> = Vec::new();
+        let mut last: Option<(char, usize)> = None;
+        let mut known = *b"zyyy";
+        for (i, &level) in (from..to).zip(&levels) {
+            let Some(char) = all.chars.get(i) else { break };
+            let Some(style) = all.spans.get(char.span).map(|span| span.style) else { break };
+            let Some(font) = self.font_with(char.c, &style, last)? else {
+                self.complete = false;
+                continue;
+            };
+            let before = last.replace((char.c, font)).map(|(c, _)| c);
+            let own = script(char.c);
+            if own != *b"zyyy" && own != *b"zinh" {
+                if known == *b"zyyy"
+                    && let Some((run, _)) = runs.last_mut().filter(|(run, _)| run.script == known)
+                {
+                    // What is of no script goes with what comes after, if nothing is before.
+                    run.script = own;
+                }
+                known = own;
+            }
+            let run = Run {
+                font,
+                size: style.font_size,
+                level,
+                script: known,
+                ligatures: style.letter_spacing == 0.0,
+                kerning: style.kerning,
+                small_capitals: style.small_caps,
+            };
+            // (A long one is set in parts, from word to word: each word costs what the rest is long.)
+            let long = |begin: usize| i.saturating_sub(begin) > MAX_RUN && before == Some(' ');
+            if runs.last().is_none_or(|&(last, begin)| last != run || long(begin)) {
+                push(&mut runs, (run, i))?;
+            }
+        }
+        let mut depths = Vec::new();
+        for (run, _) in &runs {
+            push(&mut depths, run.level)?;
+        }
+        self.meter.spend(count(runs.len()).saturating_mul(CHAR_WORK.saturating_mul(4)))?;
+        let order = Levels { base: 0, of: depths }.order().map_err(|_e| Error::OutOfMemory)?;
+        let (mut sets, mut glyphs) = (Vec::new(), Vec::new());
+        for i in order {
+            let Some(&(run, begin)) = runs.get(i) else { continue };
+            let end = runs.get(i.saturating_add(1)).map_or(to, |next| next.1);
+            self.shape_run(all, run, (begin, end), &mut sets, &mut glyphs)?;
+        }
+        self.move_sets(all, (from, to), &mut sets)?;
+        Ok((sets, glyphs))
+    }
+
+    /// Finds how far each letter is moved: what its characters say, and all written before them.
+    fn move_sets(
+        &mut self,
+        all: &Gathered<'s>,
+        (from, to): (usize, usize),
+        sets: &mut [Set],
+    ) -> Result<(), Error> {
+        self.meter.spend(count(sets.len()).saturating_mul(CHAR_WORK))?;
+        let mut written: Vec<usize> = Vec::new();
+        written.try_reserve_exact(sets.len()).map_err(|_e| Error::OutOfMemory)?;
+        written.extend(0..sets.len());
+        let key = |i: usize| (sets.get(i).map_or(0, |set| set.char), i);
+        sort(&mut written, |&a, &b| key(a) <= key(b));
+        let mut moved = (0.0, 0.0);
+        let mut begin = from;
+        for (k, &i) in (1..usize::MAX).zip(&written) {
+            // Up to where the next begins, those that have no glyph included.
+            let next = written.get(k).and_then(|&next| sets.get(next)).map_or(to, |set| set.char);
+            let own = all.chars.get(begin..next.max(begin)).unwrap_or_default();
+            moved = own.iter().fold(moved, |(x, y), char| (x + char.dx, y + char.dy));
+            begin = begin.max(next);
+            if let Some(set) = sets.get_mut(i) {
+                set.moved = moved;
+            }
+        }
+        Ok(())
+    }
+
+    /// The font a character is set in, `last` being the one before it and its font: marks, and what shows
+    /// nothing, are set in the font of what they are on, if it has them.
+    fn font_with(
+        &mut self,
+        c: char,
+        style: &Style<'s>,
+        last: Option<(char, usize)>,
+    ) -> Result<Option<usize>, Error> {
+        if let Some((before, font)) = last
+            && (is_mark(c) || is_ignorable(c))
+        {
+            let face = self.faces.open.get(font).map(|open| &open.face);
+            let has = |c: char| face.is_some_and(|face| face.glyph(c).is_some());
+            if is_ignorable(c) || has(c) || compose(before, c).is_some_and(has) {
+                return Ok(Some(font));
+            }
+        }
+        Ok(self.font_of(c, style)?.map(|(font, _)| font))
+    }
+
+    /// Sets one run, its letters as they are seen from left to right.
+    fn shape_run(
+        &mut self,
+        all: &Gathered<'s>,
+        run: Run,
+        (begin, end): (usize, usize),
+        sets: &mut Vec<Set>,
+        glyphs: &mut Vec<Glyph>,
+    ) -> Result<(), Error> {
+        let chars = all.chars.get(begin..end).unwrap_or_default();
+        let mut text: Vec<Letter> = Vec::new();
+        text.try_reserve_exact(chars.len()).map_err(|_e| Error::OutOfMemory)?;
+        text.extend((begin..end).zip(chars).map(|(cluster, char)| Letter {
+            c: char.c,
+            cluster,
+            apart: char.dx != 0.0 || char.dy != 0.0 || char.x.is_some() || char.y.is_some(),
+        }));
+        let backward = run.level % 2 == 1;
+        let how = Shaping {
+            script: run.script,
+            backward,
+            ligatures: run.ligatures,
+            kerning: run.kerning,
+            small_capitals: run.small_capitals,
+        };
+        let Some(open) = self.faces.open.get(run.font) else { return Ok(()) };
+        let face = &open.face;
+        let most = count(chars.len()).saturating_mul(CHAR_FUEL).saturating_add(MAX_FUEL);
+        let shaped = Self::with_fuel(&mut self.meter, most, |fuel| face.shape(&text, how, fuel))?;
+        let Some(shaped) = shaped else {
+            self.complete = false;
+            return Ok(());
+        };
+        let scale = run.size / f64::from(face.units_per_em());
+        // A letter with its marks: they are seen after it, or before it when it is seen backward.
+        let mut rest = shaped.as_slice();
+        while !rest.is_empty() {
+            let len = if backward {
+                rest.iter().position(|glyph| !glyph.mark).map(|i| i.saturating_add(1))
+            } else {
+                rest.iter().skip(1).position(|glyph| !glyph.mark).map(|i| i.saturating_add(1))
+            };
+            let (own, after) = rest.split_at_checked(len.unwrap_or(rest.len())).unwrap_or_default();
+            rest = after;
+            let from = glyphs.len();
+            glyphs.try_reserve(own.len()).map_err(|_e| Error::OutOfMemory)?;
+            glyphs.extend_from_slice(own);
+            let char = own.iter().map(|glyph| glyph.cluster).min().unwrap_or(begin);
+            let width = own.iter().map(|glyph| f64::from(glyph.advance)).sum::<f64>() * scale;
+            push(
+                sets,
+                Set {
+                    font: run.font,
+                    glyphs: (from, glyphs.len()),
+                    char,
+                    span: all.chars.get(char).map_or(0, |char| char.span),
+                    moved: (0.0, 0.0),
+                    width,
+                    advance: width,
+                    stretch: 1.0,
+                    hidden: false,
+                },
+            )?;
+        }
+        Ok(())
     }
 
     /// Sets glyphs apart by `letter-spacing`, `word-spacing` and `textLength`.
@@ -884,8 +1087,7 @@ impl<'s> Drawing<'s> {
     fn put(
         &mut self,
         all: &Gathered<'s>,
-        glyphs: &[Set],
-        (from, to): (usize, usize),
+        (sets, glyphs): (&[Set], &[Glyph]),
         mut pen: Point,
         line: Option<&Line>,
         laid: &mut Laid<'s>,
@@ -893,23 +1095,13 @@ impl<'s> Drawing<'s> {
         // Where what comes after begins: on a line, past the last letter there.
         let mut end = pen;
         let mut part = Part { span: usize::MAX, ..Part::default() };
-        // The first character a letter stands for: that of the chunk, for the first.
-        let mut first = from;
-        let mut left = glyphs;
-        while let Some((set, rest)) = left.split_first() {
-            left = rest;
+        for set in sets {
             let (Some(char), Some(span), Some(open)) =
                 (all.chars.get(set.char), all.spans.get(set.span), self.faces.open.get(set.font))
             else {
                 continue;
             };
-            // Characters of a ligature move it too.
-            let next = rest.first().map_or(to, |next| next.char).max(first);
-            let begin = std::mem::replace(&mut first, next);
-            for char in all.chars.get(begin..next).unwrap_or_default() {
-                pen.x += char.dx;
-                pen.y += char.dy;
-            }
+            let own = Point::new(pen.x + set.moved.0, pen.y + set.moved.1);
             let face = &open.face;
             let metrics = face.metrics();
             let size = span.style.font_size;
@@ -930,15 +1122,15 @@ impl<'s> Drawing<'s> {
             let turn = Transform::rotate(char.rotate);
             let to_place = if let Some(line) = line {
                 let half = set.width / 2.0;
-                let Some((at, way)) = line.at(pen.x + half) else {
+                let Some((at, way)) = line.at(own.x + half) else {
                     pen.x += set.advance;
                     part.end_row(&span.lines)?;
                     continue;
                 };
                 let along = Transform::new([way.x, way.y, -way.y, way.x, at.x, at.y]);
-                along.after(&Transform::translate(-half, pen.y - up)).after(&turn)
+                along.after(&Transform::translate(-half, own.y - up)).after(&turn)
             } else {
-                Transform::translate(pen.x, pen.y - up).after(&turn)
+                Transform::translate(own.x, own.y - up).after(&turn)
             };
             pen.x += set.advance;
             end = if line.is_some() { to_place.apply(Point::new(set.width, 0.0)) } else { pen };
@@ -958,7 +1150,7 @@ impl<'s> Drawing<'s> {
                     && (row.to.f - to_place.f).abs() < f64::EPSILON
             });
             if let Some(row) = goes_on {
-                row.long = pen.x - row.to.e;
+                row.long = own.x + set.advance - row.to.e;
             } else {
                 part.end_row(&span.lines)?;
                 let heights = [metrics.underline, metrics.ascent, metrics.strikeout];
@@ -974,19 +1166,26 @@ impl<'s> Drawing<'s> {
             if set.hidden || !span.style.visible {
                 continue;
             }
-            let outline = Self::with_fuel(&mut self.meter, |fuel| face.outline(set.id, fuel))?;
-            let Some(outline) = outline else {
-                self.complete = false;
-                continue;
-            };
             let seen = !char.c.is_whitespace() && !char.c.is_control();
-            if seen && (outline.ops.is_empty() || face.has_pictures()) {
-                // One that is to be a picture, or in colours.
-                self.complete = false;
+            let mut across = 0.0;
+            for glyph in glyphs.get(set.glyphs.0..set.glyphs.1).unwrap_or_default() {
+                let run = |fuel: &mut Fuel| face.outline(glyph.id, fuel);
+                let Some(outline) = Self::with_fuel(&mut self.meter, MAX_FUEL, run)? else {
+                    self.complete = false;
+                    continue;
+                };
+                if seen && (outline.ops.is_empty() || face.has_pictures()) {
+                    // One that is to be a picture, or in colours.
+                    self.complete = false;
+                }
+                self.meter.spend(count(outline.ops.len()).saturating_mul(16))?;
+                let (x, y) = (f64::from(glyph.offset.0), f64::from(glyph.offset.1));
+                let to = to_place
+                    .after(&Transform::scale(scale * set.stretch, -scale))
+                    .after(&Transform::translate(across + x, y));
+                add_glyph(&mut part.shape, &outline.ops, &to)?;
+                across += f64::from(glyph.advance);
             }
-            self.meter.spend(count(outline.ops.len()).saturating_mul(16))?;
-            let to = to_place.after(&Transform::scale(scale * set.stretch, -scale));
-            add_glyph(&mut part.shape, &outline.ops, &to)?;
         }
         Self::finish(&mut part, all, laid)?;
         Ok(end)

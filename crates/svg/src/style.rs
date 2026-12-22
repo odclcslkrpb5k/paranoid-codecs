@@ -69,6 +69,8 @@ pub(crate) struct Style<'s> {
     pub(crate) word_spacing: f64,
     pub(crate) kerning: bool,
     pub(crate) vertical: bool,
+    /// Text goes from right to left, where its letters do not say.
+    pub(crate) backward: bool,
     /// Lines under, over and through text: asked for here or around.
     pub(crate) lines: [bool; 3],
     // Not inherited.
@@ -111,6 +113,7 @@ impl Default for Style<'_> {
             word_spacing: 0.0,
             kerning: true,
             vertical: false,
+            backward: false,
             lines: [false; 3],
             opacity: 1.0,
             shown: true,
@@ -473,6 +476,11 @@ impl<'s> Style<'s> {
         match own(Key::TextRendering) {
             Some("optimizeSpeed") => self.crisp_text = true,
             Some("auto" | "geometricPrecision" | "optimizeLegibility") => self.crisp_text = false,
+            _ => {}
+        }
+        match own(Key::Direction) {
+            Some("rtl") => self.backward = true,
+            Some("ltr") => self.backward = false,
             _ => {}
         }
         match own(Key::WritingMode) {

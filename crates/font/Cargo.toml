@@ -12,6 +12,9 @@ publish.workspace = true
 # Tested from tests/, which have floors (tools/test-floor.txt); no unit tests here.
 test = false
 
+[dependencies]
+paranoid-unicode.workspace = true
+
 [dev-dependencies]
 proptest.workspace = true
 

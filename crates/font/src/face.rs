@@ -1,6 +1,6 @@
 //! A font file whatever its kind: TrueType or CFF outlines, alone or one of a collection.
 
-use crate::layout::{Glyph, Layout};
+use crate::layout::{Char, Glyph, Layout, Shaping};
 use crate::reader::Reader;
 use crate::truetype::{CmapKind, Tables};
 use crate::{Error, Fuel, Outline, cff, truetype};
@@ -81,11 +81,12 @@ impl<'a> Face<'a> {
             truetype::Font::with(data, &tables, drawn)
         }?;
         let metrics = metrics(data, &tables, font.units_per_em());
-        let layout = Layout::new(
-            tables.bytes(data, *b"GSUB"),
-            tables.bytes(data, *b"GPOS"),
-            tables.bytes(data, *b"kern"),
-        );
+        let layout = Layout {
+            gdef: tables.bytes(data, *b"GDEF"),
+            gsub: tables.bytes(data, *b"GSUB"),
+            gpos: tables.bytes(data, *b"GPOS"),
+            kern: tables.bytes(data, *b"kern"),
+        };
         Ok(Self { data, tables, font, cff, metrics, layout })
     }
 
@@ -190,19 +191,13 @@ impl<'a> Face<'a> {
         }
     }
 
-    /// Puts ligatures and other forms in the place of `glyphs`, and sets how far each moves the next,
-    /// kerning included when `kerning`. Glyphs come with the advance they have by themselves.
+    /// Sets a run of characters of one script and direction: which glyphs they are, and where each
+    /// stands from the place the last one left.
     ///
     /// # Errors
     /// [`Error::Exhausted`]; a table that is wrong changes nothing.
-    pub fn shape(
-        &self,
-        glyphs: &mut Vec<Glyph>,
-        ligatures: bool,
-        kerning: bool,
-        fuel: &mut Fuel,
-    ) -> Result<(), Error> {
-        self.layout.shape(glyphs, ligatures, kerning, |glyph| self.advance(glyph), fuel)
+    pub fn shape(&self, text: &[Char], how: Shaping, fuel: &mut Fuel) -> Result<Vec<Glyph>, Error> {
+        self.layout.shape(text, how, &|c| self.glyph(c), &|glyph| self.advance(glyph), fuel)
     }
 }
 

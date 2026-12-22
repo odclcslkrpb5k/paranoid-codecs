@@ -8,7 +8,7 @@ came from Mainsheet on 2026-12-22 (docs/provenance.md), which reads the fonts in
 let face = Face::parse(data, 0)?;                       // TrueType or CFF, alone or in a collection
 let glyph = face.glyph('A').unwrap_or(0);
 let (width, outline) = (face.advance(glyph), face.outline(glyph, &mut Fuel::new(100_000))?);
-face.shape(&mut glyphs, true, true, &mut fuel)?;        // ligatures and kerning
+let glyphs = face.shape(&text, how, &mut fuel)?;        // each in its place, as they are seen
 ```
 
 ## Decisions
@@ -24,11 +24,15 @@ face.shape(&mut glyphs, true, true, &mut fuel)?;        // ligatures and kerning
 - **Glyph names, encodings and Type 1 stayed in Mainsheet.** *Why:* they are for PDFs. Text in a drawing
   finds its glyphs by character. An accented CFF glyph names its parts by the Standard encoding, which
   is 14 runs of numbers here.
-- **Layout is what simple scripts need:** one glyph for another, ligatures (`GSUB` 1 and 4), pairs (`GPOS` 2,
-  or `kern`). A table that is wrong changes nothing. *Why:* a letter a little out of place is better than none.
-- **At most 64 lookups are done, each once,** and every asking is paid for. *Why:* a font may name
-  65 535 features of 65 535 lookups each, all in the same bytes.
-- **Not read yet:** variations, marks put on letters, contextual forms, vertical metrics, coloured glyphs.
+- **All of `GSUB` and `GPOS`,** with `GDEF`; Arabic's joining; marks in Unicode's order, composed where the font
+  has the whole letter. Indic scripts, which need rules of their own, are not known. A table that is
+  wrong changes nothing. *Why:* a letter a little out of place is better than none.
+- **Every asking for a lookup is paid for, and each is done once.** *Why:* a font may name 65 535 features of
+  65 535 lookups each, all in the same bytes. Lookups call others six deep at most, and a run grows to
+  no more than 16 glyphs a character, and 256.
+- **HarfBuzz is the reference, to the unit:** thousands of words by chance, of letters, marks and joiners, in
+  Amiri and five Latin fonts. *Why:* browsers use it, and the specification leaves much unsaid.
+- **Not read yet:** variations, vertical metrics, coloured glyphs.
 - **Tests:** written fonts read back by encoders of the tests' own, made from the specifications: every
   form of point, composite transform, character map and charstring operator; damaged and arbitrary bytes;
   and a real font. Shaping is compared with HarfBuzz's (`hb-shape`, in the build image) for every pair of

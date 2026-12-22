@@ -34,6 +34,7 @@ keys! {
     Cy "cy" false
     D "d" false
     DiffuseConstant "diffuseConstant" false
+    Direction "direction" true
     Display "display" true
     Divisor "divisor" false
     DominantBaseline "dominant-baseline" true
@@ -158,6 +159,7 @@ keys! {
     Transform "transform" true
     TransformOrigin "transform-origin" true
     Type "type" false
+    UnicodeBidi "unicode-bidi" true
     Values "values" false
     ViewBox "viewBox" false
     Visibility "visibility" true

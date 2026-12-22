@@ -23,6 +23,7 @@
 //! - Recursion is bounded by explicit depth limits (composite glyphs, subroutines).
 //! - No hinting: outlines are taken as designed, and no program in a font is ever run.
 
+mod apply;
 pub mod cff;
 mod face;
 mod layout;
@@ -30,7 +31,7 @@ mod reader;
 pub mod truetype;
 
 pub use face::{Face, Metrics, Style};
-pub use layout::Glyph;
+pub use layout::{Char, Glyph, Shaping};
 
 use std::fmt;
 

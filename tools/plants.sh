@@ -459,6 +459,22 @@ plant_svg_tile_unbounded() {
   # A pattern's tile is made as large as the file says.
   sed -i 's/^            let most = most\.saturating_mul(2);$/            let most = most.saturating_mul(2000);/' crates/svg/src/paint.rs
 }
+plant_unicode_neighbours_as_changed() {
+  # A stretch of text looks at what has become of the one beside it, not at what the text says of it.
+  sed -i 's/self\.said\.get(i)\.copied()/self.level.get(i).copied()/' crates/unicode/src/bidi.rs
+}
+plant_unicode_table_altered() {
+  # A table is changed by hand.
+  sed -i 's/ (0x41, 0x300, 0xC0),/ (0x41, 0x300, 0xC1),/' crates/unicode/src/tables.rs
+}
+plant_font_lookups_nest_deep() {
+  # A lookup that calls itself twice goes on far deeper than it may.
+  sed -i 's/^const MAX_DEPTH: u8 = 6;$/const MAX_DEPTH: u8 = 60;/' crates/font/src/apply.rs
+}
+plant_font_grows_without_end() {
+  # One glyph may become any number of them.
+  sed -i 's/^        if len\.saturating_add(more) > self\.most {$/        if len.saturating_add(more) > self.most.saturating_mul(9999) {/' crates/font/src/apply.rs
+}
 # Fonts (docs/plan.md §4.1j).
 plant_font_components_free() {
   # A glyph within a glyph costs nothing, so that eight deep multiply without end.
@@ -466,7 +482,7 @@ plant_font_components_free() {
 }
 plant_font_features_free() {
   # A font that names the same lookups over and over is gone through for nothing.
-  sed -i 's/^                fuel\.spend(4)?;$/                fuel.spend(0)?;/' crates/font/src/layout.rs
+  sed -i '/^fn lookups($/,/^}$/s/^            fuel\.spend(4)?;$/            fuel.spend(0)?;/' crates/font/src/layout.rs
 }
 plant_font_accent_by_the_wrong_number() {
   sed -i 's/^        (193, 200, 124),$/        (193, 200, 125),/' crates/font/src/cff.rs

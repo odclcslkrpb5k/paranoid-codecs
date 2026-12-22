@@ -1,0 +1,19 @@
+[package]
+name = "paranoid-unicode"
+description = "What Unicode says of characters, as far as setting text needs it: order of mixed directions, joining, marks, composition. No dependencies, no unsafe, no panics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# Tested from tests/, which have floors (tools/test-floor.txt); no unit tests here.
+test = false
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

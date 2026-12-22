@@ -1,0 +1,170 @@
+//! Against Unicode's own test of the bidirectional algorithm, and against Perl's tables and its
+//! normalization, which are Unicode's too.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "a test: files of cases, where a failure is a test failure"
+)]
+
+use paranoid_unicode::{
+    Levels, REMOVED, combining_class, compose, decompose, is_ignorable, is_mark, mirrored, script,
+    sort,
+};
+use proptest::prelude::*;
+use std::process::Command;
+
+fn root(name: &str) -> String {
+    format!("{}/../../{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+#[test]
+fn every_case_of_unicodes_bidirectional_test_is_right() {
+    let cases = std::fs::read_to_string("/opt/unicode/BidiCharacterTest.txt").unwrap();
+    let mut count = 0;
+    for line in cases.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
+        let fields: Vec<&str> = line.split(';').collect();
+        let hex = |v: &str| char::from_u32(u32::from_str_radix(v, 16).unwrap()).unwrap();
+        let text: Vec<char> = fields[0].split(' ').map(hex).collect();
+        let base = match fields[1] {
+            "0" => Some(0),
+            "1" => Some(1),
+            _ => None,
+        };
+        let levels = Levels::new(&text, base).unwrap();
+        assert_eq!(levels.base.to_string(), fields[2], "{line}");
+        let known = |v: &str| if v == "x" { REMOVED } else { v.parse().unwrap() };
+        let expected: Vec<u8> = fields[3].split(' ').map(known).collect();
+        assert_eq!(levels.of, expected, "{line}");
+        let order = fields[4].split(' ').filter(|v| !v.is_empty());
+        let order: Vec<usize> = order.map(|v| v.parse().unwrap()).collect();
+        assert_eq!(levels.order().unwrap(), order, "{line}");
+        count += 1;
+    }
+    assert!(count > 90_000, "{count}");
+}
+
+#[test]
+fn the_tables_are_what_the_tool_makes() {
+    let made = Command::new("perl").arg(root("tools/unicode-tables")).output().unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let kept = std::fs::read_to_string(root("crates/unicode/src/tables.rs")).unwrap();
+    assert!(String::from_utf8(made.stdout).unwrap() == kept, "run tools/unicode-tables again");
+}
+
+/// Every step, down to what cannot be taken apart; marks in their order.
+fn apart(c: char, out: &mut Vec<char>) {
+    match decompose(c) {
+        Some((first, last)) => {
+            apart(first, out);
+            out.extend(last);
+        }
+        None => out.push(c),
+    }
+}
+
+#[test]
+fn characters_come_apart_and_together_as_perl_has_it() {
+    let program = r#"use Unicode::Normalize; binmode STDOUT, ":utf8";
+        for (0xA0 .. 0x2FA1F) { next if $_ >= 0xD800 && $_ <= 0xDFFF; my $c = chr; my $d = NFD($c);
+        printf "%X %s %s\n", $_, join("+", map { sprintf "%X", ord } split //, $d),
+        join("+", map { sprintf "%X", ord } split //, NFC($d)) if $d ne $c }"#;
+    let output = Command::new("perl").args(["-e", program]).output().unwrap();
+    let mut count = 0;
+    for line in String::from_utf8(output.stdout).unwrap().lines() {
+        let fields: Vec<Vec<char>> = line
+            .split(' ')
+            .map(|f| {
+                f.split('+')
+                    .map(|v| char::from_u32(u32::from_str_radix(v, 16).unwrap()).unwrap())
+                    .collect()
+            })
+            .collect();
+        let mut all = Vec::new();
+        apart(fields[0][0], &mut all);
+        assert_eq!(all, fields[1], "{line}");
+        // Put together again, one after the other: only what stands next to a letter, or after it past
+        // marks of a lower class.
+        let mut whole = vec![all[0]];
+        let mut last = 0;
+        for &c in &all[1..] {
+            let class = combining_class(c);
+            let joined = if last == 0 || class > last { compose(whole[0], c) } else { None };
+            if let Some(one) = joined.filter(|_| whole.len() == 1 || last > 0) {
+                whole[0] = one;
+            } else {
+                whole.push(c);
+                last = class;
+            }
+        }
+        assert_eq!(whole, fields[2], "{line}");
+        count += 1;
+    }
+    assert!(count > 13_000, "{count}");
+}
+
+#[test]
+fn small_facts_hold() {
+    assert_eq!((mirrored('('), mirrored('»'), mirrored('a')), (')', '«', 'a'));
+    assert!(is_mark('\u{301}') && is_mark('\u{64B}') && !is_mark('a') && !is_mark('ا'));
+    let scripts = ['a', 'ا', 'ひ', 'ລ', ' ', '\u{301}'].map(script);
+    assert_eq!(scripts, [*b"latn", *b"arab", *b"kana", *b"lao ", *b"zyyy", *b"zinh"]);
+    assert!(is_ignorable('\u{200D}') && is_ignorable('\u{FE0F}') && !is_ignorable('a'));
+    let empty = Levels::new(&[], None).unwrap();
+    assert!(empty.base == 0 && empty.order().unwrap().is_empty());
+}
+
+/// Characters of every class, those that nest and pair most of all.
+fn any_text() -> impl Strategy<Value = Vec<char>> {
+    let some = "aאا1٠+$,\u{300}\u{AD}\n\t !()[]\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}";
+    let some: Vec<char> = some.chars().collect();
+    prop::collection::vec(prop_oneof![9 => prop::sample::select(some), 1 => any::<char>()], 0..200)
+}
+
+proptest! {
+    #[test]
+    fn sorting_is_as_the_librarys(mut all in prop::collection::vec(0u8..50, 0..300)) {
+        let mut expected = all.clone();
+        expected.sort_unstable();
+        sort(&mut all, |a, b| a <= b);
+        prop_assert_eq!(all, expected);
+    }
+
+    #[test]
+    fn any_text_has_levels_and_every_character_its_place(text in any_text(), base in prop::option::of(0u8..4)) {
+        let levels = Levels::new(&text, base).unwrap();
+        prop_assert!(levels.of.len() == text.len() && levels.of.iter().all(|&l| l <= 126 || l == REMOVED));
+        let mut order = levels.order().unwrap();
+        order.sort_unstable();
+        let kept: Vec<usize> = (0..text.len()).filter(|&i| levels.of[i] != REMOVED).collect();
+        prop_assert_eq!(order, kept);
+    }
+}
+
+#[test]
+fn deep_and_long_texts_take_no_longer_than_their_length() {
+    // Each would take minutes if any rule went back over the whole for every character.
+    let n = 200_000;
+    for part in [
+        "\u{2068}",
+        "\u{2068},",
+        "\u{2067}a\u{2069}",
+        "(",
+        "()",
+        "(א",
+        "\u{202B}a\u{202C}",
+        "\u{202E}",
+        "$",
+        "1,",
+        "\u{AD}",
+    ] {
+        let text: Vec<char> = part.chars().cycle().take(n).collect();
+        assert_eq!(
+            Levels::new(&text, None).unwrap().order().unwrap().len(),
+            Levels::new(&text, None).unwrap().of.iter().filter(|&&l| l != REMOVED).count()
+        );
+    }
+    let nested: Vec<char> = std::iter::repeat_n('\u{2068}', n)
+        .chain(['א'])
+        .chain(std::iter::repeat_n('\u{2069}', n))
+        .collect();
+    assert_eq!(Levels::new(&nested, None).unwrap().base, 0);
+}

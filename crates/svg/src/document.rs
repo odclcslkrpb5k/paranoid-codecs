@@ -335,7 +335,7 @@ impl<'a> Document<'a> {
         let count = u64::try_from(self.ids.len()).unwrap_or(u64::MAX);
         let deep = u64::from(count.checked_ilog2().unwrap_or(0)).saturating_add(1);
         meter.spend(count.saturating_mul(deep).saturating_mul(32))?;
-        sort(&mut self.ids);
+        paranoid_unicode::sort(&mut self.ids, |a, b| a <= b);
         Ok(())
     }
 
@@ -360,42 +360,6 @@ fn borrow<'a>(text: &Cow<'a, str>) -> Result<Cow<'a, str>, Error> {
             copy.try_reserve_exact(text.len()).map_err(|_e| Error::OutOfMemory)?;
             copy.push_str(text);
             Ok(Cow::Owned(copy))
-        }
-    }
-}
-
-/// Sorts by name, then by place: a heap, in place, whatever the order it begins in.
-fn sort(ids: &mut [(&str, usize)]) {
-    let sink = |ids: &mut [(&str, usize)], from: usize, len: usize| {
-        let mut at = from;
-        loop {
-            let left = at.saturating_mul(2).saturating_add(1);
-            let right = left.saturating_add(1);
-            let larger = if right < len && ids.get(right) > ids.get(left) { right } else { left };
-            if larger >= len || ids.get(larger) <= ids.get(at) {
-                return;
-            }
-            exchange(ids, at, larger);
-            at = larger;
-        }
-    };
-    let len = ids.len();
-    for from in (0..len / 2).rev() {
-        sink(ids, from, len);
-    }
-    for end in (1..len).rev() {
-        exchange(ids, 0, end);
-        sink(ids, 0, end);
-    }
-}
-
-fn exchange<T: Copy>(of: &mut [T], i: usize, j: usize) {
-    if let (Some(&a), Some(&b)) = (of.get(i), of.get(j)) {
-        if let Some(slot) = of.get_mut(i) {
-            *slot = b;
-        }
-        if let Some(slot) = of.get_mut(j) {
-            *slot = a;
         }
     }
 }

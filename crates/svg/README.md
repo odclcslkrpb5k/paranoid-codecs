@@ -19,8 +19,8 @@ what is not drawn yet, or a picture outside the file.
 
 | | |
 |---|---|
-| Now | paths and basic shapes, fill, stroke, dashes; gradients; patterns; markers; clip paths, masks, blending; filters; PNG, JPEG, GIF and SVG images in `data:` addresses; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; text from left to right, along paths too; style sheets, `style`, `important`; colours of CSS 3 and 4 |
-| Next | text from right to left, from top to bottom, with marks; variable and coloured fonts; WebP images |
+| Now | paths and basic shapes, fill, stroke, dashes; gradients; patterns; markers; clip paths, masks, blending; filters; PNG, JPEG, GIF and SVG images in `data:` addresses; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; text in both directions, along paths too; style sheets, `style`, `important`; colours of CSS 3 and 4 |
+| Next | text from top to bottom; variable and coloured fonts; WebP images |
 
 The scoreboard is resvg's own test suite: 1820 small drawings, each with its picture
 (`tests/suite.rs`). `tests/suite-not-yet.txt` lists those that wait for a later stage;
@@ -66,8 +66,7 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
   them out (`Given::of`). *Why:* a `use` may bring one element in thousands of times. Found by the clock:
   a gradient of long values took 60 ns a unit, for 4 allowed.
 - **Text that needs more than is done here is drawn as well as it can be,** and the picture says it is not
-  whole: Arabic, Indic scripts, marks put on letters, vertical text, small capitals, variable and
-  coloured fonts.
+  whole: Indic scripts, vertical text, variable and coloured fonts.
 - **Letters are shaped by runs of one font and size.** *Why:* as browsers do; resvg also kerns across them.
 - **A place along a path is exact.** resvg finds it to within half a unit, so its letters stand a little
   otherwise there; `tests/suite-differs.txt` says by how much at most.
@@ -94,3 +93,7 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
   coarser and the picture says it is not whole. Straight and of whole pixels, its edges stay sharp.
 - **`context-fill` in what a `use` brings in is measured by a box found once,** and only when the file has such a
   paint: finding it for each `use` within another would double the work at every level.
+- **Text is set in stretches of some 500 characters,** parted at spaces. *Why:* each letter joined moves all
+  after it, which for a book in one element would be the square of its length.
+- **`dx` and `dy` add up in the order text is written,** and letters are then put in the order they are seen (SVG 2,
+  11.5). Text from right to left starts at the right.

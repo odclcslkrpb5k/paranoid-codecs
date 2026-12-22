@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_font::{Error, Face, Fuel, Glyph, Outline, cff, truetype};
+use paranoid_font::{Char, Error, Face, Fuel, Outline, Shaping, cff, truetype};
 
 fn check(read: impl Fn(&mut Fuel) -> Result<Outline, Error>) {
     let mut fuel = Fuel::new(1 << 12);
@@ -35,21 +35,34 @@ fuzz_target!(|data: &[u8]| {
         let mut names = 0;
         face.families(|name| names += name.count());
         assert!(names <= 1024 * 65_535);
-        let glyphs = |fuel: &mut Fuel| {
-            let ids = data.iter().take(24).map(|&byte| u16::from(byte % 8));
-            let glyph = |(cluster, id)| Glyph {
-                id,
-                cluster,
-                advance: face.advance(id).into(),
-                apart: cluster % 5 == 4,
-            };
-            let mut glyphs: Vec<Glyph> = ids.enumerate().map(glyph).collect();
-            let before = glyphs.len();
-            let result = face.shape(&mut glyphs, a & 8 == 0, a & 16 == 0, fuel);
-            assert!(glyphs.len() <= before && glyphs.is_sorted_by_key(|g| g.cluster));
-            (glyphs, result)
+        // Letters, marks and joiners, and whatever else the bytes come to.
+        let some = [
+            'A', 'B', 'x', 'f', 'i', '\u{301}', '\u{323}', 'ا', 'ب', 'ل', '\u{64E}', '\u{200D}',
+            '\u{200C}', '(',
+        ];
+        let chars = data.iter().take(24).zip(0..).map(|(&byte, cluster)| Char {
+            c: some.get(usize::from(byte)).copied().unwrap_or(char::from(byte)),
+            cluster,
+            apart: byte & 0x60 == 0x60,
+        });
+        let text: Vec<Char> = chars.collect();
+        let how = Shaping {
+            script: if a & 32 == 0 { *b"arab" } else { *b"latn" },
+            backward: a & 4 == 0,
+            ligatures: a & 8 == 0,
+            kerning: a & 16 == 0,
+            small_capitals: a & 2 == 0,
         };
-        assert_eq!(glyphs(&mut Fuel::new(1 << 12)), glyphs(&mut Fuel::new(1 << 12)));
+        let glyphs = |fuel: &mut Fuel| face.shape(&text, how, fuel);
+        let shaped = glyphs(&mut Fuel::new(1 << 13));
+        assert_ne!(shaped, Err(Error::OutOfMemory));
+        if let Ok(shaped) = &shaped {
+            assert!(
+                shaped.len() <= text.len() * 16 + 256
+                    && shaped.iter().all(|g| g.cluster < text.len())
+            );
+        }
+        assert_eq!(glyphs(&mut Fuel::new(1 << 13)), shaped);
         check(|fuel| face.outline(gid, fuel));
     }
     if let Ok(font) = cff::Font::parse(data) {

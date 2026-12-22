@@ -65,7 +65,7 @@ fn font(family: &str, bold: bool, letters: &str) -> Vec<u8> {
     set(&mut post, 10, 200);
     let glyph = |c: char| match c {
         ' ' => 1u32,
-        'B' => 3,
+        'B' | 'ب' => 3,
         'C' => 4,
         _ => 2,
     };
@@ -472,15 +472,49 @@ fn fonts_are_asked_for_once_and_no_more_than_work_allows() {
 }
 
 #[test]
+fn text_from_right_to_left_is_seen_so() {
+    // `ا` is as high as `A`, `ب` as wide as `B`; neither joins in this font.
+    let file = font("Box", false, "ABC اب(");
+    let mut fonts = Library::new();
+    fonts.add(&file).unwrap();
+    let seen = |attributes: &str, inside: &str| {
+        let image = try_with(
+            &fonts,
+            &format!("<text y='20' {attributes}>{inside}</text>"),
+            Limits::default(),
+        );
+        let image = image.unwrap();
+        assert!(image.complete, "{inside}");
+        (runs(&image, 12), runs(&image, 18))
+    };
+    // `C` is seen only in the lower row.
+    let place = "x='20'";
+    assert_eq!(seen(place, "اC"), (vec![(20, 30)], vec![(20, 40)]));
+    let (upper, lower) = seen(place, "ا C");
+    assert_eq!((upper, lower), (vec![(20, 30)], vec![(20, 30), (40, 50)]));
+    // Two words from right to left: the first is on the right.
+    let (upper, _) = seen(place, "<tspan font-size='10'>ا</tspan> <tspan fill='none'>ا</tspan>");
+    assert_eq!(upper, [(40, 50)]);
+    // What direction says: where a line begins, and the order of words of both kinds.
+    let right = "x='60' direction='rtl'";
+    assert_eq!(seen(right, "AA").0, [(40, 60)]);
+    assert_eq!(seen(&format!("{right} text-anchor='end'"), "AA").0, [(60, 80)]);
+    assert_eq!(seen(right, "A ا<tspan fill='none'>ا</tspan>").0, [(30, 40), (50, 60)]);
+    let turned = "x='20' direction='rtl' unicode-bidi='bidi-override' text-anchor='end'";
+    assert_eq!(seen(turned, "CAA"), (vec![(20, 40)], vec![(20, 50)]));
+    // Shifts add up as letters are written: the second and third are moved, the first is not.
+    let (upper, _) = seen("x='20' dx='0 -5'", "ااا");
+    assert_eq!(upper, [(20, 40), (45, 55)]);
+}
+
+#[test]
 fn what_text_cannot_do_yet_it_says() {
-    let file = font("Box", false, "ABCاب\u{301}");
+    let file = font("Box", false, "ABC\u{D15}\u{D4D}");
     let mut fonts = Library::new();
     fonts.add(&file).unwrap();
     for inside in [
-        "<text x='20' y='20'>اب</text>",
-        "<text x='20' y='20'>A\u{301}</text>",
+        "<text x='20' y='20'>\u{D15}\u{D4D}</text>",
         "<text x='20' y='20' writing-mode='tb'>A</text>",
-        "<text x='20' y='20' font-variant='small-caps'>A</text>",
     ] {
         assert!(!try_with(&fonts, inside, Limits::default()).unwrap().complete, "{inside}");
     }

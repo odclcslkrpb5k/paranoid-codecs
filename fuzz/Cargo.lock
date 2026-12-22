@@ -111,6 +111,9 @@ dependencies = [
 [[package]]
 name = "paranoid-font"
 version = "0.1.0"
+dependencies = [
+ "paranoid-unicode",
+]
 
 [[package]]
 name = "paranoid-gif"
@@ -157,6 +160,7 @@ dependencies = [
  "paranoid-jpeg",
  "paranoid-pixels",
  "paranoid-png",
+ "paranoid-unicode",
  "paranoid-vector",
  "paranoid-xml",
 ]
@@ -171,6 +175,10 @@ dependencies = [
  "paranoid-lzw",
  "paranoid-pixels",
 ]
+
+[[package]]
+name = "paranoid-unicode"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-vector"

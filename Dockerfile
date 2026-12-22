@@ -79,6 +79,13 @@ RUN : paranoid-codecs-dev \
  && chmod -R a+rX /opt/resvg-tests /opt/resvg-fonts /opt/resvg-resources \
  && rm -rf /tmp/resvg
 
+# Unicode's own test of the bidirectional algorithm (Unicode licence), for paranoid-unicode.
+RUN : paranoid-codecs-dev \
+ && mkdir /opt/unicode \
+ && curl -fsSL -o /opt/unicode/BidiCharacterTest.txt https://www.unicode.org/Public/15.0.0/ucd/BidiCharacterTest.txt \
+ && echo "3c423c301f7b8dc41b879062cbf01fd1b4ec2ea4826e20d276c44b52129a01b6  /opt/unicode/BidiCharacterTest.txt" | sha256sum -c - \
+ && chmod -R a+rX /opt/unicode
+
 # The standard's own gate tools (docs/tool-reviews.md), built from a reviewed commit: the
 # planted-bug runner, the panic inventory and the small checks. The gate refuses a commit here with
 # no review on record.

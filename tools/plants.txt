@@ -130,6 +130,10 @@ svg_filter_keeps_all|tests|FAIL .* many_and_nested_filters_end
 svg_picture_read_again|tests|FAIL .* a_picture_is_read_once
 svg_drawings_nest_free|tests|FAIL .* bombs_of_tiles_markers_and_pictures
 svg_tile_unbounded|tests|FAIL .* a_large_tile_is_no_larger_than_the_picture
+unicode_neighbours_as_changed|tests|FAIL .* every_case_of_unicodes
+unicode_table_altered|tests|FAIL .* (the_tables_are_what|characters_come_apart)
+font_lookups_nest_deep|tests|FAIL .* lookups_that_call_themselves_end
+font_grows_without_end|tests|FAIL .* a_row_grows_no_longer
 font_features_free|tests|FAIL .* a_lookup_asked_for_often_is_done_once
 font_components_free|tests|FAIL .* components_are_paid_for_however_little_they_draw
 font_accent_by_the_wrong_number|tests|FAIL .* an_accented_glyph_is_composed_from_two

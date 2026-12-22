@@ -1,0 +1,102 @@
+#!/usr/bin/env perl
+# Writes crates/unicode/src/tables.rs from the Unicode data Perl carries (15.0 in the build image).
+# paranoid-unicode's tests run it and compare.
+use strict;
+use warnings;
+use Unicode::Normalize qw(NFC NFD);
+use Unicode::UCD qw(charinfo prop_invmap);
+
+binmode STDOUT, ':utf8';
+printf "//! Made by tools/unicode-tables from Unicode %s. Not to be written by hand.\n\n", Unicode::UCD::UnicodeVersion();
+print "use crate::{Bidi, Joining};\n";
+
+# Where each run of characters begins that have one value, and the value.
+sub ranges {
+  my ($property, $name, $doc, $type, $value) = @_;
+  my ($starts, $values) = prop_invmap($property);
+  my (@rows, $last);
+  for my $i (0 .. $#$starts) {
+    last if $starts->[$i] > 0x10FFFF;
+    my $v = $value->($values->[$i]);
+    next if defined $last && $last eq $v;
+    $last = $v;
+    push @rows, sprintf '(0x%X, %s)', $starts->[$i], $v;
+  }
+  table($name, $doc, "(u32, $type)", @rows);
+}
+
+sub table {
+  my ($name, $doc, $type, @rows) = @_;
+  print "\n/// $doc\npub(crate) static $name: &[$type] = &[\n";
+  my $line = '   ';
+  for my $row (@rows) {
+    if (length("$line $row,") > 100) {
+      print "$line\n";
+      $line = '   ';
+    }
+    $line .= " $row,";
+  }
+  print "$line\n];\n";
+}
+
+ranges('Bidi_Class', 'BIDI', 'The bidirectional class from each character on.', 'Bidi', sub { "Bidi::$_[0]" });
+my %joining = (U => 'None', C => 'Causing', D => 'Dual', L => 'Left', R => 'Right', T => 'Transparent');
+ranges('Joining_Type', 'JOINING', 'How letters join, from each character on.', 'Joining',
+  sub { "Joining::" . ($joining{$_[0]} // die "joining type $_[0]") });
+ranges('Canonical_Combining_Class', 'COMBINING', 'The combining class from each character on.', 'u8', sub { $_[0] });
+ranges('General_Category', 'MARKS', 'Whether characters are marks, from each on.', 'bool',
+  sub { $_[0] =~ /^M/ ? 'true' : 'false' });
+
+# Scripts by the tags fonts have for them (OpenType's registry: mostly ISO 15924's in small letters).
+my %tag = (Hiragana => 'kana', Lao => 'lao ', Yi => 'yi  ', Nko => 'nko ', Vai => 'vai ');
+ranges('Script', 'SCRIPTS', 'The script from each character on, as the tag fonts have for it.', '[u8; 4]', sub {
+  my $long = ucfirst lc $_[0];
+  my $short = (Unicode::UCD::prop_value_aliases('Script', $_[0]))[0];
+  return "*b\"" . ($tag{$long} // lc $short) . "\"";
+});
+
+# Characters that show nothing by themselves.
+ranges('Default_Ignorable_Code_Point', 'IGNORABLE', 'Whether characters show nothing, from each on.', 'bool',
+  sub { $_[0] eq 'Y' ? 'true' : 'false' });
+
+# Pairs of characters.
+sub pairs {
+  my ($property) = @_;
+  my ($starts, $values, undef, $default) = prop_invmap($property);
+  my @pairs;
+  for my $i (0 .. $#$starts) {
+    my $v = $values->[$i];
+    next if $v eq '' || $v eq $default;
+    my $end = $i < $#$starts ? $starts->[$i + 1] - 1 : $starts->[$i];
+    for my $c ($starts->[$i] .. $end) {
+      push @pairs, [$c, $v];
+    }
+  }
+  return @pairs;
+}
+table('MIRRORED', 'What a character looks like from right to left, where that is another one.', '(u32, u32)',
+  map { sprintf '(0x%X, 0x%X)', @$_ } pairs('Bidi_Mirroring_Glyph'));
+my %opens;
+{
+  my ($starts, $kinds) = prop_invmap('Bidi_Paired_Bracket_Type');
+  for my $i (grep { lc(substr $kinds->[$_], 0, 1) eq 'o' } 0 .. $#$starts) {
+    $opens{$_} = 1 for $starts->[$i] .. $starts->[$i + 1] - 1;
+  }
+}
+table('BRACKETS', 'Brackets: what each is paired with, and whether it opens.', '(u32, u32, bool)',
+  map { sprintf '(0x%X, 0x%X, %s)', @$_, $opens{$_->[0]} ? 'true' : 'false' } pairs('Bidi_Paired_Bracket'));
+
+# Canonical decompositions, one step each, and which of them are put together again. (Hangul's are
+# worked out, not looked up.)
+my (@split, @joined);
+for my $c (0 .. 0x10FFFF) {
+  next if $c >= 0xAC00 && $c <= 0xD7A3 || $c >= 0xD800 && $c <= 0xDFFF;
+  my $all = NFD(chr $c);
+  next if $all eq chr $c;
+  my ($first, $last) = map { hex } split / /, charinfo($c)->{decomposition};
+  push @split, sprintf '(0x%X, 0x%X, 0x%X)', $c, $first, $last // 0;
+  push @joined, [$first, $last, $c] if defined $last && NFC($all) eq chr $c;
+}
+table('DECOMPOSED', 'Characters that are two others, or one (then 0).', '(u32, u32, u32)', @split);
+table('COMPOSED', 'Two characters that are one, in their order.', '(u32, u32, u32)',
+  map { sprintf '(0x%X, 0x%X, 0x%X)', @$_ } sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @joined);

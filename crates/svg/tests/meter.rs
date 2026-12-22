@@ -222,6 +222,11 @@ fn classes() -> Vec<(&'static str, String)> {
             ),
         ),
         ("a long text", format!("<text>{}</text>", many(50_000, "Abc de "))),
+        ("a long text in Arabic", format!("<text font-family='Amiri'>{}</text>", many(3000, "السلام عليكم "))),
+        ("both directions", format!("<text font-family='Amiri'>{}</text>", many(5000, "aب1 "))),
+        ("directions in directions", format!("<text>{}</text>", many(40_000, "\u{2067}a\u{2066}"))),
+        ("marks on marks", format!("<text>a{}</text>", many(50_000, "\u{301}\u{323}"))),
+        ("small texts in Arabic", many(3000, "<text font-family='Amiri'>ا</text>")),
         ("many texts", many(20_000, "<text x='5' y='9'>A</text>")),
         ("tspans", format!("<text>{}</text>", many(20_000, "<tspan>A</tspan>"))),
         (

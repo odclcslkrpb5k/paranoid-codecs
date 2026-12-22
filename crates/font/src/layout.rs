@@ -1,50 +1,84 @@
-//! OpenType layout, as far as simple scripts need it: glyphs put in the place of others (`GSUB`:
-//! single and ligature substitutions) and pairs moved together or apart (`GPOS`, or the older
-//! `kern`).
+//! OpenType layout (`GDEF`, `GSUB`, `GPOS`, and the older `kern`): which glyphs a run of characters of
+//! one script and direction becomes, and where each stands. What each lookup does is in apply.rs.
 
+use crate::apply::{Buffer, Item, STOPS_AT_JOINERS, Which};
 use crate::reader::Reader;
-use crate::{Error, Fuel};
+use crate::{Error, Fuel, push};
+use paranoid_unicode::{
+    Joining, combining_class, compose, decompose, is_ignorable, is_mark, joining, mirrored, sort,
+};
 
-/// The most lookups one feature list may ask for.
-const MAX_LOOKUPS: usize = 64;
+/// The most lookups all features together may ask for.
+const MAX_LOOKUPS: usize = 4096;
+/// The most glyphs a run may become, for each of its characters, and some.
+const GROWTH: usize = 16;
 
-/// A glyph on its way to be placed.
+/// A character to be set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Char {
+    pub c: char,
+    /// Its number, which its glyphs carry.
+    pub cluster: usize,
+    /// It may not be joined into one glyph with the one before it.
+    pub apart: bool,
+}
+
+/// How a run is set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "each a choice by itself")]
+pub struct Shaping {
+    /// OpenType's tag for the script: `latn`, `arab`.
+    pub script: [u8; 4],
+    /// From right to left: glyphs come out the way they are seen, the last character's first.
+    pub backward: bool,
+    pub ligatures: bool,
+    pub kerning: bool,
+    pub small_capitals: bool,
+}
+
+/// A glyph in its place, in font units.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Glyph {
     pub id: u16,
     /// Which character it stands for: the first, when it stands for several.
     pub cluster: usize,
-    /// How far it moves the next, in font units.
+    /// How far it moves the next.
     pub advance: i32,
-    /// It may not be joined with the one before it.
-    pub apart: bool,
+    /// How far from its place it stands, across and up.
+    pub offset: (i32, i32),
+    /// It stands on or under another.
+    pub mark: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Layout<'a> {
-    gsub: &'a [u8],
-    gpos: &'a [u8],
-    kern: &'a [u8],
+    pub(crate) gdef: &'a [u8],
+    pub(crate) gsub: &'a [u8],
+    pub(crate) gpos: &'a [u8],
+    pub(crate) kern: &'a [u8],
 }
 
 /// Reads a word at `at`.
-fn word(table: &[u8], at: usize) -> Option<u16> {
+pub(crate) fn word(table: &[u8], at: usize) -> Option<u16> {
     Reader::at(table, at).ok()?.u16_be().ok()
 }
 
 /// What the offset at `at`, from the table's beginning, leads to.
-fn follow(table: &[u8], at: usize) -> Option<&[u8]> {
+pub(crate) fn follow(table: &[u8], at: usize) -> Option<&[u8]> {
     let offset = usize::from(word(table, at)?);
     if offset == 0 { None } else { table.get(offset..) }
 }
 
 /// Where the `i`th of things of `size` bytes from `from` on is.
-fn nth(from: usize, i: usize, size: usize) -> usize {
+pub(crate) fn nth(from: usize, i: usize, size: usize) -> usize {
     from.saturating_add(i.saturating_mul(size))
 }
 
 /// Finds among `count` things in order by `compare`.
-fn search(count: usize, compare: impl Fn(usize) -> Option<std::cmp::Ordering>) -> Option<usize> {
+pub(crate) fn search(
+    count: usize,
+    compare: impl Fn(usize) -> Option<std::cmp::Ordering>,
+) -> Option<usize> {
     let (mut low, mut high) = (0usize, count);
     while low < high {
         let mid = low.midpoint(high);
@@ -58,7 +92,7 @@ fn search(count: usize, compare: impl Fn(usize) -> Option<std::cmp::Ordering>) -
 }
 
 /// Whether `glyph` is in the range that begins at `at`: its first and last glyph.
-fn in_range(table: &[u8], at: usize, glyph: u16) -> Option<std::cmp::Ordering> {
+pub(crate) fn in_range(table: &[u8], at: usize, glyph: u16) -> Option<std::cmp::Ordering> {
     let (first, last) = (word(table, at)?, word(table, at.saturating_add(2))?);
     Some(if last < glyph {
         std::cmp::Ordering::Less
@@ -70,7 +104,7 @@ fn in_range(table: &[u8], at: usize, glyph: u16) -> Option<std::cmp::Ordering> {
 }
 
 /// The number of `glyph` in a coverage table, if it is there.
-fn coverage(table: &[u8], glyph: u16) -> Option<usize> {
+pub(crate) fn coverage(table: &[u8], glyph: u16) -> Option<usize> {
     let count = usize::from(word(table, 2)?);
     match word(table, 0)? {
         1 => search(count, |i| Some(word(table, nth(4, i, 2))?.cmp(&glyph))),
@@ -85,7 +119,7 @@ fn coverage(table: &[u8], glyph: u16) -> Option<usize> {
 }
 
 /// The class of `glyph` in a class table: 0 when it is not there.
-fn class(table: &[u8], glyph: u16) -> usize {
+pub(crate) fn class(table: &[u8], glyph: u16) -> usize {
     let read = || -> Option<u16> {
         match word(table, 0)? {
             1 => {
@@ -103,282 +137,453 @@ fn class(table: &[u8], glyph: u16) -> usize {
     usize::from(read().unwrap_or(0))
 }
 
-/// The lookups some features ask for, in order.
-struct Lookups {
-    all: [u16; MAX_LOOKUPS],
-    len: usize,
+/// Which glyphs a lookup is for: all, or those whose character stands so among those it joins.
+const ALL: u8 = 1;
+const ALONE: u8 = 2;
+const LAST: u8 = 4;
+const BETWEEN: u8 = 8;
+const FIRST: u8 = 16;
+
+/// Features, each with the glyphs it is for.
+type Features = [([u8; 4], u8)];
+
+/// The lookups `features` ask for in a table, in the font's order, each once, with the glyphs it is for.
+fn lookups(
+    table: &[u8],
+    script: [u8; 4],
+    features: &Features,
+    fuel: &mut Fuel,
+) -> Result<Vec<(u16, u8)>, Error> {
+    let mut all: Vec<(u16, u8)> = Vec::new();
+    let (Some(language), Some(list)) = (language(table, script, fuel)?, follow(table, 6)) else {
+        return Ok(all);
+    };
+    let mut add = |number: u16, only: Option<u8>, fuel: &mut Fuel| -> Result<(), Error> {
+        let at = nth(2, usize::from(number), 6);
+        let tag = list.get(at..).and_then(|one| one.first_chunk::<4>());
+        let found =
+            features.iter().find(|feature| Some(&feature.0) == tag).map(|feature| feature.1);
+        let Some(mask) = only.or(found) else { return Ok(()) };
+        let Some(feature) = follow(list, at.saturating_add(4)) else { return Ok(()) };
+        for j in 0..usize::from(word(feature, 2).unwrap_or(0)) {
+            fuel.spend(4)?;
+            let Some(lookup) = word(feature, nth(4, j, 2)) else { break };
+            if all.len() < MAX_LOOKUPS {
+                push(&mut all, (lookup, mask))?;
+            }
+        }
+        Ok(())
+    };
+    // (One that a script cannot do without is asked for by no name.)
+    if let Some(needed) = word(language, 2).filter(|&needed| needed != 0xFFFF)
+        && features.iter().any(|feature| &feature.0 == b"ccmp" || &feature.0 == b"mark")
+    {
+        add(needed, Some(ALL), fuel)?;
+    }
+    for i in 0..usize::from(word(language, 4).unwrap_or(0)) {
+        fuel.spend(1)?;
+        let Some(number) = word(language, nth(6, i, 2)) else { break };
+        add(number, None, fuel)?;
+    }
+    sort(&mut all, |a, b| a <= b);
+    all.dedup_by(|again, kept| {
+        let same = again.0 == kept.0;
+        if same {
+            kept.1 |= again.1;
+        }
+        same
+    });
+    Ok(all)
 }
 
-impl Lookups {
-    /// Those `features` ask for, for the Latin script or whatever there is; none when a table is wrong.
-    fn new(table: &[u8], features: &[[u8; 4]], fuel: &mut Fuel) -> Result<Self, Error> {
-        let mut this = Self { all: [0; MAX_LOOKUPS], len: 0 };
-        let (Some(language), Some(list)) = (language(table, fuel)?, follow(table, 6)) else {
-            return Ok(this);
-        };
-        for i in 0..usize::from(word(language, 4).unwrap_or(0)) {
-            fuel.spend(1)?;
-            let Some(number) = word(language, nth(6, i, 2)) else { break };
-            let at = nth(2, usize::from(number), 6);
-            let tag = list.get(at..).and_then(|one| one.first_chunk::<4>());
-            if tag.is_none_or(|tag| !features.contains(tag)) {
-                continue;
-            }
-            let Some(feature) = follow(list, at.saturating_add(4)) else { continue };
-            for j in 0..usize::from(word(feature, 2).unwrap_or(0)) {
-                fuel.spend(4)?;
-                let Some(lookup) = word(feature, nth(4, j, 2)) else { break };
-                this.add(lookup);
-            }
-        }
-        Ok(this)
-    }
-
-    /// Puts one where it belongs: they are done in the order of the font's list, whatever feature asks
-    /// for them, and once.
-    fn add(&mut self, lookup: u16) {
-        let known = self.all.get(..self.len).unwrap_or_default();
-        let at = known.partition_point(|&other| other < lookup);
-        if known.get(at) == Some(&lookup) || self.len >= MAX_LOOKUPS {
-            return;
-        }
-        self.len = self.len.saturating_add(1);
-        // All from there on move up by one.
-        let mut moved = lookup;
-        for slot in self.all.iter_mut().take(self.len).skip(at) {
-            std::mem::swap(slot, &mut moved);
-        }
-    }
-
-    fn iter(&self) -> impl Iterator<Item = u16> {
-        self.all.into_iter().take(self.len)
-    }
-}
-
-/// The table's list of features for text in no language of note.
-fn language<'t>(table: &'t [u8], fuel: &mut Fuel) -> Result<Option<&'t [u8]>, Error> {
+/// The table's list of features for text of a script in no language of note.
+fn language<'t>(
+    table: &'t [u8],
+    script: [u8; 4],
+    fuel: &mut Fuel,
+) -> Result<Option<&'t [u8]>, Error> {
     let Some(scripts) = follow(table, 4) else { return Ok(None) };
     let count = usize::from(word(scripts, 0).unwrap_or(0));
     fuel.spend_usize(count)?;
-    let named = |tag: &[u8; 4]| {
+    let named = |tag: [u8; 4]| {
         let mut all = (0..count).map(|i| nth(2, i, 6));
-        let at = all.find(|&at| scripts.get(at..).is_some_and(|one| one.starts_with(tag)))?;
+        let at = all.find(|&at| scripts.get(at..).is_some_and(|one| one.starts_with(&tag)))?;
         follow(scripts, at.saturating_add(4))
     };
-    Ok(named(b"latn").or_else(|| named(b"DFLT")).and_then(|script| follow(script, 0)))
+    let mut tags = [script, *b"DFLT", *b"dflt", *b"latn"].into_iter();
+    Ok(tags.find_map(named).and_then(|script| follow(script, 0)))
 }
 
-/// The kind of the lookup numbered `i`, and its parts.
-fn lookup(table: &[u8], i: u16) -> Option<(&[u8], u16)> {
-    let list = follow(table, 8)?;
-    let count = word(list, 0)?;
-    let lookup = follow(list, nth(2, usize::from(i.min(count)), 2))?;
-    (i < count).then_some((lookup, word(lookup, 0)?))
-}
-
-/// A part of a lookup, with its kind; one in an extension is looked through to.
-fn part(lookup: &[u8], kind: u16, i: usize, extension: u16) -> Option<(&[u8], u16)> {
-    let part = follow(lookup, nth(6, i, 2))?;
-    if kind != extension {
-        return Some((part, kind));
+/// Where Arabic marks stand among each other in fonts, which is not quite by Unicode's classes: the
+/// one for a doubled letter goes before vowels.
+fn order_of(c: char) -> u8 {
+    match combining_class(c) {
+        27 => 28,
+        28 => 29,
+        29 => 30,
+        30 => 31,
+        31 => 32,
+        32 => 33,
+        33 => 27,
+        class => class,
     }
-    let mut r = Reader::at(part, 4).ok()?;
-    Some((part.get(r.offset().ok()?..)?, word(part, 2)?))
+}
+
+/// A mark, and what it is sorted by: its order among others, and its place.
+type Mark = (u8, usize, Char);
+
+/// Puts marks in their order. Those of class 0 stay where they are, and others do not pass them.
+fn sort_marks(marks: &mut [Mark], arabic: bool) {
+    let mut from = 0usize;
+    while from < marks.len() {
+        let rest = marks.get_mut(from..).unwrap_or_default();
+        let len = rest.iter().position(|mark| mark.0 == 0).unwrap_or(rest.len());
+        let part = rest.get_mut(..len).unwrap_or_default();
+        sort(part, |a, b| (a.0, a.1) <= (b.0, b.1));
+        if arabic && small_ones(part) {
+            sort(part, |a, b| (a.0, a.1) <= (b.0, b.1));
+        }
+        from = from.saturating_add(len).saturating_add(1);
+    }
+}
+
+/// Arabic marks that are part of their letter go before all others, those below first (UTR 53): gives
+/// them that order, and says whether there are any.
+fn small_ones(marks: &mut [Mark]) -> bool {
+    // Hamzas and the like: UTR 53's modifier combining marks.
+    const PARTS: &[u32] = &[
+        0x654, 0x655, 0x658, 0x6DC, 0x6E3, 0x6E7, 0x6E8, 0x8CA, 0x8CB, 0x8CD, 0x8CE, 0x8CF, 0x8D3,
+        0x8F3,
+    ];
+    let mut any = false;
+    for (class, order) in [(220, 1), (230, 2)] {
+        // (Only those that come first of their class.)
+        let own = marks.iter_mut().skip_while(|mark| mark.0 != class);
+        for mark in own.take_while(|m| m.0 == class && PARTS.contains(&u32::from(m.2.c))) {
+            mark.0 = order;
+            any = true;
+        }
+    }
+    any
 }
 
 impl<'a> Layout<'a> {
-    pub(crate) fn new(gsub: &'a [u8], gpos: &'a [u8], kern: &'a [u8]) -> Self {
-        Self { gsub, gpos, kern }
+    /// The class `GDEF` gives a glyph: 1 is a letter, 2 a ligature, 3 a mark, 4 a part.
+    pub(crate) fn class_of(&self, id: u16) -> Option<usize> {
+        follow(self.gdef, 4).map(|table| class(table, id))
     }
 
-    pub(crate) fn shape(
-        &self,
-        glyphs: &mut Vec<Glyph>,
-        ligatures: bool,
-        kerning: bool,
-        advance: impl Fn(u16) -> u16,
+    /// Characters as glyphs: marks in their order, and letters with marks as one where the font has
+    /// that, or apart where it has not.
+    fn characters(
+        text: &[Char],
+        how: Shaping,
+        glyph: &impl Fn(char) -> Option<u16>,
         fuel: &mut Fuel,
-    ) -> Result<(), Error> {
-        // What every text has, and what letters set apart do not.
-        let features: &[[u8; 4]] = if ligatures {
-            &[*b"ccmp", *b"locl", *b"rlig", *b"liga", *b"clig"]
-        } else {
-            &[*b"ccmp", *b"locl", *b"rlig"]
-        };
-        for i in Lookups::new(self.gsub, features, fuel)?.iter() {
-            if let Some((lookup, kind)) = lookup(self.gsub, i) {
-                substitute(lookup, kind, glyphs, &advance, fuel)?;
+    ) -> Result<Vec<(Char, u16)>, Error> {
+        let mut out: Vec<(Char, u16)> = Vec::new();
+        let mut marks: Vec<Mark> = Vec::new();
+        let mut own_marks: Vec<Char> = Vec::new();
+        let mut rest = text;
+        while let Some((&own, after)) = rest.split_first() {
+            fuel.spend(8)?;
+            // A letter, and the marks on it; or marks on nothing.
+            let bare = is_mark(own.c);
+            let count = after.iter().position(|char| !is_mark(char.c)).unwrap_or(after.len());
+            let (on, after) = after.split_at_checked(count).unwrap_or_default();
+            rest = after;
+            fuel.spend_usize(count.saturating_mul(8))?;
+            // What it has on it already is sorted with the others.
+            let mut own = own;
+            own_marks.clear();
+            if bare {
+                push(&mut own_marks, own)?;
+            } else if count > 0 {
+                while let Some((first, Some(last))) = decompose(own.c)
+                    && is_mark(last)
+                {
+                    push(&mut own_marks, Char { c: last, ..own })?;
+                    own.c = first;
+                }
+            }
+            marks.clear();
+            for &mark in own_marks.iter().rev().chain(on) {
+                let place = marks.len();
+                push(&mut marks, (order_of(mark.c), place, mark))?;
+            }
+            sort_marks(&mut marks, how.script == *b"arab");
+            if bare {
+                for &(_, _, mark) in &marks {
+                    Self::letter(mark, glyph, &mut out, 0)?;
+                }
+                continue;
+            }
+            let mut first = own;
+            if how.backward {
+                first.c = Some(mirrored(own.c)).filter(|&c| glyph(c).is_some()).unwrap_or(own.c);
+            }
+            let from = out.len();
+            Self::letter(first, glyph, &mut out, 0)?;
+            for &(_, _, mark) in &marks {
+                // Put together with the letter, if it stands right on it, or past marks of a lower class.
+                let last = out.last().map_or(0, |(char, _)| combining_class(char.c));
+                let near = out.len() == from.saturating_add(1)
+                    || (last != 0 && last < combining_class(mark.c));
+                let whole = out
+                    .get(from)
+                    .filter(|_| near && !mark.apart)
+                    .and_then(|(letter, _)| compose(letter.c, mark.c))
+                    .and_then(|c| Some((c, glyph(c)?)));
+                if let (Some((c, id)), Some(letter)) = (whole, out.get_mut(from)) {
+                    letter.0.c = c;
+                    letter.1 = id;
+                } else {
+                    Self::letter(mark, glyph, &mut out, 0)?;
+                }
             }
         }
-        if !kerning {
-            return Ok(());
+        Ok(out)
+    }
+
+    /// Adds a character's glyph, or those of its parts when the font has only them.
+    fn letter(
+        char: Char,
+        glyph: &impl Fn(char) -> Option<u16>,
+        out: &mut Vec<(Char, u16)>,
+        depth: u8,
+    ) -> Result<(), Error> {
+        if let Some(id) = glyph(char.c) {
+            return push(out, (char, id));
         }
-        let pairs = Lookups::new(self.gpos, &[*b"kern"], fuel)?;
-        if pairs.len == 0 {
-            return self.old_kerning(glyphs, fuel);
+        // (No character comes apart in more than four steps.)
+        if depth < 4
+            && let Some((first, last)) = decompose(char.c)
+            && last.is_none_or(|last| glyph(last).is_some())
+        {
+            let before = out.len();
+            Self::letter(Char { c: first, ..char }, glyph, out, depth.saturating_add(1))?;
+            if out.get(before).is_some_and(|(_, id)| *id != 0) {
+                if let Some((last, id)) = last.and_then(|last| Some((last, glyph(last)?))) {
+                    push(out, (Char { c: last, ..char }, id))?;
+                }
+                return Ok(());
+            }
+            out.truncate(before);
         }
-        for i in pairs.iter() {
-            if let Some((lookup, kind)) = lookup(self.gpos, i) {
-                for first in 0..glyphs.len() {
-                    fuel.spend(4)?;
-                    let next = glyphs.get(first.saturating_add(1)).map(|g| g.id);
-                    if let (Some(next), Some(glyph)) = (next, glyphs.get_mut(first)) {
-                        let moved = pair(lookup, kind, glyph.id, next, fuel)?;
-                        glyph.advance = glyph.advance.saturating_add(i32::from(moved));
-                    }
+        push(out, (char, 0))
+    }
+
+    /// Sets a run of characters.
+    pub(crate) fn shape(
+        &self,
+        text: &[Char],
+        how: Shaping,
+        glyph: &impl Fn(char) -> Option<u16>,
+        advance: &impl Fn(u16) -> u16,
+        fuel: &mut Fuel,
+    ) -> Result<Vec<Glyph>, Error> {
+        let characters = Self::characters(text, how, glyph, fuel)?;
+        let most = text.len().saturating_mul(GROWTH).saturating_add(256);
+        let mut buffer = Buffer::new(*self, most);
+        for &(char, id) in &characters {
+            let known = self.class_of(id);
+            // (Without `GDEF`, characters say which are marks.)
+            let class = known.unwrap_or(if is_mark(char.c) { 3 } else { 1 });
+            push(
+                &mut buffer.items,
+                Item {
+                    ignorable: is_ignorable(char.c),
+                    divides: char.c == '\u{200C}',
+                    joins: char.c == '\u{200D}',
+                    apart: char.apart,
+                    ..Item::new(id, char.cluster, class)
+                },
+            )?;
+        }
+        let joins = characters.iter().any(|(char, _)| {
+            !matches!(joining(char.c), Joining::None | Joining::Transparent | Joining::Causing)
+        });
+        if joins {
+            Self::join(&characters, &mut buffer.items);
+        }
+        self.substitute(&mut buffer, how, joins, fuel)?;
+        for item in &mut buffer.items {
+            item.advance = i32::from(advance(item.id));
+        }
+        self.place(&mut buffer, how, joins, fuel)?;
+        Self::finish(buffer, how, fuel)
+    }
+
+    /// Says of each letter which form it has, by those it joins on either side.
+    fn join(characters: &[(Char, u16)], items: &mut [Item]) {
+        let kind = |i: usize| characters.get(i).map_or(Joining::None, |(char, _)| joining(char.c));
+        // The last that is no mark, and whether it joins what follows it.
+        let mut last: Option<(usize, bool)> = None;
+        for i in 0..characters.len() {
+            let own = kind(i);
+            if own == Joining::Transparent {
+                continue;
+            }
+            let back = matches!(own, Joining::Dual | Joining::Right | Joining::Causing);
+            let on = matches!(own, Joining::Dual | Joining::Left | Joining::Causing);
+            let joined = back && last.is_some_and(|(_, on)| on);
+            if joined && let Some(before) = last.and_then(|(at, _)| items.get_mut(at)) {
+                before.mask = match before.mask {
+                    mask if mask & ALONE != 0 => ALL | FIRST,
+                    mask if mask & LAST != 0 => ALL | BETWEEN,
+                    mask => mask,
+                };
+            }
+            if let Some(item) = items.get_mut(i)
+                && !matches!(own, Joining::None | Joining::Causing)
+            {
+                item.mask = ALL | if joined { LAST } else { ALONE };
+            }
+            last = Some((i, on));
+        }
+    }
+
+    fn substitute(
+        &self,
+        buffer: &mut Buffer<'a>,
+        how: Shaping,
+        joins: bool,
+        fuel: &mut Fuel,
+    ) -> Result<(), Error> {
+        let ligatures = |tag: [u8; 4]| (tag, if how.ligatures { ALL } else { 0 });
+        let capitals = (*b"smcp", if how.small_capitals { ALL } else { 0 });
+        let side: [[u8; 4]; 2] =
+            if how.backward { [*b"rtla", *b"rtlm"] } else { [*b"ltra", *b"ltrm"] };
+        // Joined scripts are done step by step, each seeing what the one before has made.
+        let joined: [&Features; 8] = [
+            &[(side[0], ALL), (side[1], ALL), (*b"ccmp", ALL), (*b"locl", ALL), (*b"rvrn", ALL)],
+            &[(*b"isol", ALONE)],
+            &[(*b"fina", LAST)],
+            &[(*b"medi", BETWEEN)],
+            &[(*b"init", FIRST)],
+            &[(*b"rlig", ALL)],
+            &[(*b"calt", ALL)],
+            &[ligatures(*b"liga"), ligatures(*b"clig"), (*b"rclt", ALL), (*b"mset", ALL), capitals],
+        ];
+        let plain: [&Features; 2] = [
+            &[(*b"rvrn", ALL)],
+            &[
+                (side[0], ALL),
+                (side[1], ALL),
+                (*b"ccmp", ALL),
+                (*b"locl", ALL),
+                (*b"rlig", ALL),
+                (*b"rclt", ALL),
+                (*b"calt", ALL),
+                ligatures(*b"liga"),
+                ligatures(*b"clig"),
+                capitals,
+            ],
+        ];
+        for features in if joins { &joined[..] } else { &plain[..] } {
+            for (lookup, mask) in lookups(self.gsub, how.script, features, fuel)? {
+                if mask != 0 {
+                    // (Joined scripts say by joiners which form a letter has, not which are one.)
+                    let mask = if joins { mask | STOPS_AT_JOINERS } else { mask };
+                    buffer.run(Which::Forms, lookup, mask, fuel)?;
                 }
             }
         }
         Ok(())
     }
 
+    fn place(
+        &self,
+        buffer: &mut Buffer<'a>,
+        how: Shaping,
+        joins: bool,
+        fuel: &mut Fuel,
+    ) -> Result<(), Error> {
+        buffer.backward = how.backward;
+        let kerning = if how.kerning { ALL } else { 0 };
+        let features: [([u8; 4], u8); 5] = [
+            (*b"kern", kerning),
+            (*b"mark", ALL | STOPS_AT_JOINERS),
+            (*b"mkmk", ALL | STOPS_AT_JOINERS),
+            (*b"curs", ALL),
+            (*b"dist", ALL),
+        ];
+        let all = lookups(self.gpos, how.script, &features, fuel)?;
+        for &(lookup, mask) in &all {
+            if mask != 0 {
+                buffer.run(Which::Places, lookup, mask, fuel)?;
+            }
+        }
+        let own = lookups(self.gpos, how.script, &[(*b"kern", ALL)], fuel)?;
+        if how.kerning && own.is_empty() && !joins {
+            self.old_kerning(&mut buffer.items, how.backward, fuel)?;
+        }
+        Ok(())
+    }
+
+    /// The glyphs as they are seen, marks at their places on others.
+    fn finish(buffer: Buffer<'a>, how: Shaping, fuel: &mut Fuel) -> Result<Vec<Glyph>, Error> {
+        let mut items = buffer.items;
+        fuel.spend_usize(items.len())?;
+        for item in &mut items {
+            // Marks move nothing on.
+            if item.class == 3 {
+                item.advance = 0;
+            }
+        }
+        crate::apply::attach(&mut items, how.backward, fuel)?;
+        let mut out: Vec<Glyph> = Vec::new();
+        out.try_reserve_exact(items.len()).map_err(|_e| Error::OutOfMemory)?;
+        // (What shows nothing is left out, unless it has become something.)
+        let shown = items.iter().filter(|item| !item.ignorable);
+        out.extend(shown.map(|item| Glyph {
+            id: item.id,
+            cluster: item.cluster,
+            advance: item.advance,
+            offset: item.offset,
+            mark: item.class == 3,
+        }));
+        if how.backward {
+            out.reverse();
+        }
+        Ok(out)
+    }
+
     /// The `kern` table, of the one form in use: pairs in order.
-    fn old_kerning(&self, glyphs: &mut [Glyph], fuel: &mut Fuel) -> Result<(), Error> {
+    fn old_kerning(
+        &self,
+        items: &mut [Item],
+        backward: bool,
+        fuel: &mut Fuel,
+    ) -> Result<(), Error> {
         let table = self.kern;
         // (Version 0; the first table is across, of format 0.)
         if word(table, 0) != Some(0) || word(table, 8).is_none_or(|how| how & 0xFF07 != 1) {
             return Ok(());
         }
         let Some(count) = word(table, 10).map(usize::from) else { return Ok(()) };
-        for first in 0..glyphs.len() {
+        // From each letter to the next, marks passed over.
+        let mut last: Option<usize> = None;
+        for i in 0..items.len() {
             fuel.spend(4)?;
-            let next = glyphs.get(first.saturating_add(1)).map(|g| g.id);
-            let (Some(next), Some(glyph)) = (next, glyphs.get_mut(first)) else { continue };
-            let wanted = (glyph.id, next);
+            let Some(&item) = items.get(i) else { break };
+            if item.class == 3 {
+                continue;
+            }
+            let before = last.replace(i);
+            let Some(first) = before.and_then(|i| items.get(i)).copied() else { continue };
+            // (The table has them as they are seen.)
+            let wanted = if backward { (item.id, first.id) } else { (first.id, item.id) };
             let at = |i| nth(18, i, 6);
             let found = search(count, |i| {
                 Some((word(table, at(i))?, word(table, at(i).saturating_add(2))?).cmp(&wanted))
             });
             let moved = found.and_then(|i| word(table, at(i).saturating_add(4)));
-            glyph.advance =
-                glyph.advance.saturating_add(i32::from(moved.unwrap_or(0).cast_signed()));
+            if let Some(first) = before.and_then(|i| items.get_mut(i)) {
+                let moved = i32::from(moved.unwrap_or(0).cast_signed());
+                first.advance = first.advance.saturating_add(moved);
+            }
         }
         Ok(())
-    }
-}
-
-/// Does a substitution to every glyph it is for.
-fn substitute(
-    lookup: &[u8],
-    kind: u16,
-    glyphs: &mut Vec<Glyph>,
-    advance: &impl Fn(u16) -> u16,
-    fuel: &mut Fuel,
-) -> Result<(), Error> {
-    let parts = usize::from(word(lookup, 4).unwrap_or(0));
-    let mut at = 0usize;
-    while let Some(&glyph) = glyphs.get(at) {
-        for i in 0..parts {
-            fuel.spend(4)?;
-            let Some((part, kind)) = part(lookup, kind, i, 7) else { continue };
-            let Some(covered) = follow(part, 2).and_then(|table| coverage(table, glyph.id)) else {
-                continue;
-            };
-            let made = match kind {
-                1 => single(part, glyph.id, covered).map(|id| (id, 1)),
-                4 => ligature(part, covered, glyphs.get(at..).unwrap_or_default(), fuel)?,
-                _ => None,
-            };
-            if let Some((id, taken)) = made {
-                if let Some(slot) = glyphs.get_mut(at) {
-                    *slot = Glyph { id, advance: i32::from(advance(id)), ..glyph };
-                }
-                let from = at.saturating_add(1);
-                let to = at.saturating_add(taken).min(glyphs.len());
-                if from < to {
-                    fuel.spend_usize(glyphs.len().saturating_sub(at))?;
-                    glyphs.drain(from..to);
-                }
-                break;
-            }
-        }
-        at = at.saturating_add(1);
-    }
-    Ok(())
-}
-
-fn single(part: &[u8], glyph: u16, covered: usize) -> Option<u16> {
-    match word(part, 0)? {
-        1 => Some(glyph.wrapping_add(word(part, 4)?)),
-        2 => (covered < usize::from(word(part, 4)?)).then(|| word(part, nth(6, covered, 2)))?,
-        _ => None,
-    }
-}
-
-/// The ligature that `glyphs` begin with, and how many of them it takes.
-fn ligature(
-    part: &[u8],
-    covered: usize,
-    glyphs: &[Glyph],
-    fuel: &mut Fuel,
-) -> Result<Option<(u16, usize)>, Error> {
-    let Some(set) = follow(part, nth(6, covered, 2)) else { return Ok(None) };
-    if word(part, 4).is_none_or(|count| covered >= usize::from(count)) {
-        return Ok(None);
-    }
-    // Those that take the most come first.
-    for i in 0..usize::from(word(set, 0).unwrap_or(0)) {
-        fuel.spend(4)?;
-        let Some(one) = follow(set, nth(2, i, 2)) else { continue };
-        let (Some(id), Some(count)) = (word(one, 0), word(one, 2).map(usize::from)) else {
-            continue;
-        };
-        let Some(rest) = glyphs.get(1..count) else { continue };
-        fuel.spend_usize(count)?;
-        let alike =
-            |(i, glyph): (usize, &Glyph)| !glyph.apart && word(one, nth(4, i, 2)) == Some(glyph.id);
-        if (0..count).zip(rest).all(alike) {
-            return Ok(Some((id, count)));
-        }
-    }
-    Ok(None)
-}
-
-/// How much more `first` moves `next`.
-fn pair(lookup: &[u8], kind: u16, first: u16, next: u16, fuel: &mut Fuel) -> Result<i16, Error> {
-    for i in 0..usize::from(word(lookup, 4).unwrap_or(0)) {
-        fuel.spend(4)?;
-        let Some((part, 2)) = part(lookup, kind, i, 9) else { continue };
-        if let Some(moved) = pair_in(part, first, next) {
-            return Ok(moved);
-        }
-    }
-    Ok(0)
-}
-
-/// The same in one part; `None` when it does not have the pair.
-fn pair_in(part: &[u8], first: u16, next: u16) -> Option<i16> {
-    let covered = coverage(follow(part, 2)?, first)?;
-    let (one, two) = (word(part, 4)?, word(part, 6)?);
-    // Each value is as many words as its format has bits; the advance is the third.
-    let size = |format: u16| usize::try_from(format.count_ones()).unwrap_or(0).saturating_mul(2);
-    let before = size(one & 3);
-    let values = size(one).saturating_add(size(two));
-    let advance = |table: &[u8], at: usize| {
-        let moved = if one & 4 == 0 { 0 } else { word(table, at.saturating_add(before))? };
-        Some(moved.cast_signed())
-    };
-    match word(part, 0)? {
-        1 => {
-            if covered >= usize::from(word(part, 8)?) {
-                return None;
-            }
-            let set = follow(part, nth(10, covered, 2))?;
-            let each = values.saturating_add(2);
-            let count = usize::from(word(set, 0)?);
-            let i = search(count, |i| Some(word(set, nth(2, i, each))?.cmp(&next)))?;
-            advance(set, nth(4, i, each))
-        }
-        2 => {
-            let classes = (usize::from(word(part, 12)?), usize::from(word(part, 14)?));
-            let (a, b) =
-                (class(follow(part, 8)?, first), follow(part, 10).map_or(0, |t| class(t, next)));
-            if a >= classes.0 || b >= classes.1 {
-                return None;
-            }
-            let row = classes.1.saturating_mul(values);
-            advance(part, nth(nth(16, a, row), b, values))
-        }
-        _ => None,
     }
 }
