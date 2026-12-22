@@ -409,8 +409,8 @@ plant_svg_gradient_ends_lost() {
   sed -i 's/^        let ends = \[whole(mixed(first)), whole(mixed(last))\];$/        let ends = [whole(mixed(last)), whole(mixed(last))];/' crates/svg/src/gradient.rs
 }
 plant_svg_undrawn_in_silence() {
-  # Clip paths, masks and filters left out, and the picture called whole (2026-12-22).
-  sed -i 's/^        if undrawn\.into_iter()\.any(asks) || around {$/        if undrawn.into_iter().all(asks) || around {/' crates/svg/src/draw.rs
+  # A picture that cannot be had is left out, and the drawing called whole.
+  sed -i '/^        let Some((width, height)) = own else {$/,/^        };$/s/self\.complete = false;/self.complete \&= true;/' crates/svg/src/image.rs
 }
 plant_svg_clip_loops() {
   sed -i 's/^        if self\.within\.contains(&clip) {$/        if self.within.contains(\&clip) \&\& self.within.len() > 99 {/' crates/svg/src/apart.rs
@@ -446,6 +446,18 @@ plant_svg_filter_loops() {
 plant_svg_filter_keeps_all() {
   # Every picture a filter makes on its way is kept, however many.
   sed -i 's/^const MAX_HELD: usize = 24;$/const MAX_HELD: usize = 24_000;/' crates/svg/src/filter.rs
+}
+plant_svg_picture_read_again() {
+  # A picture a drawing carries is decoded anew each time it is shown.
+  sed -i 's/^        self\.pictures\.push_back(Kept { element, wanted, picture });$/        drop(Kept { element, wanted, picture });/' crates/svg/src/image.rs
+}
+plant_svg_drawings_nest_free() {
+  # A drawing carried within a drawing begins again with all the levels there are.
+  sed -i 's/^            max_depth: self\.limits\.max_depth\.saturating_sub(place\.depth)\.saturating_sub(LEVELS),$/            max_depth: self.limits.max_depth + 0 * (place.depth + LEVELS),/' crates/svg/src/image.rs
+}
+plant_svg_tile_unbounded() {
+  # A pattern's tile is made as large as the file says.
+  sed -i 's/^            let most = most\.saturating_mul(2);$/            let most = most.saturating_mul(2000);/' crates/svg/src/paint.rs
 }
 # Fonts (docs/plan.md §4.1j).
 plant_font_components_free() {

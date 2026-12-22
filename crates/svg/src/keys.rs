@@ -65,6 +65,7 @@ keys! {
     Height "height" false
     Href "href" false
     Id "id" false
+    ImageRendering "image-rendering" true
     In "in" false
     In2 "in2" false
     Intercept "intercept" false
@@ -83,6 +84,9 @@ keys! {
     MarkerEnd "marker-end" true
     MarkerMid "marker-mid" true
     MarkerStart "marker-start" true
+    MarkerHeight "markerHeight" false
+    MarkerUnits "markerUnits" false
+    MarkerWidth "markerWidth" false
     Mask "mask" true
     MaskType "mask-type" true
     MaskContentUnits "maskContentUnits" false
@@ -94,10 +98,14 @@ keys! {
     Opacity "opacity" true
     Operator "operator" false
     Order "order" false
+    Orient "orient" false
     Overflow "overflow" true
     PaintOrder "paint-order" true
     Path "path" false
     PathLength "pathLength" false
+    PatternContentUnits "patternContentUnits" false
+    PatternTransform "patternTransform" false
+    PatternUnits "patternUnits" false
     Points "points" false
     PointsAtX "pointsAtX" false
     PointsAtY "pointsAtY" false
@@ -107,6 +115,8 @@ keys! {
     PrimitiveUnits "primitiveUnits" false
     R "r" false
     Radius "radius" false
+    RefX "refX" false
+    RefY "refY" false
     RequiredExtensions "requiredExtensions" false
     Result "result" false
     Rotate "rotate" false
@@ -173,6 +183,7 @@ impl Key {
             Self::BackgroundColor
                 | Self::Font
                 | Self::FontKerning
+                | Self::Marker
                 | Self::Isolation
                 | Self::MixBlendMode
         )

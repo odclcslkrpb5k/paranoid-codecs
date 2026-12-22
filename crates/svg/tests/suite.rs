@@ -6,6 +6,9 @@
 //! `RESVG_SHOW=path` writes there what ours look like where they differ.
 #![expect(
     clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::arithmetic_side_effects,
     clippy::unwrap_in_result,
     clippy::cast_precision_loss,
     clippy::unreachable,
@@ -64,9 +67,29 @@ fn drawings(folder: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+/// The pictures a drawing names put into it, since nothing outside a file is ever looked for.
+fn with_pictures(data: Vec<u8>) -> Vec<u8> {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let Ok(mut text) = String::from_utf8(data.clone()) else { return data };
+    let resources = "../../../resources/";
+    while let Some(from) = text.find(&format!("\"{resources}")).map(|i| i + 1) {
+        let to = from + text[from..].find('"').unwrap();
+        let name = text[from..to].trim_start_matches(resources).to_owned();
+        let file = std::fs::read(Path::new("/opt/resvg-resources").join(name)).unwrap_or_default();
+        let digits = |three: &[u8]| {
+            let v = three.iter().fold(0, |v, &b| v << 8 | u32::from(b)) << (8 * (3 - three.len()));
+            let digit = |i: usize| char::from(DIGITS[(v >> (18 - 6 * i) & 63) as usize]);
+            (0..=three.len()).map(digit).collect::<String>()
+        };
+        let inside: String = file.chunks(3).map(digits).collect();
+        text.replace_range(from..to, &format!("data:;base64,{inside}"));
+    }
+    text.into_bytes()
+}
+
 /// How many pixels are not near, in a thousand; or why there is nothing to compare.
 fn difference(svg: &Path) -> Result<f64, String> {
-    let data = std::fs::read(svg).unwrap();
+    let data = with_pictures(std::fs::read(svg).unwrap());
     let png = std::fs::read(svg.with_extension("png")).map_err(|_e| "no picture".to_owned())?;
     let theirs = paranoid_png::decode(&png, paranoid_png::Limits::default()).unwrap().raster;
     let info = probe(&data, Limits::default(), &mut 0).map_err(|e| e.to_string())?;

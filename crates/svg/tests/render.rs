@@ -133,18 +133,11 @@ fn what_is_not_drawn_yet_is_not_passed_over_in_silence() {
         draw(&svg("width='20' height='20'", inside), Limits::default()).0.unwrap().complete
     };
     let rect = |own: &str| format!("<rect width='20' height='20' {own}/>");
-    for own in ["marker='url(#c)'", "marker-end='url(#c)'"] {
-        assert!(!whole(&rect(own)), "{own}");
-        assert!(!whole(&format!("<g {own}>{}</g>", rect(""))), "{own}");
-    }
     assert!(!whole("<text>a</text>") && !whole("<image href='a.png'/>"));
     let picture = "<filter id='f'><feImage href='a.png'/></filter>";
     assert!(!whole(&format!("{picture}{}", rect("filter='url(#f)'"))));
     let cut = "<clipPath id='c'><text>a</text></clipPath>";
     assert!(!whole(&format!("{cut}{}", rect("clip-path='url(#c)'"))));
-    assert!(!whole(&rect("fill='context-fill'")) && !whole(&rect("stroke='context-stroke'")));
-    let pattern = format!("<pattern id='p'/>{}", rect("fill='url(#p)'"));
-    assert!(!whole(&pattern));
     assert!(whole(&rect("clip-path='none' mask='none' filter='none' mix-blend-mode='normal'")));
 }
 

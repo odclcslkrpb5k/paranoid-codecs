@@ -80,3 +80,26 @@ filters/feFlood/complex-transform: (up to 7) as filters/feDiffuseLighting/comple
 filters/fePointLight/primitiveUnits=objectBoundingBox: a lamp's place is in `primitiveUnits` (Filter Effects 1, 9.20); resvg takes it as it is
 filters/feSpotLight/primitiveUnits=objectBoundingBox: a lamp's place is in `primitiveUnits` (Filter Effects 1, 9.21); resvg takes it as it is
 filters/feImage/self-recursive: (up to 65) a filter that shows what it is on: ours brings it in as any other element, without the filter
+filters/feConvolveMatrix/bias=-0.5: (up to 42) ours is the specification's formula, worked out apart in tests/filters.rs
+painting/marker/orient=auto-on-M-C-C-4: (up to 6) a path that turns right back: which of the two ways between is meant is not said
+painting/marker/orient=auto-on-M-L-L-L-with-zero-length-L: (up to 6) a segment that goes nowhere has the way of those beside it (SVG 2, 13.7.4), so both markers lie alike
+painting/marker/recursive-5: (up to 6) elements that lead back to each other: which link is left out is not defined
+painting/marker/recursive-via-mask: (up to 42) elements that lead back to each other: which link is left out is not defined
+painting/marker/recursive-via-pattern: (up to 34) elements that lead back to each other: which link is left out is not defined
+masking/mask/recursive-on-inherited-marker: (up to 42) elements that lead back to each other: which link is left out is not defined
+paint-servers/pattern/recursive-on-child: (up to 16) elements that lead back to each other: which link is left out is not defined
+painting/marker/target-with-subpaths-2: (up to 5) markers are painted from the first corner to the last (SVG 2, 13.7.4)
+painting/paint-order/stroke-invalid: (up to 39) a value with a word that is none is as if it were not there
+painting/context/with-pattern-objectBoundingBox-in-use: (up to 208) the box is as small as goes around the shapes; resvg's is around the boxes of each, turned
+painting/context/with-pattern-in-use: (up to 3) edges a little apart, as shapes/path/M-C
+painting/shape-rendering/path-with-marker: (up to 3) edges a little apart, as shapes/path/M-C
+paint-servers/pattern/text-child: (up to 3) edges a little apart, as shapes/path/M-C
+paint-servers/pattern/transform-and-patternTransform: (up to 63) two turns that undo each other: ours keeps the tile's pixels as they are, resvg softens them
+structure/image/external-svg-with-transform: (up to 3) a drawing within is made in its own pixels and then put in its place, so its edges are softened by less than one
+structure/image/preserveAspectRatio=xMaxYMax-meet-on-svg: (up to 7) a drawing within is made in its own pixels and then put in its place, so its edges are softened by less than one
+structure/image/preserveAspectRatio=xMaxYMax-slice-on-svg: (up to 7) a drawing within is made in its own pixels and then put in its place, so its edges are softened by less than one
+structure/image/preserveAspectRatio=xMidYMid-meet-on-svg: (up to 7) a drawing within is made in its own pixels and then put in its place, so its edges are softened by less than one
+structure/image/preserveAspectRatio=xMinYMin-meet-on-svg: (up to 7) a drawing within is made in its own pixels and then put in its place, so its edges are softened by less than one
+structure/image/preserveAspectRatio=xMinYMin-slice-on-svg: (up to 7) a drawing within is made in its own pixels and then put in its place, so its edges are softened by less than one
+painting/marker/with-an-image-child: (up to 18) a picture made smaller: ours is the average of what each pixel covers
+structure/image/recursive-2: (up to 44) nothing outside the file is looked for, itself neither

@@ -85,7 +85,7 @@ expect() { # what, wanted, got
 
 self_test() {
   bad=0
-  local lzw=$'paranoid-gif\nparanoid-lzw\nparanoid-tiff'
+  local lzw=$'paranoid-gif\nparanoid-lzw\nparanoid-svg\nparanoid-tiff'
   expect 'lzw' "$lzw" "$(affected <<<crates/lzw/src/lib.rs)"
   expect 'lzw with documents' "$lzw" "$(printf '%s\n' docs/plan.md crates/lzw/src/lib.rs | affected)"
   expect 'a document' '' "$(affected <<<docs/plan.md)"

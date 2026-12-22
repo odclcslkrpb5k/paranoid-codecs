@@ -10,7 +10,7 @@ use crate::draw::{Drawing, Place, TOLERANCE};
 use crate::fonts::{Family, Query};
 use crate::keys::{ByKey, Key};
 use crate::shapes::shape;
-use crate::style::Style;
+use crate::style::{Stage, Style};
 use crate::values::{Measure, Of, Values, path, transform};
 use crate::{Error, push};
 use paranoid_font::{Face, Fuel, Glyph, Op};
@@ -240,12 +240,12 @@ impl<'s> Drawing<'s> {
             for (style, path) in &laid.parts {
                 let style = Style { crisp: place.style.crisp_text, ..*style };
                 let place = Place { style, ..*place };
-                if style.stroke_first {
-                    this.stroke(path, &laid.cells, None, &place)?;
-                    this.fill(path, &laid.cells, &place)?;
-                } else {
-                    this.fill(path, &laid.cells, &place)?;
-                    this.stroke(path, &laid.cells, None, &place)?;
+                for stage in style.order {
+                    match stage {
+                        Stage::Fill => this.fill(path, &laid.cells, &place)?,
+                        Stage::Stroke => this.stroke(path, &laid.cells, None, &place)?,
+                        Stage::Markers => {}
+                    }
                 }
             }
             Ok(())

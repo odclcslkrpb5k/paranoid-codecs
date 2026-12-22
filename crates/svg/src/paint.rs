@@ -1,13 +1,13 @@
 //! What a fill or stroke is painted with: a colour, or what an element elsewhere says.
 
-use crate::canvas::Source;
+use crate::canvas::{Pattern, Source};
 use crate::colour::{Colour, byte, colour};
 use crate::document::Tag;
 use crate::draw::{Drawing, Place, TOLERANCE};
 use crate::gradient::{Gradient, Shape, Spread, Stop, add_stop};
 use crate::keys::{ByKey, Key};
 use crate::style::{Fallback, Paint, opacity};
-use crate::values::{Measure, Of, Values, transform};
+use crate::values::{Measure, Of, Values, ViewBox, transform};
 use crate::{Error, push};
 use paranoid_vector::{Path, Point, Transform};
 
@@ -21,6 +21,7 @@ const LINK_WORK: u64 = 256;
 pub(crate) enum Ink {
     Solid(Colour),
     Gradient(Gradient, u8),
+    Pattern(Pattern, u8),
 }
 
 impl Ink {
@@ -28,6 +29,7 @@ impl Ink {
         match self {
             Self::Solid(colour) => Source::Solid(*colour),
             Self::Gradient(gradient, opacity) => Source::Gradient(gradient, *opacity),
+            Self::Pattern(pattern, opacity) => Source::Pattern(pattern, *opacity),
         }
     }
 }
@@ -48,6 +50,18 @@ impl<'s> Drawing<'s> {
         path: &Path,
         place: &Place<'s, '_>,
     ) -> Result<Option<Ink>, Error> {
+        if let Paint::AroundFill | Paint::AroundStroke = paint {
+            let Some(around) = place.around else { return Ok(None) };
+            let own = Place {
+                style: around.style,
+                to_pixels: around.to_pixels,
+                around: around.outer,
+                ..*place
+            };
+            let fill = paint == Paint::AroundFill;
+            let paint = if fill { around.style.fill } else { around.style.stroke };
+            return self.ink(paint, opacity, around.boxed.unwrap_or(path), &own);
+        }
         let paint = match paint {
             Paint::Server(id, fallback) => {
                 let server = self.document.find(id);
@@ -59,9 +73,15 @@ impl<'s> Drawing<'s> {
                             return Ok(made);
                         }
                     }
-                    (_, Some(Tag::Pattern)) => {
-                        // Not drawn yet.
-                        self.complete = false;
+                    (Some(i), Some(Tag::Pattern)) => {
+                        // One that would be painted with itself is painted with nothing there.
+                        if self.within.contains(&i) {
+                            return Ok(None);
+                        }
+                        let made = self.pattern(i, opacity, path, place)?;
+                        if made.is_some() {
+                            return Ok(made);
+                        }
                     }
                     _ => {}
                 }
@@ -71,7 +91,11 @@ impl<'s> Drawing<'s> {
                     Some(Fallback::None) | None => Paint::None,
                 }
             }
-            Paint::None | Paint::Colour(_) | Paint::Current => paint,
+            Paint::None
+            | Paint::Colour(_)
+            | Paint::Current
+            | Paint::AroundFill
+            | Paint::AroundStroke => paint,
         };
         Ok(place.style.solid(paint, opacity).map(Ink::Solid))
     }
@@ -84,7 +108,14 @@ impl<'s> Drawing<'s> {
             self.meter.spend(LINK_WORK)?;
             let tag = self.document.elements.get(i).map(|e| e.tag);
             let gradient = matches!(tag, Some(Tag::LinearGradient | Tag::RadialGradient));
-            if !gradient || links.len() >= MAX_LINKS || links.iter().any(|link| link.element == i) {
+            // (A gradient links to gradients, a pattern to patterns.)
+            let first = links.first().map_or(tag, |link| link.tag);
+            let alike = if gradient { first != Some(Tag::Pattern) } else { first == tag };
+            if !alike
+                || (!gradient && tag != Some(Tag::Pattern))
+                || links.len() >= MAX_LINKS
+                || links.iter().any(|link| link.element == i)
+            {
                 break;
             }
             let given = self.given.of(i, &mut self.meter)?;
@@ -171,9 +202,7 @@ impl<'s> Drawing<'s> {
         }
         let mut to_pixels = place.to_pixels;
         if boxed {
-            let tolerance = TOLERANCE / to_pixels.stretch();
-            let outline = path.flatten(&Transform::IDENTITY, tolerance, &mut self.meter)?;
-            let Some((low, high)) = outline.bounds() else { return Ok(None) };
+            let Some((low, high)) = self.box_of(path, &to_pixels)? else { return Ok(None) };
             to_pixels = to_pixels.after(&Transform::new([
                 high.x - low.x,
                 0.0,
@@ -186,6 +215,128 @@ impl<'s> Drawing<'s> {
         let to_pixels = to_pixels.after(&turned).after(&to_own);
         let gradient = Gradient::new(shape, &to_pixels, spread, &stops, light, &mut self.meter)?;
         Ok(gradient.map(|gradient| Ink::Gradient(gradient, opaque)))
+    }
+
+    /// The corners of the box around a path.
+    fn box_of(
+        &mut self,
+        path: &Path,
+        to_pixels: &Transform,
+    ) -> Result<Option<(Point, Point)>, Error> {
+        let tolerance = TOLERANCE / to_pixels.stretch();
+        let outline = path.flatten(&Transform::IDENTITY, tolerance, &mut self.meter)?;
+        Ok(outline.bounds())
+    }
+
+    /// A pattern, its tile drawn once in pixels as large as the picture's.
+    fn pattern(
+        &mut self,
+        element: usize,
+        opacity: f64,
+        path: &Path,
+        place: &Place<'s, '_>,
+    ) -> Result<Option<Ink>, Error> {
+        let links = self.links(element)?;
+        let any = |key| links.iter().find_map(|link| link.given.get(key)).map(str::trim);
+        let boxed = any(Key::PatternUnits) != Some("userSpaceOnUse");
+        let own = any(Key::ViewBox).and_then(ViewBox::read);
+        let boxed_content =
+            own.is_none() && any(Key::PatternContentUnits) == Some("objectBoundingBox");
+        let mut bounds = Transform::IDENTITY;
+        if boxed || boxed_content {
+            let found = self.box_of(path, &place.to_pixels)?;
+            let Some((low, high)) = found else { return Ok(None) };
+            let (width, height) = (high.x - low.x, high.y - low.y);
+            if !(width > 0.0 && height > 0.0) {
+                return Ok(None);
+            }
+            bounds = Transform::new([width, 0.0, 0.0, height, low.x, low.y]);
+        }
+        let measure = if boxed {
+            Measure { width: 1.0, height: 1.0, ..place.measure() }
+        } else {
+            place.measure()
+        };
+        let length = |key, of| any(key).and_then(|v| measure.length(v, of)).unwrap_or(0.0);
+        let mut corner = Point::new(length(Key::X, Of::Width), length(Key::Y, Of::Height));
+        let mut size = (length(Key::Width, Of::Width), length(Key::Height, Of::Height));
+        if boxed {
+            corner = bounds.apply(corner);
+            size = (size.0 * bounds.a, size.1 * bounds.d);
+        }
+        if !(size.0 > 0.0 && size.1 > 0.0 && size.0.is_finite() && size.1.is_finite()) {
+            return Ok(None);
+        }
+        // The children of the first that has any.
+        let mut holder = None;
+        for link in &links {
+            let mut child = self.document.elements.get(link.element).and_then(|e| e.first_child);
+            while let (Some(i), None) = (child, holder) {
+                self.meter.spend(1)?;
+                let found = self.document.elements.get(i);
+                child = found.and_then(|e| e.next);
+                holder = found.filter(|e| e.tag != Tag::Characters).map(|_| link.element);
+            }
+        }
+        let Some(holder) = holder else { return Ok(None) };
+        let turned = links.iter().find_map(|link| {
+            let text = link.given.get(Key::PatternTransform)?.trim();
+            // (`none` is for styles, not for this.)
+            transform(text).filter(|_| text != "none")
+        });
+        let turned = turned.filter(|t| t.inverse().is_some()).unwrap_or_default();
+        let mut origin = Self::origin(any(Key::TransformOrigin), &measure);
+        if boxed && any(Key::TransformOrigin).is_some() {
+            origin = bounds.apply(origin);
+        }
+        let to_pixels = place
+            .to_pixels
+            .after(&Transform::translate(origin.x, origin.y))
+            .after(&turned)
+            .after(&Transform::translate(-origin.x, -origin.y));
+        if self.layers.len() > self.limits.max_layers || self.within.len() >= self.limits.max_depth
+        {
+            self.complete = false;
+            return Ok(None);
+        }
+        // The tile in whole pixels, no more than twice the picture each way.
+        let pixels = |long: f64, scale: f64, most: usize| {
+            let most = most.saturating_mul(2);
+            let want = (long * scale).round().max(1.0);
+            let own = crate::effects::whole(want, most.max(1));
+            (own, want > f64::from(u32::try_from(most).unwrap_or(u32::MAX)))
+        };
+        let (across, wide) = pixels(size.0, to_pixels.a.hypot(to_pixels.b), self.side.0);
+        let (down, high) = pixels(size.1, to_pixels.c.hypot(to_pixels.d), self.side.1);
+        // (Larger, it is drawn coarser than it should be.)
+        self.complete &= !wide && !high;
+        let count = |v: usize| f64::from(u32::try_from(v).unwrap_or(u32::MAX));
+        let to_tile = Transform::scale(count(across) / size.0, count(down) / size.1);
+        // (What is in it is placed from the tile's corner.)
+        let mut content = to_tile;
+        let mut inner = Place { clip: None, size: (None, None), ..*place };
+        if let Some(own) = own {
+            let fit = own.fit(size.0, size.1, any(Key::PreserveAspectRatio));
+            content = to_tile.after(&fit);
+            inner.view = (own.width, own.height);
+        } else if boxed_content {
+            content = content.after(&Transform::scale(bounds.a, bounds.d));
+        }
+        let origin = Transform::translate(corner.x, corner.y);
+        let Some(to_own) = to_tile.inverse() else { return Ok(None) };
+        let Some(back) = to_pixels.after(&origin).after(&to_own).inverse() else { return Ok(None) };
+        inner.to_pixels = content;
+        inner.style = self.style_of(holder, place.view)?;
+        inner.depth = place.depth.saturating_add(1);
+        push(&mut self.within, element)?;
+        let around = self.measured.take();
+        let tile = self.on_frame((across, down), |this| this.children(holder, &inner));
+        self.measured = around;
+        self.within.pop();
+        Ok(Some(Ink::Pattern(
+            Pattern { tile: tile?, back, wraps: true, sharp: false },
+            byte(opacity),
+        )))
     }
 
     /// The stops of the first gradient of `links` that has any.

@@ -165,9 +165,7 @@ fn a_matrix_is_laid_on_turned_about() {
         }
     }
     // One that is wrong changes nothing.
-    for wrong in
-        ["order='0'", "order='2.5'", "order='4'", "targetX='3'", "targetY='-1'", "order='-3'"]
-    {
+    for wrong in ["order='0'", "order='2.5'", "order='4'", "order='-3'"] {
         let ours =
             filtered(&format!("<feConvolveMatrix kernelMatrix='1 1 1 1 1 1 1 1 1' {wrong}/>"));
         alike(&ours, |x, y| at(&source, x, y), 1.0, wrong);

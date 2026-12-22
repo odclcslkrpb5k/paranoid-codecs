@@ -2,7 +2,7 @@
 
 SVG to pixels, for untrusted files, held to the Paranoid standard: no `unsafe`, no panic sites of
 its own, no dependencies outside this workspace (paranoid-xml, paranoid-vector,
-paranoid-font, paranoid-pixels);
+paranoid-font, paranoid-pixels, and paranoid-png, -jpeg, -gif and -inflate for pictures it carries);
 every limit is enforced and all work is metered. Nothing is fetched: no file, no address.
 
 ```rust
@@ -13,14 +13,14 @@ let image = render(data, size, &fonts, Limits::default(), &mut work)?;  // RGBA,
 ```
 
 `image.complete` is false when the file is damaged, when a limit left something out, and when it uses
-what is not drawn yet.
+what is not drawn yet, or a picture outside the file.
 
 ## What is drawn
 
 | | |
 |---|---|
-| Now | paths and basic shapes, fill, stroke, dashes; gradients; clip paths, masks, blending; filters; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; text from left to right, along paths too; style sheets, `style`, `important`; colours of CSS 3 and 4 |
-| Next | text from right to left, from top to bottom, with marks; variable and coloured fonts; patterns, markers, images |
+| Now | paths and basic shapes, fill, stroke, dashes; gradients; patterns; markers; clip paths, masks, blending; filters; PNG, JPEG, GIF and SVG images in `data:` addresses; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; text from left to right, along paths too; style sheets, `style`, `important`; colours of CSS 3 and 4 |
+| Next | text from right to left, from top to bottom, with marks; variable and coloured fonts; WebP images |
 
 The scoreboard is resvg's own test suite: 1820 small drawings, each with its picture
 (`tests/suite.rs`). `tests/suite-not-yet.txt` lists those that wait for a later stage;
@@ -84,3 +84,13 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
   browsers do; keeping it would take three times the work, for 2 levels of 255 at that edge.
 - **`BackgroundImage`, `FillPaint` and `StrokePaint` are names of nothing,** so what was made last is taken, as
   browsers do.
+- **A picture is only ever taken from the file itself,** from a `data:` address. *Why:* anything else is a way to
+  read a file or call a server from inside a drawing. What it is, its first bytes say, not its address.
+- **A picture is decoded once,** at the size it is seen, and kept (2^25 pixels in all, the oldest going
+  first). Made smaller it is averaged, whole boxes of pixels at a time.
+- **A drawing within a drawing has 16 levels fewer than its place leaves,** and the layers and work that are
+  left. *Why:* each takes stack, and a file can hold a dozen within each other.
+- **A pattern's tile is drawn once for each shape,** at most twice the picture each way; larger, it is drawn
+  coarser and the picture says it is not whole. Straight and of whole pixels, its edges stay sharp.
+- **`context-fill` in what a `use` brings in is measured by a box found once,** and only when the file has such a
+  paint: finding it for each `use` within another would double the work at every level.

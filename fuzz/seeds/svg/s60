@@ -1,0 +1,1 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='48' height='32'><pattern id='p' width='.3' height='7' patternTransform='rotate(9)' viewBox='0 0 5 5'><rect width='3' height='3' fill='red'/></pattern><pattern id='q' href='#p' patternUnits='userSpaceOnUse' width='6'/><rect width='20' height='20' fill='url(#p)'/><circle cx='30' cy='20' r='9' fill='url(#q)' stroke='url(#p)'/></svg>

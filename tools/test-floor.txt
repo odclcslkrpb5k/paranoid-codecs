@@ -30,6 +30,7 @@ paranoid-vector::coverage 11
 paranoid-vector::meter 1
 paranoid-svg::filters 12
 paranoid-svg::meter 1
+paranoid-svg::painted 11
 paranoid-svg::render 20
 paranoid-svg::suite 1
 paranoid-svg::text 16

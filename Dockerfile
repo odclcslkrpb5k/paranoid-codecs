@@ -71,10 +71,12 @@ RUN : paranoid-codecs-dev \
  && git -C /tmp/resvg fetch --quiet --depth 1 --filter=blob:none \
       https://github.com/linebender/resvg "${RESVG_COMMIT}" \
  && git -C /tmp/resvg sparse-checkout set --no-cone /crates/resvg/tests/tests /crates/resvg/tests/fonts \
+      /crates/resvg/tests/resources \
  && git -C /tmp/resvg checkout --quiet FETCH_HEAD \
  && mv /tmp/resvg/crates/resvg/tests/tests /opt/resvg-tests \
  && mv /tmp/resvg/crates/resvg/tests/fonts /opt/resvg-fonts \
- && chmod -R a+rX /opt/resvg-tests /opt/resvg-fonts \
+ && mv /tmp/resvg/crates/resvg/tests/resources /opt/resvg-resources \
+ && chmod -R a+rX /opt/resvg-tests /opt/resvg-fonts /opt/resvg-resources \
  && rm -rf /tmp/resvg
 
 # The standard's own gate tools (docs/tool-reviews.md), built from a reviewed commit: the

@@ -1,0 +1,388 @@
+//! Patterns, markers and pictures, to the pixel; and files made to do harm with them.
+#![expect(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "a test: small pictures compared, where a failure is a test failure"
+)]
+
+use paranoid_svg::{Error, Image, Limits, NoFonts, Size, render};
+
+fn try_draw(inside: &str, limits: Limits, work: &mut u64) -> Result<Image, Error> {
+    let file =
+        format!("<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'>{inside}</svg>");
+    render(file.as_bytes(), Size::new(40, 40).unwrap(), &NoFonts, limits, work)
+}
+
+fn draw(inside: &str) -> Image {
+    let image = try_draw(inside, Limits::default(), &mut 0).unwrap();
+    assert!(image.complete, "{inside}");
+    image
+}
+
+fn at(image: &Image, x: usize, y: usize) -> [u8; 4] {
+    image.raster.samples()[(y * 40 + x) * 4..][..4].try_into().unwrap()
+}
+
+/// The first pixels of a row, each as a letter: red, green, blue, white, or `.` for nothing.
+fn row(image: &Image, y: usize, len: usize) -> String {
+    let letter = |x| match at(image, x, y) {
+        [255, 0, 0, 255] => 'r',
+        [0, 128, 0, 255] => 'g',
+        [0, 0, 255, 255] => 'b',
+        [255, 255, 255, 255] => 'w',
+        [_, _, _, 0] => '.',
+        _ => '?',
+    };
+    (0..len).map(letter).collect()
+}
+
+const ALL: &str = "width='40' height='40'";
+
+#[test]
+fn a_tile_is_laid_over_and_over() {
+    let of = |pattern: &str, shape: &str| {
+        draw(&format!(
+            "<pattern id='p' {pattern}><rect width='2' height='2' fill='red'/>\
+             <rect x='2' y='2' width='1' height='1' fill='blue'/></pattern><rect {shape} fill='url(#p)'/>"
+        ))
+    };
+    let user = "patternUnits='userSpaceOnUse' width='4' height='3'";
+    let image = of(user, ALL);
+    assert_eq!([row(&image, 0, 10), row(&image, 2, 10)], ["rr..rr..rr", "..b...b..."]);
+    assert_eq!(row(&image, 3, 10), "rr..rr..rr");
+    // From where it says, which its content goes along with.
+    let image = of(&format!("{user} x='1' y='1'"), ALL);
+    assert_eq!([row(&image, 0, 10), row(&image, 1, 10)], ["...b...b..", ".rr..rr..r"]);
+    // In parts of the shape's box; and its content too.
+    let image = of("width='.25' height='.5'", "x='4' width='16' height='8'");
+    assert_eq!(row(&image, 0, 16), "....rr..rr..rr..");
+    let image = draw(
+        "<pattern id='p' width='.5' height='1' patternContentUnits='objectBoundingBox'>\
+         <rect width='.25' height='1' fill='red'/></pattern><rect x='4' width='16' height='8' fill='url(#p)'/>",
+    );
+    assert_eq!(row(&image, 0, 21), "....rrrr....rrrr.....");
+    let image = of(&format!("{user} patternTransform='scale(2)'"), ALL);
+    assert_eq!(row(&image, 0, 10), "rrrr....rr");
+    // Its parts may be others', and those of no size paint nothing, so that what comes after `url` does.
+    let image = draw(
+        "<pattern id='a' href='#b' width='4' height='4'/><pattern id='b' patternUnits='userSpaceOnUse' \
+         width='9' height='9'><rect width='2' height='4' fill='red'/></pattern><rect width='40' height='40' fill='url(#a)'/>",
+    );
+    assert_eq!(row(&image, 0, 10), "rr..rr..rr");
+    let image = draw(
+        "<pattern id='p' width='0' height='1'/><rect width='9' height='9' fill='url(#p) green'/>",
+    );
+    assert_eq!(row(&image, 0, 10), "ggggggggg.");
+}
+
+#[test]
+fn markers_stand_on_corners() {
+    let of = |marker: &str, path: &str| {
+        draw(&format!(
+            "<marker id='m' markerWidth='2' markerHeight='2' {marker}><rect width='9' height='9' fill='red'/></marker>\
+             <path fill='none' {path}/>"
+        ))
+    };
+    let path = "d='M5 5H15V15H25'";
+    let image = of("", &format!("{path} marker-start='url(#m)'"));
+    assert_eq!(
+        [row(&image, 5, 20), row(&image, 7, 20)],
+        [".....rr.............", "...................."]
+    );
+    let image = of("", &format!("{path} marker-mid='url(#m)'"));
+    assert_eq!(
+        [row(&image, 5, 30), row(&image, 15, 30)],
+        ["...............rr.............", "...............rr............."]
+    );
+    let image = of("refX='1' refY='1'", &format!("{path} marker-end='url(#m)'"));
+    assert_eq!(
+        [row(&image, 14, 30), row(&image, 16, 30)],
+        ["........................rr....", ".............................."]
+    );
+    // As wide as the stroke says, or by itself; and all of what is in it, if it may be seen.
+    let image = of("", &format!("{path} stroke-width='3' marker-start='url(#m)'"));
+    assert_eq!(row(&image, 10, 15), ".....rrrrrr....");
+    let image = of(
+        "markerUnits='userSpaceOnUse'",
+        &format!("{path} stroke-width='3' marker-start='url(#m)'"),
+    );
+    assert_eq!([row(&image, 5, 10), row(&image, 7, 10)], [".....rr...", ".........."]);
+    let image = of("overflow='visible'", &format!("{path} marker-start='url(#m)'"));
+    assert_eq!(row(&image, 13, 15), ".....rrrrrrrrr.");
+    // Down, it is turned by a quarter: from the corner to the left.
+    let image = of("orient='auto'", "d='M10 10V20' marker-start='url(#m)'");
+    assert_eq!(row(&image, 11, 15), "........rr.....");
+    let image = of("orient='auto-start-reverse'", "d='M10 10V20' marker-start='url(#m)'");
+    assert_eq!(row(&image, 9, 15), "..........rr...");
+    let image = of("orient='.5turn'", "d='M10 10V20' marker-start='url(#m)'");
+    assert_eq!(row(&image, 9, 15), "........rr.....");
+    // A closed path ends where it began, turned half way between both ways: up and to the right here.
+    let image = of("orient='auto' refX='1' refY='1'", "d='M10 10V20H20V10Z' marker-end='url(#m)'");
+    assert_eq!(at(&image, 9, 9)[3] > 0, at(&image, 10, 10)[3] > 0);
+}
+
+#[test]
+fn markers_and_uses_take_the_colours_around_them() {
+    let image = draw(
+        "<marker id='m' markerWidth='2' markerHeight='2'><rect width='1' height='2' fill='context-stroke'/>\
+         <rect x='1' width='1' height='2' fill='context-fill'/></marker>\
+         <path d='M5 5h.001' fill='blue' stroke='green' marker-end='url(#m)'/>",
+    );
+    assert_eq!(row(&image, 6, 8).trim_start_matches('.'), "gb.");
+    let image = draw(
+        "<defs><rect id='r' width='4' height='4' fill='context-fill'/></defs><use href='#r' fill='red'/>\
+         <use href='#r' x='4' fill='blue'/><rect x='8' width='4' height='4' fill='context-fill'/>",
+    );
+    assert_eq!(row(&image, 0, 12), "rrrrbbbb....");
+    // A gradient goes over all that the `use` brings in, not over each part.
+    let image = draw(
+        "<linearGradient id='l'><stop offset='.5' stop-color='red'/><stop offset='.5' stop-color='blue'/></linearGradient>\
+         <defs><g id='g'><rect width='4' height='4' fill='context-fill'/><rect x='4' width='4' height='4' \
+         fill='context-fill'/></g></defs><use href='#g' fill='url(#l)'/>",
+    );
+    assert!(row(&image, 0, 8).starts_with("rrr") && row(&image, 0, 8).ends_with("bbb"));
+}
+
+fn base64(data: &[u8]) -> String {
+    let digits: Vec<char> =
+        ('A'..='Z').chain('a'..='z').chain('0'..='9').chain(['+', '/']).collect();
+    let of = |three: &[u8]| {
+        let v = three.iter().fold(0u32, |v, &b| v << 8 | u32::from(b)) << (8 * (3 - three.len()));
+        let known = (0..=three.len()).map(|i| digits[(v >> (18 - 6 * i) & 63) as usize]);
+        known.chain(std::iter::repeat_n('=', 3 - three.len())).collect::<String>()
+    };
+    data.chunks(3).map(of).collect()
+}
+
+/// Deflate's way of not compressing: one block.
+fn stored(data: &[u8]) -> Vec<u8> {
+    let len = data.len() as u16;
+    [&[1][..], &len.to_le_bytes(), &(!len).to_le_bytes(), data].concat()
+}
+
+/// An RGBA PNG.
+fn png(width: u32, height: u32, pixels: &[[u8; 4]]) -> Vec<u8> {
+    let crc = |data: &[u8]| {
+        !data.iter().fold(!0u32, |crc, &b| {
+            (0..8).fold(
+                crc ^ u32::from(b),
+                |c, _| if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 },
+            )
+        })
+    };
+    let chunk = |kind: &[u8], data: &[u8]| {
+        let body = [kind, data].concat();
+        [&(data.len() as u32).to_be_bytes()[..], &body, &crc(&body).to_be_bytes()].concat()
+    };
+    let rows: Vec<u8> =
+        pixels.chunks(width as usize).flat_map(|row| [vec![0], row.concat()].concat()).collect();
+    let (a, b) = rows.iter().fold((1u32, 0u32), |(a, b), &v| {
+        let a = (a + u32::from(v)) % 65521;
+        (a, (b + a) % 65521)
+    });
+    let data = [&[0x78, 1][..], &stored(&rows), &(b << 16 | a).to_be_bytes()].concat();
+    let head = [&width.to_be_bytes()[..], &height.to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
+    [
+        &b"\x89PNG\r\n\x1a\n"[..],
+        &chunk(b"IHDR", &head),
+        &chunk(b"IDAT", &data),
+        &chunk(b"IEND", &[]),
+    ]
+    .concat()
+}
+
+const R: [u8; 4] = [255, 0, 0, 255];
+const B: [u8; 4] = [0, 0, 255, 255];
+const W: [u8; 4] = [255; 4];
+
+#[test]
+fn a_picture_fills_the_place_it_is_given() {
+    let file = base64(&png(2, 1, &[R, B]));
+    let of = |own: &str| draw(&format!("<image {own} href='data:image/png;base64,{file}'/>"));
+    assert_eq!(row(&of("x='3' y='1'"), 1, 7), "...rb..", "as large as it is");
+    let sharp = "image-rendering='pixelated'";
+    let image = of(&format!("width='8' height='4' {sharp}"));
+    assert_eq!([row(&image, 0, 10), row(&image, 3, 10)], ["rrrrbbbb.."; 2]);
+    // One side gives the other; in the middle of a place of another shape, or cut to it.
+    assert_eq!(row(&of(&format!("width='8' {sharp}")), 3, 10), "rrrrbbbb..");
+    let image = of(&format!("width='8' height='8' {sharp}"));
+    assert_eq!([row(&image, 1, 9), row(&image, 2, 9)], [".........", "rrrrbbbb."]);
+    let cut = format!("width='4' height='4' preserveAspectRatio='xMinYMin slice' {sharp}");
+    assert_eq!(row(&of(&cut), 0, 9), "rrrr.....");
+    let wide = format!("width='8' height='8' preserveAspectRatio='none' {sharp}");
+    assert_eq!(row(&of(&wide), 7, 9), "rrrrbbbb.");
+    // Smooth, it goes from one colour to the other, and is whole at its edges.
+    let image = of("width='8' height='4'");
+    assert_eq!((at(&image, 0, 0), at(&image, 7, 3)), (R, B));
+    let middle = at(&image, 3, 1);
+    assert!(middle[0] > 100 && middle[2] > 50 && middle[3] == 255, "{middle:?}");
+    assert_eq!(row(&of("width='0' height='4'"), 0, 4), "....");
+}
+
+#[test]
+fn a_picture_made_smaller_is_the_average_of_what_it_was() {
+    // A board of single pixels, eight to one.
+    let clear = [255, 0, 0, 0];
+    let board: Vec<[u8; 4]> =
+        (0..64 * 64).map(|i| if (i + i / 64) % 2 == 0 { W } else { [0, 0, 0, 255] }).collect();
+    let faint: Vec<[u8; 4]> = (0..64 * 64).map(|i| if i % 2 == 0 { B } else { clear }).collect();
+    let of = |pixels: &[[u8; 4]]| {
+        let file = base64(&png(64, 64, pixels));
+        draw(&format!("<image width='8' height='8' href='data:;base64,{file}'/>"))
+    };
+    let (board, faint) = (of(&board), of(&faint));
+    for i in 0..8 {
+        assert!(at(&board, i, i)[0].abs_diff(128) <= 1 && at(&board, i, i)[3] == 255);
+        // Clear pixels have no colour, whatever the file says it is.
+        assert_eq!(at(&faint, i, i)[..3], [0, 0, 255]);
+        assert!(at(&faint, i, i)[3].abs_diff(128) <= 1);
+    }
+}
+
+#[test]
+fn a_drawing_may_carry_another() {
+    let inner = "<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'><rect width='2' height='4' fill='red'/></svg>";
+    let escaped = inner
+        .replace('%', "%25")
+        .replace('<', "%3c")
+        .replace('>', "%3E")
+        .replace('\'', "%27")
+        .replace('#', "%23");
+    let image =
+        draw(&format!("<image x='2' width='8' height='8' href='data:image/svg+xml,{escaped}'/>"));
+    assert_eq!(row(&image, 7, 12), "..rrrr......");
+    let image = draw(&format!(
+        "<image href='data:image/svg+xml;charset=utf-8;base64,\n {}'/>",
+        base64(inner.as_bytes())
+    ));
+    assert_eq!(row(&image, 3, 6), "rr....");
+    // Compressed: with every part a header may have, and the check after it.
+    let head =
+        [&[0x1F, 0x8B, 8, 0x1E, 0, 0, 0, 0, 0, 0, 3, 0, 1, 2, 3][..], b"name\0remark\0", &[9, 9]]
+            .concat();
+    let zipped = [head, stored(inner.as_bytes()), vec![0; 8]].concat();
+    let image = draw(&format!("<image href='data:;base64,{}'/>", base64(&zipped)));
+    assert_eq!(row(&image, 3, 6), "rr....");
+}
+
+#[test]
+fn nothing_outside_the_file_is_looked_for_and_damage_is_said() {
+    let whole = |href: &str| {
+        let image = try_draw(
+            &format!("<image width='9' height='9' href='{href}'/>"),
+            Limits::default(),
+            &mut 0,
+        );
+        image.unwrap().complete
+    };
+    for href in [
+        "/etc/passwd",
+        "file:///etc/passwd",
+        "http://127.0.0.1/",
+        "a.png",
+        "//host/a",
+        "data:",
+        "data:,",
+        "data:;base64,!!!",
+        "data:;base64,iVBORw0KGgo=",
+        "data:image/png;base64,AAAA",
+        "data:;base64,H4sI",
+    ] {
+        assert!(!whole(href), "{href}");
+    }
+    // As much of it as there is.
+    let file = png(2, 2, &[R, R, R, R]);
+    let cut = base64(&file[..file.len() - 24]);
+    let image = try_draw(&format!("<image href='data:;base64,{cut}'/>"), Limits::default(), &mut 0)
+        .unwrap();
+    assert!(!image.complete && row(&image, 0, 3) == "rr.");
+}
+
+/// What a bomb comes to: it ends, having spent no more than it may, and says it is not whole.
+fn bomb(inside: &str, max_work: u64) {
+    let mut work = 0;
+    let limits = Limits { max_work, ..Limits::default() };
+    let image = try_draw(inside, limits, &mut work).unwrap();
+    assert!(!image.complete && work <= max_work + (1 << 20), "{work}");
+}
+
+#[test]
+fn bombs_of_tiles_markers_and_pictures_end_at_their_work() {
+    // Each tile painted with the next, twice.
+    let tile = |i: u32| {
+        let rect = format!("<rect width='30' height='30' fill='url(#p{})'/>", i + 1);
+        format!(
+            "<pattern id='p{i}' patternUnits='userSpaceOnUse' width='30' height='30'>{rect}{rect}</pattern>"
+        )
+    };
+    let tiles: Vec<String> = (0..40).map(tile).collect();
+    bomb(&format!("{}<rect width='40' height='40' fill='url(#p0)'/>", tiles.concat()), 1 << 26);
+    // Markers on the corners of markers.
+    let marker = |i: u32| {
+        format!(
+            "<marker id='m{i}' overflow='visible'><path d='M0 0h1v1h1' marker-start='url(#m{0})' \
+             marker-mid='url(#m{0})' marker-end='url(#m{0})'/></marker>",
+            i + 1
+        )
+    };
+    let markers: Vec<String> = (0..60).map(marker).collect();
+    bomb(&format!("{}<path d='M9 9h9' marker-start='url(#m0)'/>", markers.concat()), 1 << 26);
+    // A drawing within a drawing, and so on, each with a level fewer.
+    let mut inner = "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect width='9' height='9'/></svg>".to_owned();
+    for _ in 0..12 {
+        inner = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><image href='data:;base64,{}'/></svg>",
+            base64(inner.as_bytes())
+        );
+    }
+    bomb(&format!("<image href='data:;base64,{}'/>", base64(inner.as_bytes())), 1 << 32);
+    // One that says it is far larger than it is.
+    let mut huge = png(1, 1, &[R]);
+    huge.splice(16..24, [0, 1, 0, 0, 0, 1, 0, 0]);
+    bomb(&format!("<image width='9' height='9' href='data:;base64,{}'/>", base64(&huge)), 1 << 32);
+}
+
+#[test]
+fn a_picture_is_read_once_however_often_it_is_shown() {
+    let file = base64(&png(60, 60, &[W; 3600]));
+    let work = |times: usize| {
+        let mut work = 0;
+        let uses = "<use href='#i'/>".repeat(times);
+        let one = format!("<image id='i' width='6' height='6' href='data:;base64,{file}'/>");
+        try_draw(&format!("{one}{uses}"), Limits::default(), &mut work).unwrap();
+        work
+    };
+    assert!(work(100) - work(1) < 99 * 3600 * 4, "{} {}", work(100), work(1));
+}
+
+#[test]
+fn tiles_that_lead_back_to_themselves_are_passed_over_there() {
+    let user = "patternUnits='userSpaceOnUse' width='40' height='40'";
+    let image = draw(&format!(
+        "<pattern id='a' {user}><rect {ALL} fill='red'/><rect width='9' height='9' fill='url(#b)'/></pattern>\
+         <pattern id='b' {user}><rect {ALL} fill='blue'/><rect {ALL} fill='url(#a)'/></pattern><rect {ALL} fill='url(#a)'/>"
+    ));
+    assert_eq!(row(&image, 0, 12), "bbbbbbbbbrrr");
+}
+
+#[test]
+fn a_large_tile_is_no_larger_than_the_picture() {
+    let work = |side: &str| {
+        let mut work = 0;
+        let file = format!(
+            "<pattern id='p' patternUnits='userSpaceOnUse' width='{side}' height='{side}'><rect width='9' \
+             height='9' fill='red'/></pattern><rect width='40' height='40' fill='url(#p)'/>"
+        );
+        let image = try_draw(&file, Limits::default(), &mut work).unwrap();
+        (work, image.complete)
+    };
+    let (small, whole) = work("80");
+    assert!(whole);
+    for huge in ["2000", "1e9", "1e300"] {
+        let (work, whole) = work(huge);
+        assert!(!whole && work < 2 * small, "{huge}: {work}, not {small}");
+    }
+}

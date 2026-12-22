@@ -2,14 +2,17 @@
 
 use crate::Error;
 use crate::blend::{Blend, mix};
-use crate::colour::Colour;
+use crate::colour::{Colour, byte};
+use crate::effects::{Plane, nearest};
 use crate::gradient::Gradient;
-use paranoid_vector::{Meter, Point};
+use paranoid_vector::{Meter, Point, Transform};
 
 /// Units of work a pixel painted; made or put on another layer; and blended with what is there.
 const PAINT_WORK: u64 = 2;
 const LAYER_WORK: u64 = 4;
 const BLEND_WORK: u64 = 40;
+/// Units a pixel painted with a pattern.
+const PATTERN_WORK: u64 = 40;
 
 /// A part of the picture, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +115,67 @@ pub(crate) enum Source<'g> {
     Solid(Colour),
     /// A gradient, and its opacity of 255.
     Gradient(&'g Gradient, u8),
+    Pattern(&'g Pattern, u8),
+}
+
+/// A tile, to be laid over and over.
+#[derive(Debug)]
+pub(crate) struct Pattern {
+    pub(crate) tile: Plane,
+    /// From the picture's pixels to the tile's.
+    pub(crate) back: Transform,
+    /// It goes on beyond its edges, over and over; otherwise as its edges are.
+    pub(crate) wraps: bool,
+    /// Its pixels keep their edges when it is made larger.
+    pub(crate) sharp: bool,
+}
+
+impl Pattern {
+    /// Gives the colours of row `y` from `x` on, one after the other: each from the four pixels of the
+    /// tile around its place, across the tile's edges too.
+    fn row(&self, x: usize, y: usize) -> impl FnMut() -> [u8; 4] {
+        let count = |v: usize| f64::from(u32::try_from(v).unwrap_or(u32::MAX));
+        let size = (count(self.tile.width), count(self.tile.height));
+        let mut place = Point::new(count(x) + 0.5, count(y) + 0.5);
+        // Straight and of a size, a pixel is one of the tile's: edges stay as sharp as they are.
+        let Transform { a, b, c, d, .. } = self.back;
+        let same = |v: f64| (v - 1.0).abs() < 1e-4;
+        let straight = self.sharp || (b == 0.0 && c == 0.0 && same(a) && same(d));
+        move || {
+            let p = self.back.apply(place);
+            place.x += 1.0;
+            let around = |v: f64, size: f64| {
+                // (What is at an edge but for rounding is past it.)
+                let v = if straight { (v + 1e-6).floor() } else { v - 0.5 };
+                if !self.wraps {
+                    let low = v.floor();
+                    let held = |v: f64| nearest(v.min(size - 1.0).max(0.0));
+                    return (held(low), held(low + 1.0), v - low);
+                }
+                let v = v - (v / size).floor() * size;
+                let low = v.floor();
+                let next = if low + 1.0 >= size { 0.0 } else { low + 1.0 };
+                (nearest(if low >= size { 0.0 } else { low }), nearest(next), v - low)
+            };
+            let (left, right, across) = around(p.x, size.0);
+            let (above, below, down) = around(p.y, size.1);
+            if across == 0.0 && down == 0.0 {
+                return self.tile.at(left, above);
+            }
+            let mut sum = [0.0; 4];
+            for (x, y, share) in [
+                (left, above, (1.0 - across) * (1.0 - down)),
+                (right, above, across * (1.0 - down)),
+                (left, below, (1.0 - across) * down),
+                (right, below, across * down),
+            ] {
+                for (sum, v) in sum.iter_mut().zip(self.tile.at(x, y)) {
+                    *sum += share * f64::from(v);
+                }
+            }
+            sum.map(|v| byte(v / 255.0))
+        }
+    }
 }
 
 /// How much of each pixel shows, of 255; outside its area nothing.
@@ -230,6 +294,7 @@ impl Canvas {
         let each = match source {
             Source::Solid(_) => PAINT_WORK,
             Source::Gradient(gradient, _) => gradient.pixel_work(),
+            Source::Pattern(..) => PATTERN_WORK,
         };
         meter.spend(u64::try_from(len).unwrap_or(u64::MAX).saturating_mul(each))?;
         let row = self.pixels.get_mut(self.area.place(from, y, len)).unwrap_or_default();
@@ -242,6 +307,13 @@ impl Canvas {
             }),
             Source::Gradient(gradient, opacity) => {
                 let mut next = gradient.row(from, y);
+                lay(row, shares, clip, |share| {
+                    let by = part(share, *opacity);
+                    next().map(|v| part(v, by))
+                });
+            }
+            Source::Pattern(pattern, opacity) => {
+                let mut next = pattern.row(from, y);
                 lay(row, shares, clip, |share| {
                     let by = part(share, *opacity);
                     next().map(|v| part(v, by))

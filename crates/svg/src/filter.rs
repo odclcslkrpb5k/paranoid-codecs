@@ -141,6 +141,8 @@ enum Kind {
     Light(Light),
     /// An element of the drawing, from the corner of its part.
     Image(Option<usize>),
+    /// The picture that this very element carries.
+    Picture(usize),
     Merge,
     Spread {
         radius: (f64, f64),
@@ -172,6 +174,7 @@ impl Kind {
             | Self::Composite(_)
             | Self::Flood(_)
             | Self::Image(_)
+            | Self::Picture(_)
             | Self::Merge
             | Self::Noise { .. } => (0.0, 0.0),
             Self::Blur((x, y)) => (blur(*x), blur(*y)),
@@ -910,15 +913,11 @@ impl<'s> Drawing<'s> {
             Tag::FeDiffuseLighting | Tag::FeSpecularLighting => {
                 self.lighting(i, tag, given, units, linear)?.map_or(Kind::Clear, Kind::Light)
             }
-            Tag::FeImage => {
-                let id = get(Key::Href).and_then(|href| href.strip_prefix('#'));
-                let found = id.and_then(|id| self.document.find(id));
-                if id.is_none() && get(Key::Href).is_some_and(|href| !href.is_empty()) {
-                    // A picture: not drawn yet.
-                    self.complete = false;
-                }
-                Kind::Image(found)
-            }
+            Tag::FeImage => match get(Key::Href).map(|href| href.strip_prefix('#')) {
+                Some(Some(id)) => Kind::Image(self.document.find(id)),
+                Some(None) => Kind::Picture(i),
+                None => Kind::Clear,
+            },
             _ => Kind::Clear,
         })
     }
@@ -1088,7 +1087,7 @@ impl<'s> Drawing<'s> {
     }
 
     /// What `paint` paints on pixels of their own.
-    fn on_frame(
+    pub(crate) fn on_frame(
         &mut self,
         side: (usize, usize),
         paint: impl FnOnce(&mut Self) -> Result<(), Error>,
@@ -1376,6 +1375,20 @@ impl<'s> Drawing<'s> {
                 first.plane = lit(&first.plane, &Light { lamp, ..*light }, &own, meter)?;
                 first.linear = part.linear;
             }
+            Kind::Picture(element) => {
+                if let Some(rect) = part.rect {
+                    let given = self.given.of(*element, &mut self.meter)?;
+                    // (It is not to look like the element the filter is on.)
+                    let style = self.style_of(*element, place.view)?;
+                    let inner = Place { style, to_pixels: frame.to, clip: None, ..*place };
+                    let (corner, size) =
+                        (Point::new(rect.x, rect.y), (Some(rect.width), Some(rect.height)));
+                    first.plane = self.on_frame(frame.side, |this| {
+                        this.picture(*element, &ByKey::new(), corner, size, &inner, &given)
+                    })?;
+                    first.linear = false;
+                }
+            }
             Kind::Image(element) => {
                 if let (Some(element), Some(rect)) = (*element, part.rect) {
                     let corner = Transform::translate(rect.x, rect.y);
@@ -1514,15 +1527,16 @@ fn convolution(given: &ByKey<&str>) -> Result<Option<Matrix>, Error> {
         return Ok(None);
     }
     let sum: f64 = values.iter().sum();
-    let sum = if sum == 0.0 { 1.0 } else { sum };
+    // (Tenths do not come to nothing exactly.)
+    let sum = if sum.abs() < 1e-6 { 1.0 } else { sum };
     let divisor = get(Key::Divisor).and_then(one).filter(|&v| v != 0.0).unwrap_or(sum);
-    let target = |key, len: usize| -> Option<i64> {
-        let v = get(key).and_then(one).map_or(i64::try_from(len / 2).ok()?, nearest);
-        usize::try_from(v).is_ok_and(|v| v < len).then_some(v)
+    // One that is not in the matrix is as none.
+    let target = |key, len: usize| {
+        let own = get(key).and_then(one).map(nearest);
+        let own = own.filter(|&v| usize::try_from(v).is_ok_and(|v| v < len));
+        own.unwrap_or(i64::try_from(len / 2).unwrap_or(0))
     };
-    let (Some(x), Some(y)) = (target(Key::TargetX, columns), target(Key::TargetY, rows)) else {
-        return Ok(None);
-    };
+    let (x, y) = (target(Key::TargetX, columns), target(Key::TargetY, rows));
     Ok(Some(Matrix {
         columns,
         values,

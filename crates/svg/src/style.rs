@@ -3,7 +3,7 @@
 use crate::colour::{Colour, byte, colour};
 use crate::keys::{ByKey, Key};
 use crate::text::{Anchor, Baseline};
-use crate::values::{Measure, Of, Values, find};
+use crate::values::{Measure, Of, Values};
 use paranoid_vector::{Cap, Join, Rule};
 
 /// What an area is painted with.
@@ -13,6 +13,9 @@ pub(crate) enum Paint<'s> {
     Colour(Colour),
     /// Whatever `color` is where it is used.
     Current,
+    /// What the shape a marker is on, or the `use` that brings this in, is filled or stroked with.
+    AroundFill,
+    AroundStroke,
     /// An element by its name, and what to paint with if it is not there or not fit.
     Server(&'s str, Option<Fallback>),
 }
@@ -42,14 +45,18 @@ pub(crate) struct Style<'s> {
     pub(crate) miter_limit: f64,
     pub(crate) dashes: Option<&'s str>,
     pub(crate) dash_offset: f64,
-    /// The stroke is painted before the fill.
-    pub(crate) stroke_first: bool,
+    /// What of a shape is painted first, next and last.
+    pub(crate) order: [Stage; 3],
+    /// The markers on the first corner, those between and the last.
+    pub(crate) markers: [Option<&'s str>; 3],
     pub(crate) font_size: f64,
     /// That of the outermost element.
     pub(crate) root_font_size: f64,
     pub(crate) visible: bool,
     pub(crate) crisp: bool,
     pub(crate) crisp_text: bool,
+    /// Pictures keep their pixels' edges.
+    pub(crate) sharp: bool,
     pub(crate) families: Option<&'s str>,
     pub(crate) weight: u16,
     /// 1 to 9; 5 is normal.
@@ -85,12 +92,14 @@ impl Default for Style<'_> {
             miter_limit: 4.0,
             dashes: None,
             dash_offset: 0.0,
-            stroke_first: false,
+            order: [Stage::Fill, Stage::Stroke, Stage::Markers],
+            markers: [None; 3],
             font_size: 12.0,
             root_font_size: 12.0,
             visible: true,
             crisp: false,
             crisp_text: false,
+            sharp: false,
             families: None,
             weight: 400,
             width: 5,
@@ -136,10 +145,44 @@ fn paint(text: &str) -> Option<Paint<'_>> {
     }
     match values.rest() {
         "none" => Some(Paint::None),
+        "context-fill" => Some(Paint::AroundFill),
+        "context-stroke" => Some(Paint::AroundStroke),
         text if text.eq_ignore_ascii_case("currentColor") => Some(Paint::Current),
         // (With a colour profile after it, it is no colour, as in every browser.)
         _ => colour(&mut values).filter(|_| values.is_done()).map(Paint::Colour),
     }
+}
+
+/// A part of a shape's painting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stage {
+    Fill,
+    Stroke,
+    Markers,
+}
+
+/// The order `paint-order` says: what it leaves out comes after, as it always does.
+fn paint_order(text: &str) -> Option<[Stage; 3]> {
+    let all = [Stage::Fill, Stage::Stroke, Stage::Markers];
+    let mut said = [None; 3];
+    let mut values = Values::new(text);
+    for slot in &mut said {
+        *slot = match values.word() {
+            "fill" => Some(Stage::Fill),
+            "stroke" => Some(Stage::Stroke),
+            "markers" => Some(Stage::Markers),
+            "normal" => return Some(all),
+            _ => break,
+        };
+        values.space();
+    }
+    let twice =
+        |i: usize, j: usize| said.get(i).is_some_and(|a| a.is_some() && said.get(j) == Some(a));
+    if !values.is_done() || twice(0, 1) || twice(0, 2) || twice(1, 2) {
+        return None;
+    }
+    let mut left = all.into_iter().filter(|stage| !said.contains(&Some(*stage)));
+    Some(said.map(|stage| stage.or_else(|| left.next()).unwrap_or(Stage::Fill)))
 }
 
 /// Whether a list of languages has English in it, which is the one taken to be the reader's.
@@ -339,9 +382,8 @@ impl<'s> Style<'s> {
             Some(list) => style.dashes = Some(list),
             None => {}
         }
-        if let Some(order) = own(Key::PaintOrder) {
-            let place = |word| find(order, word).unwrap_or(usize::MAX);
-            style.stroke_first = place("stroke") < place("fill");
+        if let Some(order) = own(Key::PaintOrder).and_then(paint_order) {
+            style.order = order;
         }
         match own(Key::Visibility) {
             Some("visible") => style.visible = true,
@@ -353,10 +395,28 @@ impl<'s> Style<'s> {
             Some("auto" | "geometricPrecision") => style.crisp = false,
             _ => {}
         }
+        style.marked(given);
         style.words(given, self, &measure);
         style.shown = given.get(Key::Display).map(str::trim) != Some("none")
             && given.get(Key::SystemLanguage).is_none_or(is_spoken);
         style
+    }
+
+    /// The markers, all at once and then each.
+    fn marked(&mut self, given: &ByKey<&'s str>) {
+        let own = |key| given.get(key).map(str::trim).filter(|&value| value != "inherit");
+        for (key, slots) in [
+            (Key::Marker, [true; 3]),
+            (Key::MarkerStart, [true, false, false]),
+            (Key::MarkerMid, [false, true, false]),
+            (Key::MarkerEnd, [false, false, true]),
+        ] {
+            if let Some(marker) = own(key) {
+                for (slot, _) in self.markers.iter_mut().zip(slots).filter(|(_, own)| *own) {
+                    *slot = Some(marker).filter(|&marker| marker != "none");
+                }
+            }
+        }
     }
 
     /// The properties of text.
@@ -405,6 +465,11 @@ impl<'s> Style<'s> {
         if let Some(v) = own(Key::Kerning) {
             self.kerning = v == "auto" || measure.length(v, Of::Width) != Some(0.0);
         }
+        match own(Key::ImageRendering) {
+            Some("optimizeSpeed" | "pixelated" | "crisp-edges") => self.sharp = true,
+            Some("auto" | "optimizeQuality" | "smooth" | "high-quality") => self.sharp = false,
+            _ => {}
+        }
         match own(Key::TextRendering) {
             Some("optimizeSpeed") => self.crisp_text = true,
             Some("auto" | "geometricPrecision" | "optimizeLegibility") => self.crisp_text = false,
@@ -437,7 +502,9 @@ impl<'s> Style<'s> {
     /// `paint` as one colour, `opacity` in it; `None` for nothing, or an element's to say.
     pub(crate) fn solid(&self, paint: Paint<'_>, opacity: f64) -> Option<Colour> {
         let colour = match paint {
-            Paint::None | Paint::Server(..) => return None,
+            Paint::None | Paint::Server(..) | Paint::AroundFill | Paint::AroundStroke => {
+                return None;
+            }
             Paint::Colour(colour) => colour,
             Paint::Current => self.colour,
         };

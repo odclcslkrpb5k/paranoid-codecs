@@ -38,6 +38,15 @@ fn filter(primitives: &str) -> String {
     )
 }
 
+/// Rectangles painted with a pattern of two boxes.
+fn pattern(tile: &str, times: usize, size: &str) -> String {
+    format!(
+        "<pattern id='p' patternUnits='userSpaceOnUse' {tile}><rect width='5' height='5' fill='red'/>\
+         <rect x='4' y='4' width='5' height='5' fill='blue' opacity='.5'/></pattern>{}",
+        format!("<rect {size} fill='url(#p)'/>").repeat(times)
+    )
+}
+
 /// Every class of file, by name: what is within the drawing.
 #[expect(clippy::too_many_lines, reason = "a list")]
 fn classes() -> Vec<(&'static str, String)> {
@@ -403,6 +412,76 @@ fn classes() -> Vec<(&'static str, String)> {
                     many(50_000, "0 1 ")
                 ),
             )),
+        ),
+        ("a pattern", pattern("width='9' height='9'", 1, "width='100' height='100'")),
+        ("a pattern at a slant", pattern("width='9' height='9' patternTransform='rotate(9)'", 9, "width='100' height='100'")),
+        ("patterns on small shapes", pattern("width='.1' height='.1'", 5000, "width='1' height='1'")),
+        ("a large pattern", pattern("width='999' height='999'", 9, "width='9' height='9'")),
+        (
+            "patterns in patterns",
+            format!(
+                "{}<rect width='100' height='100' fill='url(#p0)'/>",
+                (0..6)
+                    .map(|i| {
+                        format!(
+                            "<pattern id='p{i}' patternUnits='userSpaceOnUse' width='30' height='30'>{}</pattern>",
+                            format!("<rect width='30' height='30' fill='url(#p{})'/>", i + 1).repeat(4)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .concat()
+            ),
+        ),
+        (
+            "markers",
+            format!(
+                "<marker id='m' orient='auto'><rect width='1' height='1'/></marker><path fill='none' marker-mid='url(#m)' d='M0 0{}'/>",
+                many(20_000, "l1 1-1 0")
+            ),
+        ),
+        (
+            "markers of nothing on corners that go nowhere",
+            format!(
+                "<marker id='m' orient='auto' overflow='visible'/><path fill='none' marker-mid='url(#m)' d='M0 0{}'/>",
+                many(3000, "l0 0")
+            ),
+        ),
+        (
+            "markers on small shapes",
+            format!(
+                "<marker id='m'><rect width='1' height='1'/></marker>{}",
+                many(5000, "<path d='M0 0h1' marker-end='url(#m)'/>")
+            ),
+        ),
+        (
+            "what a use is painted with",
+            format!(
+                "<g id='a'>{}</g>{}",
+                many(50, "<rect width='1' height='1' fill='context-fill'/>"),
+                many(500, "<use href='#a' fill='red'/>")
+            ),
+        ),
+        (
+            "drawings carried",
+            many(
+                2000,
+                "<image width='9' height='9' href='data:,%3Csvg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/%3E'/>",
+            ),
+        ),
+        (
+            "one drawing shown often",
+            format!(
+                "<image id='a' width='9' height='9' href='data:,%3Csvg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/%3E'/>{}",
+                many(5000, "<use href='#a'/>")
+            ),
+        ),
+        (
+            "a long address of nothing",
+            format!(
+                "<image id='a' width='9' height='9' href='data:;base64,{}'/>{}",
+                many(100_000, "AAAA"),
+                many(100, "<use href='#a'/>")
+            ),
         ),
         (
             "languages",

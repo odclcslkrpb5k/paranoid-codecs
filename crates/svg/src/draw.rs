@@ -1,6 +1,5 @@
 //! Drawing: the walk through the elements.
 
-use crate::apart::frame;
 use crate::blend::Blend;
 use crate::canvas::{Area, Canvas, How, Mask};
 use crate::colour::colour;
@@ -10,11 +9,12 @@ use crate::fonts::Fonts;
 use crate::keys::{ByKey, Key};
 use crate::paint::Ink;
 use crate::shapes::shape;
-use crate::style::{Paint, Style, is_spoken};
+use crate::style::{Paint, Stage, Style, is_spoken};
 use crate::text::Faces;
 use crate::values::{Measure, Of, Values, ViewBox, transform};
 use crate::{Channels, Error, Image, Info, Limits, Raster, Size, push};
 use paranoid_vector::{Meter, Outline, Path, Point, Rule, Stroke, Transform, fill};
+use std::collections::VecDeque;
 
 /// How far, in pixels, lines may be from the curves they stand for.
 pub(crate) const TOLERANCE: f64 = 0.05;
@@ -35,6 +35,17 @@ pub(crate) struct Place<'s, 'c> {
     /// The size a `use` gives the `svg` or `symbol` it brings in.
     pub(crate) size: (Option<&'s str>, Option<&'s str>),
     pub(crate) depth: usize,
+    pub(crate) around: Option<&'c Around<'s, 'c>>,
+}
+
+/// What `context-fill` and `context-stroke` are taken from: the shape a marker is on, or a `use`.
+#[derive(Clone, Copy)]
+pub(crate) struct Around<'s, 'c> {
+    pub(crate) style: Style<'s>,
+    /// What its box is around, if that is known.
+    pub(crate) boxed: Option<&'c Path>,
+    pub(crate) to_pixels: Transform,
+    pub(crate) outer: Option<&'c Around<'s, 'c>>,
 }
 
 impl Place<'_, '_> {
@@ -71,6 +82,8 @@ pub(crate) struct Drawing<'s> {
     pub(crate) complete: bool,
     /// Pictures that filters keep while others within them are done.
     pub(crate) held: usize,
+    /// Pictures read, to be drawn again.
+    pub(crate) pictures: VecDeque<crate::image::Kept>,
 }
 
 fn read<'t>(data: &'t [u8], meter: &mut Meter) -> Result<paranoid_xml::Text<'t>, Error> {
@@ -158,6 +171,7 @@ fn render_metered(
         measured: None,
         within: Vec::new(),
         held: 0,
+        pictures: VecDeque::new(),
         complete: document.complete && text.problem.is_none(),
     };
     push(&mut drawing.layers, canvas)?;
@@ -172,6 +186,7 @@ fn render_metered(
         clip: None,
         size: (None, None),
         depth: 0,
+        around: None,
     };
     let result = drawing.root(&place, (own_width, own_height));
     *meter = drawing.meter;
@@ -205,7 +220,6 @@ impl<'s> Drawing<'s> {
             return Ok(());
         }
         inner.style.root_font_size = inner.style.font_size;
-        self.note_undrawn(&given);
         if let Some(own) = given.get(Key::Transform).and_then(transform) {
             // About the middle, unless it says otherwise.
             let origin = given.get(Key::TransformOrigin).or(Some("50% 50%"));
@@ -251,7 +265,6 @@ impl<'s> Drawing<'s> {
         if !place.style.shown {
             return Ok(());
         }
-        self.note_undrawn(&given);
         // (A transform that is wrong is as none.)
         if !Self::turn(&given, &mut place) {
             return Ok(());
@@ -268,11 +281,7 @@ impl<'s> Drawing<'s> {
                 self.apart(&given, &place, false, &|this, place| this.use_(i, &given, place))
             }
             Tag::Text => self.text(i, &given, &place),
-            Tag::Image => {
-                // Not drawn yet.
-                self.complete = false;
-                Ok(())
-            }
+            Tag::Image => self.image(i, &given, &place),
             Tag::Circle
             | Tag::Ellipse
             | Tag::Line
@@ -331,7 +340,7 @@ impl<'s> Drawing<'s> {
         Transform::translate(x, y).after(own).after(&Transform::translate(-x, -y))
     }
 
-    fn origin(text: Option<&str>, measure: &Measure) -> Point {
+    pub(crate) fn origin(text: Option<&str>, measure: &Measure) -> Point {
         let Some(text) = text else { return Point::default() };
         let (mut x, mut y) = (None, None);
         let half = |v: f64| v / 2.0;
@@ -360,19 +369,6 @@ impl<'s> Drawing<'s> {
             words = words.saturating_add(1);
         }
         Point::new(x.unwrap_or(half(measure.width)), y.unwrap_or(half(measure.height)))
-    }
-
-    /// The picture is not whole when an element asks for what is not drawn yet.
-    fn note_undrawn(&mut self, given: &ByKey<&'s str>) {
-        let undrawn = [Key::Marker, Key::MarkerStart, Key::MarkerMid, Key::MarkerEnd];
-        let asks =
-            |key| given.get(key).is_some_and(|v| !matches!(v.trim(), "none" | "normal" | ""));
-        // What a `use` or marker is painted with, asked for by what it brings in.
-        let around = |key| given.get(key).is_some_and(|v| v.trim().starts_with("context-"));
-        let around = around(Key::Fill) || around(Key::Stroke);
-        if undrawn.into_iter().any(asks) || around {
-            self.complete = false;
-        }
     }
 
     /// The first child whose conditions hold, and only it.
@@ -426,13 +422,7 @@ impl<'s> Drawing<'s> {
             return self.children(i, &inner);
         }
         // What lies outside its frame is cut off.
-        let outline = frame((width, height))?.flatten(&at, TOLERANCE, &mut self.meter)?;
-        let Some(mut mask) = self.open(&outline, Rule::NonZero)? else { return Ok(()) };
-        if let Some(around) = place.clip {
-            mask.narrow(around, &mut self.meter)?;
-        }
-        inner.clip = Some(&mask);
-        self.children(i, &inner)
+        self.within_frame((width, height), &at, &inner, i)
     }
 
     fn use_(
@@ -464,15 +454,46 @@ impl<'s> Drawing<'s> {
         let mut inner = *place;
         inner.to_pixels = inner.to_pixels.after(&Transform::translate(x, y));
         inner.size = (given.get(Key::Width), given.get(Key::Height));
-        push(&mut self.used, target)?;
-        let tag = self.document.elements.get(target).map(|e| e.tag);
-        let result = if tag == Some(Tag::Symbol) {
-            self.symbol(target, &inner)
-        } else {
-            self.element(target, &inner)
+        // Its fill and stroke, for those in it that ask for them. The box around it is found once for all
+        // within it: not again while one is being found.
+        let mut boxed = None;
+        if self.given.asks_around && self.measured.is_none() {
+            let paint: crate::apart::Paint<'_, 's> =
+                &|this, place| this.brought(target, &Place { size: inner.size, ..*place });
+            push(&mut self.used, target)?;
+            let found = self.bounds(&inner, paint);
+            self.used.pop();
+            let mut path = Path::new();
+            if let Some(found) = found? {
+                for (x, y) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+                    let p = found.apply(Point::new(x, y));
+                    if path.is_empty() { path.move_to(p)? } else { path.line_to(p)? }
+                }
+                path.close()?;
+            }
+            boxed = Some(path);
+        }
+        let around = Around {
+            style: place.style,
+            boxed: boxed.as_ref(),
+            to_pixels: inner.to_pixels,
+            outer: place.around,
         };
+        inner.around = Some(&around);
+        push(&mut self.used, target)?;
+        let result = self.brought(target, &inner);
         self.used.pop();
         result
+    }
+
+    /// Draws what a `use` brings in.
+    fn brought(&mut self, target: usize, place: &Place<'s, '_>) -> Result<(), Error> {
+        let tag = self.document.elements.get(target).map(|e| e.tag);
+        if tag == Some(Tag::Symbol) {
+            self.symbol(target, place)
+        } else {
+            self.element(target, place)
+        }
     }
 
     fn symbol(&mut self, i: usize, around: &Place<'s, '_>) -> Result<(), Error> {
@@ -508,18 +529,29 @@ impl<'s> Drawing<'s> {
         let length = length.filter(|&length| length >= 0.0);
         let style = &place.style;
         let none = |paint| paint == Paint::None;
-        let simple = none(style.fill) || none(style.stroke);
+        let marked = style.markers.iter().any(Option::is_some);
+        let simple = (none(style.fill) || none(style.stroke)) && !marked;
         self.apart(given, place, simple, &|this, place| {
             if this.measured.is_some() {
                 return this.measure(&path, place);
             }
-            if place.style.stroke_first {
-                this.stroke(&path, &path, length, place)?;
-                this.fill(&path, &path, place)
-            } else {
-                this.fill(&path, &path, place)?;
-                this.stroke(&path, &path, length, place)
+            for stage in place.style.order {
+                match stage {
+                    Stage::Fill => this.fill(&path, &path, place)?,
+                    Stage::Stroke => this.stroke(&path, &path, length, place)?,
+                    Stage::Markers if marked => {
+                        let around = Around {
+                            style: place.style,
+                            boxed: Some(&path),
+                            to_pixels: place.to_pixels,
+                            outer: place.around,
+                        };
+                        this.markers(&path, &Place { around: Some(&around), ..*place })?;
+                    }
+                    Stage::Markers => {}
+                }
             }
+            Ok(())
         })
     }
 
@@ -611,7 +643,7 @@ impl<'s> Drawing<'s> {
         self.cover(&outline, Rule::NonZero, &ink, place)
     }
 
-    fn cover(
+    pub(crate) fn cover(
         &mut self,
         outline: &Outline,
         rule: Rule,

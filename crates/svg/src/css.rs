@@ -379,6 +379,8 @@ fn is(
 pub(crate) struct Given<'s> {
     all: Vec<(Key, &'s str)>,
     ranges: Vec<(usize, usize)>,
+    /// Whether anything is painted with `context-fill` or `context-stroke`.
+    pub(crate) asks_around: bool,
 }
 
 /// How a declaration stands against others: the greatest counts, the last of equals.
@@ -390,7 +392,7 @@ impl<'s> Given<'s> {
         sheet: &Sheet<'s>,
         meter: &mut Meter,
     ) -> Result<Self, Error> {
-        let mut this = Self { all: Vec::new(), ranges: Vec::new() };
+        let mut this = Self { all: Vec::new(), ranges: Vec::new(), asks_around: false };
         for i in 0..document.elements.len() {
             if document.elements.get(i).is_some_and(|element| element.tag == Tag::Characters) {
                 push(&mut this.ranges, (this.all.len(), this.all.len()))?;
@@ -428,6 +430,7 @@ impl<'s> Given<'s> {
             }
             let from = this.all.len();
             for (key, (_, value)) in found.iter() {
+                this.asks_around |= value.trim_start().starts_with("context-");
                 push(&mut this.all, (key, value))?;
             }
             push(&mut this.ranges, (from, this.all.len()))?;
@@ -443,7 +446,10 @@ impl<'s> Given<'s> {
         let mut length = 0usize;
         for &(key, value) in self.values(element) {
             found.set(key, value);
-            if !matches!(key, Key::D | Key::Points | Key::Style | Key::Class | Key::Id) {
+            // (What an address holds is paid for where it is decoded.)
+            let picture = key == Key::Href && value.starts_with("data:");
+            let shape = matches!(key, Key::D | Key::Points | Key::Style | Key::Class | Key::Id);
+            if !picture && !shape {
                 length = length.saturating_add(value.len());
             }
         }
