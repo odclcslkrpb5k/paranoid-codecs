@@ -1,0 +1,25 @@
+[package]
+name = "paranoid-svg"
+description = "SVG to pixels for untrusted files, held to the Paranoid standard: bounded, metered, nothing fetched, no panics, no unsafe, no dependencies outside this workspace."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# Tested from tests/, which have floors (tools/test-floor.txt); no unit tests here.
+test = false
+
+[dependencies]
+paranoid-pixels.workspace = true
+paranoid-vector.workspace = true
+paranoid-xml.workspace = true
+
+[dev-dependencies]
+paranoid-png.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

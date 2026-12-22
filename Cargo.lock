@@ -235,6 +235,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-svg"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
+ "paranoid-png",
+ "paranoid-vector",
+ "paranoid-xml",
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-tiff"
 version = "0.1.0"
 dependencies = [
@@ -243,6 +254,13 @@ dependencies = [
  "paranoid-jpeg",
  "paranoid-lzw",
  "paranoid-pixels",
+ "proptest",
+]
+
+[[package]]
+name = "paranoid-vector"
+version = "0.1.0"
+dependencies = [
  "proptest",
 ]
 

@@ -1,0 +1,27 @@
+# Drawings that are meant to look other than resvg's, and why.
+painting/fill/rgba-0-127-0-50percent: CSS Color 4 allows a percentage for alpha beside numbers; resvg draws black
+shapes/rect/ch-values: `ch` is a unit of CSS, taken for half the font size; resvg draws nothing
+shapes/rect/rem-values: `rem` is a unit of CSS, the outermost font size; resvg draws nothing
+structure/svg/elements-via-ENTITY-reference-1: an entity that holds markup is refused (crates/xml/README.md)
+structure/svg/elements-via-ENTITY-reference-2: an entity that holds markup is refused (crates/xml/README.md)
+structure/svg/elements-via-ENTITY-reference-3: an entity that holds markup is refused (crates/xml/README.md)
+structure/svg/negative-size: a size that is not positive is an error, for the caller to show
+structure/svg/zero-size: a size that is not positive is an error, for the caller to show
+structure/svg/no-size: without a size or a box a drawing is 100 by 100; resvg measures what is drawn
+structure/svg/not-UTF-8-encoding: in Windows-1251, which is not read
+shapes/path/M-C: edges a little apart, within what resvg's sampling allows (1.1 pixels in a thousand)
+shapes/path/invalid-transform: edges a little apart, as shapes/path/M-C
+painting/stroke-dasharray/comma-ws-separator: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dasharray/em-units: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dasharray/even-count: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dasharray/mm-units: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dasharray/n-0: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dasharray/odd-count: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dasharray/on-a-circle: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dasharray/ws-separator: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dashoffset/default: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dashoffset/em-units: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dashoffset/mm-units: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dashoffset/negative-value: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dashoffset/percent-units: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
+painting/stroke-dashoffset/px-units: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round

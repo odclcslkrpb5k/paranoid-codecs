@@ -81,7 +81,7 @@ fn ours(document: &[u8]) -> Ours {
                 break;
             }
         };
-        let mut name = |name: Name<'_>| {
+        let mut name = |name: Name<'_, '_>| {
             let uri = match name.namespace {
                 Namespace::None => "",
                 Namespace::Uri(uri) => uri,

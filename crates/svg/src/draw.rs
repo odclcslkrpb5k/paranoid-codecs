@@ -1,0 +1,584 @@
+//! Drawing: the walk through the elements.
+
+use crate::canvas::{Canvas, Mask};
+use crate::colour::{Colour, byte, colour};
+use crate::css::{Given, Sheet};
+use crate::document::{Document, Tag};
+use crate::keys::{ByKey, Key};
+use crate::shapes::shape;
+use crate::style::{Paint, Style};
+use crate::values::{Measure, Of, Values, ViewBox, transform};
+use crate::{Channels, Error, Image, Info, Limits, Raster, Size, push};
+use paranoid_vector::{Meter, Outline, Path, Point, Rule, Stroke, Transform, fill};
+
+/// How far, in pixels, lines may be from the curves they stand for.
+const TOLERANCE: f64 = 0.05;
+/// Units of work an element come to.
+const VISIT_WORK: u64 = 512;
+/// A drawing's side when nothing says what it is.
+const DEFAULT_SIDE: f64 = 100.0;
+
+/// What holds for an element from those around it.
+#[derive(Clone, Copy)]
+struct Place<'s, 'c> {
+    style: Style<'s>,
+    /// From the element's space to pixels.
+    to_pixels: Transform,
+    /// What percentages are of.
+    view: (f64, f64),
+    clip: Option<&'c Mask>,
+    /// The size a `use` gives the `svg` or `symbol` it brings in.
+    size: (Option<&'s str>, Option<&'s str>),
+    depth: usize,
+}
+
+impl Place<'_, '_> {
+    fn measure(&self) -> Measure {
+        Measure {
+            width: self.view.0,
+            height: self.view.1,
+            font_size: self.style.font_size,
+            root_font_size: self.style.root_font_size,
+        }
+    }
+}
+
+struct Drawing<'s> {
+    document: &'s Document<'s>,
+    given: Given<'s>,
+    limits: Limits,
+    meter: Meter,
+    side: (usize, usize),
+    /// The layers being painted, the last on top.
+    layers: Vec<Canvas>,
+    /// The elements `use` is bringing in, one within the other.
+    used: Vec<usize>,
+    complete: bool,
+}
+
+fn read<'t>(data: &'t [u8], meter: &mut Meter) -> Result<paranoid_xml::Text<'t>, Error> {
+    meter.spend(u64::try_from(data.len()).unwrap_or(u64::MAX))?;
+    paranoid_xml::text(data).map_err(|e| {
+        if e == paranoid_xml::Error::OutOfMemory { Error::OutOfMemory } else { Error::Encoding }
+    })
+}
+
+pub(crate) fn probe(data: &[u8], limits: Limits, work: &mut u64) -> Result<Info, Error> {
+    let mut meter = Meter::new(limits.max_work);
+    let result = (|| {
+        let text = read(data, &mut meter)?;
+        let document = Document::read(&text.text, limits, &mut meter)?;
+        let given = Given::new(&document, &Sheet::default(), &mut meter)?;
+        size(&given.of(0))
+    })();
+    *work = work.saturating_add(meter.spent);
+    result.map(|(width, height)| Info { width, height })
+}
+
+/// The outermost element's size.
+fn size(given: &ByKey<&str>) -> Result<(f64, f64), Error> {
+    let own = given.get(Key::ViewBox).and_then(ViewBox::read);
+    let (w, h) = own.map_or((DEFAULT_SIDE, DEFAULT_SIDE), |own| (own.width, own.height));
+    let measure = Measure { width: w, height: h, font_size: 12.0, root_font_size: 12.0 };
+    let length = |key, of| given.get(key).and_then(|v| measure.length(v.trim(), of));
+    let (width, height) = (length(Key::Width, Of::Width), length(Key::Height, Of::Height));
+    // One side alone gives the other, by the box's shape.
+    let size = match (width, height, own) {
+        (Some(width), None, Some(own)) => (width, width * own.height / own.width),
+        (None, Some(height), Some(own)) => (height * own.width / own.height, height),
+        _ => (width.unwrap_or(w), height.unwrap_or(h)),
+    };
+    let good = |v: f64| v > 0.0 && v.is_finite();
+    if good(size.0) && good(size.1) { Ok(size) } else { Err(Error::NoSize) }
+}
+
+pub(crate) fn render(
+    data: &[u8],
+    size: Size,
+    limits: Limits,
+    work: &mut u64,
+) -> Result<Image, Error> {
+    let (width, height) = (size.width(), size.height());
+    if width.max(height) > limits.max_side || size.pixels() > limits.max_pixels {
+        return Err(Error::TooLarge { width, height });
+    }
+    let mut meter = Meter::new(limits.max_work);
+    let result = render_metered(data, size, limits, &mut meter);
+    *work = work.saturating_add(meter.spent);
+    result
+}
+
+fn render_metered(
+    data: &[u8],
+    picture: Size,
+    limits: Limits,
+    meter: &mut Meter,
+) -> Result<Image, Error> {
+    let text = read(data, meter)?;
+    let document = Document::read(&text.text, limits, meter)?;
+    let mut sheet = Sheet::default();
+    for css in &document.sheets {
+        sheet.add(css, meter)?;
+    }
+    let given = Given::new(&document, &sheet, meter)?;
+    let root = given.of(0);
+    let (own_width, own_height) = size(&root)?;
+    let whole = |v: u32| usize::try_from(v).map_err(|_e| Error::OutOfMemory);
+    let side = (whole(picture.width())?, whole(picture.height())?);
+    let canvas = Canvas::new(side, meter)?;
+    let mut drawing = Drawing {
+        document: &document,
+        given,
+        limits,
+        meter: *meter,
+        side,
+        layers: Vec::new(),
+        used: Vec::new(),
+        complete: document.complete && text.problem.is_none(),
+    };
+    push(&mut drawing.layers, canvas)?;
+    let to_pixels = Transform::scale(
+        f64::from(picture.width()) / own_width,
+        f64::from(picture.height()) / own_height,
+    );
+    let place = Place {
+        style: Style::default(),
+        to_pixels,
+        view: (own_width, own_height),
+        clip: None,
+        size: (None, None),
+        depth: 0,
+    };
+    let result = drawing.root(&place, (own_width, own_height));
+    *meter = drawing.meter;
+    match result {
+        Ok(()) => {}
+        // What was drawn before is shown.
+        Err(Error::WorkLimit) => drawing.complete = false,
+        Err(error) => return Err(error),
+    }
+    // (Layers left open by an error are put down as they are.)
+    let mut layers = drawing.layers.into_iter();
+    let mut canvas = layers.next().ok_or(Error::OutOfMemory)?;
+    let mut last = Meter::new(u64::MAX);
+    for layer in layers {
+        canvas.put(&layer, 255, None, &mut last)?;
+    }
+    let samples = canvas.straight(&mut last)?;
+    meter.spent = meter.spent.saturating_add(last.spent);
+    let raster = Raster::new(picture, Channels::RGBA, samples).map_err(|_e| Error::OutOfMemory)?;
+    Ok(Image { raster, complete: drawing.complete })
+}
+
+impl<'s> Drawing<'s> {
+    fn root(&mut self, place: &Place<'s, '_>, size: (f64, f64)) -> Result<(), Error> {
+        let given = self.given.of(0);
+        let mut inner = *place;
+        inner.style = place.style.within(&given, place.view);
+        inner.depth = 1;
+        if !inner.style.shown {
+            return Ok(());
+        }
+        inner.style.root_font_size = inner.style.font_size;
+        if let Some(own) = given.get(Key::Transform).and_then(transform) {
+            // About the middle, unless it says otherwise.
+            let origin = given.get(Key::TransformOrigin).or(Some("50% 50%"));
+            inner.to_pixels = inner.to_pixels.after(&Self::about(origin, &own, &inner));
+        }
+        if let Some(ground) =
+            given.get(Key::BackgroundColor).and_then(|v| colour(&mut Values::new(v)))
+            && let Some(canvas) = self.layers.last_mut()
+        {
+            canvas.ground(ground, &mut self.meter)?;
+        }
+        if let Some(own) = given.get(Key::ViewBox).and_then(ViewBox::read) {
+            let fit = own.fit(size.0, size.1, given.get(Key::PreserveAspectRatio));
+            inner.to_pixels = inner.to_pixels.after(&fit);
+            inner.view = (own.width, own.height);
+        }
+        self.apart(&inner, |this, inner| this.children(0, inner))
+    }
+
+    fn children(&mut self, element: usize, place: &Place<'s, '_>) -> Result<(), Error> {
+        let mut child = self.document.elements.get(element).and_then(|e| e.first_child);
+        while let Some(i) = child {
+            self.element(i, place)?;
+            child = self.document.elements.get(i).and_then(|e| e.next);
+        }
+        Ok(())
+    }
+
+    /// Draws with `paint` within a place, on a layer of its own if its opacity asks for one.
+    fn apart<'c>(
+        &mut self,
+        place: &Place<'s, 'c>,
+        paint: impl FnOnce(&mut Self, &Place<'s, 'c>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let opacity = byte(place.style.opacity);
+        if opacity == 255 {
+            return paint(self, place);
+        }
+        if opacity == 0 {
+            return Ok(());
+        }
+        if self.layers.len() > self.limits.max_layers {
+            self.complete = false;
+            return paint(self, place);
+        }
+        let layer = Canvas::new(self.side, &mut self.meter)?;
+        push(&mut self.layers, layer)?;
+        let result = paint(self, place);
+        let layer = self.layers.pop();
+        if let (Some(layer), Some(under)) = (layer, self.layers.last_mut()) {
+            under.put(&layer, opacity, place.clip, &mut self.meter)?;
+        }
+        result
+    }
+
+    fn element(&mut self, i: usize, around: &Place<'s, '_>) -> Result<(), Error> {
+        self.meter.spend(VISIT_WORK)?;
+        let Some(tag) = self.document.elements.get(i).map(|element| element.tag) else {
+            return Ok(());
+        };
+        if around.depth >= self.limits.max_depth {
+            self.complete = false;
+            return Ok(());
+        }
+        let given = self.given.of(i);
+        let mut place = *around;
+        place.size = (None, None);
+        place.depth = around.depth.saturating_add(1);
+        place.style = around.style.within(&given, around.view);
+        if !place.style.shown {
+            return Ok(());
+        }
+        if let Some(own) = given.get(Key::Transform) {
+            // One that is wrong is as none.
+            if let Some(own) = transform(own) {
+                let own = Self::about(given.get(Key::TransformOrigin), &own, &place);
+                place.to_pixels = place.to_pixels.after(&own);
+            }
+        }
+        if place.to_pixels.inverse().is_none() {
+            return Ok(());
+        }
+        match tag {
+            Tag::G | Tag::A => self.apart(&place, |this, place| this.children(i, place)),
+            Tag::Switch => self.apart(&place, |this, place| this.switch(i, place)),
+            Tag::Svg => self.apart(&place, |this, place| this.svg(i, &given, place, around.size)),
+            Tag::Use => self.apart(&place, |this, place| this.use_(i, &given, place)),
+            Tag::Text | Tag::Image => {
+                // Not drawn yet.
+                self.complete = false;
+                Ok(())
+            }
+            Tag::Circle
+            | Tag::Ellipse
+            | Tag::Line
+            | Tag::Path
+            | Tag::Polygon
+            | Tag::Polyline
+            | Tag::Rect => self.shape(tag, &given, &place),
+            // Drawn only where something names them, or not at all.
+            Tag::ClipPath
+            | Tag::Defs
+            | Tag::Filter
+            | Tag::LinearGradient
+            | Tag::Marker
+            | Tag::Mask
+            | Tag::Pattern
+            | Tag::RadialGradient
+            | Tag::Stop
+            | Tag::Style
+            | Tag::Symbol
+            | Tag::Other => Ok(()),
+        }
+    }
+
+    /// `own`, done about a `transform-origin`.
+    fn about(origin: Option<&str>, own: &Transform, place: &Place<'s, '_>) -> Transform {
+        let Point { x, y } = Self::origin(origin, place);
+        Transform::translate(x, y).after(own).after(&Transform::translate(-x, -y))
+    }
+
+    fn origin(text: Option<&str>, place: &Place<'s, '_>) -> Point {
+        let measure = place.measure();
+        let Some(text) = text else { return Point::default() };
+        let (mut x, mut y) = (None, None);
+        let half = |v: f64| v / 2.0;
+        let mut values = Values::new(text);
+        let mut words = 0u32;
+        while !values.is_done() && words < 2 {
+            let mut one = values.clone();
+            match one.word() {
+                "left" => x = Some(0.0),
+                "right" => x = Some(measure.width),
+                "top" => y = Some(0.0),
+                "bottom" => y = Some(measure.height),
+                "center" if x.is_none() && words == 0 => x = Some(half(measure.width)),
+                "center" => y = Some(half(measure.height)),
+                _ => {
+                    one = values.clone();
+                    let of = if words == 0 { Of::Width } else { Of::Height };
+                    let Some(v) = measure.read(&mut one, of) else { return Point::default() };
+                    if words == 0 { x = Some(v) } else { y = Some(v) }
+                }
+            }
+            values = one;
+            words = words.saturating_add(1);
+        }
+        Point::new(x.unwrap_or(half(measure.width)), y.unwrap_or(half(measure.height)))
+    }
+
+    /// The first child whose conditions hold, and only it.
+    fn switch(&mut self, i: usize, place: &Place<'s, '_>) -> Result<(), Error> {
+        let mut child = self.document.elements.get(i).and_then(|e| e.first_child);
+        while let Some(c) = child {
+            self.meter.spend(VISIT_WORK)?;
+            let given = self.given.of(c);
+            let known =
+                self.document.elements.get(c).is_some_and(|element| element.tag != Tag::Other);
+            let spoken = given.get(Key::SystemLanguage).is_none_or(|languages| {
+                languages.split(',').any(|l| l.trim() == "en" || l.trim().starts_with("en-"))
+            });
+            if known && spoken && given.get(Key::RequiredExtensions).is_none() {
+                return self.element(c, place);
+            }
+            child = self.document.elements.get(c).and_then(|e| e.next);
+        }
+        Ok(())
+    }
+
+    /// A drawing within the drawing, or what a `use` makes of a symbol.
+    fn svg(
+        &mut self,
+        i: usize,
+        given: &ByKey<&'s str>,
+        place: &Place<'s, '_>,
+        size: (Option<&'s str>, Option<&'s str>),
+    ) -> Result<(), Error> {
+        let measure = place.measure();
+        let length = |own: Option<&str>, of| own.and_then(|v| measure.length(v.trim(), of));
+        let x = length(given.get(Key::X), Of::Width).unwrap_or(0.0);
+        let y = length(given.get(Key::Y), Of::Height).unwrap_or(0.0);
+        let width = length(size.0.or(given.get(Key::Width)), Of::Width).unwrap_or(measure.width);
+        let height =
+            length(size.1.or(given.get(Key::Height)), Of::Height).unwrap_or(measure.height);
+        if !(width > 0.0 && height > 0.0) {
+            return Ok(());
+        }
+        let mut inner = *place;
+        inner.to_pixels = inner.to_pixels.after(&Transform::translate(x, y));
+        let frame = inner.to_pixels;
+        inner.view = (width, height);
+        if let Some(own) = given.get(Key::ViewBox).and_then(ViewBox::read) {
+            let fit = own.fit(width, height, given.get(Key::PreserveAspectRatio));
+            inner.to_pixels = inner.to_pixels.after(&fit);
+            inner.view = (own.width, own.height);
+        }
+        if matches!(given.get(Key::Overflow).map(str::trim), Some("visible" | "auto")) {
+            return self.children(i, &inner);
+        }
+        // What lies outside its frame is cut off.
+        let mut path = Path::new();
+        path.move_to(Point::new(0.0, 0.0))?;
+        for (x, y) in [(width, 0.0), (width, height), (0.0, height)] {
+            path.line_to(Point::new(x, y))?;
+        }
+        let outline = path.flatten(&frame, TOLERANCE, &mut self.meter)?;
+        let mut mask = Mask::new(self.side, &mut self.meter)?;
+        fill(&outline, Rule::NonZero, self.side, &mut self.meter, |y, x, row, _| {
+            mask.open((x, y), row, place.clip);
+            Ok(())
+        })?;
+        inner.clip = Some(&mask);
+        self.children(i, &inner)
+    }
+
+    fn use_(
+        &mut self,
+        i: usize,
+        given: &ByKey<&'s str>,
+        place: &Place<'s, '_>,
+    ) -> Result<(), Error> {
+        let Some(id) = given.get(Key::Href).and_then(|href| href.trim().strip_prefix('#')) else {
+            return Ok(());
+        };
+        let Some(target) = self.document.find(id) else { return Ok(()) };
+        // One that brings itself in, straight or by way of others, brings nothing in.
+        let mut above = Some(i);
+        while let Some(a) = above {
+            self.meter.spend(1)?;
+            if a == target {
+                return Ok(());
+            }
+            above = self.document.elements.get(a).and_then(|e| e.parent);
+        }
+        if self.used.contains(&target) {
+            return Ok(());
+        }
+        let measure = place.measure();
+        let length = |key, of| given.get(key).and_then(|v| measure.length(v.trim(), of));
+        let (x, y) =
+            (length(Key::X, Of::Width).unwrap_or(0.0), length(Key::Y, Of::Height).unwrap_or(0.0));
+        let mut inner = *place;
+        inner.to_pixels = inner.to_pixels.after(&Transform::translate(x, y));
+        inner.size = (given.get(Key::Width), given.get(Key::Height));
+        push(&mut self.used, target)?;
+        let tag = self.document.elements.get(target).map(|e| e.tag);
+        let result = if tag == Some(Tag::Symbol) {
+            self.symbol(target, &inner)
+        } else {
+            self.element(target, &inner)
+        };
+        self.used.pop();
+        result
+    }
+
+    fn symbol(&mut self, i: usize, around: &Place<'s, '_>) -> Result<(), Error> {
+        if around.depth >= self.limits.max_depth {
+            self.complete = false;
+            return Ok(());
+        }
+        let given = self.given.of(i);
+        let mut place = *around;
+        place.size = (None, None);
+        place.depth = around.depth.saturating_add(1);
+        place.style = around.style.within(&given, around.view);
+        if !place.style.shown {
+            return Ok(());
+        }
+        // (Its own transform is SVG 2's, and resvg draws without it.)
+        self.apart(&place, |this, place| this.svg(i, &given, place, around.size))
+    }
+
+    fn shape(
+        &mut self,
+        tag: Tag,
+        given: &ByKey<&'s str>,
+        place: &Place<'s, '_>,
+    ) -> Result<(), Error> {
+        if !place.style.visible {
+            return Ok(());
+        }
+        let bytes = given.get(Key::D).or(given.get(Key::Points)).map_or(0, str::len);
+        self.meter.spend(u64::try_from(bytes).unwrap_or(u64::MAX).saturating_mul(16))?;
+        let Some(path) = shape(tag, given, &place.measure())? else { return Ok(()) };
+        let length = given.get(Key::PathLength).and_then(|v| Values::new(v.trim()).number());
+        let length = length.filter(|&length| length >= 0.0);
+        self.apart(place, |this, place| {
+            if place.style.stroke_first {
+                this.stroke(&path, length, place)?;
+                this.fill(&path, place)
+            } else {
+                this.fill(&path, place)?;
+                this.stroke(&path, length, place)
+            }
+        })
+    }
+
+    fn fill(&mut self, path: &Path, place: &Place<'s, '_>) -> Result<(), Error> {
+        let style = &place.style;
+        let Some(colour) = self.paint(style.fill, style.fill_opacity, style) else {
+            return Ok(());
+        };
+        let outline = path.flatten(&place.to_pixels, TOLERANCE, &mut self.meter)?;
+        self.cover(&outline, style.fill_rule, colour, place)
+    }
+
+    fn stroke(
+        &mut self,
+        path: &Path,
+        length: Option<f64>,
+        place: &Place<'s, '_>,
+    ) -> Result<(), Error> {
+        let style = &place.style;
+        let Some(colour) = self.paint(style.stroke, style.stroke_opacity, style) else {
+            return Ok(());
+        };
+        if style.stroke_width <= 0.0 {
+            return Ok(());
+        }
+        let scale = place.to_pixels.stretch();
+        let tolerance = TOLERANCE / scale;
+        let mut outline = path.flatten(&Transform::IDENTITY, tolerance, &mut self.meter)?;
+        if let Some(list) = style.dashes {
+            let measure = place.measure();
+            let mut dashes = Vec::new();
+            let mut values = Values::new(list);
+            while !values.is_done() {
+                self.meter.spend(32)?;
+                let Some(dash) = measure.read(&mut values, Of::Both) else {
+                    dashes.clear();
+                    break;
+                };
+                push(&mut dashes, dash)?;
+                values.comma();
+            }
+            // `pathLength` says how long the path is to be taken for.
+            let mut by = 1.0;
+            if let Some(length) = length {
+                by = outline.length() / length;
+                for dash in &mut dashes {
+                    *dash *= by;
+                }
+            }
+            if by.is_finite() {
+                outline = outline.dashed(&dashes, style.dash_offset * by, &mut self.meter)?;
+            }
+        }
+        let stroke = Stroke {
+            width: style.stroke_width,
+            cap: style.cap,
+            join: style.join,
+            miter_limit: style.miter_limit,
+        };
+        let mut outline = outline.stroked(&stroke, tolerance, &mut self.meter)?;
+        outline.transform(&place.to_pixels);
+        self.cover(&outline, Rule::NonZero, colour, place)
+    }
+
+    /// The colour of a paint, or nothing to paint with.
+    fn paint(&mut self, paint: Paint<'s>, opacity: f64, style: &Style<'s>) -> Option<Colour> {
+        use crate::style::Fallback;
+        let paint = match paint {
+            Paint::Server(id, fallback) => {
+                if self.document.find(id).is_some() {
+                    // Not drawn yet.
+                    self.complete = false;
+                }
+                match fallback {
+                    Some(Fallback::Colour(colour)) => Paint::Colour(colour),
+                    Some(Fallback::Current) => Paint::Current,
+                    Some(Fallback::None) | None => Paint::None,
+                }
+            }
+            Paint::None | Paint::Colour(_) | Paint::Current => paint,
+        };
+        style.solid(paint, opacity)
+    }
+
+    fn cover(
+        &mut self,
+        outline: &Outline,
+        rule: Rule,
+        colour: Colour,
+        place: &Place<'s, '_>,
+    ) -> Result<(), Error> {
+        let Some(canvas) = self.layers.last_mut() else { return Ok(()) };
+        let crisp = place.style.crisp;
+        let mut sharp = Vec::new();
+        if crisp {
+            sharp.try_reserve_exact(self.side.0).map_err(|_e| Error::OutOfMemory)?;
+        }
+        fill(outline, rule, self.side, &mut self.meter, |y, x, row, meter| {
+            if crisp {
+                sharp.clear();
+                sharp.extend(row.iter().map(|&share| if share > 127 { 255 } else { 0 }));
+                return canvas.paint((x, y), &sharp, colour, place.clip, meter);
+            }
+            canvas.paint((x, y), row, colour, place.clip, meter)
+        })?;
+        Ok(())
+    }
+}

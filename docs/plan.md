@@ -191,6 +191,23 @@ needs for XPS and EPUB are in its interface). Decisions and their reasons: crate
 - Limits: depth, attributes, namespaces in scope, entities, expansion, work; no recursion but the
   entities', eight deep.
 
+### 4.1h paranoid-vector (C9's second part, 2026-12-22)
+
+Paths, transforms, curves, dashes, strokes and antialiased filling, for paranoid-svg. Decisions and
+their reasons: crates/vector/README.md. Coverage is exact signed area a pixel, summed along each row;
+tested against points inside or not, and strokes against the distance to the line. Work: points,
+lines a row, the pixels each passes, pixels covered.
+
+### 4.1i paranoid-svg (C9's third part, begun 2026-12-22)
+
+SVG to pixels. Decisions and their reasons: crates/svg/README.md. By stages: (1) shapes, fill, stroke,
+transforms, `use`, nested drawings, CSS: done; (2) gradients; (3) clip paths, masks, blending; (4) text,
+with fonts handed in; (5) filters, patterns, markers, images.
+- Reference: resvg 0.51.0's test suite, 1820 drawings with pictures, fetched by commit into the build image.
+  Every drawing is right or listed, with a reason if it is meant to differ.
+- Hostile: `use` bombs, loops, nesting, selectors that go back, rules times elements, long lists, layers;
+  tests/render.rs and tests/meter.rs.
+
 ## 5. Gate
 
 `./check`, in the pinned Docker image (`./dev`): structure, hidden characters, secrets,

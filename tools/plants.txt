@@ -108,3 +108,10 @@ xml_empty_entities_free|tests|FAIL .* each_limit_holds_at_its_value
 xml_scope_outlives_its_element|tests|FAIL .* written_documents_read_as_expat_reads_them
 xml_twice_by_namespace_unseen|tests|FAIL .* written_documents_read_as_expat_reads_them
 xml_stops_uncharged|work meters (release timing)|(carriage returns|white space in a value|dashes in a comment): [0-9.]+ ns.unit
+vector_passed_pixels_uncharged|tests|FAIL .* work_ends_a_drawing_at_its_limit
+vector_inner_corner_cut|tests|FAIL .* round_strokes_cover_all_within_half_a_width
+vector_left_of_the_image_lost|tests|FAIL .* shapes_cover_what_their_points_say
+svg_use_loops|tests|FAIL .* (uses_that_bring_themselves_in|resvgs_drawings_look)
+svg_bomb_shows_nothing|tests|FAIL .* a_bomb_of_uses_ends_at_its_work
+svg_specificity_ignored|tests|FAIL .* styles_apply_in_their_order
+svg_drawing_not_as_listed|tests|shapes/rect/ch-values: Ok

@@ -11,3 +11,5 @@ paranoid-gif
 paranoid-ccitt
 paranoid-tiff
 paranoid-xml
+paranoid-vector
+paranoid-svg

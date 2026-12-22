@@ -62,6 +62,20 @@ RUN : paranoid-codecs-dev \
  && rm -f deny.tgz nextest.tgz mutants.tgz \
  && cargo deny --version && cargo nextest --version && cargo mutants --version
 
+# resvg's test drawings and its pictures of them (MIT or Apache-2.0), which paranoid-svg's tests
+# compare with (crates/svg/tests/suite.rs): fetched by commit, which git checks them against.
+ARG RESVG_COMMIT=b923c756ac3fbbbac9d456a1485bdd8158438b7f
+RUN : paranoid-codecs-dev \
+ && git init --quiet /tmp/resvg \
+ && git -C /tmp/resvg fetch --quiet --depth 1 --filter=blob:none \
+      https://github.com/linebender/resvg "${RESVG_COMMIT}" \
+ && git -C /tmp/resvg sparse-checkout set --no-cone /crates/resvg/tests/tests /crates/resvg/tests/fonts \
+ && git -C /tmp/resvg checkout --quiet FETCH_HEAD \
+ && mv /tmp/resvg/crates/resvg/tests/tests /opt/resvg-tests \
+ && mv /tmp/resvg/crates/resvg/tests/fonts /opt/resvg-fonts \
+ && chmod -R a+rX /opt/resvg-tests /opt/resvg-fonts \
+ && rm -rf /tmp/resvg
+
 # The standard's own gate tools (docs/tool-reviews.md), built from a reviewed commit: the
 # planted-bug runner, the panic inventory and the small checks. The gate refuses a commit here with
 # no review on record.

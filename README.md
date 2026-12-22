@@ -32,6 +32,10 @@ Each crate's folder has a README describing the crate and justifying the decisio
   a paranoid project reads. Events, namespaces, nothing fetched, no entity expanded unasked.
 - **[`paranoid-gif`](crates/gif/README.md)**: GIF images with their graphic control, indices equal to giflib's; RGBA
   on request.
+- **[`paranoid-vector`](crates/vector/README.md)**: not a codec either: paths, strokes and dashes to
+  antialiased coverage, for the SVG renderer.
+- **[`paranoid-svg`](crates/svg/README.md)**: SVG to pixels: shapes, strokes, styles and reuse now;
+  gradients, clipping, text, filters to come.
 
 Two crates support the gate rather than the consumers:
 [the speed harness](crates/bench/README.md) and [the lint canary](crates/lint-canary/README.md).

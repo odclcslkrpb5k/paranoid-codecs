@@ -378,3 +378,27 @@ plant_xml_twice_by_namespace_unseen() {
 plant_xml_stops_uncharged() {
   sed -i 's/^            self\.spend(STOP_WORK)?;$/            self.spend(STOP_WORK >> 8)?;/' crates/xml/src/chars.rs crates/xml/src/reader.rs
 }
+# Vector drawing (docs/plan.md §4.1h).
+plant_vector_passed_pixels_uncharged() {
+  sed -i 's/^const PASSED_WORK: u64 = 4;$/const PASSED_WORK: u64 = 4 >> 3;/' crates/vector/src/fill.rs
+}
+plant_vector_inner_corner_cut() {
+  # The inner side of a corner goes straight across: holes where lines are short.
+  sed -i 's/^        if cross < 0\.0 {$/        if cross < -9.0 {/' crates/vector/src/stroke.rs
+}
+plant_vector_left_of_the_image_lost() {
+  sed -i 's/^        put(sums, 0, single(out) \* way);$/        put(sums, 0, single(out) * way * 0.5);/' crates/vector/src/fill.rs
+}
+# SVG (docs/plan.md §4.1i).
+plant_svg_use_loops() {
+  sed -i 's/^        if self\.used\.contains(&target) {$/        if self.used.contains(\&target) \&\& self.used.len() > 99 {/' crates/svg/src/draw.rs
+}
+plant_svg_bomb_shows_nothing() {
+  sed -i 's/^        Err(Error::WorkLimit) => drawing\.complete = false,$/        Err(Error::WorkLimit) => return Err(Error::WorkLimit),/' crates/svg/src/draw.rs
+}
+plant_svg_specificity_ignored() {
+  sed -i 's/^                        offer(d\.key, (d\.important, 1, rule\.specificity), d\.value);$/                        offer(d.key, (d.important, 1, rule.specificity >> 31), d.value);/' crates/svg/src/css.rs
+}
+plant_svg_drawing_not_as_listed() {
+  sed -i '/^shapes\/rect\/ch-values/d' crates/svg/tests/suite-differs.txt
+}

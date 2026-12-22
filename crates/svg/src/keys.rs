@@ -1,0 +1,109 @@
+//! The attributes and properties read, by number.
+
+macro_rules! keys {
+    ($($key:ident $name:literal $styled:literal)*) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub(crate) enum Key {
+            $($key,)*
+        }
+
+        /// By name, in order; and whether a style may set it (a property), or only an attribute.
+        static KEYS: &[(&str, Key, bool)] = &[$(($name, Key::$key, $styled),)*];
+
+        /// How many there are.
+        pub(crate) const COUNT: usize = [$($name),*].len();
+    };
+}
+
+keys! {
+    BackgroundColor "background-color" true
+    Class "class" false
+    ClipPath "clip-path" true
+    ClipRule "clip-rule" true
+    Color "color" true
+    Cx "cx" false
+    Cy "cy" false
+    D "d" false
+    Display "display" true
+    Fill "fill" true
+    FillOpacity "fill-opacity" true
+    FillRule "fill-rule" true
+    Filter "filter" true
+    FontSize "font-size" true
+    Height "height" false
+    Href "href" false
+    Id "id" false
+    Isolation "isolation" true
+    MarkerEnd "marker-end" true
+    MarkerMid "marker-mid" true
+    MarkerStart "marker-start" true
+    Mask "mask" true
+    MixBlendMode "mix-blend-mode" true
+    Opacity "opacity" true
+    Overflow "overflow" true
+    PaintOrder "paint-order" true
+    PathLength "pathLength" false
+    Points "points" false
+    PreserveAspectRatio "preserveAspectRatio" false
+    R "r" false
+    RequiredExtensions "requiredExtensions" false
+    Rx "rx" false
+    Ry "ry" false
+    ShapeRendering "shape-rendering" true
+    Stroke "stroke" true
+    StrokeDasharray "stroke-dasharray" true
+    StrokeDashoffset "stroke-dashoffset" true
+    StrokeLinecap "stroke-linecap" true
+    StrokeLinejoin "stroke-linejoin" true
+    StrokeMiterlimit "stroke-miterlimit" true
+    StrokeOpacity "stroke-opacity" true
+    StrokeWidth "stroke-width" true
+    Style "style" false
+    SystemLanguage "systemLanguage" false
+    Transform "transform" true
+    TransformOrigin "transform-origin" true
+    Type "type" false
+    ViewBox "viewBox" false
+    Visibility "visibility" true
+    Width "width" false
+    X "x" false
+    X1 "x1" false
+    X2 "x2" false
+    Y "y" false
+    Y1 "y1" false
+    Y2 "y2" false
+}
+
+/// The key named `name`, and whether it is a property.
+pub(crate) fn key(name: &str) -> Option<(Key, bool)> {
+    let i = KEYS.binary_search_by(|known| known.0.cmp(name)).ok()?;
+    KEYS.get(i).map(|&(_, key, styled)| (key, styled))
+}
+
+/// Something for each key.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ByKey<T>([Option<T>; COUNT]);
+
+impl<T: Copy> ByKey<T> {
+    pub(crate) fn new() -> Self {
+        Self([None; COUNT])
+    }
+
+    pub(crate) fn get(&self, key: Key) -> Option<T> {
+        #[expect(clippy::as_conversions, reason = "the number of a variant, which `COUNT` counts")]
+        let i = key as usize;
+        self.0.get(i).copied().flatten()
+    }
+
+    pub(crate) fn set(&mut self, key: Key, value: T) {
+        #[expect(clippy::as_conversions, reason = "the number of a variant, which `COUNT` counts")]
+        let i = key as usize;
+        if let Some(slot) = self.0.get_mut(i) {
+            *slot = Some(value);
+        }
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (Key, T)> {
+        KEYS.iter().zip(&self.0).filter_map(|(known, value)| Some((known.1, (*value)?)))
+    }
+}

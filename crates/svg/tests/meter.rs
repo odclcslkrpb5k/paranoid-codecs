@@ -1,0 +1,119 @@
+//! The work meter against the clock (docs/plan.md §3), as for the codecs: every class of file,
+//! ordinary and hostile, timed in a release build (the gate runs this file with `--release`). None
+//! may take more than 4 nanoseconds a unit.
+#![expect(
+    clippy::unwrap_used,
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    clippy::print_stderr,
+    clippy::disallowed_types,
+    reason = "a test timing the drawing: built files, a clock, and a printed table"
+)]
+
+use paranoid_svg::{Limits, Size, render};
+use std::time::Instant;
+
+/// The best of three: nanoseconds a unit, and the units.
+fn per_unit(file: &str) -> (f64, u64) {
+    let (mut best, mut units) = (f64::MAX, 0);
+    let limits = Limits { max_work: 1 << 28, ..Limits::default() };
+    for _ in 0..3 {
+        units = 0;
+        let start = Instant::now();
+        let image = render(file.as_bytes(), Size::new(1000, 1000).unwrap(), limits, &mut units);
+        best = best.min(start.elapsed().as_nanos() as f64);
+        assert!(matches!(image, Ok(_) | Err(paranoid_svg::Error::WorkLimit)), "{image:?}");
+    }
+    (best / units as f64, units)
+}
+
+#[test]
+fn no_class_of_file_costs_more_than_it_is_charged() {
+    if cfg!(debug_assertions) {
+        // Timing means nothing unoptimised: the gate's "work meters" step runs this in release.
+        return;
+    }
+    let many = |n: usize, one: &str| one.repeat(n);
+    let rules: String =
+        (0..300).map(|i| format!("g .c{i} [x] {{ fill: red }}")).collect::<Vec<_>>().concat();
+    let ids: String =
+        (0..60_000).rev().map(|i| format!("<g id='i{i}'/>")).collect::<Vec<_>>().concat();
+    let uses = "<use href='#i7'/>".repeat(40_000);
+    let classes = [
+        ("nothing", String::new()),
+        ("small rectangles", many(100_000, "<rect x='5' y='5' width='3' height='3'/>")),
+        ("large rectangles", many(200, "<rect width='100' height='100'/>")),
+        (
+            "large, half clear",
+            many(200, "<rect width='100' height='100' opacity='1' fill-opacity='.5'/>"),
+        ),
+        ("empty groups", many(200_000, "<g/>")),
+        ("a long path", format!("<path d='M0 0{}'/>", many(200_000, "l.1 .2-.1-.2"))),
+        ("a path of arcs", format!("<path d='M0 0{}'/>", many(60_000, "a1 2 3 01.5.5"))),
+        ("a path of nonsense", format!("<path d='M0 0{}'/>", many(300_000, " , "))),
+        ("a long polygon", format!("<polygon points='{}'/>", many(200_000, "1 2,3 1 "))),
+        (
+            "long dashes",
+            format!("<path d='M0 0h9' stroke='red' stroke-dasharray='{}'/>", many(300_000, "1 ")),
+        ),
+        (
+            "many transforms",
+            many(100_000, "<g transform='scale(1) rotate(5 5 5) matrix(1 0 0 1 0 0)'/>"),
+        ),
+        ("a long transform", format!("<g transform='{}'/>", many(200_000, "scale(1)"))),
+        ("layers", many(60, "<g opacity='.5'><rect width='1' height='1'/></g>")),
+        (
+            "drawings within",
+            many(60, "<svg width='9' height='9'><rect width='1' height='1'/></svg>"),
+        ),
+        (
+            "rules on elements",
+            format!("<style>{rules}</style>{}", many(20_000, "<g class='a b' x='1'/>")),
+        ),
+        ("rules within deep elements", format!("<style>{rules}</style>{}", many(100, "<g x='1'>"))),
+        (
+            "selectors that go back",
+            format!("<style>{} b{{fill:red}}</style>{}", many(14, "g "), many(100, "<g>")),
+        ),
+        (
+            "a long value sought in another",
+            format!(
+                "<style>[x*='{}b'] {{ fill: red }}</style><g x='{}'/>",
+                "a".repeat(20_000),
+                "a".repeat(40_000)
+            ),
+        ),
+        ("a long sheet", format!("<style>{}</style>", many(100_000, "a{fill:red}"))),
+        ("a long sheet of comments", format!("<style>{}</style>", many(300_000, "/**/"))),
+        (
+            "long styles",
+            many(10_000, "<g style='fill:red;stroke:blue;opacity:.5;color:rgb(1,2,3);x:y'/>"),
+        ),
+        ("names and uses", format!("{ids}{uses}")),
+        (
+            "uses in uses",
+            format!("<g id='a'>{}</g>{}", many(300, "<g/>"), many(3000, "<use href='#a'/>")),
+        ),
+        (
+            "colours by name",
+            many(100_000, "<g fill='LightGoldenRodYellow' stroke='lightgoldenrodyello'/>"),
+        ),
+        (
+            "languages",
+            format!(
+                "<switch>{}</switch>",
+                many(2000, &format!("<g systemLanguage='{}'/>", many(200, "de,")))
+            ),
+        ),
+    ];
+    let mut dearest = (0.0, "");
+    for (name, inside) in &classes {
+        let head = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>";
+        let (ns, units) = per_unit(&format!("{head}{inside}</svg>"));
+        eprintln!("{name:32} {units:>12} units {ns:>8.3} ns/unit");
+        if ns > dearest.0 {
+            dearest = (ns, name);
+        }
+    }
+    assert!(dearest.0 <= 4.0, "{}: {:.3} ns/unit", dearest.1, dearest.0);
+}

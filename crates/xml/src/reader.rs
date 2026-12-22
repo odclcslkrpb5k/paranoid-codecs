@@ -38,14 +38,15 @@ pub enum Namespace<'r> {
 
 /// The name of an element or an attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Name<'r> {
-    /// As written before the colon; empty without one.
-    pub prefix: &'r str,
-    pub local: &'r str,
+pub struct Name<'r, 'a> {
+    /// As written before the colon; empty without one. (Both parts are the document's own, and
+    /// outlive the event.)
+    pub prefix: &'a str,
+    pub local: &'a str,
     pub namespace: Namespace<'r>,
 }
 
-impl Name<'_> {
+impl Name<'_, '_> {
     /// Whether this is `local` in the namespace `uri`.
     #[must_use]
     pub fn is(&self, uri: &str, local: &str) -> bool {
@@ -56,7 +57,7 @@ impl Name<'_> {
 /// An attribute; namespace declarations are not given as such.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Attribute<'r, 'a> {
-    pub name: Name<'r>,
+    pub name: Name<'r, 'a>,
     /// Its value, normalised; borrowed from the document when nothing in it had to change.
     pub value: &'r Cow<'a, str>,
 }
@@ -75,7 +76,7 @@ pub enum Kind<'r, 'a> {
     /// An element begins. An empty one (`<a/>`) ends with the next event, like any other.
     Start(Start<'r, 'a>),
     /// The element begun last, of those not ended, ends.
-    End(Name<'r>),
+    End(Name<'r, 'a>),
     /// Text, or `CDATA`. **A stretch of text may come as any number of these.** Never outside
     /// the document's element.
     Text(Cow<'a, str>),
@@ -97,10 +98,7 @@ pub struct Start<'r, 'a> {
 
 impl<'r, 'a> Start<'r, 'a> {
     #[must_use]
-    pub fn name(&self) -> Name<'r>
-    where
-        'a: 'r,
-    {
+    pub fn name(&self) -> Name<'r, 'a> {
         self.name.given(self.bindings)
     }
 
@@ -115,7 +113,7 @@ impl<'r, 'a> Start<'r, 'a> {
     /// The value of the attribute `local` in the namespace `uri`, or in none.
     #[must_use]
     pub fn attribute(&self, uri: Option<&str>, local: &str) -> Option<&'r str> {
-        let wanted = |name: Name<'_>| match name.namespace {
+        let wanted = |name: Name<'_, '_>| match name.namespace {
             Namespace::None => uri.is_none(),
             Namespace::Uri(found) => uri == Some(found),
             Namespace::Undeclared => false,
@@ -166,10 +164,7 @@ struct RawName<'a> {
 }
 
 impl<'a> RawName<'a> {
-    fn given<'r>(self, bindings: &'r [Binding<'a>]) -> Name<'r>
-    where
-        'a: 'r,
-    {
+    fn given<'r>(self, bindings: &'r [Binding<'a>]) -> Name<'r, 'a> {
         Name { prefix: self.prefix, local: self.local, namespace: self.bound.given(bindings) }
     }
 }

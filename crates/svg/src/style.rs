@@ -1,0 +1,244 @@
+//! What an element looks like: its properties, and those it has from the elements around it.
+
+use crate::colour::{Colour, byte, colour};
+use crate::keys::{ByKey, Key};
+use crate::values::{Measure, Of, Values, find};
+use paranoid_vector::{Cap, Join, Rule};
+
+/// What an area is painted with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Paint<'s> {
+    None,
+    Colour(Colour),
+    /// Whatever `color` is where it is used.
+    Current,
+    /// An element by its name, and what to paint with if it is not there or not fit.
+    Server(&'s str, Option<Fallback>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fallback {
+    None,
+    Colour(Colour),
+    Current,
+}
+
+/// Every property that is used. Those not inherited are set anew for each element.
+#[derive(Debug, Clone, Copy)]
+#[expect(clippy::struct_excessive_bools, reason = "properties, each of two values")]
+pub(crate) struct Style<'s> {
+    pub(crate) colour: Colour,
+    pub(crate) fill: Paint<'s>,
+    pub(crate) fill_opacity: f64,
+    pub(crate) fill_rule: Rule,
+    pub(crate) stroke: Paint<'s>,
+    pub(crate) stroke_opacity: f64,
+    pub(crate) stroke_width: f64,
+    pub(crate) cap: Cap,
+    pub(crate) join: Join,
+    pub(crate) miter_limit: f64,
+    pub(crate) dashes: Option<&'s str>,
+    pub(crate) dash_offset: f64,
+    /// The stroke is painted before the fill.
+    pub(crate) stroke_first: bool,
+    pub(crate) font_size: f64,
+    /// That of the outermost element.
+    pub(crate) root_font_size: f64,
+    pub(crate) visible: bool,
+    pub(crate) crisp: bool,
+    // Not inherited.
+    pub(crate) opacity: f64,
+    pub(crate) shown: bool,
+}
+
+impl Default for Style<'_> {
+    fn default() -> Self {
+        Self {
+            colour: Colour::BLACK,
+            fill: Paint::Colour(Colour::BLACK),
+            fill_opacity: 1.0,
+            fill_rule: Rule::NonZero,
+            stroke: Paint::None,
+            stroke_opacity: 1.0,
+            stroke_width: 1.0,
+            cap: Cap::Butt,
+            join: Join::Miter,
+            miter_limit: 4.0,
+            dashes: None,
+            dash_offset: 0.0,
+            stroke_first: false,
+            font_size: 12.0,
+            root_font_size: 12.0,
+            visible: true,
+            crisp: false,
+            opacity: 1.0,
+            shown: true,
+        }
+    }
+}
+
+/// `#name` within `url(...)`, quoted or not; `values` is moved past it.
+pub(crate) fn url<'s>(values: &mut Values<'s>) -> Option<&'s str> {
+    values.space();
+    if !values.take("url(") {
+        return None;
+    }
+    let (inside, rest) = values.rest().split_once(')')?;
+    *values = Values::new(rest);
+    let inside = inside.trim().trim_matches(['"', '\'']).trim();
+    Some(inside.strip_prefix('#').unwrap_or_default())
+}
+
+fn paint(text: &str) -> Option<Paint<'_>> {
+    let mut values = Values::new(text.trim());
+    if let Some(id) = url(&mut values) {
+        values.space();
+        let fallback = match values.rest() {
+            "" => None,
+            "none" => Some(Fallback::None),
+            text if text.eq_ignore_ascii_case("currentColor") => Some(Fallback::Current),
+            _ => colour(&mut values).filter(|_| values.is_done()).map(Fallback::Colour),
+        };
+        return Some(Paint::Server(id, fallback));
+    }
+    match values.rest() {
+        "none" => Some(Paint::None),
+        text if text.eq_ignore_ascii_case("currentColor") => Some(Paint::Current),
+        // (With a colour profile after it, it is no colour, as in every browser.)
+        _ => colour(&mut values).filter(|_| values.is_done()).map(Paint::Colour),
+    }
+}
+
+/// An opacity: a number or a percentage.
+pub(crate) fn opacity(text: &str) -> Option<f64> {
+    let mut values = Values::new(text);
+    values.space();
+    let v = values.number()?;
+    let v = if values.take("%") { v / 100.0 } else { v };
+    values.is_done().then_some(v.clamp(0.0, 1.0))
+}
+
+fn font_size(text: &str, parent: f64, root: f64) -> Option<f64> {
+    let named = |power: f64| Some(12.0 * 1.2f64.powf(power));
+    match text {
+        "xx-small" => named(-3.0),
+        "x-small" => named(-2.0),
+        "small" => named(-1.0),
+        "medium" => named(0.0),
+        "large" => named(1.0),
+        "x-large" => named(2.0),
+        "xx-large" => named(3.0),
+        "smaller" => Some(parent / 1.2),
+        "larger" => Some(parent * 1.2),
+        _ => {
+            // Percentages and `em` are of the size around.
+            let around =
+                Measure { width: parent, height: parent, font_size: parent, root_font_size: root };
+            around.length(text, Of::Width).filter(|&size| size >= 0.0)
+        }
+    }
+}
+
+impl<'s> Style<'s> {
+    /// The style of an element with `given` within one of this style.
+    pub(crate) fn within(&self, given: &ByKey<&'s str>, view: (f64, f64)) -> Self {
+        let mut style = Self { opacity: 1.0, shown: true, ..*self };
+        // `inherit` is what happens by itself, but to what is not inherited.
+        let own = |key| given.get(key).map(str::trim).filter(|&value| value != "inherit");
+        let inherits = |key| given.get(key).map(str::trim) == Some("inherit");
+        let mut measure = Measure {
+            width: view.0,
+            height: view.1,
+            font_size: self.font_size,
+            root_font_size: self.root_font_size,
+        };
+        if let Some(size) =
+            own(Key::FontSize).and_then(|v| font_size(v, self.font_size, self.root_font_size))
+        {
+            style.font_size = size;
+            measure.font_size = size;
+        }
+        if let Some(v) = own(Key::Color).and_then(|v| colour(&mut Values::new(v))) {
+            style.colour = v;
+        }
+        let fraction = |key, slot: &mut f64| {
+            if let Some(v) = own(key).and_then(opacity) {
+                *slot = v;
+            }
+        };
+        fraction(Key::FillOpacity, &mut style.fill_opacity);
+        fraction(Key::StrokeOpacity, &mut style.stroke_opacity);
+        fraction(Key::Opacity, &mut style.opacity);
+        if inherits(Key::Opacity) {
+            style.opacity = self.opacity;
+        }
+        if let Some(v) = own(Key::Fill).and_then(paint) {
+            style.fill = v;
+        }
+        if let Some(v) = own(Key::Stroke).and_then(paint) {
+            style.stroke = v;
+        }
+        match own(Key::FillRule) {
+            Some("nonzero") => style.fill_rule = Rule::NonZero,
+            Some("evenodd") => style.fill_rule = Rule::EvenOdd,
+            _ => {}
+        }
+        let length = |key, of| own(key).and_then(|v| measure.length(v, of));
+        if let Some(v) = length(Key::StrokeWidth, Of::Both) {
+            style.stroke_width = v;
+        }
+        if let Some(v) = length(Key::StrokeDashoffset, Of::Both) {
+            style.dash_offset = v;
+        }
+        match own(Key::StrokeLinecap) {
+            Some("butt") => style.cap = Cap::Butt,
+            Some("round") => style.cap = Cap::Round,
+            Some("square") => style.cap = Cap::Square,
+            _ => {}
+        }
+        match own(Key::StrokeLinejoin) {
+            Some("miter" | "miter-clip" | "arcs") => style.join = Join::Miter,
+            Some("round") => style.join = Join::Round,
+            Some("bevel") => style.join = Join::Bevel,
+            _ => {}
+        }
+        if let Some(v) = own(Key::StrokeMiterlimit) {
+            let mut v = Values::new(v);
+            if let Some(limit) = v.number().filter(|&limit| limit >= 1.0 && v.is_done()) {
+                style.miter_limit = limit;
+            }
+        }
+        match own(Key::StrokeDasharray) {
+            Some("none") => style.dashes = None,
+            Some(list) => style.dashes = Some(list),
+            None => {}
+        }
+        if let Some(order) = own(Key::PaintOrder) {
+            let place = |word| find(order, word).unwrap_or(usize::MAX);
+            style.stroke_first = place("stroke") < place("fill");
+        }
+        match own(Key::Visibility) {
+            Some("visible") => style.visible = true,
+            Some("hidden" | "collapse") => style.visible = false,
+            _ => {}
+        }
+        match own(Key::ShapeRendering) {
+            Some("crispEdges" | "optimizeSpeed") => style.crisp = true,
+            Some("auto" | "geometricPrecision") => style.crisp = false,
+            _ => {}
+        }
+        style.shown = given.get(Key::Display).map(str::trim) != Some("none");
+        style
+    }
+
+    /// `paint` as one colour, `opacity` in it; `None` for nothing, or an element's to say.
+    pub(crate) fn solid(&self, paint: Paint<'_>, opacity: f64) -> Option<Colour> {
+        let colour = match paint {
+            Paint::None | Paint::Server(..) => return None,
+            Paint::Colour(colour) => colour,
+            Paint::Current => self.colour,
+        };
+        let alpha = byte(f64::from(colour.alpha) / 255.0 * opacity);
+        (alpha > 0).then_some(Colour { alpha, ..colour })
+    }
+}

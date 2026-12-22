@@ -1,0 +1,33 @@
+# paranoid-vector
+
+Paths to coverage, for untrusted drawings, held to the Paranoid standard: no dependencies, no
+`unsafe`, no panic sites of its own, all work metered. paranoid-svg draws with it. It knows nothing of
+SVG or of colour, so that other projects may use it.
+
+```rust
+let outline = path.flatten(&transform, 0.1, &mut meter)?       // lines, for curves
+    .dashed(&[4.0, 2.0], 0.0, &mut meter)?
+    .stroked(&Stroke { width: 2.0, ..Stroke::default() }, 0.1, &mut meter)?;
+fill(&outline, Rule::NonZero, (width, height), &mut meter, |y, x, shares, _| {
+    blend(y, x, shares)                                         // 0 to 255 for each pixel from x on
+})?;
+```
+
+## Decisions
+
+- **Exact areas, not samples.** A line adds to each pixel it crosses the area beside it, and the sums
+  from the left are the winding number. *Why:* an edge at any angle has 256 true levels, for less work
+  than sampling. The price: where two edges cross within one pixel, that pixel's share is the mean
+  winding held to 1, not the exact union. No other pixel is touched by it.
+- **Rows, not boxes.** Only lines that cross a row are looked at in it, and only from the first on. *Why:* a
+  hostile drawing has many long thin lines, each with a box the size of the image.
+- **A line is charged for the pixels it passes in a row** before it is drawn. *Why:* one all but level crosses
+  the whole row, and a file can hold a million of them.
+- **A stroke is one outline a side.** The inner side of a corner goes by way of the corner itself. *Why:*
+  lines shorter than the pen is wide then leave no holes. Curves are flattened before they are stroked,
+  finely enough for the pen.
+- **Dashes are cut before the pen is used,** and one without length is a dot for the caps to draw.
+- **Any numbers are safe.** What is not finite counts as 0, and nothing is farther than 10⁹ away. Lines
+  that are not drawn cost their charge and no more.
+- **Tests** (`tests/coverage.rs`): shapes against 144 points a pixel, each inside or not by the rule;
+  round strokes against the distance to the line; areas of caps, joins and miters; dashes by their ends.

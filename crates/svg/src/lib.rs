@@ -1,0 +1,143 @@
+#![deny(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::string_slice,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented
+)]
+//! SVG to pixels, for untrusted files (docs/plan.md §4.1i).
+//!
+//! [`probe`] gives a drawing's size; [`render`] draws it at any other. Nothing is ever fetched: no
+//! file, no address, no font but those the caller hands in. All work is charged, memory is reserved
+//! fallibly and bounded by [`Limits`], and a damaged drawing shows what comes before the damage
+//! ([`Image::complete`] is then false, as it is when it uses something not drawn here yet).
+
+mod canvas;
+mod colour;
+mod css;
+mod document;
+mod draw;
+mod keys;
+mod shapes;
+mod style;
+mod values;
+
+pub use paranoid_pixels::{Channels, Raster, Size};
+
+use std::fmt;
+
+/// Why a file gives no picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// It is not SVG, or damaged before anything could be drawn.
+    NotSvg,
+    /// It has no size, or one that is not positive.
+    NoSize,
+    /// The picture asked for is over [`Limits::max_side`] or [`Limits::max_pixels`].
+    TooLarge {
+        width: u32,
+        height: u32,
+    },
+    /// Reading it alone takes more than [`Limits::max_work`]. (Drawing that does ends early.)
+    WorkLimit,
+    OutOfMemory,
+    /// In an encoding that is not read.
+    Encoding,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotSvg => f.write_str("not an SVG drawing"),
+            Self::NoSize => f.write_str("the drawing has no size"),
+            Self::TooLarge { width, height } => {
+                write!(f, "a picture of {width} by {height} is over the limit")
+            }
+            Self::WorkLimit => f.write_str("the drawing takes too much work"),
+            Self::OutOfMemory => f.write_str("out of memory"),
+            Self::Encoding => f.write_str("an encoding that is not read"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<paranoid_vector::Error> for Error {
+    fn from(e: paranoid_vector::Error) -> Self {
+        match e {
+            paranoid_vector::Error::WorkLimit => Self::WorkLimit,
+            paranoid_vector::Error::OutOfMemory => Self::OutOfMemory,
+        }
+    }
+}
+
+/// What a drawing may take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub max_side: u32,
+    pub max_pixels: u64,
+    /// Units of work, about a nanosecond each.
+    pub max_work: u64,
+    /// Elements read; what comes after them is left out. (Each takes some 200 bytes of memory.)
+    pub max_elements: usize,
+    /// Elements within elements while drawing, those `use` brings in included.
+    pub max_depth: usize,
+    /// Layers at once, for groups that are drawn apart: each as large as the picture.
+    pub max_layers: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_side: 1 << 16,
+            max_pixels: 1 << 28,
+            max_work: 1 << 32,
+            max_elements: 1 << 20,
+            max_depth: 128,
+            max_layers: 8,
+        }
+    }
+}
+
+/// A drawing's own size, in CSS pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Info {
+    pub width: f64,
+    pub height: f64,
+}
+
+/// A picture of a drawing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    /// RGBA, straight alpha, transparent where nothing is drawn.
+    pub raster: Raster,
+    /// Whether all of the drawing is there.
+    pub complete: bool,
+}
+
+/// The size of the drawing in `data`.
+///
+/// # Errors
+/// [`Error`], as [`render`].
+pub fn probe(data: &[u8], limits: Limits, work: &mut u64) -> Result<Info, Error> {
+    draw::probe(data, limits, work)
+}
+
+/// Draws `data` as a picture of `size`, stretched to fill it. The work done is added to `work`,
+/// whatever the outcome.
+///
+/// # Errors
+/// [`Error`], when there is nothing to show.
+pub fn render(data: &[u8], size: Size, limits: Limits, work: &mut u64) -> Result<Image, Error> {
+    draw::render(data, size, limits, work)
+}
+
+pub(crate) fn push<T>(v: &mut Vec<T>, item: T) -> Result<(), Error> {
+    v.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+    v.push(item);
+    Ok(())
+}

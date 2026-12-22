@@ -101,10 +101,28 @@ paranoid-png: paranoid_png::pixels::in_place -> alloc::raw_vec::handle_error (th
 paranoid-png: paranoid_png::pixels::strip_in_place -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-png: paranoid_png::push::<core::ops::range::Range<usize>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-png: paranoid_png::push::<paranoid_png::FoundFrame> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-svg: <alloc::raw_vec::RawVec<(paranoid_svg::keys::Key, &str)>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::css::Declaration>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::css::Part>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::css::Rule>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::css::Simple>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::document::Attribute>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::document::Element>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-svg: <paranoid_svg::canvas::Canvas>::straight -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-svg: <paranoid_svg::draw::Drawing>::cover::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-svg: paranoid_svg::document::borrow -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
+paranoid-svg: paranoid_svg::push::<paranoid_svg::canvas::Canvas> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::cover::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::cover::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::svg::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::svg::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-tiff: paranoid_tiff::convert::palette -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-tiff: paranoid_tiff::joined -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::fill::Line>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::path::Segment>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vector: <paranoid_vector::outline::Outline>::stroked -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::attribute -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::bind -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::declare -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

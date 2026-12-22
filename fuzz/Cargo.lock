@@ -101,7 +101,9 @@ dependencies = [
  "paranoid-lzw",
  "paranoid-pixels",
  "paranoid-png",
+ "paranoid-svg",
  "paranoid-tiff",
+ "paranoid-vector",
  "paranoid-xml",
 ]
 
@@ -141,6 +143,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-svg"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
+ "paranoid-vector",
+ "paranoid-xml",
+]
+
+[[package]]
 name = "paranoid-tiff"
 version = "0.1.0"
 dependencies = [
@@ -150,6 +161,10 @@ dependencies = [
  "paranoid-lzw",
  "paranoid-pixels",
 ]
+
+[[package]]
+name = "paranoid-vector"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-xml"

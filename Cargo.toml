@@ -12,7 +12,9 @@ default-members = [
     "crates/lzw",
     "crates/pixels",
     "crates/png",
+    "crates/svg",
     "crates/tiff",
+    "crates/vector",
     "crates/xml",
 ]
 
@@ -37,6 +39,8 @@ paranoid-gif = { path = "crates/gif" }
 paranoid-ccitt = { path = "crates/ccitt" }
 paranoid-tiff = { path = "crates/tiff" }
 paranoid-xml = { path = "crates/xml" }
+paranoid-vector = { path = "crates/vector" }
+paranoid-svg = { path = "crates/svg" }
 # Tests only: property tests for every parser (TS-16).
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 # Tests only: the reference inflate/deflate for paranoid-inflate's differential tests.
@@ -104,6 +108,11 @@ print_stderr = "deny"
 # (docs/plan.md §3).
 disallowed_methods = "deny"
 disallowed_types = "deny"
+
+[profile.dev]
+# Lightly optimised, with the overflow and debug checks a development build has: the tests, which
+# draw, decode and compare a great deal, take a third of the time (2026-12-22: 43 s to 15 s).
+opt-level = 1
 
 [profile.release]
 # A consumer's own profile is what ships; these settings are the ones the gate tests and
