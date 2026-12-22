@@ -4,6 +4,8 @@
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
     clippy::disallowed_methods,
     reason = "a test: real fonts and a reference, where a failure is a test failure"
 )]
@@ -259,4 +261,170 @@ fn tables_cut_short_change_nothing() {
         assert_eq!(done, [(1, 0), (2, 1)], "{len}");
     }
     assert_eq!(shape(&with_gsub(&whole), &glyphs(&[1, 2]), 1000).unwrap(), [(3, 0)]);
+}
+
+/// A small real font, with these tables in the place of its own or added.
+fn with(own: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let font = data("NotoSansNoOS2.subset.ttf");
+    let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let number = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap()) as usize;
+    let mut tables: Vec<([u8; 4], Vec<u8>)> = (0..count)
+        .map(|i| 12 + 16 * i)
+        .map(|at| {
+            let start = number(at + 8);
+            (font[at..at + 4].try_into().unwrap(), font[start..start + number(at + 12)].to_vec())
+        })
+        .filter(|(tag, _)| {
+            !own.iter().any(|(new, _)| *new == tag) && tag != b"GPOS" && tag != b"GSUB"
+        })
+        .collect();
+    tables.extend(own.iter().map(|(tag, table)| (**tag, table.clone())));
+    let mut out =
+        [&[0, 1, 0, 0][..], &u16::try_from(tables.len()).unwrap().to_be_bytes(), &[0; 6]].concat();
+    let mut at = 12 + 16 * tables.len();
+    for (tag, table) in &tables {
+        let place = [at, table.len()].map(|v| u32::try_from(v).unwrap().to_be_bytes()).concat();
+        out.extend([&tag[..], &[0; 4], &place].concat());
+        at += table.len();
+    }
+    for (_, table) in tables {
+        out.extend(table);
+    }
+    out
+}
+
+/// Words put at places of a table of `len` bytes.
+fn table(len: usize, words: &[(usize, i16)]) -> Vec<u8> {
+    let mut out = vec![0; len];
+    for &(at, v) in words {
+        out.splice(at..at + 2, v.to_be_bytes());
+    }
+    out
+}
+
+fn advances(font: &[u8], ids: &[u16], kerning: bool) -> Vec<i32> {
+    let mut out = glyphs(ids);
+    Face::parse(font, 0).unwrap().shape(&mut out, true, kerning, &mut Fuel::new(1000)).unwrap();
+    out.iter().map(|g| g.advance).collect()
+}
+
+#[test]
+fn heights_are_those_the_font_means() {
+    let heights = |hhea: (i16, i16), typographic: (i16, i16), flags: i16| {
+        let os2 = table(96, &[(0, 4), (62, flags), (68, typographic.0), (70, typographic.1)]);
+        let hhea = table(36, &[(4, hhea.0), (6, hhea.1), (34, 1)]);
+        let font = with(&[(b"OS/2", os2), (b"hhea", hhea)]);
+        let metrics = Face::parse(&font, 0).unwrap().metrics();
+        (metrics.ascent, metrics.descent)
+    };
+    assert_eq!(heights((900, -200), (700, -100), 0x40), (900, -200));
+    assert_eq!(heights((900, -200), (700, -100), 0x80), (700, -100), "it asks for these");
+    assert_eq!(heights((0, 0), (700, -100), 0), (700, -100));
+    assert_eq!(heights((900, 0), (700, -100), 0), (900, 0), "one is enough");
+    assert_eq!(heights((0, -200), (700, -100), 0), (0, -200));
+    assert_eq!(heights((0, 0), (0, 0), 0), (800, -200), "of 1000 units");
+}
+
+#[test]
+fn a_font_tells_what_is_not_read_of_it() {
+    let of = |tag: &[u8; 4]| {
+        let font = with(&[(tag, vec![0; 4])]);
+        let face = Face::parse(&font, 0).unwrap();
+        (face.varies(), face.has_pictures())
+    };
+    assert_eq!(of(b"fvar"), (true, false));
+    for tag in [b"COLR", b"SVG ", b"sbix", b"CBDT"] {
+        assert_eq!(of(tag), (false, true));
+    }
+    assert_eq!(of(b"none"), (false, false));
+}
+
+#[test]
+fn names_are_read_in_each_encoding_there_is() {
+    let mut name = words(&[0, 6, 6 + 72]);
+    // Platform, encoding, language, which name, length, place.
+    name.extend(words(&[1, 0, 0, 1, 2, 0])); // Macintosh, in Roman
+    name.extend(words(&[1, 1, 0, 1, 2, 0])); // Macintosh, in Japanese: not read
+    name.extend(words(&[0, 3, 0, 16, 4, 2])); // Unicode
+    name.extend(words(&[3, 1, 0, 1, 4, 6])); // Windows
+    name.extend(words(&[2, 0, 0, 1, 2, 0])); // no longer in use
+    name.extend(words(&[3, 1, 0, 4, 4, 6])); // the full name, not the family
+    name.extend(b"Ro\0U\0n\0W\0i");
+    let font = with(&[(b"name", name)]);
+    let mut names: Vec<String> = Vec::new();
+    Face::parse(&font, 0).unwrap().families(|name| names.push(name.collect()));
+    assert_eq!(names, ["Ro", "Un", "Wi"]);
+}
+
+#[test]
+fn a_font_of_signs_has_them_at_two_places() {
+    // Windows' map for signs, from U+F020 to U+F17F, or as if in Latin; past U+00FF only by its own place.
+    let mut cmap = words(&[0, 1, 3, 0, 0, 12, 12, 0]);
+    cmap.extend([28u32, 0, 1, 0xF020, 0xF17F, 1].map(u32::to_be_bytes).concat());
+    let maxp = [&[0, 0, 0x50, 0][..], &[2, 0]].concat();
+    let font = with(&[(b"cmap", cmap), (b"maxp", maxp)]);
+    let face = Face::parse(&font, 0).unwrap();
+    assert_eq!((face.glyph(' '), face.glyph('A')), (Some(1), Some(34)));
+    assert_eq!((face.glyph('\u{FF}'), face.glyph('\u{100}')), (Some(224), None));
+}
+
+#[test]
+fn the_older_kerning_is_read_where_there_is_no_newer() {
+    // Of the version and format in use, across; pairs in order.
+    let kern = |version: u16, how: u16| {
+        words(&[version, 1, 0, 26, how, 2, 0, 0, 0, 1, 2, 0xFFCE, 2, 1, 30])
+    };
+    let of = |table: Vec<u8>| advances(&with(&[(b"kern", table)]), &[1, 2, 1, 1], true);
+    assert_eq!(of(kern(0, 1)), [-50, 30, 0, 0]);
+    assert_eq!(of(kern(0, 9)), [-50, 30, 0, 0], "in the place of others, of which there are none");
+    for other in [kern(1, 1), kern(0, 0), kern(0, 3), kern(0, 5), kern(0, 0x201), vec![]] {
+        assert_eq!(of(other), [0; 4]);
+    }
+    assert_eq!(advances(&with(&[(b"kern", kern(0, 1))]), &[1, 2], false), [0, 0]);
+}
+
+/// `GPOS` with one lookup of pairs for `kern`, of this part.
+fn gpos(part: &[u8]) -> Vec<u8> {
+    let mut table = gsub(&[0], 2, part);
+    let at = table.windows(4).position(|tag| tag == b"liga").unwrap();
+    table.splice(at..at + 4, *b"kern");
+    table
+}
+
+#[test]
+fn pairs_are_moved_by_glyph_and_by_class() {
+    // By glyph: values of a place across and an advance for the first, an advance for the second.
+    let set = words(&[2, 2, 7, 0xFFCE, 9, 3, 7, 30, 9]);
+    let part = [words(&[1, 12, 5, 4, 1, 18]), words(&[1, 1, 1]), set].concat();
+    let font = with(&[(b"GPOS", gpos(&part))]);
+    assert_eq!(advances(&font, &[1, 2, 1, 3, 1, 4, 2, 2], true), [-50, 0, 30, 0, 0, 0, 0, 0]);
+    // By class: first ones 1 and 2 by a list (class 1 and 0), second ones by ranges.
+    let (rows, cover) = (words(&[0, 10, 0, 40]), words(&[1, 2, 1, 2]));
+    let (first, second) = (words(&[1, 1, 1, 1]), words(&[2, 1, 3, 4, 1]));
+    let part = [words(&[2, 24, 4, 0, 32, 40, 2, 2]), rows, cover, first, second].concat();
+    let font = with(&[(b"GPOS", gpos(&part))]);
+    assert_eq!(advances(&font, &[1, 3, 2, 4, 1, 2, 5], true), [40, 0, 10, 0, 0, 0, 0]);
+    // A class past those there are moves nothing.
+    let part = [
+        words(&[2, 24, 4, 0, 32, 40, 1, 2]),
+        words(&[0, 10, 0, 40]),
+        words(&[1, 2, 1, 2]),
+        words(&[1, 1, 1, 1]),
+        words(&[2, 1, 3, 4, 1]),
+    ];
+    let font = with(&[(b"GPOS", gpos(&part.concat()))]);
+    assert_eq!(advances(&font, &[1, 3, 2, 3], true), [0, 0, 10, 0]);
+}
+
+#[test]
+fn lookups_are_done_in_the_fonts_order() {
+    // Two lookups, one glyph up each: asked for in the wrong order, and one that is not there.
+    let coverage = |glyph: u16| words(&[1, 1, glyph]);
+    let lookup = |glyph: u16, by: u16| [words(&[1, 0, 1, 8, 1, 6, by]), coverage(glyph)].concat();
+    let mut table = gsub(&[1, 0, 2], 1, &[]);
+    let list = usize::from(u16::from_be_bytes([table[8], table[9]]));
+    table.truncate(list);
+    table.extend([words(&[2, 6, 26]), lookup(1, 1), lookup(2, 5)].concat());
+    let font = with(&[(b"GSUB", table)]);
+    assert_eq!(shape(&font, &glyphs(&[1, 2]), 1000).unwrap(), [(7, 0), (7, 1)]);
 }

@@ -79,6 +79,13 @@ fn font(family: &str, bold: bool, letters: &str) -> Vec<u8> {
     for c in sorted {
         cmap.extend([u32::from(c), u32::from(c), glyph(c)].map(u32::to_be_bytes).concat());
     }
+    // `CC` is written as `A`, where nothing sets the two apart.
+    let mut gsub = [1u16, 0, 10, 30, 44].map(u16::to_be_bytes).concat();
+    gsub.extend([1u16, 0x4446, 0x4C54, 8, 4, 0, 0, 0xFFFF, 1, 0].map(u16::to_be_bytes).concat());
+    gsub.extend([1u16, 0x6C69, 0x6761, 8, 0, 1, 0].map(u16::to_be_bytes).concat());
+    gsub.extend(
+        [1u16, 4, 4, 0, 1, 8, 1, 8, 1, 14, 1, 1, 4, 1, 4, 2, 2, 4].map(u16::to_be_bytes).concat(),
+    );
     let kern = [0u16, 1, 0, 20, 1, 1, 6, 0, 0, 2, 3, (-500i16).cast_unsigned()]
         .map(u16::to_be_bytes)
         .concat();
@@ -86,6 +93,7 @@ fn font(family: &str, bold: bool, letters: &str) -> Vec<u8> {
         [0u16, 1, 18, 3, 1, 0x409, 1, 2 * family.len() as u16, 0].map(u16::to_be_bytes).concat();
     name.extend(family.encode_utf16().flat_map(u16::to_be_bytes));
     let tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
+        (b"GSUB", gsub),
         (b"OS/2", os2),
         (b"cmap", cmap),
         (b"glyf", glyf),
@@ -206,6 +214,32 @@ fn characters_have_places_of_their_own() {
 }
 
 #[test]
+fn letters_with_places_of_their_own_are_not_joined() {
+    assert_eq!(text("x='20'", "CC"), [(20, 30)]);
+    let tops = |attributes: &str| {
+        let image = draw(&format!("<text x='20' y='20' {attributes}>CC</text>"));
+        rows(&image, 25)[0]
+    };
+    assert_eq!(tops(""), 10, "joined, as high as `A`");
+    for apart in ["dx='0 1'", "dy='0 1'", "letter-spacing='1'"] {
+        assert_eq!(tops(apart), 15, "{apart}");
+    }
+    assert_eq!(rows(&draw("<text x='20 30' y='20'>CC</text>"), 25)[0], 15);
+    assert_eq!(rows(&draw("<text x='20' y='20 20'>CC</text>"), 25)[0], 15);
+}
+
+#[test]
+fn lengths_are_of_the_letters_own_size() {
+    let big = "<tspan font-size='20' x='1em' textLength='3em'>CA</tspan>";
+    let image = draw(&format!("<text x='0' y='30'>{big}</text>"));
+    assert_eq!(runs(&image, 25), [(20, 40), (60, 80)]);
+    // Stretched to nothing it is as it was; and one letter alone is not set apart from anything.
+    let none = "x='20' textLength='0' lengthAdjust='spacingAndGlyphs'";
+    assert_eq!(text(none, "AA"), [(20, 40)]);
+    assert_eq!(text("x='20' textLength='40'", "A"), [(20, 30)]);
+}
+
+#[test]
 fn letters_and_words_are_set_apart() {
     assert_eq!(text("x='20' letter-spacing='5'", "AA"), [(20, 30), (35, 45)]);
     // Nothing after the last, for the anchor.
@@ -321,6 +355,21 @@ fn the_nearest_font_is_found() {
     assert_eq!(data(&[Family::Name("Box")], 600), Some(1));
     assert_eq!(data(&[Family::Name("Nowhere"), Family::Serif], 400), Some(2));
     assert_eq!(data(&[Family::Name("Nowhere")], 400), None);
+    // Generic names are not those of families.
+    let names = [
+        ("serif", Family::Serif),
+        ("sans-serif", Family::SansSerif),
+        ("cursive", Family::Cursive),
+        ("fantasy", Family::Fantasy),
+        ("monospace", Family::Monospace),
+        ("'serif x'", Family::Name("serif x")),
+    ];
+    for (name, family) in names {
+        let seen = Seen(Cell::new(false), family);
+        let inside = format!("<text font-family=\"{name}\">A</text>");
+        try_with(&seen, &inside, Limits::default()).unwrap();
+        assert!(seen.0.get(), "{name}");
+    }
     fonts.set_default("Box").unwrap();
     let query = Query { families: &[], weight: 400, width: 5, italic: false };
     assert!(std::ptr::eq(fonts.find(&query).unwrap().data, files[0].as_slice()));
@@ -329,6 +378,66 @@ fn the_nearest_font_is_found() {
     let image = try_with(&fonts, "<text x='20' y='20'>é</text>", Limits::default()).unwrap();
     assert!(image.complete && runs(&image, 15) == [(20, 30)]);
     assert_eq!(Library::new().add(b"nonsense").err(), Some(Error::NoFont));
+}
+
+/// Says whether it was asked for one family.
+struct Seen<'f>(Cell<bool>, Family<'f>);
+
+impl Fonts for Seen<'_> {
+    fn find(&self, query: &Query<'_>) -> Option<Font<'_>> {
+        self.0.set(query.families == [self.1]);
+        None
+    }
+
+    fn with(&self, _c: char, _query: &Query<'_>) -> Option<Font<'_>> {
+        None
+    }
+}
+
+/// `font` of another weight, width and slant.
+fn styled(weight: u16, width: u16, italic: bool) -> Vec<u8> {
+    let mut file = font("Box", false, ALL);
+    let entry = file.windows(4).position(|tag| tag == b"OS/2").unwrap();
+    let at = u32::from_be_bytes(file[entry + 8..entry + 12].try_into().unwrap()) as usize;
+    file.splice(at + 4..at + 8, [weight.to_be_bytes(), width.to_be_bytes()].concat());
+    file.splice(at + 62..at + 64, u16::from(italic).to_be_bytes());
+    file
+}
+
+#[test]
+fn width_goes_before_slant_and_slant_before_weight() {
+    // CSS Fonts 3, 5.2: narrower first for normal and narrow, wider first for wide; lighter first below 400,
+    // bolder first above 500, and between them what is up to 500, then lighter, then bolder.
+    let nearest = |all: &[(u16, u16, bool)], (weight, width, italic): (u16, u16, bool)| {
+        let files: Vec<Vec<u8>> = all.iter().map(|&(a, b, c)| styled(a, b, c)).collect();
+        let mut fonts = Library::new();
+        for file in &files {
+            fonts.add(file).unwrap();
+        }
+        let query = Query { families: &[Family::Name("Box")], weight, width, italic };
+        let found = fonts.find(&query).unwrap();
+        all[files.iter().position(|file| std::ptr::eq(file.as_slice(), found.data)).unwrap()]
+    };
+    let widths = |all: [u16; 2], wanted: u16| {
+        nearest(&all.map(|width| (400, width, false)), (400, wanted, false)).1
+    };
+    assert_eq!([widths([6, 2], 5), widths([5, 4], 5), widths([4, 1], 3)], [2, 5, 1]);
+    assert_eq!([widths([5, 9], 6), widths([6, 7], 6), widths([5, 3], 7)], [9, 6, 5]);
+    let weights = |all: [u16; 2], wanted: u16| {
+        nearest(&all.map(|weight| (weight, 5, false)), (wanted, 5, false)).0
+    };
+    assert_eq!(
+        [weights([100, 350], 300), weights([350, 100], 300), weights([400, 300], 300)],
+        [100, 100, 300]
+    );
+    assert_eq!([weights([600, 900], 700), weights([500, 900], 600)], [900, 900]);
+    assert_eq!(
+        [weights([300, 500], 400), weights([300, 600], 400), weights([300, 450], 500)],
+        [500, 300, 450]
+    );
+    assert_eq!(weights([600, 501], 450), 501);
+    assert_eq!(nearest(&[(400, 5, false), (900, 5, true)], (400, 5, true)), (900, 5, true));
+    assert_eq!(nearest(&[(400, 4, false), (400, 5, true)], (400, 5, false)), (400, 5, true));
 }
 
 /// Counts what it is asked.
