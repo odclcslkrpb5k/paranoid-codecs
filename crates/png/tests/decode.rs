@@ -271,7 +271,8 @@ fn damaged_image_data_decodes_to_where_it_breaks_and_says_so() {
     assert_eq!(is_prefix(&bad), 10);
     assert_eq!(libpng(&assemble(&c)), None);
 
-    // A failing CRC on the second of two IDATs: the first's data stands.
+    // A failing CRC on the second of two IDATs: the first's data stands, and the second's is used
+    // as far as it goes, though from the damaged byte on it may be wrong.
     let mut split = s.clone();
     split.idat_size = 300;
     let mut data = png(&split);
@@ -281,14 +282,44 @@ fn damaged_image_data_decodes_to_where_it_breaks_and_says_so() {
     data[at + 8] ^= 0xFF;
     let damaged = decode(&data, Limits::default()).unwrap();
     assert!(!damaged.complete);
-    assert!(is_prefix(&damaged) > 0);
+    let right = |image: &paranoid_png::Image| {
+        let rows = image.raster.samples().chunks(row).zip(whole.raster.samples().chunks(row));
+        rows.take_while(|(a, b)| a == b).count()
+    };
+    assert!(right(&damaged) > 0);
     assert_eq!(libpng(&data), None);
+
+    // One IDAT, damaged in its middle: the rows before the damage are right, where the whole
+    // chunk was dropped until 2026-12-21. Its CRC alone damaged: every row is.
+    let start = SIGNATURE.len() + 25 + 8;
+    let mut data = good.clone();
+    let middle = start + c_len(&good, b"IDAT") / 2;
+    data[middle..middle + 8].fill(0xA5);
+    let damaged = decode(&data, Limits::default()).unwrap();
+    assert!(!damaged.complete);
+    assert!(right(&damaged) >= 8, "{} rows are right", right(&damaged));
+    let mut data = good.clone();
+    data[start + c_len(&good, b"IDAT")] ^= 1;
+    let doubted = decode(&data, Limits::default()).unwrap();
+    assert!(!doubted.complete);
+    assert_eq!(doubted.raster, whole.raster);
+    // Damaged at its very start, nothing decodes: an error, not a black picture.
+    let mut data = good.clone();
+    data[start] = 0;
+    assert!(
+        matches!(decode(&data, Limits::default()), Err(Error::Corrupt(m)) if m.contains("no row"))
+    );
 
     // A wrong zlib checksum on whole data is not damage.
     let mut c = chunks(&good);
     let n = c[idat].1.len();
     c[idat].1[n - 1] ^= 1;
     assert_eq!(decode(&assemble(&c), Limits::default()).unwrap(), whole);
+}
+
+/// The length of `data`'s first chunk of `kind`.
+fn c_len(data: &[u8], kind: &[u8; 4]) -> usize {
+    chunks(data).iter().find(|(k, _)| k == kind).unwrap().1.len()
 }
 
 /// One APNG frame to write: its spec (its own size and samples) and placement.
@@ -585,7 +616,7 @@ fn chunks_out_of_place_or_repeated_are_passed_over_as_libpng_does() {
 }
 
 #[test]
-fn a_crc_failure_matters_only_where_libpng_says() {
+fn a_chunk_failing_its_crc_is_used_where_the_image_needs_it_and_passed_over_elsewhere() {
     let s = image(2, 8, 8, 8, 2);
     let good = png(&s);
     let whole = decode(&good, Limits::default()).unwrap();
@@ -595,12 +626,18 @@ fn a_crc_failure_matters_only_where_libpng_says() {
         out[span.end - 1] ^= 1;
         out
     };
-    // A PLTE before the data that fails its CRC is an error; after the data, passed over.
+    // A header or a PLTE that fails its CRC is used, and the image is not whole; a PLTE after the
+    // data is passed over.
+    let doubted = decode(&flip(&good, 0), Limits::default()).unwrap();
+    assert_eq!((doubted.complete, &doubted.raster), (false, &whole.raster));
+    assert_eq!(probe(&flip(&good, 0), Limits::default()), probe(&good, Limits::default()));
     let mut indexed = image(3, 8, 4, 4, 1);
     indexed.palette.truncate(256);
     let ip = png(&indexed);
     let plte = position(&chunks(&ip), b"PLTE");
-    assert!(matches!(decode(&flip(&ip, plte), Limits::default()), Err(Error::Corrupt(_))));
+    let doubted = decode(&flip(&ip, plte), Limits::default()).unwrap();
+    assert!(!doubted.complete);
+    assert_eq!(doubted.raster, decode(&ip, Limits::default()).unwrap().raster);
     let late = edited(&good, |c| {
         let end = position(c, b"IEND");
         c.insert(end, (*b"PLTE", vec![1; 6]));
@@ -646,22 +683,17 @@ fn where_the_data_ends_decides_what_is_whole() {
     let mut later = more[..text.end].to_vec();
     later.extend(&chunk(b"IDAT", &[7; 40])[..20]);
     assert_eq!(decode(&later, Limits::default()).unwrap(), whole);
-    // A length past 2^31 - 1 is no chunk at all; 2^31 - 1 itself is a chunk cut short, whose
-    // data is used.
-    for (length, decodes) in [(0x8000_0000u32, false), (0x7FFF_FFFF, true)] {
+    // A length past the file's end, or past 2^31 - 1 (which no chunk's may be): the data that is
+    // there is used. Of another chunk with such a length, nothing.
+    for length in [0x7FFF_FFFFu32, 0x8000_0000, u32::MAX] {
         let mut data = good.clone();
         data[span.start..span.start + 4].copy_from_slice(&length.to_be_bytes());
-        match decode(&data, Limits::default()) {
-            Ok(image) => {
-                assert!(decodes, "{length:x}");
-                assert!(!image.complete);
-                assert_eq!(image.raster, whole.raster, "all its data was there");
-            }
-            Err(e) => {
-                assert!(!decodes, "{length:x}: {e}");
-                assert_eq!(e, Error::Truncated);
-            }
-        }
+        let image = decode(&data, Limits::default()).unwrap();
+        assert!(!image.complete, "{length:x}");
+        assert_eq!(image.raster, whole.raster, "all its data was there");
+        let mut data = edited(&good, |c| c.insert(1, (*b"tEXt", b"k\0v".to_vec())));
+        data[span.start..span.start + 4].copy_from_slice(&length.to_be_bytes());
+        assert_eq!(decode(&data, Limits::default()).unwrap_err(), Error::Truncated);
     }
 }
 
@@ -773,8 +805,13 @@ fn animation_chunks_count_only_where_apng_puts_them() {
     let mut bad = good.clone();
     bad[span.end - 1] ^= 1;
     let mut played = Frames::new(&bad, Limits::default()).unwrap();
-    let got = played.next_frame();
-    assert!(matches!(got, Err(Error::Truncated)), "{got:?}");
+    let doubted = played.next_frame().unwrap().unwrap();
+    assert!(!doubted.image.complete);
+    assert_eq!(doubted.image.raster, whole.image.raster, "its data was good: used, and doubted");
+    // The same with its sequence number damaged: taken for the one due.
+    bad[span.start + 8..span.start + 12].fill(0xEE);
+    let mut played = Frames::new(&bad, Limits::default()).unwrap();
+    assert_eq!(played.next_frame().unwrap().unwrap(), doubted);
     // Another chunk failing its CRC after the frame's data leaves the frame whole.
     let text = edited(&good, |c| {
         let end = position(c, b"IEND");

@@ -124,7 +124,8 @@ tests() {
 # must cost about the same time per unit charged. Timing needs a release build, so these run here
 # and not in the debug test run (where they return at once).
 work_meters() {
-  cargo test --release --locked -p paranoid-png -p paranoid-gif --test meter
+  cargo test --release --locked -p paranoid-png -p paranoid-gif -p paranoid-jpeg \
+    --test meter
 }
 
 # The fuzz crate: outside the workspace, its own lockfile; checked on stable and denied here, run

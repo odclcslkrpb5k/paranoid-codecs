@@ -146,10 +146,12 @@ impl<'a> Walker<'a> {
     fn read(&mut self) -> Result<Chunk<'a>, Error> {
         let (length, rest) = self.rest.split_first_chunk::<4>().ok_or(Error::Truncated)?;
         let length = u32::from_be_bytes(*length);
-        if length > MAX_CHUNK_LENGTH {
+        let (kind, rest) = rest.split_first_chunk::<4>().ok_or(Error::Truncated)?;
+        // Of image data, all that follows is taken: only its length is damaged. A chunk of any
+        // other kind is lost with its length.
+        if length > MAX_CHUNK_LENGTH && kind != b"IDAT" {
             return Err(Error::Corrupt("a chunk length past 2^31 - 1"));
         }
-        let (kind, rest) = rest.split_first_chunk::<4>().ok_or(Error::Truncated)?;
         let start = self.len.saturating_sub(rest.len());
         let length = usize::try_from(length).map_err(|_e| Error::Truncated)?;
         let whole = rest

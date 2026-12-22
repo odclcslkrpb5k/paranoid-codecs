@@ -19,17 +19,27 @@ const ZIGZAG: [u8; 64] = [
     52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
 ];
 
-/// The natural-order index of zigzag position `k` (`None` past 63).
-fn natural(k: usize) -> Option<usize> {
-    (k < 64).then(|| zz(k))
-}
+/// [`ZIGZAG`], and the last coefficient's index for every position past it: a damaged stream's run
+/// may carry one there (at most to 63 + 16), and libjpeg's table does the same (jutils.c,
+/// `jpeg_natural_order`). 128 entries, so that masking an index costs no bounds check.
+const ORDER: [u8; 128] = {
+    let mut order = [63u8; 128];
+    let mut k = 0usize;
+    while k < 64 {
+        #[expect(clippy::indexing_slicing, reason = "k < 64, in a const")]
+        {
+            order[k] = ZIGZAG[k];
+        }
+        k = k.wrapping_add(1);
+    }
+    order
+};
 
-/// The natural-order index of zigzag position `k`, for `k` below 64 (masked, so every lookup
-/// is in bounds; the callers check `k` first).
+/// The natural-order index of zigzag position `k`, below 128; past 63, the last ([`ORDER`]).
 #[inline]
-#[expect(clippy::indexing_slicing, reason = "k & 63 is below 64, ZIGZAG's length")]
-fn zz(k: usize) -> usize {
-    usize::from(ZIGZAG[k & 63]) & 63
+#[expect(clippy::indexing_slicing, reason = "k & 127 is below 128, ORDER's length")]
+fn natural(k: usize) -> usize {
+    usize::from(ORDER[k & 127]) & 63
 }
 
 /// `a / b` rounded up; 0 for a divisor of 0 (none occurs: the factors are at least 1), so no
@@ -112,7 +122,7 @@ fn read_dqt(payload: &[u8], tables: &mut Tables) -> Result<(), Error> {
             } else {
                 u16_at(values, k.saturating_mul(2))
             };
-            let slot = natural(k).and_then(|n| table.get_mut(n)).ok_or(Error::Corrupt("table"))?;
+            let slot = table.get_mut(natural(k)).ok_or(Error::Corrupt("table"))?;
             *slot = v.ok_or(Error::Truncated)?;
         }
         *tables.quant.get_mut(id).ok_or(Error::Corrupt("a quantisation table number above 3"))? =
@@ -346,22 +356,28 @@ fn grey_block(plane: &mut Plane, bx: usize, by: usize) {
     }
 }
 
-/// Writes `value × quant` at zigzag position `k` of `block`, if `k` is within the block (a
-/// hostile run may carry it past 63: such a coefficient is dropped).
+/// Writes `value × quant` at zigzag position `k` ([`natural`]) of `block`.
 #[inline]
 fn store(block: &mut [i32; 64], quant: &[u16; 64], k: usize, value: i16) {
-    if k < 64
-        && let Some(&n) = ZIGZAG.get(k & 63)
-    {
-        let n = usize::from(n) & 63;
-        if let (Some(slot), Some(&q)) = (block.get_mut(n), quant.get(n)) {
-            *slot = i32::from(value).wrapping_mul(i32::from(q));
-        }
+    let n = natural(k);
+    if let (Some(slot), Some(&q)) = (block.get_mut(n), quant.get(n)) {
+        *slot = i32::from(value).wrapping_mul(i32::from(q));
     }
 }
 
+/// A DC difference, by symbol and bits. 8-bit samples need at most 11 (F.1.2.1.1); more is
+/// damage, read as it stands.
+fn dc_difference(bits: &mut Bits<'_>, dc: &Table) -> i32 {
+    let s = bits.symbol(dc);
+    if s > 11 {
+        bits.damage();
+    }
+    bits.receive_extend(s)
+}
+
 /// One block of a sequential scan (F.2.2): DC difference, then AC run/size pairs, each stored
-/// dequantised into `block` (which the caller has zeroed).
+/// dequantised into `block` (which the caller has zeroed). Nothing here fails: damaged data
+/// decodes to something, as in libjpeg, and `bits` remembers it.
 fn sequential_block(
     bits: &mut Bits<'_>,
     dc: &Table,
@@ -369,23 +385,15 @@ fn sequential_block(
     quant: &[u16; 64],
     pred: &mut i32,
     block: &mut [i32; 64],
-) -> Result<(), Error> {
+) {
     // The DC difference: in one lookup when its code and bits fit (a DC symbol is a size with
-    // run 0, and one that fits has at most 10 bits: never one of the sizes above 11 refused
-    // below), else by symbol and bits.
+    // run 0: Table::for_dc), else by symbol and bits.
     let diff = match bits.fast_ac(dc) {
-        Some((0, value)) => i32::from(value),
-        Some(_) => return Err(Error::Corrupt("a DC table with a run")),
-        None => {
-            let s = bits.symbol(dc)?;
-            if s > 11 {
-                return Err(Error::Corrupt("a DC difference of more than 11 bits"));
-            }
-            bits.receive_extend(s)
-        }
+        Some((_, value)) => i32::from(value),
+        None => dc_difference(bits, dc),
     };
     *pred = pred.wrapping_add(diff);
-    store(block, quant, 0, clamp16(*pred));
+    store(block, quant, 0, low16(*pred));
     // k stays below 64 + 16: each step adds at most 16.
     let mut k = 1usize;
     while k < 64 {
@@ -395,7 +403,7 @@ fn sequential_block(
             k = k.wrapping_add(1);
             continue;
         }
-        let rs = bits.symbol(ac)?;
+        let rs = bits.symbol(ac);
         let (r, s) = (usize::from(rs >> 4), rs & 0x0F);
         if s == 0 {
             if r != 15 {
@@ -405,15 +413,21 @@ fn sequential_block(
             continue;
         }
         k = k.wrapping_add(r);
-        store(block, quant, k, clamp16(bits.receive_extend(s)));
+        store(block, quant, k, low16(bits.receive_extend(s)));
         k = k.wrapping_add(1);
     }
-    Ok(())
+    // A block ends at 64 exactly, or by its end code: a run past it is damage. (libjpeg does not
+    // say so; it is often the only sign.)
+    if k > 64 {
+        bits.damage();
+    }
 }
 
-/// An i32 as a coefficient: valid streams never exceed i16; a hostile one is clamped.
-fn clamp16(v: i32) -> i16 {
-    i16::try_from(v.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).unwrap_or(0)
+/// An i32 as a coefficient: a valid stream's always fits; a damaged one's keeps its low 16 bits,
+/// as libjpeg's cast does.
+fn low16(v: i32) -> i16 {
+    let [a, b, _, _] = v.to_le_bytes();
+    i16::from_le_bytes([a, b])
 }
 
 /// The blocks a scan visits, in order, as (component in the scan, block x, block y), MCU by MCU: an
@@ -516,28 +530,25 @@ fn progressive_block(
     coef: &mut [i16; 64],
     pred: &mut i32,
     state: &mut Progress,
-) -> Result<(), Error> {
+) {
     let al = scan.al;
     if scan.ss == 0 {
         // DC: the first scan codes the difference, a refinement one more bit (G.1.2.1).
         if scan.ah == 0 {
-            let dc = dc.ok_or(Error::Corrupt("a scan uses a Huffman table never defined"))?;
-            let s = bits.symbol(dc)?;
-            if s > 11 {
-                return Err(Error::Corrupt("a DC difference of more than 11 bits"));
-            }
-            *pred = pred.wrapping_add(bits.receive_extend(s));
-            coef[0] = clamp16(pred.wrapping_shl(al));
+            // `begin` refused a scan without its tables.
+            let Some(dc) = dc else { return };
+            *pred = pred.wrapping_add(dc_difference(bits, dc));
+            coef[0] = low16(pred.wrapping_shl(al));
         } else if bits.bit() == 1 {
-            coef[0] = clamp16(i32::from(coef[0]) | 1i32.wrapping_shl(al));
+            coef[0] = low16(i32::from(coef[0]) | 1i32.wrapping_shl(al));
         }
-        return Ok(());
+        return;
     }
-    let ac = ac.ok_or(Error::Corrupt("a scan uses a Huffman table never defined"))?;
+    let Some(ac) = ac else { return };
     if scan.ah == 0 {
-        ac_first(bits, scan, ac, coef, state)
+        ac_first(bits, scan, ac, coef, state);
     } else {
-        ac_refine(bits, scan, ac, coef, state)
+        ac_refine(bits, scan, ac, coef, state);
     }
 }
 
@@ -548,24 +559,22 @@ fn ac_first(
     ac: &Table,
     coef: &mut [i16; 64],
     state: &mut Progress,
-) -> Result<(), Error> {
+) {
     if state.eobrun > 0 {
         state.eobrun = state.eobrun.saturating_sub(1);
-        return Ok(());
+        return;
     }
     let mut k = scan.ss;
     while k <= scan.se {
         if let Some((run, value)) = bits.fast_ac(ac) {
             k = k.saturating_add(usize::from(run));
-            if k <= scan.se
-                && let Some(slot) = natural(k).and_then(|n| coef.get_mut(n))
-            {
-                *slot = clamp16(i32::from(value).wrapping_shl(scan.al));
+            if let Some(slot) = coef.get_mut(natural(k)) {
+                *slot = low16(i32::from(value).wrapping_shl(scan.al));
             }
             k = k.saturating_add(1);
             continue;
         }
-        let rs = bits.symbol(ac)?;
+        let rs = bits.symbol(ac);
         let (r, s) = (u32::from(rs >> 4), rs & 0x0F);
         if s == 0 {
             if r < 15 {
@@ -577,13 +586,16 @@ fn ac_first(
             continue;
         }
         k = k.saturating_add(usize::try_from(r).unwrap_or(0));
-        let value = clamp16(bits.receive_extend(s).wrapping_shl(scan.al));
-        if let Some(slot) = natural(k).and_then(|n| coef.get_mut(n)) {
+        let value = low16(bits.receive_extend(s).wrapping_shl(scan.al));
+        if let Some(slot) = coef.get_mut(natural(k)) {
             *slot = value;
         }
         k = k.saturating_add(1);
     }
-    Ok(())
+    // As in a sequential block: a run past the band's end is damage.
+    if k > scan.se.saturating_add(1) {
+        bits.damage();
+    }
 }
 
 /// A refinement bit for a coefficient already non-zero (G.1.2.3): away from zero by 2^al.
@@ -591,7 +603,7 @@ fn refine(bits: &mut Bits<'_>, coef: &mut i16, p1: i32) {
     if *coef != 0 && bits.bit() == 1 {
         let c = i32::from(*coef);
         if c & p1 == 0 {
-            *coef = clamp16(if c >= 0 { c.wrapping_add(p1) } else { c.wrapping_sub(p1) });
+            *coef = low16(if c >= 0 { c.wrapping_add(p1) } else { c.wrapping_sub(p1) });
         }
     }
 }
@@ -603,18 +615,22 @@ fn ac_refine(
     ac: &Table,
     coef: &mut [i16; 64],
     state: &mut Progress,
-) -> Result<(), Error> {
+) {
     let p1 = 1i32.wrapping_shl(scan.al);
     let mut k = scan.ss;
     // k is at most Se (63) wherever a coefficient is read below.
-    let at = zz;
+    let at = natural;
     if state.eobrun == 0 {
         while k <= scan.se {
-            let rs = bits.symbol(ac)?;
+            let rs = bits.symbol(ac);
             let (mut r, s) = (i32::from(rs >> 4), rs & 0x0F);
             let mut value = 0i32;
             if s != 0 {
-                // A newly non-zero coefficient is ±2^al (its size must be 1).
+                // A newly non-zero coefficient is ±2^al. Its size must be 1: another is damage,
+                // and read as 1.
+                if s != 1 {
+                    bits.damage();
+                }
                 value = if bits.bit() == 1 { p1 } else { p1.wrapping_neg() };
             } else if r != 15 {
                 state.eobrun = 1u32
@@ -635,11 +651,11 @@ fn ac_refine(
                 }
                 k = k.saturating_add(1);
             }
+            // Damaged data may have carried k past the band: written there, as libjpeg does.
             if value != 0
-                && k <= scan.se
-                && let Some(c) = coef.get_mut(at(k))
+                && let Some(c) = coef.get_mut(natural(k))
             {
-                *c = clamp16(value);
+                *c = low16(value);
             }
             k = k.saturating_add(1);
         }
@@ -654,7 +670,6 @@ fn ac_refine(
         }
         state.eobrun = state.eobrun.saturating_sub(1);
     }
-    Ok(())
 }
 
 /// A scan component, its tables resolved.
@@ -683,7 +698,46 @@ fn latch(scan: &Scan, tables: &Tables, planes: &mut [Plane]) -> Result<(), Error
     Ok(())
 }
 
-/// Decodes one scan's entropy-coded data.
+/// The scan `payload` heads, once nothing about it is refused; its components' quantisation tables
+/// latched.
+///
+/// # Errors
+/// [`Error::Truncated`] or [`Error::Corrupt`] for a header [`read_scan`] refuses, a table it needs
+/// and does not have, or a sequential scan of a component already coded: each is coded once
+/// (T.81 F.1), so a second scan comes from damage, and would write over good blocks.
+fn begin(
+    payload: &[u8],
+    info: &Info,
+    tables: &Tables,
+    planes: &mut [Plane],
+) -> Result<Scan, Error> {
+    let scan = read_scan(payload, info, info.progressive)?;
+    let (first_dc, bands) =
+        if info.progressive { (scan.ss == 0 && scan.ah == 0, scan.ss > 0) } else { (true, true) };
+    for &(index, dc, ac) in &scan.components {
+        let dc = tables.dc.get(dc).and_then(Option::as_ref);
+        let ac = tables.ac.get(ac).and_then(Option::as_ref);
+        if (first_dc && dc.is_none()) || (bands && ac.is_none()) {
+            return Err(Error::Corrupt("a scan uses a Huffman table never defined"));
+        }
+        if first_dc && !dc.is_some_and(Table::for_dc) {
+            return Err(Error::Corrupt("a DC table with a symbol that is no size"));
+        }
+        if !info.progressive && planes.get(index).is_some_and(|p| p.seen) {
+            return Err(Error::Corrupt("a sequential image codes a component twice"));
+        }
+    }
+    latch(&scan, tables, planes)?;
+    Ok(scan)
+}
+
+/// Decodes one scan's entropy-coded data: true when nothing was wrong with it. Damage never stops
+/// it: as in libjpeg, a bad code reads as zero, blocks past the data are left mid-grey (or, in a
+/// progressive image, as earlier scans left them), and decoding takes hold again at the next
+/// restart marker.
+///
+/// # Errors
+/// [`Error::OutOfMemory`].
 fn decode_scan(
     data: &[u8],
     scan: &Scan,
@@ -726,9 +780,12 @@ fn decode_scan(
         _ => mcus_x.max(1),
     };
     let (mut cx, mut cy) = (0usize, 0usize);
+    // The number of the restart marker due next (F.1.1.5.2: 0 to 7, in turn).
+    let mut due = 0u8;
     for mcu in 0..total {
         if mcu > 0 && mcu.checked_rem(interval) == Some(0) {
-            bits.restart();
+            bits.restart(due);
+            due = due.wrapping_add(1) & 7;
             state.eobrun = 0;
             for &(index, _, _) in &scan.components {
                 if let Some(p) = planes.get_mut(index) {
@@ -736,11 +793,13 @@ fn decode_scan(
                 }
             }
         }
-        // Past the data: the rest of the scan's blocks are mid-grey, as libjpeg leaves them
-        // (a progressive image's blocks keep what earlier scans gave them).
+        // Past the data: this MCU's blocks are mid-grey, as libjpeg leaves them (a progressive
+        // image's keep what earlier scans gave them), and so are the rest when no restart marker
+        // can bring more.
         if bits.insufficient() {
             if !progressive {
-                for rest in mcu..total {
+                let last = if interval == 0 { total } else { mcu.saturating_add(1) };
+                for rest in mcu..last {
                     mcu_blocks(scan, planes, rest, mcus_x, &mut blocks);
                     for &(slot, bx, by) in &blocks {
                         if let Some(plane) = parts.get(slot).and_then(|p| planes.get_mut(p.index)) {
@@ -749,12 +808,14 @@ fn decode_scan(
                     }
                 }
             }
-            break;
+            if interval == 0 {
+                break;
+            }
+            (cx, cy) = next_mcu(cx, cy, per_row);
+            continue;
         }
-        // The MCU's blocks: one for a single-component scan, h×v of each component otherwise
-        // (A.2.2, A.2.3), at running coordinates (no division per MCU).
         if let [part] = parts.as_slice() {
-            decode_block(&mut bits, scan, part, planes, &mut state, progressive, cx, cy)?;
+            decode_block(&mut bits, scan, part, planes, &mut state, progressive, cx, cy);
         } else {
             for part in &parts {
                 let (h, v) = planes.get(part.index).map_or((0, 0), |p| (p.h, p.v));
@@ -764,18 +825,21 @@ fn decode_scan(
                             cx.wrapping_mul(h).wrapping_add(bx),
                             cy.wrapping_mul(v).wrapping_add(by),
                         );
-                        decode_block(&mut bits, scan, part, planes, &mut state, progressive, x, y)?;
+                        decode_block(&mut bits, scan, part, planes, &mut state, progressive, x, y);
                     }
                 }
             }
         }
-        cx = cx.wrapping_add(1);
-        if cx >= per_row {
-            cx = 0;
-            cy = cy.wrapping_add(1);
-        }
+        (cx, cy) = next_mcu(cx, cy, per_row);
     }
-    Ok(!bits.insufficient())
+    Ok(!bits.damaged())
+}
+
+/// The MCU after the one at (`cx`, `cy`), of `per_row` to a row.
+#[inline]
+fn next_mcu(cx: usize, cy: usize, per_row: usize) -> (usize, usize) {
+    let next = cx.wrapping_add(1);
+    if next >= per_row { (0, cy.wrapping_add(1)) } else { (next, cy) }
 }
 
 /// One block of a scan at block (`bx`, `by`) of `part`'s plane.
@@ -793,22 +857,20 @@ fn decode_block(
     progressive: bool,
     bx: usize,
     by: usize,
-) -> Result<(), Error> {
-    let Some(plane) = planes.get_mut(part.index) else { return Ok(()) };
+) {
+    let Some(plane) = planes.get_mut(part.index) else { return };
     if progressive {
         let at = by.saturating_mul(plane.blocks_x).saturating_add(bx);
-        let Some(coef) = plane.coefficients.get_mut(at) else { return Ok(()) };
-        return progressive_block(bits, scan, part.dc, part.ac, coef, &mut plane.pred, state);
+        let Some(coef) = plane.coefficients.get_mut(at) else { return };
+        progressive_block(bits, scan, part.dc, part.ac, coef, &mut plane.pred, state);
+        return;
     }
-    let (Some(dc), Some(ac)) = (part.dc, part.ac) else {
-        return Err(Error::Corrupt("a scan uses a Huffman table never defined"));
-    };
+    let (Some(dc), Some(ac)) = (part.dc, part.ac) else { return };
     let mut block = [0i32; 64];
-    sequential_block(bits, dc, ac, &part.quant, &mut plane.pred, &mut block)?;
+    sequential_block(bits, dc, ac, &part.quant, &mut plane.pred, &mut block);
     if bx < plane.blocks_x && by < plane.blocks_y {
         put_block(plane, &block, bx, by);
     }
-    Ok(())
 }
 
 /// Work a decode may do, in units of about a nanosecond, counted before each step is taken:
@@ -852,7 +914,11 @@ fn filled<T: Clone>(len: usize, value: T, meter: &mut Meter<'_>) -> Result<Vec<T
     repeated(len, value)
 }
 
-/// Reads every scan of `data` into `planes`: true when the data of all of them was there.
+/// Reads every scan of `data` into `planes`: true when nothing was missing or damaged.
+///
+/// Once a scan has decoded, damage to a later segment costs that segment only: it is passed over,
+/// and the next marker looked for. (libjpeg gives up there; for a progressive image that would
+/// lose every scan already read.)
 fn read_scans(
     data: &[u8],
     info: &Info,
@@ -860,55 +926,98 @@ fn read_scans(
     mcus: (usize, usize),
     meter: &mut Meter<'_>,
 ) -> Result<bool, Error> {
-    let progressive = info.progressive;
     let mut reader = Reader::new(data)?;
     let mut tables = Tables::default();
     let mut complete = true;
     let mut scans = 0usize;
     loop {
-        let segment = match reader.next_segment() {
-            Ok(s) => s,
-            // Data ending without EOI: what was decoded stands.
-            Err(Error::Truncated) => {
-                complete = false;
+        let read = match reader.next_segment() {
+            Ok(Segment { marker: code::EOI, stray, .. }) => {
+                complete &= !stray;
                 break;
             }
-            Err(e) => return Err(e),
-        };
-        let Segment { marker, payload } = segment;
-        match marker {
-            code::DQT => read_dqt(payload, &mut tables)?,
-            code::DHT => read_dht(payload, &mut tables, meter)?,
-            code::DRI => {
-                tables.restart_interval = usize::from(u16_at(payload, 0).ok_or(Error::Truncated)?);
+            Ok(segment) => {
+                // Before the first scan, stray bytes cost nothing; after it, they are likely
+                // what is left of a scan whose header was lost.
+                complete &= !segment.stray || scans == 0;
+                read_segment(segment, &mut reader, info, &mut tables, planes, mcus, meter)
             }
-            code::SOS => {
-                let scan = read_scan(payload, info, progressive)?;
-                let entropy = reader.skip_entropy();
-                latch(&scan, &tables, planes)?;
-                // An AC scan whose components are all decoded 1×1 (eighth scale) cannot change
-                // the output: the 1×1 IDCT reads the DC coefficient alone. Skipped, unread (its
-                // markers were already checked).
-                let unread = progressive
-                    && scan.ss > 0
-                    && scan
-                        .components
-                        .iter()
-                        .all(|&(i, _, _)| planes.get(i).is_some_and(|p| p.block_size == 1));
-                if !unread {
-                    meter.spend(scan_work(&scan, planes, mcus, progressive))?;
-                    complete &= decode_scan(entropy, &scan, &tables, planes, mcus, progressive)?;
-                }
+            Err(e) => Err(e),
+        };
+        match read {
+            Ok(Read::Scan { whole }) => {
+                complete &= whole;
                 scans = scans.saturating_add(1);
             }
-            code::EOI => break,
-            _ => {}
+            Ok(Read::Other) => {}
+            Err(e @ (Error::OutOfMemory | Error::WorkLimit | Error::TooLarge { .. })) => {
+                return Err(e);
+            }
+            // Data ending without EOI, or damage: what was decoded stands.
+            Err(e @ (Error::Truncated | Error::Corrupt(_) | Error::Unsupported(_))) => {
+                complete = false;
+                if reader.at_end() {
+                    break;
+                }
+                if scans == 0 {
+                    return Err(e);
+                }
+            }
         }
     }
     if scans == 0 {
         return Err(Error::Corrupt("an image with no scan"));
     }
     Ok(complete)
+}
+
+/// What a segment was.
+enum Read {
+    /// A scan, decoded: `whole` when nothing was wrong with its data.
+    Scan {
+        whole: bool,
+    },
+    Other,
+}
+
+/// Reads one segment into `tables`, or decodes the scan it heads.
+fn read_segment(
+    Segment { marker, payload, .. }: Segment<'_>,
+    reader: &mut Reader<'_>,
+    info: &Info,
+    tables: &mut Tables,
+    planes: &mut [Plane],
+    mcus: (usize, usize),
+    meter: &mut Meter<'_>,
+) -> Result<Read, Error> {
+    match marker {
+        code::DQT => read_dqt(payload, tables)?,
+        code::DHT => read_dht(payload, tables, meter)?,
+        code::DRI => {
+            tables.restart_interval = usize::from(u16_at(payload, 0).ok_or(Error::Truncated)?);
+        }
+        code::SOS => {
+            let entropy = reader.skip_entropy();
+            let scan = begin(payload, info, tables, planes)?;
+            // An AC scan whose components are all decoded 1×1 (eighth scale) cannot change the
+            // output: the 1×1 IDCT reads the DC coefficient alone. Skipped, unread (its markers
+            // were already checked).
+            let unread = info.progressive
+                && scan.ss > 0
+                && scan
+                    .components
+                    .iter()
+                    .all(|&(i, _, _)| planes.get(i).is_some_and(|p| p.block_size == 1));
+            if unread {
+                return Ok(Read::Scan { whole: true });
+            }
+            meter.spend(scan_work(&scan, planes, mcus, info.progressive))?;
+            let whole = decode_scan(entropy, &scan, tables, planes, mcus, info.progressive)?;
+            return Ok(Read::Scan { whole });
+        }
+        _ => {}
+    }
+    Ok(Read::Other)
 }
 
 /// Decodes every scan of `data` into planes at `scale`, counting its work on `meter`.
@@ -948,6 +1057,7 @@ pub(crate) fn decode(
     let (output, complete) = if threads > 1 && !progressive {
         let len = usize::try_from(samples).map_err(|_e| Error::OutOfMemory)?;
         let (output, complete) = crate::beside(
+            len,
             || repeated(len, 0u8),
             || read_scans(data, &info, &mut planes, mcus, meter),
         );

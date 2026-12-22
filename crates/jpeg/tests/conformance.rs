@@ -6,6 +6,7 @@
 //! on images this test makes: never on untrusted data.
 #![expect(
     clippy::unwrap_used,
+    clippy::unwrap_in_result,
     clippy::panic,
     clippy::disallowed_methods,
     clippy::indexing_slicing,
@@ -333,5 +334,69 @@ fn colour_markers_that_disagree_are_believed_in_libjpegs_order() {
             let at = jpeg.windows(2).position(|w| w == [0xFF, 0xDB]).unwrap();
             equals_djpeg(&format!("{name} and Adobe {flag}"), &inserted(&jpeg, at, &adobe));
         }
+    }
+}
+
+/// djpeg's image of damaged data, in its portable C: its SIMD code overflows differently on the
+/// wild coefficients damage makes. `None` when it gives up.
+fn djpeg_portable(jpeg: &[u8]) -> Option<Vec<u8>> {
+    let mut child = Command::new("djpeg")
+        .arg("-pnm")
+        .env("JSIMD_FORCENONE", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let input = jpeg.to_vec();
+    // djpeg may stop reading early: a broken pipe is not a failure of the test.
+    let writer = std::thread::spawn(move || stdin.write_all(&input).is_ok());
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    matches!(out.status.code(), Some(0 | 2)).then(|| parse_pnm(&out.stdout).2)
+}
+
+/// Bytes overwritten in the middle of the image data: we always give an image, and libjpeg's own
+/// wherever it gives one. The exceptions are progressive files that lost a whole scan: libjpeg
+/// smooths blocks whose coefficients are incomplete, which this decoder does not.
+#[test]
+fn corrupted_scans_decode_as_libjpeg_turbo_decodes_them() {
+    // Each configuration, and how many of its files lose a scan.
+    let configs: &[(&[&str], usize)] = &[
+        (&["-sample", "2x2"], 0),
+        (&["-sample", "2x1", "-restart", "2b"], 0),
+        (&["-grayscale", "-restart", "1"], 0),
+        (&["-progressive"], 2),
+        (&["-progressive", "-restart", "3b"], 1),
+    ];
+    for (c, &(args, lost)) in configs.iter().enumerate() {
+        let image = synthetic(120, 88, 3, 200 + u32::try_from(c).unwrap());
+        let jpeg = pipe("cjpeg", args, &pnm(120, 88, 3, &image));
+        let start = jpeg.windows(2).position(|w| w == [0xFF, 0xDA]).unwrap() + 20;
+        let (mut given, mut equal, mut noticed) = (0, 0, 0);
+        for n in 0..120usize {
+            // One to eight bytes, at 120 places from the first scan's data to the end; every
+            // ninth the start of a marker.
+            let mut data = jpeg.clone();
+            let at = start + (jpeg.len() - start - 12) * n / 120;
+            for (i, b) in data[at..=at + n % 8].iter_mut().enumerate() {
+                *b = (n * 151 + i * 89 + 13) as u8;
+            }
+            if n % 9 == 0 {
+                data[at] = 0xFF;
+            }
+            let ours = decode(&data, Scale::Full, Transform::Auto, false, Limits::default())
+                .unwrap_or_else(|e| panic!("{args:?}, damage {n}: {e}"));
+            noticed += usize::from(!ours.complete);
+            if let Some(theirs) = djpeg_portable(&data) {
+                given += 1;
+                equal += usize::from(ours.raster.samples() == theirs.as_slice());
+            }
+        }
+        assert!(given >= 95, "{args:?}: djpeg gave only {given} images");
+        assert_eq!(given - equal, lost, "{args:?}: images differ from libjpeg's");
+        // Damage that still makes codes shows nowhere: `complete` cannot promise to notice it.
+        assert!(noticed >= 25, "{args:?}: {noticed} noticed");
     }
 }

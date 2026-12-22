@@ -247,8 +247,9 @@ fn scans_visit_no_more_blocks_than_the_limits_allow() {
 
 #[test]
 fn a_decode_that_fails_late_still_reports_its_work() {
-    // The same repeated scans, then a Huffman table of a class that does not exist: the decode
-    // fails after all the scans, and the work they took is still reported.
+    // The same repeated scans, then a Huffman table of a class that does not exist, which costs
+    // the image nothing but its completeness: the allowance is a unit short, and the decode
+    // fails after all the scans. The work they took is still reported.
     let jpeg = cjpeg(256, 256, &["-progressive"]);
     let (start, end) = first_scan(&jpeg);
     let mut hostile = jpeg[..end].to_vec();
@@ -258,9 +259,14 @@ fn a_decode_that_fails_late_still_reports_its_work() {
     hostile.extend_from_slice(&[0xFF, 0xC4, 0x00, 0x13, 0x20]);
     hostile.extend_from_slice(&[0; 16]);
     hostile.extend_from_slice(&[0xFF, 0xD9]);
-    let mut work = 0;
-    let result =
-        decode_metered(&hostile, Scale::Full, Transform::Auto, false, Limits::default(), &mut work);
-    assert!(matches!(result, Err(Error::Corrupt(_))), "{result:?}");
+    let metered = |limits: Limits| {
+        let mut work = 0;
+        (decode_metered(&hostile, Scale::Full, Transform::Auto, false, limits, &mut work), work)
+    };
+    let (damaged, whole_work) = metered(Limits::default());
+    assert!(!damaged.unwrap().complete);
+    let (result, work) = metered(Limits { max_work: whole_work - 1, ..Limits::default() });
+    assert_eq!(result.unwrap_err(), Error::WorkLimit);
+    assert_eq!(work, whole_work);
     assert!(work >= 1000 * 1536 * 16, "{work}");
 }

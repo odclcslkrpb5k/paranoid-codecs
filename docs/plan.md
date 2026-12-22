@@ -99,11 +99,12 @@ delay, dispose and blend; composing them is the caller's (Cartouche has it). An 
 frame controls are invalid (sequence, bounds, ops, a first frame that is not the canvas) has no
 animation: viewers show the default image, as browsers do.
 
-Policies, libpng's where it has one: a critical chunk failing its CRC is an error (in the image
-data, damage: the data stops there); an ancillary one is passed over; an unknown critical chunk
-is refused by name (as is Apple's `CgBI`). Data that ends early, or a bad filter type, decodes
-to where it breaks, zero beyond, `complete` false. A wrong zlib checksum on whole data is not
-damage.
+Policies: a header, palette or image-data chunk failing its CRC is used as it stands, `complete`
+false (owner, 2026-12-21: parsing an image isn't all-or-nothing). The rest are libpng's: an
+ancillary chunk failing its CRC is passed over; an unknown critical chunk is refused by name (as
+is Apple's `CgBI`). Data that ends early, or a bad filter type, decodes to where it breaks, zero
+beyond, `complete` false; if no row decodes, that is an error. A wrong zlib checksum on whole data
+is not damage.
 
 Work is known from the header and chunk lengths, so it is charged before anything is decoded:
 chunk bytes walked and CRC-checked, compressed bytes, bytes inflated and unfiltered, samples
@@ -138,7 +139,7 @@ giflib's `DGifSlurp` through `tools/reference/gif-decode.c`: every field and ind
 
 ### 4.1d Work meters (C5)
 
-`tests/meter.rs` in paranoid-png and paranoid-gif times every class of input, ordinary and
+`tests/meter.rs` in paranoid-png, paranoid-gif and paranoid-jpeg times every class of input, ordinary and
 hostile (large images of each kind, one-byte chunks or sub-blocks, floods of empty deflate
 blocks, ancillary chunks, extensions or clear codes, metadata bombs, 20 000 one-pixel frames)
 in a release build, and requires the dearest within 16 times the cheapest in nanoseconds per
@@ -154,7 +155,8 @@ unit, and none above 4. Measured 2026-12-20: PNG 0.34–1.36 ns/unit, GIF 0.26�
   output `ceil(side × eighths / 8)`. Sequential blocks go straight through the scaled IDCT into
   their component planes; progressive coefficients are kept until every scan is read.
   `Transform` says whether to convert (none, as the markers say, or forced as PDF's
-  `/ColorTransform 1` requires). Truncated data decodes to where it ends, mid-grey beyond, and
+  `/ColorTransform 1` requires). Truncated data decodes to where it ends, mid-grey beyond,
+  damaged data as libjpeg-turbo decodes it (taking hold again at restart markers), and
   says so (`Image::complete`).
 - **Output equal to libjpeg-turbo's**, sample for sample: its accurate integer IDCT
   (`jidctint.c`) at full scale, its reduced IDCTs (`jidctred.c`) at 1/2, 1/4, 1/8, its choice of

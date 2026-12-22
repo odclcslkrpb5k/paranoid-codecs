@@ -153,6 +153,23 @@ plant_png_key_not_masked() {
 plant_png_raw_deflate_accepted() {
   sed -i 's/^            accept_raw: false,$/            accept_raw: true,/' crates/png/src/lib.rs
 }
+plant_jpeg_restart_number_ignored() {
+  # Any restart marker is taken for the one due.
+  sed -i 's/wrapping_sub(RST0)\.wrapping_sub(due) & 7,$/wrapping_sub(RST0).wrapping_sub(due) \& (due >> 7),/' crates/jpeg/src/huffman.rs
+}
+plant_jpeg_fill_read_again() {
+  # A run of 0xFF is read again at every restart, as it first was.
+  sed -i 's/fill\.saturating_sub(1)/fill.unbounded_shr(31)/' crates/jpeg/src/huffman.rs
+}
+plant_jpeg_bad_code_unnoticed() {
+  sed -i 's/^        self\.damaged || self\.insufficient()$/        self.insufficient()/' crates/jpeg/src/huffman.rs
+}
+plant_png_failing_data_dropped() {
+  sed -i 's/chunk\.range(0)/chunk.range(if chunk.crc_ok { 0 } else { usize::MAX })/' crates/png/src/lib.rs
+}
+plant_png_nothing_decoded_shown() {
+  sed -i 's/if rows == 0 {/if rows == usize::MAX {/' crates/png/src/lib.rs
+}
 plant_infallible_allocation() {
   # The output buffer as it was: vec! aborts where a reservation fails.
   sed -i 's/^        None => repeated(len, 0u8)?,$/        None => vec![0u8; len],/' crates/jpeg/src/output.rs
@@ -161,10 +178,10 @@ plant_limits_ignored() {
   sed -i 's/^    if width > limits.max_side$/    if width > limits.max_side.saturating_mul(2)/' crates/jpeg/src/lib.rs
 }
 plant_truncation_unreported() {
-  sed -i 's/^        self.lost || self.padding > self.count$/        self.lost/' crates/jpeg/src/huffman.rs
+  sed -i 's/^        self\.starved || self\.padding > self\.count$/        self.starved/' crates/jpeg/src/huffman.rs
 }
 plant_scan_visits_uncounted() {
-  sed -i 's/^                    meter\.spend(scan_work(&scan, planes, mcus, progressive))?;$/                    meter.spend(scan_work(\&scan, planes, mcus, progressive) >> 20)?;/' crates/jpeg/src/decoder.rs
+  sed -i 's/^            meter\.spend(scan_work(&scan, planes, mcus, info\.progressive))?;$/            meter.spend(scan_work(\&scan, planes, mcus, info.progressive) >> 20)?;/' crates/jpeg/src/decoder.rs
 }
 plant_late_failure_unreported() {
   sed -i 's/^    \*work = work\.saturating_add(spent);$/    *work = work.saturating_add(if result.is_ok() { spent } else { 0 });/' crates/jpeg/src/lib.rs
@@ -313,6 +330,11 @@ plants=(
   "jpeg_adobe_before_jfif|tests|colour_markers_that_disagree"
   "png_key_not_masked|tests|a_key_with_bits_above_the_depth"
   "png_raw_deflate_accepted|tests|image_data_without_a_zlib_header"
+  "jpeg_restart_number_ignored|tests|corrupted_scans_decode"
+  "jpeg_fill_read_again|work meters \(release timing\)|0xFF"
+  "jpeg_bad_code_unnoticed|tests|difference_of_more_than_eleven"
+  "png_failing_data_dropped|tests|damaged_image_data_decodes"
+  "png_nothing_decoded_shown|tests|damaged_image_data_decodes"
   "infallible_allocation|panic sites \(reviewed inventory\)|jpeg: paranoid_jpeg::metered -> alloc::raw_vec::handle_error"
   "log_committed|structure|docs/planted.log: a log is committed"
   "limits_ignored|tests|limits_refuse_before_decoding"

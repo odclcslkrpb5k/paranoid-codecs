@@ -183,8 +183,9 @@ fn progressive_ac_scans_are_checked_too() {
         out
     };
     assert!(full(&jpeg).is_ok());
-    assert!(corrupt(&full(&with(params + 1, 0))), "Se below Ss");
-    assert!(corrupt(&full(&with(params + 1, 64))), "Se 64");
+    // A scan refused after another has decoded is passed over, and the image is not whole.
+    assert!(!full(&with(params + 1, 0)).unwrap().complete, "Se below Ss");
+    assert!(!full(&with(params + 1, 64)).unwrap().complete, "Se 64");
     assert!(full(&with(params + 1, 63)).is_ok(), "Se 63");
 }
 
@@ -197,14 +198,22 @@ fn successive_approximation_is_bounded_at_thirteen() {
         out[ahal] = v;
         out
     };
-    assert!(!corrupt(&full(&with(0xD0))), "Ah 13");
-    assert!(corrupt(&full(&with(0xE0))), "Ah 14");
+    // As the first scan, where a refusal is an error: a file of nothing else before it.
+    let first = nth_payload(&jpeg, 0xDA, 0) + 1 + 3 * 2 + 2;
+    let with_first = |v: u8| {
+        let mut out = jpeg.clone();
+        out[first] = v;
+        out
+    };
+    assert!(!corrupt(&full(&with_first(0xD0))), "Ah 13");
+    assert!(corrupt(&full(&with_first(0xE0))), "Ah 14");
+    assert!(!full(&with(0xE0)).unwrap().complete, "a later scan");
 }
 
 #[test]
-fn a_progressive_dc_difference_of_more_than_eleven_bits_is_corrupt() {
-    // The first DC table's symbols all changed to category 12: the first block's DC is refused
-    // as too wide.
+fn a_progressive_dc_difference_of_more_than_eleven_bits_is_damage() {
+    // The first DC table's symbols all changed: 12 bits is damage, read as it stands; 16 is no
+    // size, and no DC table has it.
     let jpeg = cjpeg(16, 16, &["-progressive"]);
     let dht = payload_at(&jpeg, 0xC4);
     assert_eq!(jpeg[dht] >> 4, 0, "a DC table first");
@@ -213,12 +222,11 @@ fn a_progressive_dc_difference_of_more_than_eleven_bits_is_corrupt() {
     for symbol in &mut bad[dht + 17..dht + 17 + count] {
         *symbol = 12;
     }
-    assert!(matches!(full(&bad), Err(Error::Corrupt(m)) if m.contains("more than 11 bits")));
-    // Category 11 is allowed (the data then makes no sense, but not that sense).
+    assert!(!full(&bad).unwrap().complete);
     for symbol in &mut bad[dht + 17..dht + 17 + count] {
-        *symbol = 11;
+        *symbol = 16;
     }
-    assert!(!matches!(full(&bad), Err(Error::Corrupt(m)) if m.contains("more than 11 bits")));
+    assert!(corrupt(&full(&bad)));
 }
 
 #[test]
@@ -229,13 +237,16 @@ fn segment_and_marker_checks() {
     assert!(probe(&with([0, 2]), Limits::default()).is_ok());
     assert!(corrupt(&probe(&with([0, 1]), Limits::default())));
     assert!(corrupt(&probe(&with([0, 0]), Limits::default())));
-    // EOI before any scan; DNL; a byte where a marker should be.
+    // EOI before any scan; DNL.
     let eoi = [&jpeg[..2], &[0xFF, 0xD9][..]].concat();
     assert!(corrupt(&probe(&eoi, Limits::default())));
     let dnl = [&jpeg[..2], &[0xFF, 0xDC, 0, 4, 0, 8], &jpeg[2..]].concat();
     assert!(unsupported(&probe(&dnl, Limits::default())));
+    // A byte where a marker should be.
     let stray = [&jpeg[..2], &[0x00], &jpeg[2..]].concat();
-    assert!(corrupt(&probe(&stray, Limits::default())));
+    // Passed over, as libjpeg does, and nothing is lost by it.
+    assert_eq!(full(&stray), full(&jpeg));
+    assert!(full(&stray).unwrap().complete);
     // A second EXIF segment does not replace the first.
     let exif = |tag: &[u8]| [b"Exif\0\0".as_slice(), tag].concat();
     let seg = |p: &[u8]| {
@@ -458,17 +469,20 @@ fn four_components_with_any_adobe_flag_are_what_djpeg_takes_them_for() {
 }
 
 #[test]
-fn a_dc_difference_of_more_than_eleven_bits_is_corrupt() {
-    let jpeg = dc_only(&[40], None);
-    // The DC table's first symbol (category 6, code "00") changed: to 12, refused as too wide; to
-    // 11, read (the data then runs out, a different matter).
+fn a_dc_difference_of_more_than_eleven_bits_is_damage() {
+    // The DC table's first symbol (category 6, code "00") changed: to 12, too wide; to 11, the
+    // most a DC difference has; to 16, no size at all. The block's data has bits enough for each.
+    let mut jpeg = dc_only(&[40], None);
+    let end = jpeg.len() - 2;
+    jpeg.splice(end - 1..end, [0x00, 0x00]);
     let dht = jpeg.windows(2).position(|w| w == [0xFF, 0xC4]).unwrap();
-    let too_wide = |r: &Result<paranoid_jpeg::Image, Error>| matches!(r, Err(Error::Corrupt(m)) if m.contains("more than 11 bits"));
     let mut bad = jpeg.clone();
     bad[dht + 4 + 17] = 12;
-    assert!(too_wide(&full(&bad)));
+    assert!(!full(&bad).unwrap().complete);
     bad[dht + 4 + 17] = 11;
-    assert!(!too_wide(&full(&bad)), "11 bits is the most a DC difference has");
+    assert!(full(&bad).unwrap().complete);
+    bad[dht + 4 + 17] = 16;
+    assert!(corrupt(&full(&bad)));
 }
 
 #[test]

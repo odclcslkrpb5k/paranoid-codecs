@@ -450,7 +450,7 @@ fn expander_channels(colour: ColourType) -> usize {
 }
 
 /// The image of `raw` (inflated, `available` bytes of it real, the rest zero) unfiltered inside
-/// it by [`unfilter_in_place`]: rows never reached are zero.
+/// it by [`unfilter_in_place`], and the rows done: those never reached are zero.
 fn in_place(
     mut raw: Vec<u8>,
     size: Size,
@@ -458,7 +458,7 @@ fn in_place(
     available: usize,
     complete: bool,
     sixteen: bool,
-) -> Result<Image, Error> {
+) -> Result<(Image, usize), Error> {
     let too_large = Error::TooLarge { width: size.width(), height: size.height() };
     let stride =
         usize::try_from(size.width()).map_err(|_e| too_large)?.saturating_mul(channels.count());
@@ -471,7 +471,7 @@ fn in_place(
     raw.truncate(done.saturating_mul(stride));
     raw.resize(stride.saturating_mul(rows), 0);
     let raster = Raster::new(size, channels, raw).map_err(|_e| too_large)?;
-    Ok(Image { raster, complete: complete && done == rows })
+    Ok((Image { raster, complete: complete && done == rows }, done))
 }
 
 /// Unfilters a non-interlaced image whose stored pixels are its output (8 bits a sample, no
@@ -625,14 +625,15 @@ fn zeroed(len: usize) -> Result<Vec<u8>, Error> {
     Ok(v)
 }
 
-/// Decodes `data` (the zlib stream of an image of `size`, in parts), paying for it first.
+/// Decodes `data` (the zlib stream of an image of `size`, in parts), paying for it first: the
+/// image, and how many rows of it (of every pass) decoded.
 pub(crate) fn decode(
     p: &Parsed,
     data: &[&[u8]],
     (width, height): (u32, u32),
     damaged: bool,
     meter: &mut Meter,
-) -> Result<Image, Error> {
+) -> Result<(Image, usize), Error> {
     let too_large = Error::TooLarge { width, height };
     let header = p.header;
     let channels = output_channels(header.colour, p.info.transparency);
@@ -664,7 +665,7 @@ pub(crate) fn decode(
     let mut raw = decoded.data;
     // Rows wholly inside the inflated data are decoded; past them, nothing.
     let available = raw.len();
-    let mut complete = available == raw_len && !damaged;
+    let mut complete = available == raw_len && !damaged && !p.doubtful;
     raw.try_reserve_exact(raw_len.saturating_sub(available)).map_err(|_e| Error::OutOfMemory)?;
     raw.resize(raw_len, 0);
     if !header.interlaced
@@ -695,6 +696,7 @@ pub(crate) fn decode(
 
     let mut rest: &mut [u8] = &mut raw;
     let mut consumed = 0usize;
+    let mut done = 0usize;
     'passes: for pass in passes {
         let stride = usize::try_from(row_bytes(header, pass.width).ok_or(too_large)?)
             .map_err(|_e| too_large)?;
@@ -728,11 +730,12 @@ pub(crate) fn decode(
                 expander.put(line, pass_width, pass, target);
             }
             up = line;
+            done = done.saturating_add(1);
             y = y.saturating_add(pass.dy);
         }
     }
     // Rows never reached are zero.
     out.resize(out_len, 0);
     let raster = Raster::new(size, channels, out).map_err(|_e| too_large)?;
-    Ok(Image { raster, complete })
+    Ok((Image { raster, complete }, done))
 }

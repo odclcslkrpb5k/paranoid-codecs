@@ -65,13 +65,16 @@ if info.animation.is_some() {
   unknown dispose or blend op, or a first frame that is not the canvas all mean
   `Info::animation` is `None` and `Frames::new` returns `Corrupt`. *Why:* browsers show the
   default image in that case, and the default image always decodes.
-- **Damage is not all-or-nothing.** Data that ends early, an image-data chunk failing its CRC, or
-  a bad filter type each decode up to the break. The rest is zero and `Image::complete` is false.
-  A wrong zlib checksum on whole data is not damage. *Why:* truncated downloads are common and
-  viewers show what is there. Callers that want all or nothing (Cartouche, for JPEG) refuse
-  `complete == false` themselves.
+- **Damage is not all-or-nothing.** Data that ends early or holds a bad filter type decodes up to
+  the break, and the rest is zero. Data that fails its CRC is decoded all the same: rows before
+  the damage are right, rows after it may not be. Either way `Image::complete` is false. A wrong
+  zlib checksum on whole data is not damage. An image of which no row decodes is an error.
+  *Why:* the owner's rule (2026-12-21): parsing an image isn't all-or-nothing. Many PNGs hold all
+  their data in one chunk, and dropping it for one bad byte lost the whole image. An error where
+  nothing decodes lets a viewer say so, where a black picture would not.
 - **libpng's chunk policies.**
-  - A critical chunk failing its CRC is an error.
+  - A header, palette or image-data chunk failing its CRC is used as it stands, and the image is
+    not complete. (libpng gives up, unless told otherwise, as browsers tell it.)
   - An ancillary chunk failing its CRC is passed over.
   - An unknown critical chunk is refused by name, and so is Apple's `CgBI`.
   - Chunks out of place or repeated are passed over, and the first one counts.
@@ -79,7 +82,7 @@ if info.animation.is_some() {
   *Why:* to agree with libpng where it has a policy. Tests in `tests/decode.rs` pin each case.
 - **libpng's reading of what is out of range.**
   - The bits of a `tRNS` key above the image's depth are passed over.
-  - Image data with no zlib header is damage with nothing decoded, not raw deflate. (PDF readers
+  - Image data with no zlib header is an error, not raw deflate. (PDF readers
     accept raw deflate; paranoid-inflate leaves that to its caller.)
   - A `gAMA` or `sRGB` chunk of the wrong length, or an intent past 3, is passed over.
 

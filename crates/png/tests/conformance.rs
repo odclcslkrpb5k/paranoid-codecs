@@ -17,7 +17,7 @@
 mod common;
 
 use common::{Spec, libpng, png, samples_per_pixel, value};
-use paranoid_png::{Limits, decode};
+use paranoid_png::{Error, Limits, decode};
 
 /// Our decode of `data` against libpng's: equal when libpng decodes it; when libpng fails, we
 /// must fail too or say the image is incomplete. True when libpng decoded it.
@@ -146,7 +146,7 @@ fn a_key_with_bits_above_the_depth_matches_by_its_low_bits() {
 /// Image data with no zlib header: refused by libpng, and not called whole by us. Until 2026-12-21
 /// it decoded as raw deflate, which only PDF readers accept.
 #[test]
-fn image_data_without_a_zlib_header_is_not_whole() {
+fn image_data_without_a_zlib_header_is_refused() {
     let s = spec(2, 8, (9, 9), 4);
     let data = common::filtered(&s, 9, 9, &s.samples);
     let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
@@ -154,8 +154,7 @@ fn image_data_without_a_zlib_header_is_not_whole() {
     file.extend(common::chunk(b"IDAT", &miniz_oxide::deflate::compress_to_vec(&data, 6)));
     file.extend(common::chunk(b"IEND", &[]));
     assert!(!compare("raw deflate", &file));
-    let ours = decode(&file, Limits::default()).unwrap();
-    assert!(ours.raster.samples().iter().all(|&v| v == 0), "nothing decoded");
+    assert!(matches!(decode(&file, Limits::default()), Err(Error::Corrupt(_))), "no row decodes");
 }
 
 #[test]

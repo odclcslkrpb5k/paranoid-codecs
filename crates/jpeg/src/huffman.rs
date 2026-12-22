@@ -6,6 +6,7 @@
 //! data, or at a marker, the reader supplies zero bits, as libjpeg does, and remembers that it
 //! did: a truncated image decodes to the end, grey where data is missing, and says so.
 
+use crate::markers::code::{RST0, RST7, SOF0};
 use crate::{Error, repeated};
 
 /// Bits decoded by one lookup: a code this long or shorter needs no loop, and an AC code with
@@ -32,6 +33,8 @@ pub(crate) struct Table {
     maxcode: [i32; MAX_CODE_LEN + 1],
     /// For each code length: the first symbol index minus the first code of that length.
     valoffset: [i32; MAX_CODE_LEN + 1],
+    /// Every symbol is below 16: a size with no run, as a DC table's must be.
+    sizes_only: bool,
     /// The symbols, in code order: at most 256.
     values: [u8; 256],
 }
@@ -116,7 +119,13 @@ impl Table {
         for (slot, &v) in symbols.iter_mut().zip(values) {
             *slot = v;
         }
-        Ok(Self { lookahead, fast_ac, maxcode, valoffset, values: symbols })
+        let sizes_only = values.iter().all(|&v| v < 16);
+        Ok(Self { lookahead, fast_ac, maxcode, valoffset, sizes_only, values: symbols })
+    }
+
+    /// Whether this can be a DC table (F.1.2.1.1; libjpeg refuses one with a symbol above 15).
+    pub(crate) fn for_dc(&self) -> bool {
+        self.sizes_only
     }
 }
 
@@ -164,13 +173,26 @@ pub(crate) struct Bits<'a> {
     padding: u32,
     /// The data ran out, or reached a marker: zeros are supplied from here on.
     exhausted: bool,
-    /// A supplied zero was used before the last restart, or a restart marker was missing.
-    lost: bool,
+    /// The data had run out before the last restart, which found no marker to go on from: the
+    /// blocks up to the next restart have none either (libjpeg's `insufficient_data`, kept over).
+    starved: bool,
+    /// Something was wrong since the start: a code no table defines, data that ran out, a restart
+    /// marker that was not where or which it should be.
+    damaged: bool,
 }
 
 impl<'a> Bits<'a> {
     pub(crate) fn new(data: &'a [u8]) -> Self {
-        Self { data, at: 0, buffer: 0, count: 0, padding: 0, exhausted: false, lost: false }
+        Self {
+            data,
+            at: 0,
+            buffer: 0,
+            count: 0,
+            padding: 0,
+            exhausted: false,
+            starved: false,
+            damaged: false,
+        }
     }
 
     /// Fills the buffer: the common case inline (the next bytes, up to the first 0xFF, in one
@@ -229,13 +251,19 @@ impl<'a> Bits<'a> {
                     continue;
                 }
                 Some(0xFF) => {
-                    // A stuffed zero is the byte 0xFF; anything else is a marker (or the end):
-                    // no more data in this segment.
-                    if self.data.get(self.at.saturating_add(1)) != Some(&0x00) {
+                    // Then a stuffed zero is the byte 0xFF (fill between them passed over, as
+                    // libjpeg does); anything else is a marker (or the end): no more data here.
+                    let rest = self.data.get(self.at..).unwrap_or_default();
+                    let fill = rest.iter().take_while(|&&b| b == 0xFF).count();
+                    if rest.get(fill) != Some(&0x00) {
+                        // Left at the last 0xFF: a run of fill is read once, not again at every
+                        // restart (1 MiB of it took 8.6 s in a 1024-square image; found by
+                        // tests/meter.rs).
+                        self.at = self.at.saturating_add(fill.saturating_sub(1));
                         self.exhausted = true;
                         continue;
                     }
-                    self.at = self.at.saturating_add(2);
+                    self.at = self.at.saturating_add(fill).saturating_add(1);
                     0xFF
                 }
                 Some(&b) => {
@@ -257,12 +285,22 @@ impl<'a> Bits<'a> {
         self.count = self.count.wrapping_sub(n);
     }
 
-    /// Whether a supplied zero has been used: the scan's data ended before its MCUs did. The
+    /// Whether anything was wrong with the data so far.
+    pub(crate) fn damaged(&self) -> bool {
+        self.damaged || self.insufficient()
+    }
+
+    /// Notes damage the caller found.
+    pub(crate) fn damage(&mut self) {
+        self.damaged = true;
+    }
+
+    /// Whether a supplied zero has been used: the data ended before its MCUs did. The
     /// padding sits at the end of the buffered bits, and once the data has ended padding and
     /// count grow together, so "more padding than buffered bits" stays true once it is: it is
     /// asked here rather than checked on every consume.
     pub(crate) fn insufficient(&self) -> bool {
-        self.lost || self.padding > self.count
+        self.starved || self.padding > self.count
     }
 
     /// The next `n` bits (0..=16), as an unsigned number.
@@ -312,41 +350,39 @@ impl<'a> Bits<'a> {
     }
 
     /// The next Huffman symbol of `table`: one lookup for a code of up to `LOOKAHEAD` bits,
-    /// else the canonical walk, kept out of line.
-    ///
-    /// # Errors
-    /// [`Error::Corrupt`] for a code the table does not define.
+    /// else the canonical walk, kept out of line. A code the table does not define is damage, and
+    /// reads as symbol 0, as in libjpeg.
     #[inline]
-    pub(crate) fn symbol(&mut self, table: &Table) -> Result<u8, Error> {
+    pub(crate) fn symbol(&mut self, table: &Table) -> u8 {
         let peek = self.peek();
         if let Some(&(symbol, len)) = table.lookahead.get(peek)
             && len > 0
         {
             self.consume(u32::from(len));
-            return Ok(symbol);
+            return symbol;
         }
         self.symbol_slow(table)
     }
 
     /// A code longer than the lookahead: the canonical walk (F.2.2.3), one length at a time.
     #[cold]
-    fn symbol_slow(&mut self, table: &Table) -> Result<u8, Error> {
+    fn symbol_slow(&mut self, table: &Table) -> u8 {
         let mut code = 0i32;
         for len in 1..=MAX_CODE_LEN {
             code = code.wrapping_shl(1) | i32::try_from(self.bit()).unwrap_or(0);
             let max = table.maxcode.get(len).copied().unwrap_or(-1);
             if code <= max {
                 let offset = table.valoffset.get(len).copied().unwrap_or(0);
-                let at = usize::try_from(code.wrapping_add(offset))
-                    .map_err(|_e| Error::Corrupt("code"))?;
-                return table
-                    .values
-                    .get(at)
-                    .copied()
-                    .ok_or(Error::Corrupt("a Huffman code past its table"));
+                let at = usize::try_from(code.wrapping_add(offset)).unwrap_or(usize::MAX);
+                return table.values.get(at).copied().unwrap_or(0);
             }
         }
-        Err(Error::Corrupt("a Huffman code no table defines"))
+        // No code of 16 bits either. libjpeg finds that out one bit later (jdhuff.c,
+        // `jpeg_huff_decode`: its sentinel is a code of length 17): what follows is read from
+        // the same bit as there.
+        let _seventeenth = self.bit();
+        self.damaged = true;
+        0
     }
 
     /// `size` bits as a signed coefficient difference (F.2.2.1, EXTEND).
@@ -357,33 +393,56 @@ impl<'a> Bits<'a> {
     }
 
     /// Starts afresh after a restart interval (F.2.2.5): the buffered bits are dropped, and the
-    /// reader moves past the next restart marker. The reader never reads past a marker, so the
-    /// marker is at or after `at`; any bytes before it (corrupt data: an interval longer than
-    /// its MCUs) are skipped, as libjpeg's resynchronisation does. Another marker first (EOI,
-    /// a new scan) leaves the reader supplying zeros.
-    pub(crate) fn restart(&mut self) {
-        self.lost |= self.padding > self.count;
+    /// reader moves past the restart marker due, number `due` (0 to 7). The reader never reads
+    /// past a marker, so the next one is at or after `at`; bytes before it are skipped.
+    ///
+    /// When the next marker is another, this decides as libjpeg does (jdmarker.c,
+    /// `jpeg_resync_to_restart`), so that the data after the damage lands in its place as often
+    /// as it can: a restart marker one or two ahead of the one due is left for its own turn, and
+    /// this interval has no data; one or two behind is passed over; any other is taken for the
+    /// one due. A marker no JPEG has is passed over, and one that ends the scan is left.
+    pub(crate) fn restart(&mut self, due: u8) {
+        let starved = self.insufficient();
+        self.damaged |= starved;
         self.buffer = 0;
         self.count = 0;
         self.padding = 0;
-        let mut i = self.at;
         loop {
-            match (self.data.get(i), self.data.get(i.saturating_add(1))) {
-                (Some(0xFF), Some(0x00)) => i = i.saturating_add(2),
-                (Some(0xFF), Some(0xFF)) => i = i.saturating_add(1),
-                (Some(0xFF), Some(0xD0..=0xD7)) => {
-                    self.at = i.saturating_add(2);
-                    self.exhausted = false;
-                    return;
+            let rest = self.data.get(self.at..).unwrap_or_default();
+            let skipped = rest.iter().take_while(|&&b| b != 0xFF).count();
+            let fill = rest.iter().skip(skipped).take_while(|&&b| b == 0xFF).count();
+            self.damaged |= skipped > 0;
+            let after = self.at.saturating_add(skipped).saturating_add(fill).saturating_add(1);
+            let marker = rest.get(skipped.saturating_add(fill)).copied();
+            let ahead = match marker {
+                // How far ahead of the one due, around the cycle of 8.
+                Some(m @ RST0..=RST7) => m.wrapping_sub(RST0).wrapping_sub(due) & 7,
+                // Stuffing, or no JPEG marker: passed over.
+                Some(0..SOF0) => {
+                    self.damaged = true;
+                    self.at = after;
+                    continue;
                 }
-                // The end, or another marker first.
-                (None | Some(0xFF), _) => {
-                    self.at = i;
+                // The end, or a marker of another kind: no data until something follows it.
+                Some(_) | None => 1,
+            };
+            self.damaged |= ahead != 0;
+            match ahead {
+                1 | 2 => {
+                    // At the marker's own 0xFF, the fill before it read once and for all.
+                    self.at =
+                        self.at.saturating_add(skipped).saturating_add(fill.saturating_sub(1));
                     self.exhausted = true;
-                    self.lost = true;
+                    self.starved = starved;
                     return;
                 }
-                (Some(_), _) => i = i.saturating_add(1),
+                6 | 7 => self.at = after,
+                _ => {
+                    self.at = after;
+                    self.exhausted = false;
+                    self.starved = false;
+                    return;
+                }
             }
         }
     }

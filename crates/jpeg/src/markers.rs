@@ -27,6 +27,9 @@ pub(crate) mod code {
     pub(crate) const APP1: u8 = 0xE1;
     pub(crate) const APP2: u8 = 0xE2;
     pub(crate) const APP14: u8 = 0xEE;
+    /// The last application segment (they run from APP0, 0xE0), and a comment.
+    pub(crate) const APP15: u8 = 0xEF;
+    pub(crate) const COM: u8 = 0xFE;
     /// Define number of lines (a frame whose height comes after its first scan).
     pub(crate) const DNL: u8 = 0xDC;
 }
@@ -36,6 +39,19 @@ pub(crate) mod code {
 pub(crate) struct Segment<'a> {
     pub(crate) marker: u8,
     pub(crate) payload: &'a [u8],
+    /// Bytes that belong to no segment were passed over before it.
+    pub(crate) stray: bool,
+}
+
+/// Whether `marker` ends a scan's data: the segments that may follow a scan (T.81 B.2.1, B.2.5).
+/// Any other marker inside a scan is damage, and what follows it is still the scan's: a restart
+/// marker further on is a place to go on from.
+fn ends_scan(marker: u8) -> bool {
+    matches!(
+        marker,
+        code::DHT | code::DQT | code::DRI | code::SOS | code::EOI | code::DNL | 0xE0
+            ..=code::APP15 | code::COM
+    )
 }
 
 /// Reads segments from a JPEG stream; `at` is the offset of the next byte to read.
@@ -62,34 +78,34 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Whether nothing is left to read.
+    pub(crate) fn at_end(&self) -> bool {
+        self.at >= self.data.len()
+    }
+
     /// The bytes from `at` to the end.
     pub(crate) fn rest(&self) -> &'a [u8] {
         self.data.get(self.at..).unwrap_or_default()
     }
 
-    /// The next segment. Fill bytes (0xFF runs) before a marker are skipped (B.1.1.2). A marker
-    /// with no length comes back with an empty payload.
+    /// The next segment. Fill bytes (0xFF runs) before a marker are skipped (B.1.1.2), and so are
+    /// bytes that are no marker, as libjpeg skips them (jdmarker.c, `next_marker`). A marker with
+    /// no length comes back with an empty payload.
     ///
     /// # Errors
-    /// [`Error::Truncated`] at the end of the data, or inside a segment; [`Error::Corrupt`]
-    /// where a marker should be and is not, or a length below 2.
+    /// [`Error::Truncated`] at the end of the data, or inside a segment; [`Error::Corrupt`] for a
+    /// length below 2. After an error the reader is past the marker it failed at, so a caller
+    /// that goes on makes progress.
     pub(crate) fn next_segment(&mut self) -> Result<Segment<'a>, Error> {
-        let rest = self.rest();
-        if rest.is_empty() {
+        let Some((marker, stray)) = self.next_marker() else {
+            self.at = self.data.len();
             return Err(Error::Truncated);
-        }
-        // 0xFF, possibly repeated, then the marker code.
-        let fill = rest.iter().take_while(|&&b| b == 0xFF).count();
-        if fill == 0 {
-            return Err(Error::Corrupt("a byte where a marker should be"));
-        }
-        let marker = *rest.get(fill).ok_or(Error::Truncated)?;
-        let after = fill.checked_add(1).ok_or(Error::Truncated)?;
+        };
         if standalone(marker) {
-            self.at = self.at.saturating_add(after);
-            return Ok(Segment { marker, payload: &[] });
+            return Ok(Segment { marker, payload: &[], stray });
         }
-        let len_bytes = rest.get(after..after.saturating_add(2)).ok_or(Error::Truncated)?;
+        let rest = self.rest();
+        let len_bytes = rest.get(..2).ok_or(Error::Truncated)?;
         let len = match len_bytes {
             [hi, lo] => usize::from(u16::from_be_bytes([*hi, *lo])),
             _ => return Err(Error::Truncated),
@@ -97,31 +113,50 @@ impl<'a> Reader<'a> {
         if len < 2 {
             return Err(Error::Corrupt("a segment length below 2"));
         }
-        let start = after.saturating_add(2);
-        let end = after.checked_add(len).ok_or(Error::Truncated)?;
-        let payload = rest.get(start..end).ok_or(Error::Truncated)?;
-        self.at = self.at.saturating_add(end);
-        Ok(Segment { marker, payload })
+        let payload = rest.get(2..len).ok_or(Error::Truncated)?;
+        self.at = self.at.saturating_add(len);
+        Ok(Segment { marker, payload, stray })
     }
 
-    /// Skips entropy-coded data: moves `at` to the next marker that is not a stuffed zero or a
-    /// restart marker, and returns the bytes skipped (the scan's data).
+    /// Moves past the next marker: its code, and whether bytes other than fill came before it.
+    /// `None` when the data holds no more.
+    fn next_marker(&mut self) -> Option<(u8, bool)> {
+        let mut stray = false;
+        loop {
+            let rest = self.rest();
+            let skipped = rest.iter().take_while(|&&b| b != 0xFF).count();
+            let fill = rest.iter().skip(skipped).take_while(|&&b| b == 0xFF).count();
+            let code = skipped.saturating_add(fill);
+            let marker = *rest.get(code)?;
+            self.at = self.at.saturating_add(code).saturating_add(1);
+            // A stuffed zero is a byte of some lost scan's data, not a marker.
+            stray |= skipped > 0 || marker == 0;
+            if marker != 0 {
+                return Some((marker, stray));
+            }
+        }
+    }
+
+    /// Skips entropy-coded data: moves `at` to the next marker that can follow a scan
+    /// ([`ends_scan`]), and returns the bytes skipped (the scan's data).
     pub(crate) fn skip_entropy(&mut self) -> &'a [u8] {
         let rest = self.rest();
         let mut i = 0usize;
         while let Some(&b) = rest.get(i) {
             if b == 0xFF {
                 match rest.get(i.saturating_add(1)) {
-                    // A stuffed zero, a restart marker, or fill before one: still scan data.
-                    Some(&(0x00 | code::RST0..=code::RST7)) => {
-                        i = i.saturating_add(2);
-                        continue;
-                    }
+                    Some(&marker) if ends_scan(marker) => break,
+                    None => break,
+                    // Fill: what follows it decides.
                     Some(0xFF) => {
                         i = i.saturating_add(1);
                         continue;
                     }
-                    Some(_) | None => break,
+                    // A stuffed zero, a restart marker, or damage: still scan data.
+                    Some(_) => {
+                        i = i.saturating_add(2);
+                        continue;
+                    }
                 }
             }
             i = i.saturating_add(1);

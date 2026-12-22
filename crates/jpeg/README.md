@@ -44,10 +44,23 @@ let image = decode_metered(&bytes, scale, Transform::Auto, false, Limits::defaul
 - **Scaled decoding in the DCT domain.** A smaller scale runs a smaller IDCT per block and never
   makes the full image. *Why:* viewers rarely show a photo at full size. Decoding at 1/2 or 1/4
   is where this decoder beats even the SIMD jpeg-decoder.
-- **Truncated data is not an error.** A decode that runs out of data returns the image with the
-  missing part mid-grey (as libjpeg leaves it), and `Image::complete` is false. *Why:* PDF
-  streams and downloads are often cut short. Mainsheet shows what decoded; Cartouche refuses
-  incomplete images itself.
+- **Damaged or truncated data is not an error, once a scan has begun.** The image comes back as far
+  as it decodes, and `Image::complete` is false.
+  - Inside a scan, damage is read as libjpeg reads it: a bad code is a zero, blocks past the data
+    are mid-grey, and decoding takes hold again at the next restart marker, placed by its number.
+  - A later segment that is damaged costs only itself. (libjpeg gives up there.)
+  - A frame header, first scan header or table that cannot be used is still an error: there is
+    nothing to show. So are the limits, the work allowance and memory, as always.
+  - `complete` cannot promise to notice damage: changed bytes often still make codes.
+
+  *Why:* the owner's rule (2026-12-21): parsing an image isn't all-or-nothing. Both consumers show
+  what decoded and say it is damaged. libjpeg's own recovery is the one to follow because it can
+  be tested: `tests/conformance.rs` corrupts 600 files, and every image djpeg gives for one is
+  ours exactly, but for three that lost a whole progressive scan, whose blocks libjpeg smooths.
+- **Damaged data buys no work.** Blocks are charged by the scan's header, whatever its data does, and
+  each byte is looked at a fixed number of times. *Why:* the first version of the recovery read a
+  run of 0xFF again at every restart, 800 times what it charged. `tests/meter.rs` times floods of
+  bad codes, markers and fill in the gate, and found it.
 - **Every step of work is metered (`Limits::max_work`, about a nanosecond a unit).** Each step is
   charged before it is taken:
   - bytes walked;
@@ -67,7 +80,8 @@ let image = decode_metered(&bytes, scale, Transform::Auto, false, Limits::defaul
   Until 2026-12-21 the output and the ICC profile were not, and a 1.8 KB file aborted a process
   under a memory cap. `docs/panic-sites.txt` now lists every place a failed allocation could
   abort, and `tests/memory.rs` decodes under every cap from too little to enough. The exception is
-  the few small records std makes for each thread, with `threads` only.
+  the few small records std makes for each thread, with `threads` only: room for them is tried
+  before any thread is started.
 - **libjpeg's reading of markers that disagree.**
   - A component keeps the quantisation table in force when its first scan began, whatever a later
     segment puts in that slot.
@@ -86,7 +100,8 @@ let image = decode_metered(&bytes, scale, Transform::Auto, false, Limits::defaul
     its coefficients are freed, so that peak memory does not rise.
   - Entropy decoding stays on the caller's thread. Sequential IDCTs stay serial: deferring them
     measured slower.
-  - If the system refuses a thread, the bands run on the caller's thread instead.
+  - If there is no room for the threads, or the system refuses one, the work runs on the
+    caller's thread instead.
   - `tests/threads.rs` requires output and reported work equal to the single-threaded decode.
 
   *Why:* the owner's rule (docs/plan.md §3). A sandbox justifies "never unless asked", not

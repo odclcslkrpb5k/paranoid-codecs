@@ -35,6 +35,9 @@ jpeg+threads: paranoid_jpeg::decoder::finish -> core::panicking::panic_fmt
 jpeg+threads: paranoid_jpeg::metered -> alloc::alloc::handle_alloc_error
 jpeg+threads: paranoid_jpeg::metered -> core::panicking::panic_cannot_unwind
 jpeg+threads: paranoid_jpeg::metered -> core::panicking::panic_fmt
+jpeg+threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}> -> alloc::alloc::handle_alloc_error
+jpeg+threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}> -> core::panicking::panic_cannot_unwind
+jpeg+threads: paranoid_jpeg::parallel::beside::<core::result::Result<alloc::vec::Vec<u8>, paranoid_jpeg::Error>, core::result::Result<bool, paranoid_jpeg::Error>, paranoid_jpeg::decoder::decode::{closure#1}, paranoid_jpeg::decoder::decode::{closure#2}> -> core::panicking::panic_fmt
 jpeg: <alloc::raw_vec::RawVec<(u8, u8, &[u8])>>::grow_one -> alloc::raw_vec::handle_error
 jpeg: <alloc::raw_vec::RawVec<(usize, usize, usize)>>::grow_one -> alloc::raw_vec::handle_error
 jpeg: <alloc::raw_vec::RawVec<paranoid_jpeg::Component>>::grow_one -> alloc::raw_vec::handle_error

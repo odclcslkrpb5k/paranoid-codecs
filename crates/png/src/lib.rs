@@ -23,9 +23,12 @@
 //! The output equals libpng's, sample for sample: the gate checks it against libpng on
 //! `PngSuite` and on images written in every colour type, depth, filter and interlace.
 //!
-//! Damage is not all-or-nothing. Image data that ends early, fails its CRC, or holds a bad filter
-//! type decodes to where it breaks; the rest is zero, and [`Image::complete`] is false. A zlib
-//! checksum that fails on otherwise whole data is not damage.
+//! Damage is not all-or-nothing. Image data that ends early or holds a bad filter type decodes to
+//! where it breaks; the rest is zero, and [`Image::complete`] is false. A chunk failing its CRC is
+//! used as it stands where the image needs it (its header, palette and data), and the image is
+//! not complete either: rows past the damage may be wrong, those before it are right. Only an
+//! image with no row at all is an error. A zlib checksum that fails on otherwise whole data is
+//! not damage.
 
 mod chunks;
 mod pixels;
@@ -186,8 +189,8 @@ impl Info {
 pub struct Image {
     /// 8-bit samples: grey, grey and alpha, RGB or RGBA ([`Info::channels`]).
     pub raster: Raster,
-    /// False when the image data ended early, failed its CRC or held a bad filter type: what is
-    /// missing is zero.
+    /// False when the image data ended early or held a bad filter type (what is missing is zero),
+    /// or the header, palette or data failed a CRC (what follows the damage may be wrong).
     pub complete: bool,
 }
 
@@ -332,7 +335,7 @@ struct Control {
 struct FoundFrame {
     control: Control,
     data: Vec<Range<usize>>,
-    /// Its data was cut by a bad CRC or the end of the file.
+    /// Its data failed a CRC or was cut by the end of the file.
     damaged: bool,
     /// Its data is the `IDAT` run (the first frame, when the default image is part of the
     /// animation).
@@ -343,6 +346,8 @@ struct FoundFrame {
 #[derive(Debug)]
 struct Parsed {
     header: Header,
+    /// The header or palette failed its CRC: used as it stands, but no image is complete.
+    doubtful: bool,
     /// The palette, RGB, at most 256 entries.
     palette: Vec<[u8; 3]>,
     /// `tRNS`: palette alphas, or the 16-bit key of grey (one) or RGB (three).
@@ -350,7 +355,7 @@ struct Parsed {
     key: Option<[u16; 3]>,
     /// The `IDAT` run.
     image_data: Vec<Range<usize>>,
-    /// The `IDAT` run was cut by a bad CRC or the end of the file.
+    /// A chunk of the `IDAT` run failed its CRC or was cut by the end of the file.
     image_damaged: bool,
     info: Info,
     frames: Vec<FoundFrame>,
@@ -381,7 +386,8 @@ fn key_sample(v: u16, depth: u8) -> u16 {
     v & u16::MAX.checked_shr(16u32.saturating_sub(u32::from(depth))).unwrap_or(0)
 }
 
-/// Reads `IHDR` (§11.2.1), checking it against the specification and `limits`.
+/// Reads `IHDR` (§11.2.1), checking it against the specification and `limits`: whether its CRC
+/// holds is the caller's to see to.
 fn read_header(chunk: &Chunk<'_>, limits: Limits) -> Result<Header, Error> {
     if &chunk.kind == b"CgBI" {
         return Err(Error::Unsupported("Apple's CgBI PNG variant"));
@@ -394,9 +400,6 @@ fn read_header(chunk: &Chunk<'_>, limits: Limits) -> Result<Header, Error> {
     else {
         return Err(Error::Corrupt("an IHDR chunk not 13 bytes long"));
     };
-    if !chunk.crc_ok {
-        return Err(Error::Corrupt("the IHDR chunk fails its CRC"));
-    }
     let width = u32::from_be_bytes([w0, w1, w2, w3]);
     let height = u32::from_be_bytes([h0, h1, h2, h3]);
     // §11.2.1: 1 to 2^31 - 1.
@@ -530,6 +533,7 @@ fn parse(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Parsed, Error
     let header = read_header(&first, limits)?;
     let mut p = Parsed {
         header,
+        doubtful: !first.crc_ok,
         palette: Vec::new(),
         alphas: Vec::new(),
         key: None,
@@ -600,21 +604,27 @@ fn parse(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Parsed, Error
             break;
         }
         if !chunk.crc_ok {
-            // libpng: an error in a critical chunk, a chunk ignored otherwise.
+            // What the image cannot do without is used as it stands (libpng gives up there, unless
+            // told as browsers tell it, PNG_CRC_QUIET_USE); anything else is passed over, as
+            // libpng does.
             if kind == b"IDAT" && !idat_done {
                 p.image_damaged = true;
-                idat_done = true;
-                seen_idat = true;
             } else if kind == b"PLTE" && !seen_idat {
-                return Err(Error::Corrupt("the PLTE chunk fails its CRC"));
-            } else if kind == b"fdAT" {
-                if let Some(frame) = p.frames.last_mut() {
-                    frame.damaged = true;
-                }
+                p.doubtful = true;
             } else if kind == b"IEND" {
                 break;
+            } else {
+                if kind == b"fdAT"
+                    && p.animation_problem.is_none()
+                    && let Some(frame) = p.frames.last_mut()
+                {
+                    // Its sequence number may be what is damaged: taken for the one due.
+                    sequence = sequence.saturating_add(1);
+                    push(&mut frame.data, chunk.range(4))?;
+                    frame.damaged = true;
+                }
+                continue;
             }
-            continue;
         }
         match kind {
             b"IEND" => break,
@@ -823,7 +833,8 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
 /// Decodes the image: for an APNG, the default image.
 ///
 /// # Errors
-/// As [`probe`]; and [`Error::Truncated`] when there is no image data at all.
+/// As [`probe`]; [`Error::Truncated`] when there is no image data at all; and
+/// [`Error::Corrupt`] when no row of it decodes.
 pub fn decode(data: &[u8], limits: Limits) -> Result<Image, Error> {
     decode_metered(data, limits, &mut 0)
 }
@@ -841,7 +852,13 @@ pub fn decode_metered(data: &[u8], limits: Limits, work: &mut u64) -> Result<Ima
         }
         let size = (p.header.width, p.header.height);
         let parts = parts(data, &p.image_data)?;
-        pixels::decode(&p, &parts, size, p.image_damaged, &mut meter)
+        let (image, rows) = pixels::decode(&p, &parts, size, p.image_damaged, &mut meter)?;
+        // Nothing to show: an error says so, where an empty picture would not.
+        if rows == 0 {
+            Err(Error::Corrupt("image data of which no row decodes"))
+        } else {
+            Ok(image)
+        }
     });
     *work = work.saturating_add(meter.spent);
     result
@@ -941,7 +958,8 @@ impl<D: AsRef<[u8]>> Frames<D> {
             return Err(Error::Truncated);
         }
         let parts = parts(self.data.as_ref(), ranges)?;
-        let image = pixels::decode(
+        // A frame of which nothing decodes is still a frame: the ones after it play.
+        let (image, _rows) = pixels::decode(
             &self.parsed,
             &parts,
             (c.width, c.height),

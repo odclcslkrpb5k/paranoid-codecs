@@ -415,8 +415,8 @@ pub struct Image {
     pub raster: Raster,
     /// What the raster's components are.
     pub color_space: ColorSpace,
-    /// False when the data ended early or a component was never coded: what is missing is
-    /// mid-grey, as libjpeg leaves it.
+    /// False when the data ended early, was damaged, or never coded a component. What is missing is
+    /// mid-grey, as libjpeg leaves it; what was damaged is what the data decodes to.
     pub complete: bool,
 }
 
@@ -424,8 +424,9 @@ pub struct Image {
 /// it inverted).
 ///
 /// # Errors
-/// As [`probe`], and [`Error::Corrupt`] for entropy-coded data that cannot be decoded. Data that
-/// simply ends early is not an error: the image comes back with [`Image::complete`] false.
+/// As [`probe`], and [`Error::Corrupt`] when the first scan's header or tables are damaged. Once a
+/// scan has begun, data that ends early or is damaged is no error: the image comes back as far as
+/// it decodes, with [`Image::complete`] false.
 pub fn decode(
     data: &[u8],
     scale: Scale,
@@ -511,15 +512,23 @@ pub(crate) fn bands(out: &mut [u8], band: usize, f: impl Fn(usize, &mut [u8])) {
     in_turn(out, band, f);
 }
 
-/// `aside` on a thread of its own while `here` runs on this one (the `threads` feature); in turn
+/// `aside`, which allocates `bytes`, on a thread of its own while `here` runs on this one (the `threads` feature); in turn
 /// without it.
 #[cfg(feature = "threads")]
-pub(crate) fn beside<A: Send, B>(aside: impl Fn() -> A + Sync, here: impl FnOnce() -> B) -> (A, B) {
-    parallel::beside(aside, here)
+pub(crate) fn beside<A: Send, B>(
+    bytes: usize,
+    aside: impl Fn() -> A + Sync,
+    here: impl FnOnce() -> B,
+) -> (A, B) {
+    parallel::beside(bytes, aside, here)
 }
 
 #[cfg(not(feature = "threads"))]
-pub(crate) fn beside<A, B>(aside: impl Fn() -> A, here: impl FnOnce() -> B) -> (A, B) {
+pub(crate) fn beside<A, B>(
+    _bytes: usize,
+    aside: impl Fn() -> A,
+    here: impl FnOnce() -> B,
+) -> (A, B) {
     (aside(), here())
 }
 
