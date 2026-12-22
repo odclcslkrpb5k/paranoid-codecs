@@ -21,9 +21,9 @@ ARG RUSTUP_SHA256=5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24
 # - build: build-essential pkg-config curl git jq
 # - gate: shellcheck
 # - conformance: libjpeg-turbo-progs (djpeg, cjpeg, jpegtran: the reference decoder, and the
-#   encoder that makes the fixtures); libpng-dev, libgif-dev and libtiff-dev (libpng, giflib and
-#   libtiff, which the PNG, GIF and CCITT conformance tests compile small reference programs
-#   against: tools/reference)
+#   encoder that makes the fixtures); libpng-dev, libgif-dev, libtiff-dev and libexpat1-dev
+#   (libpng, giflib, libtiff and expat, which the conformance tests compile small reference
+#   programs against: tools/reference)
 # - speed: valgrind (callgrind counts instructions exactly, in a container, with no perf access)
 RUN : paranoid-codecs-dev \
  && apt-get update --error-on=any \
@@ -31,7 +31,7 @@ RUN : paranoid-codecs-dev \
  && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
  && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" \
       build-essential pkg-config curl git jq shellcheck libjpeg-turbo-progs valgrind \
-      libpng-dev libgif-dev libtiff-dev \
+      libpng-dev libgif-dev libtiff-dev libexpat1-dev \
  && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH

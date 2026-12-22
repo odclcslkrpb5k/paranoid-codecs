@@ -181,6 +181,16 @@ unit, and none above 4. Measured 2026-12-20: PNG 0.34â€“1.36 ns/unit, GIF 0.26â€
   its YCbCr conversion tables (`jdcolor.c`). This is our own code computing the same integers;
   the algorithms are the Independent JPEG Group's (THIRD-PARTY-NOTICES.md).
 
+### 4.1g paranoid-xml (C9's first part, 2026-12-22)
+
+An XML reader for SVG and for any other XML a paranoid project reads (the owner, 2026-12-21; Mainsheet's
+needs for XPS and EPUB are in its interface). Decisions and their reasons: crates/xml/README.md.
+- Events with namespaces resolved, over text; `text` converts UTF-16 and ISO-8859-1.
+- Nothing outside the document is read. Its own entities are off by default, capped when on.
+- Reference: expat 2.7.4 (`tools/reference/xml.c`), for what is accepted and every event.
+- Limits: depth, attributes, namespaces in scope, entities, expansion, work; no recursion but the
+  entities', eight deep.
+
 ## 5. Gate
 
 `./check`, in the pinned Docker image (`./dev`): structure, hidden characters, secrets,

@@ -23,3 +23,6 @@ paranoid-png::meter 1
 paranoid-tiff::conformance 4
 paranoid-tiff::decode 18
 paranoid-tiff::meter 1
+paranoid-xml::conformance 2
+paranoid-xml::meter 1
+paranoid-xml::reader 13

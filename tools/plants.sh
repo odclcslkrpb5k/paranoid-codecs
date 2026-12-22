@@ -362,3 +362,19 @@ plant_scope_passes_over_an_unknown_path() {
 plant_scope_misses_what_a_test_reads() {
   sed -i 's/^    tools\/reference\/tiff\.c) echo paranoid-tiff ;;$/    tools\/reference\/tiff.c) ;;/' tools/scope
 }
+# XML (docs/plan.md §4.1g).
+plant_xml_entities_unasked() {
+  sed -i 's/^        if parameter || !self\.options\.internal_entities {$/        if parameter {/' crates/xml/src/doctype.rs
+}
+plant_xml_empty_entities_free() {
+  sed -i 's/^        let counted = text\.len()\.saturating_add(ENTITY_USE);$/        let counted = text.len().saturating_add(ENTITY_USE >> 8);/' crates/xml/src/reader.rs
+}
+plant_xml_scope_outlives_its_element() {
+  sed -i 's/^            self\.bindings\.truncate(closed\.outside);$/            self.bindings.truncate(closed.outside.max(self.bindings.len()));/' crates/xml/src/reader.rs
+}
+plant_xml_twice_by_namespace_unseen() {
+  sed -i 's/^\(        let (Bound::At(i), Bound::At(j)) = \)(a\.bound, b\.bound) else/\1(a.bound, Bound::None) else/' crates/xml/src/reader.rs
+}
+plant_xml_stops_uncharged() {
+  sed -i 's/^            self\.spend(STOP_WORK)?;$/            self.spend(STOP_WORK >> 8)?;/' crates/xml/src/chars.rs crates/xml/src/reader.rs
+}

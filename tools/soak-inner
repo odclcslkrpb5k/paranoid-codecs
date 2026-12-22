@@ -13,7 +13,7 @@ export CARGO_TARGET_DIR="$root/.cache/fuzz-target"
 
 # Weights: jpeg, tiff and png reach the most code. The targets' allowances (2^28 units, about a quarter
 # of a second) are spent long before the timeouts, so one that is hit is uncharged work.
-targets=(jpeg png tiff gif ccitt inflate lzw halve)
+targets=(jpeg png tiff gif ccitt inflate lzw xml halve)
 weights=(4 3 4 2 2 2 1 1)
 timeouts=(5 5 5 5 5 5 5 5)
 total_weight=0

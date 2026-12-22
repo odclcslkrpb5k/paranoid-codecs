@@ -28,6 +28,8 @@ Each crate's folder has a README describing the crate and justifying the decisio
   Group 4, as PDF and TIFF carry them, equal to libtiff's output.
 - **[`paranoid-tiff`](crates/tiff/README.md)**: TIFF and BigTIFF, strips and tiles, uncompressed,
   PackBits, LZW, deflate, fax and JPEG, equal to libtiff's output.
+- **[`paranoid-xml`](crates/xml/README.md)**: not a codec: an XML reader for SVG, XPS, EPUB and whatever else
+  a paranoid project reads. Events, namespaces, nothing fetched, no entity expanded unasked.
 - **[`paranoid-gif`](crates/gif/README.md)**: GIF images with their graphic control, indices equal to giflib's; RGBA
   on request.
 

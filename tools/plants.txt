@@ -103,3 +103,8 @@ tiff_palette_in_planes|tests|FAIL .* every_depth_and_arrangement_of_samples
 scope_forgets_dependents|scope rules|scope: lzw affects
 scope_passes_over_an_unknown_path|scope rules|scope: something-new affects
 scope_misses_what_a_test_reads|scope rules|reads tools/reference/tiff.c, and a change there does not affect it
+xml_entities_unasked|tests|FAIL .* entities_are_the_callers_or_asked_for
+xml_empty_entities_free|tests|FAIL .* each_limit_holds_at_its_value
+xml_scope_outlives_its_element|tests|FAIL .* written_documents_read_as_expat_reads_them
+xml_twice_by_namespace_unseen|tests|FAIL .* written_documents_read_as_expat_reads_them
+xml_stops_uncharged|work meters (release timing)|(carriage returns|white space in a value|dashes in a comment): [0-9.]+ ns.unit

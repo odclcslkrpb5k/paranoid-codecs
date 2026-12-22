@@ -13,6 +13,7 @@ default-members = [
     "crates/pixels",
     "crates/png",
     "crates/tiff",
+    "crates/xml",
 ]
 
 [workspace.package]
@@ -35,6 +36,7 @@ paranoid-png = { path = "crates/png" }
 paranoid-gif = { path = "crates/gif" }
 paranoid-ccitt = { path = "crates/ccitt" }
 paranoid-tiff = { path = "crates/tiff" }
+paranoid-xml = { path = "crates/xml" }
 # Tests only: property tests for every parser (TS-16).
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 # Tests only: the reference inflate/deflate for paranoid-inflate's differential tests.

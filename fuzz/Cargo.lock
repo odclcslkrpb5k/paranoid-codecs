@@ -102,6 +102,7 @@ dependencies = [
  "paranoid-pixels",
  "paranoid-png",
  "paranoid-tiff",
+ "paranoid-xml",
 ]
 
 [[package]]
@@ -149,6 +150,10 @@ dependencies = [
  "paranoid-lzw",
  "paranoid-pixels",
 ]
+
+[[package]]
+name = "paranoid-xml"
+version = "0.1.0"
 
 [[package]]
 name = "r-efi"

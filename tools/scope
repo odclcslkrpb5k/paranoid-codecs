@@ -35,6 +35,7 @@ owner() { # path
     tools/reference/gif-decode.c) echo paranoid-gif ;;
     tools/reference/png-decode.c) echo paranoid-png ;;
     tools/reference/tiff.c) echo paranoid-tiff ;;
+    tools/reference/xml.c) echo paranoid-xml ;;
     fuzz/seeds/inflate/*) echo paranoid-inflate ;;
     docs/speed.txt) echo paranoid-codecs-bench ;;
     docs/* | README.md | CLAUDE.md | LICENSE | THIRD-PARTY-NOTICES.md | .gitignore) ;;
