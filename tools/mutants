@@ -25,7 +25,8 @@ while (($# > 0)); do
   shift
 done
 if ((${#packages[@]} == 0)); then
-  packages=(paranoid-pixels paranoid-jpeg paranoid-inflate paranoid-lzw paranoid-png paranoid-gif)
+  packages=(paranoid-pixels paranoid-jpeg paranoid-inflate paranoid-lzw paranoid-png paranoid-gif
+    paranoid-ccitt)
 fi
 args=()
 for p in "${packages[@]}"; do args+=(--package "$p"); done

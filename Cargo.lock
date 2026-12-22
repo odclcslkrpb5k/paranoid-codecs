@@ -144,6 +144,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-ccitt"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-codecs-bench"
 version = "0.1.0"
 dependencies = [

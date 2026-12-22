@@ -16,6 +16,8 @@
 #   (handle_alloc_error), its ending (panic_cannot_unwind, and a message to standard error), and the scope's own panic if a band
 #   panicked, which no band does (jpeg has no panic of its own). A thread the system refuses is
 #   no panic: Builder::spawn_scoped returns it, and the bands run on the caller's thread.
+ccitt: <alloc::raw_vec::RawVec<u32>>::grow_one -> alloc::raw_vec::handle_error
+ccitt: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error
 gif: <alloc::raw_vec::RawVecInner<_>>::reserve::do_reserve_and_handle::<alloc::alloc::Global> -> alloc::raw_vec::handle_error
 jpeg+threads: <alloc::raw_vec::RawVec<(u8, u8, &[u8])>>::grow_one -> alloc::raw_vec::handle_error
 jpeg+threads: <alloc::raw_vec::RawVec<(usize, usize, usize)>>::grow_one -> alloc::raw_vec::handle_error

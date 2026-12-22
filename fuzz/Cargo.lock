@@ -85,11 +85,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-ccitt"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-codecs-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "miniz_oxide",
+ "paranoid-ccitt",
  "paranoid-gif",
  "paranoid-inflate",
  "paranoid-jpeg",

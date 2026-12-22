@@ -137,9 +137,17 @@ from 1×1 to 300×200, interlaced or not, sub-blocks of 1 to 255 bytes, tables r
 left full at 12 bits, global and local palettes, graphic controls) and two animations, read by
 giflib's `DGifSlurp` through `tools/reference/gif-decode.c`: every field and index equal.
 
+### 4.1e paranoid-ccitt (C7, 2026-12-21)
+
+Group 3, one- and two-dimensional, and Group 4 fax data to packed rows, 1 for black, for Mainsheet's
+`CCITTFaxDecode` first and TIFF later. The crate's README has the parameters and the decisions.
+Conformance: libtiff 4.7.0 through `tools/reference/fax.c`, in TIFF's 12 variants and for every
+run length, and an encoder of the tests' own for the variants only PDF has. Every row is charged,
+since one bit can be a row, and every bit read.
+
 ### 4.1d Work meters (C5)
 
-`tests/meter.rs` in paranoid-png, paranoid-gif and paranoid-jpeg times every class of input, ordinary and
+`tests/meter.rs` in paranoid-png, paranoid-gif, paranoid-jpeg and paranoid-ccitt times every class of input, ordinary and
 hostile (large images of each kind, one-byte chunks or sub-blocks, floods of empty deflate
 blocks, ancillary chunks, extensions or clear codes, metadata bombs, 20 000 one-pixel frames)
 in a release build, and requires the dearest within 16 times the cheapest in nanoseconds per
@@ -353,4 +361,4 @@ photo: 50 → 47 (50).
 | C4 | `paranoid-inflate` and `paranoid-lzw` from Mainsheet; Mainsheet uses them | done (2026-12-20) |
 | C5 | PNG and GIF, equal to libpng and giflib (Cartouche's first) | done (2026-12-20): §4.1b–4.1d |
 | C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | done (2026-12-21): PNG and GIF adopted by Cartouche |
-| C7 | CCITT fax, for Mainsheet's `CCITTFaxDecode` first; fax TIFFs later | next |
+| C7 | CCITT fax, for Mainsheet's `CCITTFaxDecode` first; fax TIFFs later | done (2026-12-21): §4.1e; adoption is Mainsheet's |

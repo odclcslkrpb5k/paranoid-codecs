@@ -5,6 +5,7 @@ members = ["crates/*"]
 # tools/check-structure requires every other crate to be listed here.
 default-members = [
     "crates/bench",
+    "crates/ccitt",
     "crates/gif",
     "crates/inflate",
     "crates/jpeg",
@@ -31,6 +32,7 @@ paranoid-inflate = { path = "crates/inflate" }
 paranoid-lzw = { path = "crates/lzw" }
 paranoid-png = { path = "crates/png" }
 paranoid-gif = { path = "crates/gif" }
+paranoid-ccitt = { path = "crates/ccitt" }
 # Tests only: property tests for every parser (TS-16).
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 # Tests only: the reference inflate/deflate for paranoid-inflate's differential tests.
