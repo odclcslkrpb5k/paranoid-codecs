@@ -28,9 +28,9 @@ paranoid-xml::meter 1
 paranoid-xml::reader 13
 paranoid-vector::coverage 11
 paranoid-vector::meter 1
-paranoid-svg::filters 17
+paranoid-svg::filters 18
 paranoid-svg::meter 1
-paranoid-svg::painted 11
+paranoid-svg::painted 14
 paranoid-svg::render 20
 paranoid-svg::suite 1
 paranoid-svg::text 16

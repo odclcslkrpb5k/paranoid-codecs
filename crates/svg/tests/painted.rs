@@ -5,6 +5,7 @@
     clippy::indexing_slicing,
     clippy::as_conversions,
     clippy::cast_possible_truncation,
+    clippy::disallowed_methods,
     reason = "a test: small pictures compared, where a failure is a test failure"
 )]
 
@@ -157,10 +158,14 @@ fn base64(data: &[u8]) -> String {
     data.chunks(3).map(of).collect()
 }
 
-/// Deflate's way of not compressing: one block.
+/// Deflate's way of not compressing: blocks as they are.
 fn stored(data: &[u8]) -> Vec<u8> {
-    let len = data.len() as u16;
-    [&[1][..], &len.to_le_bytes(), &(!len).to_le_bytes(), data].concat()
+    let last = data.len().div_ceil(60_000).max(1) - 1;
+    let block = |(i, data): (usize, &[u8])| {
+        let len = data.len() as u16;
+        [&[u8::from(i == last)][..], &len.to_le_bytes(), &(!len).to_le_bytes(), data].concat()
+    };
+    data.chunks(60_000).enumerate().flat_map(block).collect()
 }
 
 /// An RGBA PNG.
@@ -385,4 +390,128 @@ fn a_large_tile_is_no_larger_than_the_picture() {
         let (work, whole) = work(huge);
         assert!(!whole && work < 2 * small, "{huge}: {work}, not {small}");
     }
+}
+
+/// An address of a file among resvg's.
+fn carried(name: &str) -> String {
+    let file = std::fs::read(std::path::Path::new("/opt/resvg-resources").join(name)).unwrap();
+    format!("data:;base64,{}", base64(&file))
+}
+
+#[test]
+fn what_may_be_done_is_told_to_every_reader() {
+    // Each of these is larger than may be, takes more work than there is, or both.
+    let clear = png(300, 200, &vec![[9, 9, 9, 9]; 60_000]);
+    let noise: String = (0..3000)
+        .map(|i| ["<g opacity='.5'>", "<rect width='99' height='99'/>", "</g>"][i % 3])
+        .collect();
+    let drawing =
+        format!("<svg xmlns='http://www.w3.org/2000/svg' width='99' height='99'>{noise}</svg>");
+    let files = [
+        format!("data:;base64,{}", base64(&clear[..])),
+        carried("image.png"),
+        carried("image.jpg"),
+        carried("image.gif"),
+        format!("data:;base64,{}", base64(drawing.as_bytes())),
+    ];
+    for (i, href) in files.iter().enumerate() {
+        let file = format!("<image width='40' height='40' href='{href}'/>");
+        let mut whole = 0;
+        assert!(try_draw(&file, Limits::default(), &mut whole).unwrap().complete, "{i}");
+        // Wherever the work runs out, no more is done but to write out the picture: a
+        // reader told nothing would go on to its end.
+        for part in 1..16 {
+            let max_work = whole / 16 * part;
+            let mut work = 0;
+            let image = try_draw(&file, Limits { max_work, ..Limits::default() }, &mut work);
+            assert!(image.is_err() || !image.unwrap().complete, "{i}, {part}");
+            // (The drawing within has a picture of its own.)
+            let written = 40 * 40 * 4 * if i == 4 { 2 } else { 1 };
+            assert!(work <= max_work + written, "{i}: {work}, for {max_work} of {whole}");
+        }
+        // (A drawing has the size it is asked for, so pixels say nothing of it.)
+        if i < 4 {
+            let limits = Limits { max_pixels: 2000, ..Limits::default() };
+            assert!(!try_draw(&file, limits, &mut 0).unwrap().complete, "{i}: too many pixels");
+        }
+    }
+    // Layers within count with those around.
+    let groups = |n: usize| {
+        format!("{}<rect width='9' height='9'/>{}", "<g opacity='.5'>".repeat(n), "</g>".repeat(n))
+    };
+    let of = |outside: usize, inside: usize| {
+        let inner = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>{}</svg>",
+            groups(inside)
+        );
+        let image = format!("<image href='data:;base64,{}'/>", base64(inner.as_bytes()));
+        let file =
+            format!("{}{image}{}", "<g opacity='.5'>".repeat(outside), "</g>".repeat(outside));
+        try_draw(&file, Limits::default(), &mut 0).unwrap().complete
+    };
+    assert!(of(3, 3) && !of(6, 6));
+}
+
+#[test]
+fn a_picture_shown_at_two_sizes_is_right_at_both() {
+    let board: Vec<[u8; 4]> = (0..256).map(|i| if (i + i / 16) % 2 == 0 { R } else { B }).collect();
+    let href = format!("data:;base64,{}", base64(&png(16, 16, &board)));
+    let image = draw(&format!(
+        "<defs><image id='i' width='16' height='16' href='{href}'/></defs><use href='#i' transform='scale(.25)'/>\
+         <use href='#i' x='10'/>"
+    ));
+    assert_eq!(row(&image, 0, 16).trim_start_matches('?'), "......rbrbrb");
+    // Two in turn are each read once.
+    let work = |times: usize| {
+        let one = |id: &str| format!("<image id='{id}' width='6' height='6' href='{href}'/>");
+        let uses = "<use href='#a'/><use href='#b'/>".repeat(times);
+        let mut work = 0;
+        try_draw(
+            &format!("<defs>{}{}</defs>{uses}", one("a"), one("b")),
+            Limits::default(),
+            &mut work,
+        )
+        .unwrap();
+        work
+    };
+    assert!(work(41) - work(1) < 80 * (href.len() as u64 * 8), "{} {}", work(41), work(1));
+}
+
+#[test]
+fn small_rules_of_tiles_and_markers_hold() {
+    // Too wide alone is too large already; and nothing is painted by one without a height.
+    let of = |own: &str| {
+        let file = format!(
+            "<pattern id='p' patternUnits='userSpaceOnUse' {own}><rect width='2' height='40' fill='red'/></pattern>\
+             <rect width='40' height='40' fill='url(#p)'/>"
+        );
+        try_draw(&file, Limits::default(), &mut 0).unwrap()
+    };
+    assert!(!of("width='900' height='4'").complete && !of("width='4' height='900'").complete);
+    for none in
+        ["width='4' height='0'", "width='0' height='4'", "width='-4' height='4'", "width='4'"]
+    {
+        assert_eq!(row(&of(none), 0, 4), "....", "{none}");
+    }
+    let line = "<pattern id='p' width='.5' height='1'><rect width='9' height='9' fill='red'/></pattern>\
+                <path d='M0 5H30' stroke='url(#p) green' stroke-width='4'/>";
+    assert_eq!(row(&draw(line), 5, 4), "gggg", "a box without a height has no parts");
+    // About a place of its own.
+    let image = of("width='4' height='40' patternTransform='scale(-1 1)' transform-origin='1 0'");
+    assert_eq!(row(&image, 0, 8), "rr..rr..");
+    let marker = |own: &str| {
+        draw(&format!(
+            "<marker id='m' {own}><rect width='9' height='9' fill='red'/></marker>\
+             <path fill='none' d='M20 5V9' marker-start='url(#m)'/>"
+        ))
+    };
+    for none in ["markerWidth='0'", "markerHeight='0'", "markerWidth='-1'", "viewBox='0 0 0 5'"] {
+        assert_eq!(row(&marker(none), 6, 40).trim_matches('.'), "", "{none}");
+    }
+    // What is around says what `currentColor` is, too.
+    let image = draw(
+        "<defs><g id='g' color='blue'><rect width='4' height='4' fill='context-fill'/></g></defs>\
+         <g color='red'><use href='#g' fill='currentColor'/></g>",
+    );
+    assert_eq!(row(&image, 0, 5), "rrrr.");
 }

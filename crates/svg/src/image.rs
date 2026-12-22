@@ -321,7 +321,7 @@ impl<'s> Drawing<'s> {
             Kind::Drawing => {
                 let mut work = 0;
                 let info = crate::probe(data, self.within_limits(place), &mut work);
-                self.meter.spend(work)?;
+                self.meter.did(work)?;
                 info.ok().map(|info| (info.width, info.height))
             }
         };
@@ -350,7 +350,7 @@ impl<'s> Drawing<'s> {
         let mut work = 0;
         let left = self.meter.max.saturating_sub(self.meter.spent);
         let out = paranoid_inflate::inflate_metered(inside, MAX_INFLATED, left, &mut work);
-        self.meter.spend(work)?;
+        self.meter.did(work)?;
         self.complete &= out.problem.is_none();
         Ok(Some(out.data))
     }
@@ -374,10 +374,13 @@ impl<'s> Drawing<'s> {
         let left = self.meter.max.saturating_sub(self.meter.spent);
         let (max_pixels, max_work) = (self.limits.max_pixels, left);
         let mut work = 0;
+        // Whether one stopped at the work that was left: what it then asked for is not work done.
+        let mut refused = false;
         let read = match Kind::of(&data) {
             Kind::Png => {
                 let limits = paranoid_png::Limits { max_pixels, max_work, ..Default::default() };
                 let read = paranoid_png::decode_metered(&data, limits, &mut work);
+                refused = read.as_ref().err() == Some(&paranoid_png::Error::WorkLimit);
                 read.ok().map(|image| (image.raster, image.complete))
             }
             Kind::Jpeg => {
@@ -389,6 +392,7 @@ impl<'s> Drawing<'s> {
                 let auto = paranoid_jpeg::Transform::Auto;
                 let read =
                     paranoid_jpeg::decode_metered(&data, scale, auto, false, limits, &mut work);
+                refused = read.as_ref().err() == Some(&paranoid_jpeg::Error::WorkLimit);
                 // (Four inks would need a profile to be colours.)
                 read.ok().map(|image| {
                     let inks = image.raster.channels().count() == 4;
@@ -397,7 +401,7 @@ impl<'s> Drawing<'s> {
             }
             Kind::Gif => {
                 let limits = paranoid_gif::Limits { max_pixels, max_work, ..Default::default() };
-                self.first_frame(&data, limits, &mut work)?
+                Self::first_frame(&data, limits, &mut work, &mut refused)?
             }
             Kind::Drawing => {
                 let long = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
@@ -413,7 +417,7 @@ impl<'s> Drawing<'s> {
                 }
             }
         };
-        self.meter.spend(work)?;
+        self.meter.did(if refused { work.min(left) } else { work })?;
         let Some((raster, complete)) = read else {
             self.complete = false;
             return Ok(None);
@@ -431,14 +435,15 @@ impl<'s> Drawing<'s> {
 
     /// A GIF's first frame, on its whole screen.
     fn first_frame(
-        &mut self,
         data: &[u8],
         limits: paranoid_gif::Limits,
         work: &mut u64,
+        refused: &mut bool,
     ) -> Result<Option<(Raster, bool)>, Error> {
         let Ok(mut frames) = paranoid_gif::Frames::new(data, limits) else { return Ok(None) };
         let frame = frames.next_frame();
         *work = frames.spent();
+        *refused = frame.as_ref().err() == Some(&paranoid_gif::Error::WorkLimit);
         let (Ok(Some(frame)), screen) = (frame, frames.info()) else { return Ok(None) };
         let long = |v: u16| usize::from(v);
         let (width, height) = (long(screen.width), long(screen.height));
@@ -448,7 +453,12 @@ impl<'s> Drawing<'s> {
         let Ok(own) = frame.rgba() else { return Ok(None) };
         let rect = frame.rect;
         let len = width.saturating_mul(height).saturating_mul(4);
-        self.meter.spend(u64::try_from(len).unwrap_or(u64::MAX))?;
+        // (From the same allowance as the reading.)
+        *work = work.saturating_add(u64::try_from(len).unwrap_or(u64::MAX));
+        if *work > limits.max_work {
+            *refused = true;
+            return Ok(None);
+        }
         let mut out = Vec::new();
         out.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
         out.resize(len, 0);

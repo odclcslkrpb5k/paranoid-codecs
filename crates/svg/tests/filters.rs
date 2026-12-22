@@ -755,3 +755,31 @@ fn clouds_that_are_to_join_do() {
         }
     }
 }
+
+#[test]
+fn clouds_are_made_of_waves_and_waves_of_half_their_length() {
+    let of = |own: &str| {
+        filtered(&format!(
+            "<feTurbulence width='30' height='30' type='fractalNoise' seed='4' {own}/>"
+        ))
+    };
+    // To join, a whole number of waves goes in: the nearest, more or fewer.
+    for (asked, taken) in
+        [("0.07", 2.0 / 30.0), ("0.09", 3.0 / 30.0), ("0.0821", 3.0 / 30.0), ("0.0815", 2.0 / 30.0)]
+    {
+        let ours = of(&format!("baseFrequency='{asked}' stitchTiles='stitch'"));
+        let whole = of(&format!("baseFrequency='{taken}' stitchTiles='stitch'"));
+        alike(&ours, |x, y| at(&whole, x, y), 1.0, asked);
+    }
+    // Each octave is half as strong and twice as fine.
+    let alone: Vec<Pixels> =
+        ["0.03", "0.06", "0.12", "0.24"].map(|f| of(&format!("baseFrequency='{f}'"))).into();
+    let all = of("baseFrequency='0.03' numOctaves='4'");
+    for y in 0..30 {
+        for x in 0..30 {
+            let half = |i: usize| (at(&alone[i], x, y)[3] - 127.5) / f64::from(1u8 << i);
+            let expected = 127.5 + (0..4).map(half).sum::<f64>();
+            assert!((at(&all, x, y)[3] - expected).abs() <= 2.0, "{x} {y}");
+        }
+    }
+}

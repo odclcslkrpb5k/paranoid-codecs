@@ -69,8 +69,22 @@ impl Meter {
     /// Charges `units`, before the work is done.
     ///
     /// # Errors
-    /// [`Error::WorkLimit`] when that is more than is left.
+    /// [`Error::WorkLimit`] when that is more than is left: the work is then not to be done, and what was
+    /// left is gone, so that nothing smaller goes on in its place.
     pub fn spend(&mut self, units: u64) -> Result<(), Error> {
+        if units > self.max.saturating_sub(self.spent) {
+            self.spent = self.spent.max(self.max);
+            return Err(Error::WorkLimit);
+        }
+        self.spent = self.spent.saturating_add(units);
+        Ok(())
+    }
+
+    /// Adds `units` of work that is done already, by something that was told what was left.
+    ///
+    /// # Errors
+    /// [`Error::WorkLimit`] when it was more than that.
+    pub fn did(&mut self, units: u64) -> Result<(), Error> {
         self.spent = self.spent.saturating_add(units);
         if self.spent > self.max { Err(Error::WorkLimit) } else { Ok(()) }
     }
