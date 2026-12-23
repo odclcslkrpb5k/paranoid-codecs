@@ -145,6 +145,7 @@ svg_layer_part_forgotten|tests|FAIL .* groups_within_groups_are_seen
 font_letter_after_a_gone_one_skipped|tests|FAIL .* made_up_fonts
 font_marks_of_two_parts_joined|tests|FAIL .* marks_on_two_parts
 svg_wide_blur_spreads_more|tests|FAIL .* a_wide_blur_is
+svg_light_flatter_when_larger|tests|FAIL .* a_surface_is_lit_the_same
 font_features_free|tests|FAIL .* a_lookup_asked_for_often_is_done_once
 font_components_free|tests|FAIL .* components_are_paid_for_however_little_they_draw
 font_accent_by_the_wrong_number|tests|FAIL .* an_accented_glyph_is_composed_from_two

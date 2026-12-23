@@ -505,6 +505,10 @@ plant_svg_wide_blur_spreads_more() {
   # A blur on a smaller copy does not allow for what making the copy and drawing it large blur too.
   sed -i 's/(spread - side \/ 4\.0)/(spread + side \/ 4.0)/' crates/svg/src/blur.rs
 }
+plant_svg_light_flatter_when_larger() {
+  # The surface that is lit is as high in pixels however large it is drawn.
+  sed -i 's/^\( *\)let height = light\.height \* frame\.upward();$/\1let height = light.height * frame.upward().min(1.0);/' crates/svg/src/filter.rs
+}
 plant_svg_values_without_end() {
   # A style may give a million elements everything, whatever memory that takes.
   sed -i 's/^const MAX_VALUES: usize = 1 << 22;$/const MAX_VALUES: usize = 1 << 40;/' crates/svg/src/css.rs

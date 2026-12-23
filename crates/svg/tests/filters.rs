@@ -878,3 +878,44 @@ fn a_wide_blur_is_the_same_average() {
         assert!(worst.0 < 3.6, "{dx} {dy} of {width} by {height}: {worst:?}");
     }
 }
+
+#[test]
+fn a_surface_is_lit_the_same_however_large_it_is_drawn() {
+    let lamps = [
+        "<feDiffuseLighting surfaceScale='9'><feDistantLight azimuth='30' elevation='40'/></feDiffuseLighting>",
+        "<feSpecularLighting surfaceScale='9' specularExponent='4'><feDistantLight azimuth='30' elevation='40'/></feSpecularLighting>",
+        "<feDiffuseLighting surfaceScale='9'><fePointLight x='12' y='9' z='20'/></feDiffuseLighting>",
+    ];
+    for lamp in lamps {
+        let drawn = |times: usize| {
+            let file = format!(
+                "<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'><filter id='f' \
+                 filterUnits='userSpaceOnUse' x='0' y='0' width='40' height='40'>\
+                 <feGaussianBlur stdDeviation='4'/>{lamp}</filter>\
+                 <circle cx='20' cy='20' r='10' filter='url(#f)'/></svg>"
+            );
+            let size = Size::new(40 * times as u32, 40 * times as u32).unwrap();
+            render(file.as_bytes(), size, &NoFonts, Limits::default(), &mut 0).unwrap().raster
+        };
+        let (small, large) = (drawn(2), drawn(6));
+        let mut steep = 0;
+        // Around the same place in both, five pixels a side and fifteen: heights are of 256 steps, which
+        // light shows one by one.
+        let around = |raster: &paranoid_pixels::Raster, times: usize, x: usize, y: usize| {
+            let pixels = (0..25 * times * times).map(|i| (i % (5 * times), i / (5 * times)));
+            let place = |(dx, dy)| (((y - 2) * times + dy) * 80 * times + (x - 2) * times + dx) * 4;
+            let seen =
+                |at: usize| f64::from(raster.samples()[at]) * f64::from(raster.samples()[at + 3]);
+            let sum: f64 = pixels.map(|at| seen(place(at)) / 255.0).sum();
+            sum / (25 * times * times) as f64
+        };
+        for y in 12..68 {
+            for x in 12..68 {
+                let (one, other) = (around(&small, 1, x, y), around(&large, 3, x, y));
+                assert!((one - other).abs() < 9.0, "{lamp} at {x}, {y}: {one}, not {other}");
+                steep += usize::from((one - around(&small, 1, 79 - x, y)).abs() > 40.0);
+            }
+        }
+        assert!(steep > 200, "{lamp}: {steep}");
+    }
+}

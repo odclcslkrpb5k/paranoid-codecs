@@ -213,12 +213,17 @@ impl Frame {
         self.held(rect.region(self.scale, self.shift))
     }
 
+    /// How many pixels a unit upward is, toward the eye: as many as one along the picture.
+    fn upward(&self) -> f64 {
+        let (sx, sy) = self.scale;
+        f64::midpoint(sx * sx, sy * sy).sqrt()
+    }
+
     /// A lamp in the element's space, in pixels.
     fn lamp(&self, lamp: Lamp) -> Lamp {
         let here = |[x, y, z]: [f64; 3]| {
             let p = self.to.apply(Point::new(x, y));
-            let (sx, sy) = self.scale;
-            [p.x, p.y, z * f64::midpoint(sx * sx, sy * sy).sqrt()]
+            [p.x, p.y, z * self.upward()]
         };
         match lamp {
             Lamp::Distant(way) => Lamp::Distant(way),
@@ -1372,7 +1377,10 @@ impl<'s> Drawing<'s> {
                 let lamp = frame.lamp(light.lamp);
                 let all = Part { x: (0, frame.side.0), y: (0, frame.side.1) };
                 let own = part.rect.map_or(all, |rect| frame.part(&rect));
-                first.plane = lit(&first.plane, &Light { lamp, ..*light }, &own, meter)?;
+                // (Or a drawing shown larger would look flatter.)
+                let height = light.height * frame.upward();
+                let light = Light { lamp, height, ..*light };
+                first.plane = lit(&first.plane, &light, &own, meter)?;
                 first.linear = part.linear;
             }
             Kind::Picture(element) => {
