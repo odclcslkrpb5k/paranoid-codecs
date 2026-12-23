@@ -32,10 +32,12 @@ Each crate's folder has a README describing the crate and justifying the decisio
   a paranoid project reads. Events, namespaces, nothing fetched, no entity expanded unasked.
 - **[`paranoid-gif`](crates/gif/README.md)**: GIF images with their graphic control, indices equal to giflib's; RGBA
   on request.
+- **[`paranoid-webp`](crates/webp/README.md)**: WebP images, lossy and lossless, with alpha and animation, equal to
+  libwebp's output.
 - **[`paranoid-vector`](crates/vector/README.md)**: not a codec either: paths, strokes and dashes to
   antialiased coverage, for the SVG renderer.
 - **[`paranoid-svg`](crates/svg/README.md)**: SVG to pixels: shapes, strokes, styles, gradients, clipping
-  patterns, masks, filters, markers, embedded images and text now, emoji included; WebP images to come.
+  patterns, masks, filters, markers, embedded images and text, emoji included.
 - **[`paranoid-font`](crates/font/README.md)**: TrueType and CFF fonts, for the text in drawings: outlines,
   character maps, widths, and shaping of Latin, Arabic and the like, equal to HarfBuzz's.
 - **[`paranoid-unicode`](crates/unicode/README.md)**: the order of text of both directions, joining, marks,

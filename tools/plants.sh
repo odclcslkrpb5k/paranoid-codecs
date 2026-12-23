@@ -280,6 +280,23 @@ plant_lzw_string_shifted() {
   # A string's place in the output is one byte late.
   sed -i 's/^        start = out\.pos;$/        start = out.pos.wrapping_add(1);/' crates/lzw/src/lib.rs
 }
+plant_webp_level_nought_smoothed() {
+  # A lossy frame that says its edges are not smoothed is smoothed by what its parts say.
+  sed -i 's/^\( *\)if level == 0 {$/\1if level < 0 {/' crates/webp/src/lossy.rs
+}
+plant_webp_guess_off_by_one() {
+  # One of the fourteen lossless guesses takes the wrong neighbour.
+  sed -i 's/^        9 => along(own, &|_, t, r, _| average(t, r)),$/        9 => along(own, \&|l, t, _, _| average(t, l)),/' crates/webp/src/lossless.rs
+}
+plant_webp_tables_without_end() {
+  # Prefix codes may take as much memory as they are given bytes for.
+  sed -i 's/^const MAX_ENTRIES: usize = 1 << 24;$/const MAX_ENTRIES: usize = 1 << 40;/' crates/webp/src/lossless.rs
+}
+plant_webp_pixels_unpaid() {
+  # Lossless pixels are decoded, and put in their places, for nothing.
+  sed -i 's/^const PIXEL_WORK: u64 = 12;$/const PIXEL_WORK: u64 = 12 >> 4;/' crates/webp/src/lossless.rs
+  sed -i 's/^        meter\.each(count, 4)?;$/        meter.each(count, 4 >> 3)?;/' crates/webp/src/lib.rs
+}
 plant_gif_interlace_misordered() {
   sed -i 's/&\[(0, 8), (4, 8), (2, 4), (1, 2)\]/\&[(0, 8), (2, 4), (4, 8), (1, 2)]/' crates/gif/src/lib.rs
 }

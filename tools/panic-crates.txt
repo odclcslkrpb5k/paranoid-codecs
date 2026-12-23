@@ -8,6 +8,7 @@ paranoid-inflate
 paranoid-lzw
 paranoid-png
 paranoid-gif
+paranoid-webp
 paranoid-ccitt
 paranoid-tiff
 paranoid-xml

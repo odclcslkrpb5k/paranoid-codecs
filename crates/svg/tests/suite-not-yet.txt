@@ -1,3 +1,1 @@
-structure/image/embedded-webp
-structure/image/external-webp
 text/font-family/noto-sans-malayalam-1

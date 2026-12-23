@@ -137,6 +137,15 @@ from 1×1 to 300×200, interlaced or not, sub-blocks of 1 to 255 bytes, tables r
 left full at 12 bits, global and local palettes, graphic controls) and two animations, read by
 giflib's `DGifSlurp` through `tools/reference/gif-decode.c`: every field and index equal.
 
+### 4.1k paranoid-webp (C10, 2026-12-22)
+
+RFC 9649's container and lossless format and RFC 6386's key frames, written from those texts; the number tables
+were taken from them by script. `probe`, `decode` and `Frames`; ICC, EXIF and XMP chunks; animation frames with
+place, duration, dispose and blend. A file cut short gives the rows it has. Decisions: crates/webp/README.md.
+
+Conformance: libwebp through `tools/reference/webp.c`: its own 131 test files (fetched by commit into the build
+image), 246 pictures its encoder makes in 82 ways, and animations. Every byte of every frame equal.
+
 ### 4.1e paranoid-ccitt (C7, 2026-12-21)
 
 Group 3, one- and two-dimensional, and Group 4 fax data to packed rows, 1 for black, for Mainsheet's
@@ -421,4 +430,4 @@ photo: 50 → 47 (50).
 | C7 | CCITT fax, for Mainsheet's `CCITTFaxDecode` first; fax TIFFs later | done (2026-12-21): §4.1e; adopted by Mainsheet |
 | C8 | TIFF, in place of the `tiff` crate in Cartouche | done (2026-12-21): §4.1f; adoption is Cartouche's |
 | C9 | SVG, with an XML parser for the whole family (owner, 2026-12-21); where it lives is open | next |
-| C10 | WebP, in place of `image-webp` in Cartouche | after it |
+| C10 | WebP, in place of `image-webp` in Cartouche | decoder done (2026-12-22): §4.1k; Cartouche to take it |

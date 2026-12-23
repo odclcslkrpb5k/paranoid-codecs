@@ -189,6 +189,11 @@ paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::fill::Piece>>::grow_on
 paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::path::Segment>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-vector: <paranoid_vector::outline::Outline>::stroked -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vector: paranoid_vector::fill::add_up -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-webp: <paranoid_webp::lossless::Decoder>::groups -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-webp: <paranoid_webp::lossy::Header>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-webp: paranoid_webp::lossless::decode -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::attribute -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::bind -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::declare -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

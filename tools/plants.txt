@@ -81,6 +81,10 @@ png_in_place_wrong_row_above|tests|samples differ
 png_in_place_stale_rows|tests|damaged_image_data_decodes_to_where_it_breaks_and_says_so
 png_strip_first_row_clobbered|tests|samples differ
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
+webp_level_nought_smoothed|tests|FAIL .* libwebps_own_files
+webp_guess_off_by_one|tests|FAIL .* paranoid-webp::conformance
+webp_tables_without_end|tests|FAIL .*codes_take_no_more_memory
+webp_pixels_unpaid|work meters (release timing)|noise, lossless: [0-9.]+ ns.unit
 gif_interlace_misordered|tests|indices differ
 gif_surplus_data_damages|tests|damaged_data_decodes_to_where_it_breaks_and_says_so
 gif_pixels_unpaid|tests|work_is_charged_before_each_image

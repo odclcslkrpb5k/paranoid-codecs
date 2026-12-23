@@ -15,6 +15,7 @@ test = false
 [dependencies]
 paranoid-font.workspace = true
 paranoid-gif.workspace = true
+paranoid-webp.workspace = true
 paranoid-inflate.workspace = true
 paranoid-jpeg.workspace = true
 paranoid-pixels.workspace = true

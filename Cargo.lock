@@ -254,6 +254,7 @@ dependencies = [
  "paranoid-png",
  "paranoid-unicode",
  "paranoid-vector",
+ "paranoid-webp",
  "paranoid-xml",
  "proptest",
 ]
@@ -282,6 +283,14 @@ name = "paranoid-vector"
 version = "0.1.0"
 dependencies = [
  "paranoid-unicode",
+ "proptest",
+]
+
+[[package]]
+name = "paranoid-webp"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
  "proptest",
 ]
 

@@ -359,6 +359,14 @@ impl<'s> Drawing<'s> {
                 let info = paranoid_gif::probe(data, limits).ok();
                 info.and_then(|info| of(info.width.into(), info.height.into()))
             }
+            Kind::Webp => {
+                let limits = paranoid_webp::Limits {
+                    max_pixels: pixels,
+                    max_work: left,
+                    ..Default::default()
+                };
+                paranoid_webp::probe(data, limits).ok().and_then(|info| of(info.width, info.height))
+            }
             Kind::Drawing => {
                 let mut work = 0;
                 let info = crate::probe(data, self.within_limits(place), &mut work);
@@ -447,6 +455,12 @@ impl<'s> Drawing<'s> {
                 let limits = paranoid_gif::Limits { max_pixels, max_work, ..Default::default() };
                 Self::first_frame(data, limits, &mut work, &mut refused)?
             }
+            Kind::Webp => {
+                let limits = paranoid_webp::Limits { max_pixels, max_work, ..Default::default() };
+                let read = paranoid_webp::decode_metered(data, limits, &mut work);
+                refused = read.as_ref().err() == Some(&paranoid_webp::Error::WorkLimit);
+                read.ok().map(|image| (image.raster, image.complete))
+            }
             Kind::Drawing => {
                 let long = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
                 let limits = self.within_limits(place);
@@ -529,6 +543,7 @@ enum Kind {
     Png,
     Jpeg,
     Gif,
+    Webp,
     Drawing,
 }
 
@@ -540,6 +555,8 @@ impl Kind {
             Self::Jpeg
         } else if data.starts_with(b"GIF8") {
             Self::Gif
+        } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+            Self::Webp
         } else {
             Self::Drawing
         }

@@ -24,7 +24,8 @@ ARG RUSTUP_SHA256=5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24
 #   encoder that makes the fixtures); libpng-dev, libgif-dev, libtiff-dev and libexpat1-dev
 #   (libpng, giflib, libtiff and expat, which the conformance tests compile small reference
 #   programs against: tools/reference); libharfbuzz-bin (hb-shape, which paranoid-font's tests
-#   compare its shaping with)
+#   compare its shaping with); libwebp-dev and webp (libwebp, and cwebp, gif2webp and webpmux, which
+#   make the files paranoid-webp's tests read)
 # - speed: valgrind (callgrind counts instructions exactly, in a container, with no perf access)
 RUN : paranoid-codecs-dev \
  && apt-get update --error-on=any \
@@ -32,7 +33,7 @@ RUN : paranoid-codecs-dev \
  && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
  && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" \
       build-essential pkg-config curl git jq shellcheck libjpeg-turbo-progs valgrind \
-      libpng-dev libgif-dev libtiff-dev libexpat1-dev libharfbuzz-bin \
+      libpng-dev libgif-dev libtiff-dev libexpat1-dev libharfbuzz-bin libwebp-dev webp \
  && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
@@ -78,6 +79,19 @@ RUN : paranoid-codecs-dev \
  && mv /tmp/resvg/crates/resvg/tests/resources /opt/resvg-resources \
  && chmod -R a+rX /opt/resvg-tests /opt/resvg-fonts /opt/resvg-resources \
  && rm -rf /tmp/resvg
+
+# libwebp's own test files, which paranoid-webp's tests read: fetched by commit, and not kept in this
+# repository (they come without a licence of their own).
+ARG WEBP_TESTS_COMMIT=06ddd96e276c2c638a72d39d3c0f340afd61978c
+RUN : paranoid-codecs-dev \
+ && git init --quiet /tmp/webp \
+ && git -C /tmp/webp fetch --quiet --depth 1 \
+      https://chromium.googlesource.com/webm/libwebp-test-data "${WEBP_TESTS_COMMIT}" \
+ && git -C /tmp/webp checkout --quiet FETCH_HEAD \
+ && mkdir /opt/webp-tests \
+ && mv /tmp/webp/*.webp /opt/webp-tests/ \
+ && chmod -R a+rX /opt/webp-tests \
+ && rm -rf /tmp/webp
 
 # Unicode's own test of the bidirectional algorithm (Unicode licence), for paranoid-unicode.
 RUN : paranoid-codecs-dev \
