@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Long fuzzing runs, every target at once, inside resource limits (from Mainsheet, whose
+# Long fuzzing runs, every target at once or those named, inside resource limits (from Mainsheet, whose
 # owner asked for all cores but one, and an eye on the memory):
-#   tools/soak DURATION     DURATION as 30m or 8h; runs on the host, starts the container itself
+#   tools/soak DURATION [TARGET...]     DURATION as 30m or 8h; runs on the host, starts the container itself
 # - Cores: the container gets nproc - 1 (--cpus), shared out among the targets by weight.
 # - Memory: the container gets a hard cap with no swap, the smaller of 24 GiB and what is
 #   available now less a 6 GiB reserve; each fuzzing worker gets an RSS limit within it.
@@ -23,9 +23,11 @@ duration=${1:-}
 case "$duration" in
   [1-9]*m) seconds=$((${duration%m} * 60)) ;;
   [1-9]*h) seconds=$((${duration%h} * 3600)) ;;
-  *) printf 'usage: tools/soak DURATION   (as 30m or 8h)\n' >&2; exit 2 ;;
+  *) printf 'usage: tools/soak DURATION [TARGET...]   (as 30m or 8h)\n' >&2; exit 2 ;;
 esac
 [[ "${duration%[mh]}" =~ ^[1-9][0-9]*$ ]] || { printf 'soak: bad duration %s\n' "$duration" >&2; exit 2; }
+
+shift
 
 available_mib() { awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo; }
 
@@ -50,7 +52,7 @@ printf 'soak: %s for %s s on %s cores, %s MiB cap; logs in %s\n' "$duration" "$s
 trap 'docker kill "$name" >/dev/null 2>&1 || true' INT TERM
 
 CODECS_DEV_NAME=$name CODECS_DEV_CPUS=$cores CODECS_DEV_MEMORY_MIB=$budget_mib \
-  ./dev tools/soak-inner "$seconds" "$cores" "$budget_mib" "/work/$out" >"$out/run.log" 2>&1 &
+  ./dev tools/soak-inner "$seconds" "$cores" "$budget_mib" "/work/$out" "$@" >"$out/run.log" 2>&1 &
 runner=$!
 
 paused=0
