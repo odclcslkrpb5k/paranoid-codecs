@@ -415,7 +415,7 @@ impl<'a> Layout<'a> {
             item.advance = i32::from(advance(item.id));
         }
         self.place(&mut buffer, how, joins, fuel)?;
-        Self::finish(buffer, how, fuel)
+        self.finish(buffer, how, fuel)
     }
 
     /// Says of each letter which form it has, by those it joins on either side.
@@ -530,12 +530,21 @@ impl<'a> Layout<'a> {
     }
 
     /// The glyphs as they are seen, marks at their places on others.
-    fn finish(buffer: Buffer<'a>, how: Shaping, fuel: &mut Fuel) -> Result<Vec<Glyph>, Error> {
+    fn finish(
+        &self,
+        buffer: Buffer<'a>,
+        how: Shaping,
+        fuel: &mut Fuel,
+    ) -> Result<Vec<Glyph>, Error> {
         let mut items = buffer.items;
         fuel.spend_usize(items.len())?;
         for item in &mut items {
             // Marks move nothing on.
             if item.class == 3 {
+                // (In a font that says of no place they are drawn as letters are, after what they are on.)
+                if self.gpos.is_empty() && !how.backward {
+                    item.offset.0 = item.offset.0.saturating_sub(item.advance);
+                }
                 item.advance = 0;
             }
         }

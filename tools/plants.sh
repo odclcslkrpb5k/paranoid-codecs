@@ -513,6 +513,14 @@ plant_svg_layer_part_forgotten() {
   # What a layer puts on another is not noted as painted, so that groups within groups are lost.
   sed -i 's/^        self\.use_part(area);$/        self.use_part(Area { width: 0, height: 0, ..area });/' crates/svg/src/canvas.rs
 }
+plant_font_letter_after_a_gone_one_skipped() {
+  # When a rule takes a glyph away, the one after it is passed over.
+  sed -i 's/^            i = next\.unwrap_or(i\.saturating_add(1))\.max(i);$/            i = next.unwrap_or(0).max(i.saturating_add(1));/' crates/font/src/apply.rs
+}
+plant_font_marks_of_two_parts_joined() {
+  # Marks on different parts of a ligature are made one.
+  sed -i 's/^        \*apart = Some(passed);$/        *apart = Some(passed || i64::MAX > 0);/;s/^        Ok(passed)$/        Ok(true)/' crates/font/src/apply.rs
+}
 plant_font_features_free() {
   # A font that names the same lookups over and over is gone through for nothing.
   sed -i '/^fn lookups($/,/^}$/s/^            fuel\.spend(4)?;$/            fuel.spend(0)?;/' crates/font/src/layout.rs

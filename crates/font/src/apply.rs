@@ -5,7 +5,7 @@
 
 use crate::layout::{Layout, class, coverage, follow, nth, word};
 use crate::reader::Reader;
-use crate::{Error, Fuel, vary};
+use crate::{Error, Fuel, push, vary};
 
 /// The most lookups within lookups.
 const MAX_DEPTH: u8 = 6;
@@ -46,6 +46,8 @@ pub(crate) struct Item {
     /// The ligature it is, or whose mark it is, by number; and which part of that it is on, from 1.
     pub(crate) ligature: usize,
     pub(crate) part: usize,
+    /// How many parts it has, if it is one.
+    pub(crate) parts: usize,
     /// What it stands on, as so many further on, and whether as letters written in one go do.
     pub(crate) on: isize,
     pub(crate) linked: bool,
@@ -68,10 +70,16 @@ impl Item {
             apart: false,
             ligature: 0,
             part: 0,
+            parts: 0,
             on: 0,
             linked: false,
             piece: 0,
         }
+    }
+
+    /// Which part of a ligature, or of what was one glyph, it is on; 0 for none, and the first piece.
+    fn on_part(&self) -> usize {
+        if self.part > 0 { self.part } else { self.piece.saturating_sub(1) }
     }
 }
 
@@ -200,7 +208,8 @@ impl<'a> Buffer<'a> {
         let mut i = 0usize;
         while i < self.items.len() {
             let next = self.apply(&lookup, i, 0, fuel)?;
-            i = next.unwrap_or(0).max(i.saturating_add(1));
+            // (The same place again when what was there is gone: the row is then shorter.)
+            i = next.unwrap_or(i.saturating_add(1)).max(i);
         }
         Ok(())
     }
@@ -284,6 +293,8 @@ impl<'a> Buffer<'a> {
             return Ok(None);
         }
         let mut at = i;
+        // Whether marks on other parts of a ligature may match with this one: known when first asked.
+        let mut apart: Option<bool> = None;
         for k in 0..count {
             let Some(wanted) = word(table, nth(from, k, 2)) else { return Ok(None) };
             let fits = |id: u16| want.fits(id, wanted);
@@ -293,7 +304,7 @@ impl<'a> Buffer<'a> {
             };
             let good =
                 self.item(next).is_some_and(|item| item.mask & lookup.mask != 0 && fits(item.id));
-            if !good {
+            if !good || !self.go_together(lookup, i, next, &mut apart, fuel)? {
                 return Ok(None);
             }
             at = next;
@@ -303,6 +314,42 @@ impl<'a> Buffer<'a> {
             matched.count = matched.count.saturating_add(1);
         }
         Ok(Some(matched))
+    }
+
+    /// Whether two glyphs may be of one match: not marks that are on different parts of a ligature, or
+    /// one that is on a part and one that is not; unless the ligature is one the lookup passes over.
+    fn go_together(
+        &self,
+        lookup: &Lookup<'_>,
+        first: usize,
+        other: usize,
+        apart: &mut Option<bool>,
+        fuel: &mut Fuel,
+    ) -> Result<bool, Error> {
+        let of = |i: usize| self.item(i).map_or((0, 0), |item| (item.ligature, item.on_part()));
+        let (one, two) = (of(first), of(other));
+        if one.0 == 0 || one.1 == 0 {
+            return Ok(two.0 == 0 || two.1 == 0 || one.0 == two.0);
+        }
+        if one == two {
+            return Ok(true);
+        }
+        if let Some(known) = *apart {
+            return Ok(known);
+        }
+        let mut passed = false;
+        // (Where glyphs stand is asked of all alike.)
+        let end = if lookup.which == Which::Forms { first } else { 0 };
+        for i in (0..end).rev() {
+            fuel.spend(1)?;
+            let Some(item) = self.item(i).filter(|item| item.ligature == one.0) else { break };
+            if item.on_part() == 0 {
+                passed = self.passes(lookup, item);
+                break;
+            }
+        }
+        *apart = Some(passed);
+        Ok(passed)
     }
 
     /// Whether what lies on one side of a match is as the words from `from` on say.
@@ -341,7 +388,8 @@ impl<'a> Buffer<'a> {
     ) -> Result<Option<usize>, Error> {
         let Some(&item) = self.item(i) else { return Ok(None) };
         fuel.spend(1)?;
-        if item.mask & lookup.mask == 0 || self.passes(lookup, &item) {
+        // (One that a rule asks for does not ask again whether it would have passed over the glyph.)
+        if item.mask & lookup.mask == 0 || (depth == 0 && self.passes(lookup, &item)) {
             return Ok(None);
         }
         let extension = if lookup.which == Which::Forms { 7 } else { 9 };
@@ -361,7 +409,8 @@ impl<'a> Buffer<'a> {
                 (Which::Forms, 6) | (Which::Places, 8) => {
                     self.context(lookup, table, i, true, depth, fuel)?
                 }
-                (Which::Forms, 8) => self.reverse(lookup, table, i, fuel)?,
+                // (Its way is backward along the whole row, so no other can ask for it.)
+                (Which::Forms, 8) if depth == 0 => self.reverse(lookup, table, i, fuel)?,
                 (Which::Places, 1) => self.adjust(table, i),
                 (Which::Places, 2) => self.pair(lookup, table, i, fuel)?,
                 (Which::Places, 3) => self.link(lookup, table, i, fuel)?,
@@ -458,6 +507,7 @@ impl<'a> Buffer<'a> {
             }
             if count > 1
                 && let Some(item) = self.items.get_mut(i.saturating_add(k))
+                && item.ligature == 0
             {
                 item.piece = k.saturating_add(1);
             }
@@ -494,45 +544,63 @@ impl<'a> Buffer<'a> {
             if between.iter().any(|item| item.apart) {
                 continue;
             }
-            if count > 1 {
-                self.join(i, all, fuel)?;
-            }
+            let whole = count > 1 && self.join(i, all, fuel)?;
             self.put(i, id);
+            if whole
+                && self.layout.class_of(id).is_none()
+                && let Some(item) = self.items.get_mut(i)
+            {
+                item.class = 2;
+            }
             return Ok(Some(i.saturating_add(1)));
         }
         Ok(None)
     }
 
-    /// Makes one of the glyphs at `all`, marks between them kept after it and told what part they are on.
-    fn join(&mut self, i: usize, all: &[usize], fuel: &mut Fuel) -> Result<(), Error> {
+    /// Makes one of the glyphs at `all`; those between them are kept after it, and told what part they
+    /// are on. Says whether it is a ligature now: marks made one are not, nor a letter with its marks.
+    fn join(&mut self, i: usize, all: &[usize], fuel: &mut Fuel) -> Result<bool, Error> {
         self.pay_to_move(i, fuel)?;
-        let marks = all.iter().all(|&at| self.item(at).is_some_and(|item| item.class == 3));
-        let number = if marks {
-            // (Marks made one are still on what they were on.)
-            self.item(i).map_or(0, |item| item.ligature)
+        let class = |at: &usize| self.item(*at).map_or(0, |item| item.class);
+        let mut classes = all.iter().map(class);
+        let first = classes.next();
+        let plain = matches!(first, Some(1 | 3)) && classes.all(|class| class == 3);
+        let number = if plain {
+            0
         } else {
             self.ligatures = self.ligatures.saturating_add(1);
             self.ligatures
         };
-        let (mut kept, mut part) = (i, 0usize);
+        // Parts so far, and those of the last one joined, which may have been of several itself; and the
+        // number it had, by which its own marks are known.
+        let (mut parts, mut own_parts, mut own_number) = (0usize, 0usize, 0usize);
+        let mut kept = i;
         let mut wanted = all.iter().copied().peekable();
+        // Those right after it that were on the last one joined are on its part now.
+        let mut following = !(plain && first == Some(3));
         for at in i..self.items.len() {
             let Some(mut item) = self.item(at).copied() else { break };
-            let joined = wanted.next_if_eq(&at).is_some();
-            if joined {
-                part = part.saturating_add(1);
-                if part > 1 {
+            if wanted.next_if_eq(&at).is_some() {
+                own_parts = if item.class == 2 { item.parts.max(1) } else { 1 };
+                own_number = item.ligature;
+                parts = parts.saturating_add(own_parts);
+                if at != i {
                     continue;
                 }
-                item.ligature = number;
-                item.piece = 0;
-                item.part = if marks { item.part } else { 0 };
-            } else if item.class == 3
-                && !marks
-                && (wanted.peek().is_some() || self.follows(at, all))
-            {
-                item.ligature = number;
-                item.part = part;
+            } else {
+                let part = item.on_part();
+                let on_it = if wanted.peek().is_some() {
+                    !plain
+                } else {
+                    following &= own_number != 0 && item.ligature == own_number && part != 0;
+                    following
+                };
+                if on_it {
+                    let part = if part == 0 { own_parts } else { part.min(own_parts) };
+                    item.ligature = number;
+                    item.part = parts.saturating_sub(own_parts).saturating_add(part);
+                    (item.piece, item.parts) = (0, 0);
+                }
             }
             if let Some(slot) = self.items.get_mut(kept) {
                 *slot = item;
@@ -540,16 +608,10 @@ impl<'a> Buffer<'a> {
             kept = kept.saturating_add(1);
         }
         self.items.truncate(kept);
-        Ok(())
-    }
-
-    /// Whether only marks lie between the last of `all` and `at`.
-    fn follows(&self, at: usize, all: &[usize]) -> bool {
-        let last = all.last().copied().unwrap_or(0);
-        // (Marks on one letter are few; those further on are not looked at.)
-        at.saturating_sub(last) < MAX_MATCH
-            && (last.saturating_add(1)..at)
-                .all(|i| self.item(i).is_some_and(|item| item.class == 3))
+        if !plain && let Some(item) = self.items.get_mut(i) {
+            (item.ligature, item.part, item.piece, item.parts) = (number, 0, 0, parts);
+        }
+        Ok(!plain)
     }
 
     /// One for another by what is around it, from the end of the row to its beginning.
@@ -716,11 +778,13 @@ impl<'a> Buffer<'a> {
                 }
                 end = end.saturating_add(more);
             } else {
-                let less = before.saturating_sub(now);
+                // (It may have taken in some past the match, which are not of these places.)
+                let less = before.saturating_sub(now).min(end.saturating_sub(place));
+                end = end.saturating_sub(less);
+                let less = less.min(rest.len());
                 for &at in rest.iter().skip(less) {
                     add(at.saturating_sub(less));
                 }
-                end = end.saturating_sub(less).max(place);
             }
             matched = places;
         }
@@ -883,7 +947,7 @@ impl<'a> Buffer<'a> {
         let up = entry.1.saturating_sub(exit.1);
         let (child, parent, up) =
             if lookup.flags & 1 != 0 { (before, i, up) } else { (i, before, up.saturating_neg()) };
-        self.turn(child, parent);
+        self.turn(child, parent, fuel)?;
         let on = parent.checked_signed_diff(child).unwrap_or(0);
         if let Some(item) = self.items.get_mut(child) {
             (item.on, item.linked) = (on, true);
@@ -893,32 +957,33 @@ impl<'a> Buffer<'a> {
             && item.on == on.saturating_neg()
         {
             item.on = 0;
+            item.offset.1 = 0;
         }
         Ok(Some(i.saturating_add(1)))
     }
 
     /// Turns round what a letter stands by already, so that no two stand by each other in a ring.
-    fn turn(&mut self, child: usize, parent: usize) {
-        let Some(item) = self.items.get_mut(child) else { return };
-        if item.on == 0 || !item.linked {
-            return;
-        }
-        let (mut at, mut on, mut up) = (child, item.on, item.offset.1);
-        item.on = 0;
-        // (As many steps as there are letters at most: each link is taken away as it is passed.)
-        while let Some(next) = at.checked_add_signed(on) {
-            if next == parent {
+    fn turn(&mut self, child: usize, parent: usize, fuel: &mut Fuel) -> Result<(), Error> {
+        let mut chain: Vec<(usize, usize, isize)> = Vec::new();
+        let mut at = child;
+        while let Some(item) = self.items.get_mut(at).filter(|item| item.on != 0 && item.linked) {
+            fuel.spend(2)?;
+            let on = std::mem::take(&mut item.on);
+            let Some(next) = at.checked_add_signed(on).filter(|&next| next != parent) else {
                 break;
-            }
-            let Some(other) = self.items.get_mut(next) else { break };
-            let (was, linked, height) = (other.on, other.linked, other.offset.1);
-            (other.on, other.linked, other.offset.1) =
-                (on.saturating_neg(), true, up.saturating_neg());
-            if was == 0 || !linked {
-                break;
-            }
-            (at, on, up) = (next, was, height);
+            };
+            push(&mut chain, (at, next, on))?;
+            at = next;
         }
+        // (From the far end back: in a ring one is met twice.)
+        while let Some((at, next, on)) = chain.pop() {
+            let up = self.item(at).map_or(0, |item| item.offset.1);
+            if let Some(item) = self.items.get_mut(next) {
+                (item.on, item.linked) = (on.saturating_neg(), true);
+                item.offset.1 = up.saturating_neg();
+            }
+        }
+        Ok(())
     }
 
     /// Puts a mark on a letter (4), on a part of a ligature (5) or on another mark (6).
@@ -1071,26 +1136,26 @@ pub(crate) fn attach(items: &mut [Item], backward: bool, fuel: &mut Fuel) -> Res
         starts.push(at);
     }
     let start = |i: usize| starts.get(i).copied().unwrap_or(0);
-    let mut chain: Vec<usize> = Vec::new();
-    for first in 0..items.len() {
-        // Down to one that stands by itself, and back.
+    let mut chain: Vec<(usize, isize)> = Vec::new();
+    for k in 0..items.len() {
+        // (From the end that is read last; which matters only to those that stand on each other.)
+        let first = if backward { items.len().saturating_sub(k).saturating_sub(1) } else { k };
+        // Down to one that stands by itself, and back. (What is passed is so from then on, which ends a
+        // ring too.)
         chain.clear();
         let mut i = first;
-        while let Some(item) = items.get(i).filter(|item| item.on != 0) {
+        while let Some(item) = items.get_mut(i).filter(|item| item.on != 0) {
             fuel.spend(1)?;
-            crate::push(&mut chain, i)?;
-            if chain.len() > items.len() {
-                break;
-            }
-            let Some(next) = i.checked_add_signed(item.on) else { break };
+            let on = std::mem::take(&mut item.on);
+            push(&mut chain, (i, on))?;
+            let Some(next) = i.checked_add_signed(on) else { break };
             i = next;
         }
-        while let Some(i) = chain.pop() {
+        while let Some((i, on)) = chain.pop() {
             let Some(&item) = items.get(i) else { continue };
-            let Some(base) = i.checked_add_signed(item.on) else { continue };
+            let Some(base) = i.checked_add_signed(on) else { continue };
             let Some(&under) = items.get(base) else { continue };
             let Some(slot) = items.get_mut(i) else { continue };
-            slot.on = 0;
             slot.offset.1 = slot.offset.1.saturating_add(under.offset.1);
             if !item.linked {
                 slot.offset.0 = slot.offset.0.saturating_add(under.offset.0);

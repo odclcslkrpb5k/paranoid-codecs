@@ -387,6 +387,7 @@ fn with(own: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
         })
         .collect();
     tables.extend(own.iter().map(|(tag, table)| (**tag, table.clone())));
+    tables.sort();
     let mut out =
         [&[0, 1, 0, 0][..], &u16::try_from(tables.len()).unwrap().to_be_bytes(), &[0; 6]].concat();
     let mut at = 12 + 16 * tables.len();
@@ -670,4 +671,439 @@ fn kerning_varies_with_the_font() {
         seen.push(ours);
     }
     assert_ne!(seen[0], seen[1]);
+}
+
+/// A table: its words, and the tables that some of them are the offsets of.
+#[derive(Default, Clone)]
+struct Tree {
+    words: Vec<u16>,
+    under: Vec<(usize, Tree)>,
+}
+
+impl Tree {
+    fn of(words: &[u16]) -> Self {
+        Self { words: words.to_vec(), under: Vec::new() }
+    }
+
+    /// Adds a word that says where `under` is.
+    fn to(mut self, under: Tree) -> Self {
+        self.under.push((self.words.len(), under));
+        self.words.push(0);
+        self
+    }
+
+    fn all(self, under: impl IntoIterator<Item = Tree>) -> Self {
+        under.into_iter().fold(self, Self::to)
+    }
+
+    fn and(mut self, words: &[u16]) -> Self {
+        self.words.extend(words);
+        self
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut out = words(&self.words);
+        for (at, under) in &self.under {
+            let offset = u16::try_from(out.len()).unwrap();
+            out[at * 2..at * 2 + 2].copy_from_slice(&offset.to_be_bytes());
+            out.extend(under.bytes());
+        }
+        out
+    }
+}
+
+/// Fonts made up at random, of few glyphs, so that rules meet what they are for.
+struct Chance(u64);
+
+/// Glyphs that text and rules are made of; rules may make others.
+const FEW: u16 = 9;
+const GLYPHS: u16 = 24;
+
+impl Chance {
+    fn below(&mut self, end: u16) -> u16 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        ((self.0 >> 20) % u64::from(end)) as u16
+    }
+
+    fn one_in(&mut self, n: u16) -> bool {
+        self.below(n) == 0
+    }
+
+    fn some(&mut self, most: u16, mut each: impl FnMut(&mut Self) -> u16) -> Vec<u16> {
+        (0..self.below(most + 1)).map(|_| each(self)).collect()
+    }
+
+    fn glyph(&mut self) -> u16 {
+        1 + if self.one_in(4) { self.below(GLYPHS - 1) } else { self.below(FEW) }
+    }
+
+    fn set(&mut self) -> Vec<u16> {
+        let part = 2 + self.below(3);
+        let mut set: Vec<u16> = (1..GLYPHS).filter(|_| !self.one_in(part)).collect();
+        if set.is_empty() {
+            set.push(1);
+        }
+        set
+    }
+
+    fn coverage(&mut self, set: &[u16]) -> Tree {
+        if self.one_in(2) {
+            return Tree::of(&[1, set.len() as u16]).and(set);
+        }
+        let mut ranges: Vec<[u16; 3]> = Vec::new();
+        for (i, &glyph) in (0..).zip(set) {
+            match ranges.last_mut() {
+                Some(range) if range[1] + 1 == glyph => range[1] = glyph,
+                _ => ranges.push([glyph, glyph, i]),
+            }
+        }
+        Tree::of(&[2, ranges.len() as u16]).and(&ranges.concat())
+    }
+
+    fn any_coverage(&mut self) -> Tree {
+        let set = self.set();
+        self.coverage(&set)
+    }
+
+    fn classes(&mut self, count: u16) -> Tree {
+        let from = 1 + self.below(3);
+        let all: Vec<u16> = (from..GLYPHS).map(|_| self.below(count)).collect();
+        if self.one_in(2) {
+            return Tree::of(&[1, from, all.len() as u16]).and(&all);
+        }
+        let ranges: Vec<[u16; 3]> =
+            (from..).zip(all).filter(|v| v.1 != 0).map(|(glyph, c)| [glyph, glyph, c]).collect();
+        Tree::of(&[2, ranges.len() as u16]).and(&ranges.concat())
+    }
+
+    fn number(&mut self) -> u16 {
+        self.below(400).wrapping_sub(200)
+    }
+
+    fn anchor(&mut self) -> Tree {
+        let (x, y) = (self.number(), self.number());
+        match self.below(3) {
+            0 => Tree::of(&[1, x, y]),
+            1 => Tree::of(&[2, x, y, 0]),
+            _ => Tree::of(&[3, x, y, 0, 0]),
+        }
+    }
+
+    /// Lookups to do at places of a match: of those further on in the list only.
+    fn calls(&mut self, (own, all): (u16, u16)) -> Vec<u16> {
+        let count = if own + 1 < all { self.below(4) } else { 0 };
+        (0..count).flat_map(|_| [self.below(4), own + 1 + self.below(all - own - 1)]).collect()
+    }
+
+    /// A rule of glyphs or classes, after its first.
+    fn rule(&mut self, chained: bool, most: u16, at: (u16, u16)) -> Tree {
+        let mut v = |c: &mut Self| if most == 0 { c.glyph() } else { c.below(most) };
+        let input = self.some(2, &mut v);
+        let (back, ahead) = (self.some(2, &mut v), self.some(2, &mut v));
+        let calls = self.calls(at);
+        let (count, called) = (input.len() as u16 + 1, calls.len() as u16 / 2);
+        if chained {
+            let tree = Tree::of(&[back.len() as u16]).and(&back).and(&[count]).and(&input);
+            tree.and(&[ahead.len() as u16]).and(&ahead).and(&[called]).and(&calls)
+        } else {
+            Tree::of(&[count, called]).and(&input).and(&calls)
+        }
+    }
+
+    fn context(&mut self, chained: bool, at: (u16, u16)) -> Tree {
+        let rules = |c: &mut Self, most: u16| {
+            let count = 1 + c.below(3);
+            Tree::of(&[count]).all((0..count).map(|_| c.rule(chained, most, at)))
+        };
+        match self.below(3) {
+            0 => {
+                let set = self.set();
+                let sets: Vec<Tree> = set.iter().map(|_| rules(self, 0)).collect();
+                Tree::of(&[1]).to(self.coverage(&set)).and(&[sets.len() as u16]).all(sets)
+            }
+            1 => {
+                let tree = Tree::of(&[2]).to(self.any_coverage());
+                let kinds = if chained { 3 } else { 1 };
+                let tree = tree.all((0..kinds).map(|_| self.classes(3)));
+                tree.and(&[3]).all((0..3).map(|_| rules(self, 3)))
+            }
+            _ => {
+                let list = |c: &mut Self, least: u16| -> Vec<Tree> {
+                    (0..least + c.below(3)).map(|_| c.any_coverage()).collect()
+                };
+                let (input, back, ahead) = (list(self, 1), list(self, 0), list(self, 0));
+                let calls = self.calls(at);
+                let (count, called) = (input.len() as u16, calls.len() as u16 / 2);
+                if chained {
+                    let tree = Tree::of(&[3, back.len() as u16]).all(back).and(&[count]).all(input);
+                    tree.and(&[ahead.len() as u16]).all(ahead).and(&[called]).and(&calls)
+                } else {
+                    Tree::of(&[3, count, called]).all(input).and(&calls)
+                }
+            }
+        }
+    }
+
+    /// A part of a lookup for forms.
+    fn forms(&mut self, kind: u16, at: (u16, u16)) -> Tree {
+        let set = self.set();
+        let count = set.len() as u16;
+        let cover = self.coverage(&set);
+        match kind {
+            1 if self.one_in(2) => Tree::of(&[1]).to(cover).and(&[self.below(4).wrapping_sub(1)]),
+            1 => Tree::of(&[2]).to(cover).and(&[count]).and(&set.map_with(self, Self::glyph)),
+            2 | 3 => {
+                let least = kind - 2;
+                let lists = set.iter().map(|_| {
+                    let mut all = self.some(3, Self::glyph);
+                    if all.len() < usize::from(least) {
+                        all.push(1);
+                    }
+                    Tree::of(&[all.len() as u16]).and(&all)
+                });
+                let lists: Vec<Tree> = lists.collect();
+                Tree::of(&[1]).to(cover).and(&[count]).all(lists)
+            }
+            4 => {
+                let one = |c: &mut Self| {
+                    let rest = c.some(2, Self::glyph);
+                    Tree::of(&[c.glyph(), rest.len() as u16 + 1]).and(&rest)
+                };
+                let lists: Vec<Tree> = (0..count)
+                    .map(|_| {
+                        let count = 1 + self.below(3);
+                        Tree::of(&[count]).all((0..count).map(|_| one(self)))
+                    })
+                    .collect();
+                Tree::of(&[1]).to(cover).and(&[count]).all(lists)
+            }
+            5 | 6 => self.context(kind == 6, at),
+            _ => {
+                let sides = [self.below(3), self.below(3)];
+                let tree = Tree::of(&[1]).to(cover);
+                let tree = sides.into_iter().fold(tree, |tree, len| {
+                    tree.and(&[len]).all((0..len).map(|_| self.any_coverage()))
+                });
+                tree.and(&[count]).and(&set.map_with(self, Self::glyph))
+            }
+        }
+    }
+
+    fn values(&mut self, format: u16) -> Vec<u16> {
+        let own = (0..(format & 15).count_ones()).map(|_| self.number()).collect::<Vec<_>>();
+        [own, vec![0; (format & 0xF0).count_ones() as usize]].concat()
+    }
+
+    fn format(&mut self) -> u16 {
+        self.below(16) | if self.one_in(4) { self.below(16) << 4 } else { 0 }
+    }
+
+    /// A part of a lookup for places.
+    fn places(&mut self, kind: u16, at: (u16, u16)) -> Tree {
+        let set = self.set();
+        let count = set.len() as u16;
+        let cover = self.coverage(&set);
+        match kind {
+            1 => {
+                let (one, format) = (self.one_in(2), self.format());
+                let tree = Tree::of(&[if one { 1 } else { 2 }]).to(cover).and(&[format]);
+                if one {
+                    return tree.and(&self.values(format));
+                }
+                (0..count).fold(tree.and(&[count]), |tree, _| tree.and(&self.values(format)))
+            }
+            2 => {
+                let formats = [self.format(), if self.one_in(2) { 0 } else { self.format() }];
+                if self.one_in(2) {
+                    let sets: Vec<Tree> = (0..count)
+                        .map(|_| {
+                            let seconds = self.set();
+                            let tree = Tree::of(&[seconds.len() as u16]);
+                            seconds.into_iter().fold(tree, |tree, second| {
+                                let values = formats.map(|format| self.values(format)).concat();
+                                tree.and(&[second]).and(&values)
+                            })
+                        })
+                        .collect();
+                    return Tree::of(&[1]).to(cover).and(&formats).and(&[count]).all(sets);
+                }
+                let tree = Tree::of(&[2]).to(cover).and(&formats);
+                let tree = tree.to(self.classes(3)).to(self.classes(4)).and(&[3, 4]);
+                (0..12).fold(tree, |tree, _| {
+                    tree.and(&formats.map(|format| self.values(format)).concat())
+                })
+            }
+            3 => {
+                let tree = Tree::of(&[1]).to(cover).and(&[count]);
+                (0..count * 2).fold(tree, |tree, _| match self.below(5) {
+                    0 => tree.and(&[0]),
+                    _ => tree.to(self.anchor()),
+                })
+            }
+            4..=6 => {
+                let under = self.set();
+                let marks = set.iter().fold(Tree::of(&[count]), |tree, _| {
+                    tree.and(&[self.below(2)]).to(self.anchor())
+                });
+                let row = |c: &mut Self, tree: Tree| tree.to(c.anchor()).to(c.anchor());
+                let bases = under.iter().fold(Tree::of(&[under.len() as u16]), |tree, _| {
+                    if kind == 5 {
+                        let parts = 1 + self.below(3);
+                        tree.to((0..parts).fold(Tree::of(&[parts]), |tree, _| row(self, tree)))
+                    } else {
+                        row(self, tree)
+                    }
+                });
+                Tree::of(&[1]).to(cover).to(self.coverage(&under)).and(&[2]).to(marks).to(bases)
+            }
+            _ => self.context(kind == 8, at),
+        }
+    }
+
+    /// `GSUB` or `GPOS`: some lookups asked for, and some that only others call.
+    fn layout(&mut self, forms: bool) -> Vec<u8> {
+        let (asked, all) = (1 + self.below(4), 6);
+        let kinds = if forms { 8 } else { 9 };
+        let extension = if forms { 7 } else { 9 };
+        let lookups = (0..all).map(|own| {
+            let mut kind = 1 + self.below(kinds);
+            if kind == extension || (forms && kind == 8 && own >= asked) {
+                kind = 1;
+            }
+            // (Of a lookup of several parts for marks on letters HarfBuzz looks for the letter once, by the
+            // first part's list, and so passes over some that are in the second's.)
+            let marks = !forms && (kind == 4 || kind == 5);
+            let count = if marks { 1 } else { 1 + self.below(2) };
+            let parts: Vec<Tree> = (0..count)
+                .map(|_| {
+                    let at = (own, all);
+                    if forms { self.forms(kind, at) } else { self.places(kind, at) }
+                })
+                .collect();
+            let looks_past = [0, 0, 0, 2, 4, 8, 8, 0x100, 0x200, 0x10][usize::from(self.below(10))];
+            let flags = looks_past | self.below(2);
+            let extended = self.one_in(6);
+            let tree = Tree::of(&[if extended { extension } else { kind }, flags, count]);
+            let tree = tree.all(parts.into_iter().map(|part| {
+                if !extended {
+                    return part;
+                }
+                // (Its offset has two words, the second of which is all there is to so small a table.)
+                Tree::of(&[1, kind, 0]).to(part)
+            }));
+            if flags & 0x10 != 0 { tree.and(&[self.below(2)]) } else { tree }
+        });
+        let lookups = lookups.collect::<Vec<_>>();
+        let list = Tree::of(&[all]).all(lookups);
+        // Two features, which may ask for the same.
+        let tags: [[u16; 2]; 2] = if forms {
+            [[0x6361, 0x6C74], [0x6C69, 0x6761]]
+        } else {
+            [[0x6B65, 0x726E], [0x6D61, 0x726B]]
+        };
+        let features = tags.into_iter().fold(Tree::of(&[2]), |tree, tag| {
+            let own: Vec<u16> = (0..asked).filter(|_| !self.one_in(3)).collect();
+            tree.and(&tag).to(Tree::of(&[0, own.len() as u16]).and(&own))
+        });
+        let language = Tree::of(&[0, 0xFFFF, 2, 0, 1]);
+        let scripts = Tree::of(&[1, 0x4446, 0x4C54])
+            .to(Tree { words: vec![0, 0], under: vec![(0, language)] });
+        Tree::of(&[1, 0]).to(scripts).to(features).to(list).bytes()
+    }
+
+    /// `GDEF`: which are letters, ligatures and marks, the marks' own classes, and sets of them.
+    fn kinds(&mut self) -> Vec<u8> {
+        let kinds: Vec<u16> =
+            (1..GLYPHS).map(|_| [1, 1, 1, 0, 2, 3, 3, 3][usize::from(self.below(8))]).collect();
+        let kinds = Tree::of(&[1, 1, GLYPHS - 1]).and(&kinds);
+        let (own, sets) = (self.classes(3), [self.any_coverage(), self.any_coverage()]);
+        // (Offsets of two words, the first of which is 0.)
+        let sets = sets.into_iter().fold(Tree::of(&[1, 2]), |tree, set| tree.and(&[0]).to(set));
+        Tree::of(&[1, 2]).to(kinds).and(&[0, 0]).to(own).to(sets).bytes()
+    }
+}
+
+trait MapWith {
+    fn map_with(&self, chance: &mut Chance, each: impl Fn(&mut Chance) -> u16) -> Vec<u16>;
+}
+
+impl MapWith for Vec<u16> {
+    fn map_with(&self, chance: &mut Chance, each: impl Fn(&mut Chance) -> u16) -> Vec<u16> {
+        self.iter().map(|_| each(chance)).collect()
+    }
+}
+
+/// Fonts of every kind of rule there is, and texts in them, as `HarfBuzz` has them.
+#[test]
+fn made_up_fonts_are_shaped_as_harfbuzz_shapes_them() {
+    let fonts: u64 = std::env::var("FONTS").map_or(150, |v| v.parse().unwrap());
+    let first: u64 = std::env::var("FIRST").map_or(1, |v| v.parse().unwrap());
+    let folder = std::env::temp_dir().join(format!("paranoid-font-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut wrong = Vec::new();
+    for seed in first..first + fonts {
+        let mut chance = Chance(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let widths: Vec<u16> = (0..64).flat_map(|i| [500 + 10 * i, 0]).collect();
+        let mut tables: Vec<(&[u8; 4], Vec<u8>)> = vec![
+            (b"hhea", table(36, &[(0, 1), (34, 64)])),
+            (b"hmtx", words(&widths)),
+            (b"GDEF", chance.kinds()),
+        ];
+        // (One of the two is often enough, and easier to see through.)
+        let which = chance.below(3);
+        if which != 0 {
+            tables.push((b"GSUB", chance.layout(true)));
+        }
+        if which != 1 {
+            tables.push((b"GPOS", chance.layout(false)));
+        }
+        let font = with(&tables);
+        let path = folder.join(format!("{seed}.ttf"));
+        std::fs::write(&path, &font).unwrap();
+        let lines: Vec<String> = (0..60)
+            .map(|_| {
+                let len = 1 + chance.below(9);
+                (0..len)
+                    .map(|_| match chance.below(30) {
+                        0 => '\u{200C}',
+                        1 => '\u{200D}',
+                        _ => char::from_u32(0xE000 + u32::from(1 + chance.below(FEW))).unwrap(),
+                    })
+                    .collect()
+            })
+            .collect();
+        let face = Face::parse(&font, 0).unwrap();
+        for backward in [false, true] {
+            let script = if backward { *b"thaa" } else { *b"latn" };
+            let how = Shaping { script, backward, ..PLAIN };
+            let theirs = harfbuzz(path.to_str().unwrap(), &lines, how);
+            let plain =
+                |all: Vec<Seen>| all.into_iter().map(|g| (g.0, g.2, g.3)).collect::<Vec<_>>();
+            for (line, theirs) in lines.iter().zip(theirs) {
+                let (ours, theirs) = (plain(ours(&face, line, how)), plain(theirs));
+                if ours != theirs {
+                    let line: Vec<u32> = line.chars().map(|c| u32::from(c) & 0xFFF).collect();
+                    wrong.push((
+                        seed,
+                        backward,
+                        line.len(),
+                        format!("{line:?}\n  ours   {ours:?}\n  theirs {theirs:?}"),
+                    ));
+                }
+            }
+        }
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+    wrong.sort_by_key(|one| one.2);
+    let mut seeds: Vec<u64> = wrong.iter().map(|one| one.0).collect();
+    seeds.sort_unstable();
+    seeds.dedup();
+    let shown: Vec<String> = wrong
+        .iter()
+        .take(6)
+        .map(|(seed, back, _, what)| format!("font {seed}, backward {back}: {what}"))
+        .collect();
+    assert!(wrong.is_empty(), "{} in fonts {seeds:?}\n{}", wrong.len(), shown.join("\n"));
 }

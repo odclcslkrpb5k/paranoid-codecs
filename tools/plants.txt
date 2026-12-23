@@ -142,6 +142,8 @@ vector_unseen_dashes_cut|tests|FAIL .* (endless_dashes|dashes_out_of_sight)
 svg_values_without_end|tests|FAIL .* no_drawing_takes_memory
 vector_overlaps_added_up|tests|FAIL .* what_lies_over_itself_is_no_thicker
 svg_layer_part_forgotten|tests|FAIL .* groups_within_groups_are_seen
+font_letter_after_a_gone_one_skipped|tests|FAIL .* made_up_fonts
+font_marks_of_two_parts_joined|tests|FAIL .* made_up_fonts
 font_features_free|tests|FAIL .* a_lookup_asked_for_often_is_done_once
 font_components_free|tests|FAIL .* components_are_paid_for_however_little_they_draw
 font_accent_by_the_wrong_number|tests|FAIL .* an_accented_glyph_is_composed_from_two

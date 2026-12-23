@@ -38,6 +38,9 @@ let glyphs = face.shape(&text, how, &mut fuel)?;        // each in its place, as
   from its layers and paints (`COLR`), at most a megabyte. *Why:* gradients, masks and blending are then
   drawn by what draws them already, within the limits it has. A gradient round a point, which SVG lacks, is its
   first colour, and the picture says it is not whole.
+- **Fonts made up at random are shaped as HarfBuzz shapes them,** every kind of rule in both directions
+  (`tests/shaping.rs`; `FONTS=8000 FIRST=1` for more). *Why:* real fonts use few of the rules there are; eight mistakes
+  were in the others.
 - **Tests:** written fonts read back by encoders of the tests' own, made from the specifications: every
   form of point, composite transform, character map and charstring operator; damaged and arbitrary bytes;
   and a real font. Shaping is compared with HarfBuzz's (`hb-shape`, in the build image) for every pair of
