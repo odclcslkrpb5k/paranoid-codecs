@@ -121,3 +121,59 @@ fn work_is_paid_for_before_it_is_done() {
     assert_eq!(with(200), Err(Error::WorkLimit));
     assert_eq!(with(100), Err(Error::WorkLimit));
 }
+
+#[test]
+fn a_png_in_an_icon_is_paid_for_as_well() {
+    // A bitmap of four by four, and a PNG of three by two.
+    let data = include_bytes!("../../../fuzz/seeds/ico/both");
+    let info = probe(data, Limits::default()).unwrap();
+    assert_eq!(info.best(None), info.entries.first());
+    assert_eq!(info.best(Some((3, 5))), info.entries.first());
+    let png = info.entries.last().unwrap();
+    assert_eq!((png.width, png.height, png.bits), (3, 2, 32));
+    assert_eq!(info.best(Some((3, 2))), Some(png));
+    let mut work = 0;
+    let image = decode_entry(data, png, Limits::default(), &mut work).unwrap();
+    assert!(image.complete);
+    let with = |max_work| decode_entry(data, png, Limits { max_work, ..Limits::default() }, &mut 0);
+    assert_eq!(with(work), Ok(image));
+    assert_eq!(with(work - 1), Err(Error::WorkLimit));
+}
+
+#[test]
+fn the_list_is_paid_for_and_holds_only_pictures() {
+    let two = icon(1, &[bitmap(4, 40), bitmap(8, 80)]);
+    let with = |max_work| probe(&two, Limits { max_work, ..Limits::default() }).map(|_| ());
+    assert_eq!((with(128), with(127)), (Ok(()), Err(Error::WorkLimit)));
+    // Never more work than there may be, wherever it ends.
+    for max_work in 0..600 {
+        let mut work = 0;
+        let limits = Limits { max_work, ..Limits::default() };
+        assert!(decode_metered(&two, None, limits, &mut work).is_ok() || work <= max_work);
+        assert!(work <= max_work, "{work} of {max_work}");
+    }
+    // PNGs that say they are nothing wide, or nothing high.
+    for (width, height) in [(0u8, 9u8), (9, 0)] {
+        let sides = [0, 0, 0, width, 0, 0, 0, height];
+        let nothing = [&b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"[..], &sides].concat();
+        let info = probe(&icon(1, &[nothing, bitmap(4, 40)]), Limits::default()).unwrap();
+        assert_eq!(info.entries.len(), 1);
+    }
+    // The beginning of a cursor is one too; that of something else is not.
+    for (start, good) in
+        [(&[0, 0, 2][..], true), (&[0, 0, 1, 0, 1], true), (&[0, 0, 3], false), (&[2], false)]
+    {
+        let expected =
+            if good { Error::Truncated } else { Error::Corrupt("it does not begin as one") };
+        assert_eq!(probe(start, Limits::default()), Err(expected), "{start:?}");
+    }
+}
+
+#[test]
+fn errors_say_what_they_are() {
+    let large = Error::TooLarge { width: 71, height: 72 }.to_string();
+    assert!(large.contains("71") && large.contains("72"), "{large}");
+    assert!(Error::Corrupt("this").to_string().ends_with("this"));
+    assert!(Error::Unsupported("that").to_string().ends_with("that"));
+    assert_ne!(Error::Truncated.to_string(), Error::WorkLimit.to_string());
+}

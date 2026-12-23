@@ -64,7 +64,7 @@ fn what_is_none_is_refused() {
         b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 5\nMAXVAL 1\nENDHDR\n",
         b"P7\nWIDTH 1\nHEIGHT 1\nDEPTH 0\nMAXVAL 1\nENDHDR\n",
         b"P7\nWIDTH 1\nHEIGHT 1\nMAXVAL 1\nENDHDR\n",
-        b"P7\nWIDTH 1\nLENGTH 1\nENDHDR\n",
+        b"P7\nWIDTH 1\nLENGTH 1\nHEIGHT 1\nDEPTH 1\nMAXVAL 1\nENDHDR\n",
     ] {
         assert!(matches!(is(wrong), Err(Error::Corrupt(_))), "{}", wrong.escape_ascii());
     }
@@ -86,4 +86,12 @@ fn limits_are_applied_before_anything_is_made() {
     assert_eq!(with(20, 200, work), Ok(()));
     assert_eq!((with(19, 200, work), with(20, 199, work)), (large, large));
     assert_eq!(with(20, 200, work.wrapping_sub(1)), Err(Error::WorkLimit));
+}
+
+#[test]
+fn errors_say_what_they_are() {
+    let large = Error::TooLarge { width: 71, height: 72 }.to_string();
+    assert!(large.contains("71") && large.contains("72"), "{large}");
+    assert!(Error::Corrupt("this").to_string().ends_with("this"));
+    assert_ne!(Error::Truncated.to_string(), Error::WorkLimit.to_string());
 }

@@ -165,10 +165,49 @@ fn limits_are_applied_before_anything_is_made() {
     assert_eq!(with(20, 200, work), Ok(()));
     assert_eq!((with(19, 200, work), with(20, 199, work)), (large, large));
     assert_eq!(with(20, 200, work - 1), Err(Error::WorkLimit));
+    // One that is higher than it is wide.
+    let tall = file((2, 3), 24, 0, &[], &[]);
+    let side = |max_side| decode(&tall, Limits { max_side, ..Limits::default() }).is_ok();
+    assert_eq!((side(1), side(2), side(3)), (false, false, true));
     let icon = decode_icon(
         &bitmap((20, 20), 24, 0, &[], &[]),
         Limits { max_work: work / 2, ..Limits::default() },
         &mut 0,
     );
     assert_eq!(icon, Err(Error::WorkLimit));
+}
+
+#[test]
+fn alpha_that_is_nought_all_over_is_none() {
+    let masks = [0xFF_0000u32, 0xFF00, 0xFF, 0xFF00_0000].map(u32::to_le_bytes).concat();
+    let of = |pixels: &[u8]| read(&file((2, 1), 32, 6, &masks, pixels)).raster.samples().to_vec();
+    assert_eq!(of(&[1, 2, 3, 0, 4, 5, 6, 0]), [3, 2, 1, 255, 6, 5, 4, 255]);
+    assert_eq!(of(&[1, 2, 3, 0, 4, 5, 6, 1]), [3, 2, 1, 0, 6, 5, 4, 1]);
+    // An icon's fourth byte is no alpha when it is a colour.
+    let masks = [0xFF00_0000u32, 0xFF00_0000, 0xFF00].map(u32::to_le_bytes).concat();
+    let data = bitmap((1, 2), 32, 3, &masks, &[1, 2, 3, 4, 0, 0, 0, 0]);
+    let icon = decode_icon(&data, Limits::default(), &mut 0).unwrap();
+    assert_eq!(icon.raster.samples(), [4, 4, 2, 255]);
+}
+
+#[test]
+fn runs_are_whole_when_their_rows_are() {
+    // The last row ends, and nothing says that this is the end.
+    let runs = [2, 1, 0, 0, 2, 2, 0, 0];
+    assert!(read(&file((2, 2), 8, 1, &COLOURS, &runs)).complete);
+    assert!(!read(&file((2, 2), 8, 1, &COLOURS, &runs[..6])).complete);
+    // Without any palette there is no colour to show.
+    assert!(!read(&file((2, 2), 8, 1, &[], &runs)).complete);
+    // What OS/2 calls runs of 24 bits is a JPEG to Windows.
+    let jpeg = decode(&file((1, 1), 24, 4, &[], &[1, 2, 3, 0]), Limits::default());
+    assert_eq!(jpeg, Err(Error::Unsupported("a JPEG or a PNG inside")));
+}
+
+#[test]
+fn errors_say_what_they_are() {
+    let large = Error::TooLarge { width: 71, height: 72 }.to_string();
+    assert!(large.contains("71") && large.contains("72"), "{large}");
+    assert!(Error::Corrupt("this").to_string().ends_with("this"));
+    assert!(Error::Unsupported("that").to_string().ends_with("that"));
+    assert_ne!(Error::Truncated.to_string(), Error::WorkLimit.to_string());
 }

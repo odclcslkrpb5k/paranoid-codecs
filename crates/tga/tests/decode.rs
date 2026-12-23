@@ -77,6 +77,9 @@ fn alpha_is_what_the_file_says_of_it() {
     assert_eq!(read(&one(1).bytes()).raster.samples(), [0, 0, 255, 255, 0, 255, 0, 0]);
     assert_eq!(read(&one(0).bytes()).raster.samples(), [0, 0, 255, 0, 255, 0]);
     assert_eq!(read(&foot(&one(1).bytes(), 0)).raster.channels(), Channels::RGB);
+    // Of 15 bits there is none.
+    let fifteen = File { bits: 15, ..one(1) }.bytes();
+    assert_eq!(read(&fifteen).raster.samples(), [0, 0, 255, 0, 255, 0]);
 }
 
 #[test]
@@ -163,4 +166,29 @@ fn limits_are_applied_before_anything_is_made() {
     assert_eq!(with(3, 6, work), Ok(()));
     assert_eq!((with(2, 6, work), with(3, 5, work)), (large, large));
     assert_eq!(with(3, 6, work - 1), Err(Error::WorkLimit));
+    // One that is higher than it is wide.
+    let tall = File { size: (2, 3), ..six(0) }.bytes();
+    let side = |max_side| decode(&tall, Limits { max_side, ..Limits::default() }).is_ok();
+    assert_eq!((side(1), side(2), side(3)), (false, false, true));
+}
+
+#[test]
+fn a_place_that_is_nought_says_nothing_of_alpha() {
+    // The end says that nothing is said, by a place of 0; and the byte that would be read from there is 0.
+    let mut pixels = [1, 2, 3, 0].repeat(200);
+    *pixels.get_mut(3).unwrap() = 128;
+    let data = File { kind: 2, size: (200, 1), bits: 32, how: 8, palette: None, pixels }.bytes();
+    assert_eq!(data.get(494), Some(&0));
+    let data = [&data[..], &[0; 8], b"TRUEVISION-XFILE.\0"].concat();
+    let image = read(&data);
+    assert_eq!(image.raster.channels(), Channels::RGBA);
+    assert_eq!(image.raster.samples().get(..4), Some(&[3, 2, 1, 128][..]));
+}
+
+#[test]
+fn errors_say_what_they_are() {
+    let large = Error::TooLarge { width: 71, height: 72 }.to_string();
+    assert!(large.contains("71") && large.contains("72"), "{large}");
+    assert!(Error::Corrupt("this").to_string().ends_with("this"));
+    assert_ne!(Error::Truncated.to_string(), Error::WorkLimit.to_string());
 }
