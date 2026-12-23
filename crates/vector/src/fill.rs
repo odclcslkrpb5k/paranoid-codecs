@@ -8,6 +8,8 @@
 use crate::{Error, Meter, Outline, Point, push};
 use paranoid_unicode::sort;
 
+/// Units of work an outline, however small.
+const FILL_WORK: u64 = 256;
 /// Units of work a line, and a line in a row.
 const LINE_WORK: u64 = 16;
 const CROSSING_WORK: u64 = 12;
@@ -86,6 +88,7 @@ pub fn fill(
     meter: &mut Meter,
     mut row: impl FnMut(usize, usize, &[u8], &mut Meter) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    meter.spend(FILL_WORK)?;
     let mut lines = lines(outline, height, meter)?;
     // Only the rows and columns the outline has a part in are looked at.
     let over = |of: fn(f64, f64) -> f64, what: fn(&Line) -> f64| lines.iter().map(what).reduce(of);

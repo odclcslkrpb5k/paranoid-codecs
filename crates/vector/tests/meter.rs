@@ -26,7 +26,7 @@ fn per_unit(drawing: &Drawing) -> (f64, u64) {
         let mut meter = Meter::new(u64::MAX);
         let start = Instant::now();
         let mut outline = drawing.path.flatten(&Transform::IDENTITY, 0.1, &mut meter).unwrap();
-        outline = outline.dashed(&drawing.dashes, 0.0, &mut meter).unwrap();
+        outline = outline.dashed(&drawing.dashes, 0.0, None, &mut meter).unwrap();
         if let Some(stroke) = &drawing.stroke {
             outline = outline.stroked(stroke, 0.1, &mut meter).unwrap();
         }

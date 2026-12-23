@@ -493,9 +493,17 @@ plant_svg_wrong_value_hides_good() {
   # A value that is not known takes the place of one said before it.
   sed -i 's/^        Key::Fill | Key::Stroke => paint(value)\.is_some(),$/        Key::Fill | Key::Stroke => paint(value).is_some() || !value.is_empty(),/' crates/svg/src/style.rs
 }
-plant_svg_named_values_free() {
-  # Named values cost nothing to keep, however many there are.
-  sed -i 's/^        meter\.spend(NAMED_WORK)?;$/        meter.spend(NAMED_WORK \& 1)?;/' crates/svg/src/css.rs
+plant_vector_outlines_without_end() {
+  # An outline may have as many points as there is work for.
+  sed -i 's/^    pub const MAX_POINTS: usize = 1 << 22;$/    pub const MAX_POINTS: usize = 1 << 40;/' crates/vector/src/outline.rs
+}
+plant_vector_unseen_dashes_cut() {
+  # Dashes far outside the picture are cut one by one.
+  sed -i 's/^\( *\)if turns >= 1\.0 {$/\1if turns >= f64::MAX {/' crates/vector/src/outline.rs
+}
+plant_svg_values_without_end() {
+  # A style may give a million elements everything, whatever memory that takes.
+  sed -i 's/^const MAX_VALUES: usize = 1 << 22;$/const MAX_VALUES: usize = 1 << 40;/' crates/svg/src/css.rs
 }
 plant_vector_overlaps_added_up() {
   # A line that goes back over itself is drawn thicker at its edges.

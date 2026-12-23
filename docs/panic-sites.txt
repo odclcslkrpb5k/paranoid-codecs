@@ -148,7 +148,6 @@ paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::paint::Link>>::grow_one -> a
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Asked>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Char>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Coloured>>::grow_one -> alloc::raw_vec::handle_error
-paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Open>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Set>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Span>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <paranoid_svg::canvas::Canvas>::straight -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
@@ -172,6 +171,7 @@ paranoid-svg: paranoid_svg::push::<alloc::borrow::Cow<str>> -> alloc::raw_vec::h
 paranoid-svg: paranoid_svg::push::<paranoid_svg::canvas::Canvas> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_svg::push::<paranoid_svg::filter::Input> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_svg::push::<paranoid_svg::filter::Primitive> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-svg: paranoid_svg::push::<paranoid_svg::text::Open> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_svg::push::<paranoid_svg::text::Piece> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_svg::push::<usize> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_svg::values::push_char -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)

@@ -10,8 +10,12 @@ use paranoid_vector::Meter;
 
 /// Units of work a selector tried on an element, and each part of it.
 const SELECTOR_WORK: u64 = 16;
-/// Units a named value an element is given: so many that they never take more than some 80 MB.
-const NAMED_WORK: u64 = 4096;
+/// Units a named value an element is given.
+const NAMED_WORK: u64 = 64;
+/// The most values, with names of their own and without, that all elements are given together: 80 MB and
+/// 100 MB of them. (There may be a million elements, and a style that gives each of them everything.)
+const MAX_NAMED_VALUES: usize = 1 << 20;
+const MAX_VALUES: usize = 1 << 22;
 
 /// Values with names of their own (CSS Custom Properties 1), as elements say them.
 #[derive(Debug, Default)]
@@ -32,6 +36,9 @@ impl<'s> Named<'s> {
         meter: &mut Meter,
     ) -> Result<(), Error> {
         meter.spend(NAMED_WORK)?;
+        if self.all.len() >= MAX_NAMED_VALUES {
+            return Err(Error::WorkLimit);
+        }
         push(&mut self.all, (element, d.name, weight, d.value))
     }
 
@@ -550,6 +557,9 @@ impl<'s> Given<'s> {
                 // (One that comes to nothing is as if nothing had been said.)
                 let Some(value) = named.resolve(document, i, value, meter)? else { continue };
                 this.asks_around |= value.trim_start().starts_with("context-");
+                if this.all.len() >= MAX_VALUES {
+                    return Err(Error::WorkLimit);
+                }
                 push(&mut this.all, (key, value))?;
             }
             push(&mut this.ranges, (from, this.all.len()))?;

@@ -961,3 +961,37 @@ fn a_group_seen_through_keeps_its_colours() {
         }
     }
 }
+
+#[test]
+fn endless_dashes_are_drawn_as_far_as_they_are_seen() {
+    let line = |dashes: &str| {
+        let line = format!(
+            "<path d='M0 10H1e9' stroke='#000' stroke-width='6' stroke-dasharray='{dashes}'/>"
+        );
+        draw(&svg("width='20' height='20'", &line), Limits::default())
+    };
+    // Finer than any pixel: half of each is covered, or a quarter.
+    for (dashes, share) in [("0.00001 0.00001", 128), ("0.000003 0.000009", 64)] {
+        let (image, work) = line(dashes);
+        let image = image.unwrap();
+        assert!(image.complete && work < 1 << 20, "{work}");
+        for x in 1..19 {
+            assert!(at(&image, x, 10)[3].abs_diff(share) < 6, "{:?}", at(&image, x, 10));
+        }
+    }
+    let (image, work) = line("4 4");
+    let image = image.unwrap();
+    assert!(image.complete && work < 1 << 20, "{work}");
+    assert_eq!([2, 6, 10, 14, 18].map(|x| at(&image, x, 10)[3]), [255, 0, 255, 0, 255]);
+}
+
+#[test]
+fn a_shape_with_too_many_points_is_left_out_and_no_other() {
+    let curves = "C1e6 1e6 -1e6 5 5 5".repeat(20_000);
+    let round = "fill='none' stroke='red' stroke-linejoin='round' stroke-width='1e6'";
+    let after = "<rect width='20' height='20' fill='#008000'/>";
+    let file = svg("width='20' height='20'", &format!("<path {round} d='M0 0{curves}'/>{after}"));
+    let image = draw(&file, Limits { max_work: 1 << 40, ..Limits::default() }).0.unwrap();
+    assert!(!image.complete);
+    assert_eq!(at(&image, 10, 10), GREEN);
+}

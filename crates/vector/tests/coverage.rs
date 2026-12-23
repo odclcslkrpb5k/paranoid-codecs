@@ -251,7 +251,7 @@ fn caps_joins_and_miters_have_their_areas() {
 fn dashes_are_the_pattern_along_the_line() {
     let line = polygon(&[p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0)], false);
     let cut = |outline: &Outline, pattern: &[f64], offset| {
-        let dashed = outline.clone().dashed(pattern, offset, &mut meter()).unwrap();
+        let dashed = outline.clone().dashed(pattern, offset, None, &mut meter()).unwrap();
         let ends: Vec<Vec<(f64, f64)>> = dashed
             .contours()
             .map(|(points, closed)| {
@@ -294,7 +294,7 @@ fn dashes_are_the_pattern_along_the_line() {
     let cuts = cut(&line, &[4.0, 0.0], 0.0);
     assert_eq!((cuts.len(), cuts[1].as_slice()), (5, &[x(4.0), x(8.0)][..]));
     for pattern in [&[][..], &[0.0, 0.0], &[-1.0, 5.0], &[f64::NAN]] {
-        assert_eq!(line.clone().dashed(pattern, 0.0, &mut meter()).unwrap(), line);
+        assert_eq!(line.clone().dashed(pattern, 0.0, None, &mut meter()).unwrap(), line);
     }
     let square = polygon(&[p(0.0, 0.0), p(4.0, 0.0), p(4.0, 4.0), p(0.0, 4.0)], true);
     assert!((square.length() - 16.0).abs() < 1e-9 && (line.length() - 20.0).abs() < 1e-9);
@@ -466,8 +466,11 @@ fn work_ends_a_drawing_at_its_limit() {
     let points = Random(77).points(200, 0.0, SIDE as f64);
     let line = polygon(&points, false);
     let draw = |meter: &mut Meter| -> Result<(), Error> {
-        let stroked =
-            line.clone().dashed(&[1.0], 0.0, meter)?.stroked(&Stroke::default(), 0.1, meter)?;
+        let stroked = line.clone().dashed(&[1.0], 0.0, None, meter)?.stroked(
+            &Stroke::default(),
+            0.1,
+            meter,
+        )?;
         fill(&stroked, Rule::NonZero, (SIDE, SIDE), meter, |_, _, _, _| Ok(()))
     };
     let mut all = meter();
@@ -483,9 +486,9 @@ fn work_ends_a_drawing_at_its_limit() {
         fill(&line, Rule::NonZero, (1000, 1000), &mut meter, |_, _, _, _| Ok(())).unwrap();
         meter.spent
     };
-    // Two such lines, at 4 a pixel, 1000 pixels at 2 to look at, a buffer of 1000, and
-    // little more.
-    assert!((10_900..11_300).contains(&across(0.5)), "{}", across(0.5));
+    // Two such lines, at 4 a pixel, 1000 pixels at 2 to look at, a buffer of 1000, 256 for any
+    // outline, and little more.
+    assert!((11_150..11_550).contains(&across(0.5)), "{}", across(0.5));
     // At a limit just short of the last of it, an error: no row is left out in silence.
     let mut random = Random(0x4242);
     for _ in 0..200 {
@@ -506,6 +509,49 @@ fn work_ends_a_drawing_at_its_limit() {
     // Dashes no line has room for: the work ends them.
     let long = polygon(&[p(0.0, 0.0), p(1e9, 0.0)], false);
     let mut few = Meter::new(1 << 20);
-    assert_eq!(long.dashed(&[1e-6], 0.0, &mut few), Err(Error::WorkLimit));
+    assert_eq!(long.dashed(&[1e-6], 0.0, None, &mut few), Err(Error::WorkLimit));
     assert_ne!(Error::WorkLimit.to_string(), Error::OutOfMemory.to_string());
+}
+
+#[test]
+fn dashes_out_of_sight_cost_nothing_and_the_others_are_where_they_were() {
+    let within = Some((p(-1.0, -1.0), p(31.0, 31.0)));
+    let mut random = Random(0x7E57_DA5E_1234_5679);
+    for i in 0..60 {
+        let points = random.points(4, -4000.0, 4000.0);
+        let mut points: Vec<Point> = points;
+        points.insert(2, p(random.between(0.0, 30.0), random.between(0.0, 30.0)));
+        let line = polygon(&points, i % 2 == 0);
+        let pattern = random.points(1, 0.5, 6.0)[0];
+        let pattern = [pattern.x, pattern.y, 1.5];
+        let cut =
+            |within, meter: &mut Meter| line.clone().dashed(&pattern, 2.0, within, meter).unwrap();
+        let (mut all, mut few) = (meter(), meter());
+        let (whole, part) = (cut(None, &mut all), cut(within, &mut few));
+        assert!(few.spent * 10 < all.spent, "{} of {}", few.spent, all.spent);
+        let shares = |outline: &Outline| {
+            let stroked = outline.stroked(&Stroke::default(), 0.01, &mut meter()).unwrap();
+            covered(&stroked, Rule::NonZero, (30, 30))
+        };
+        // (Rows crowded with dashes out of sight are filled a little less exactly.)
+        let (a, b) = (shares(&whole), shares(&part));
+        assert!(differences(&a, &b, 0.0).0 < 0.03, "{points:?}");
+    }
+}
+
+#[test]
+fn no_outline_has_more_points_than_it_may() {
+    let long = polygon(&[p(0.0, 0.0), p(1e9, 0.0)], false);
+    let mut all = Meter::new(1 << 40);
+    assert_eq!(long.clone().dashed(&[1e-3], 0.0, None, &mut all), Err(Error::TooLarge));
+    assert!(all.spent < 1 << 28);
+    // Nor when it is stroked, or a curve made lines.
+    let dashed = long.dashed(&[400.0], 0.0, None, &mut all).unwrap();
+    let round = Stroke { width: 1e6, cap: Cap::Round, ..Stroke::default() };
+    assert_eq!(dashed.stroked(&round, 0.1, &mut all), Err(Error::TooLarge));
+    let mut path = Path::new();
+    for _ in 0..5000 {
+        path.cubic_to(p(1e9, 0.0), p(0.0, 1e9), p(1.0, 1.0)).unwrap();
+    }
+    assert_eq!(path.flatten(&Transform::IDENTITY, 0.01, &mut all), Err(Error::TooLarge));
 }

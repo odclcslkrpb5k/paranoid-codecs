@@ -104,3 +104,7 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
 - **A value that is wrong is passed over in a style,** and one said before it stands, as CSS has it. Values may have
   names: `var(--name, or this)`, when it is the whole value.
 - **A layer remembers what part of it was painted,** and only that is put on the picture.
+- **Memory does not grow with the work allowed.** A shape of too many points is left out, and what elements are given by
+  styles is counted (`tests/memory.rs` draws the worst files known and looks at what the process took).
+  What the picture's own size takes is the caller's to bound: `Limits::max_pixels`, for each of up to `max_layers`.
+- **Dashes finer than a sixteenth of a pixel are drawn that fine:** the same shade, for less.

@@ -40,6 +40,8 @@ pub enum Error {
     WorkLimit,
     /// Memory could not be reserved.
     OutOfMemory,
+    /// An outline of more points than [`Outline::MAX_POINTS`].
+    TooLarge,
 }
 
 impl fmt::Display for Error {
@@ -47,6 +49,7 @@ impl fmt::Display for Error {
         f.write_str(match self {
             Self::WorkLimit => "the drawing takes too much work",
             Self::OutOfMemory => "out of memory",
+            Self::TooLarge => "a shape has too many points",
         })
     }
 }

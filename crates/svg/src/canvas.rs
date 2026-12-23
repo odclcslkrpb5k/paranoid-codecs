@@ -7,6 +7,8 @@ use crate::effects::{Plane, nearest};
 use crate::gradient::Gradient;
 use paranoid_vector::{Meter, Point, Transform};
 
+/// Units of work a part of a row painted, however short.
+const ROW_WORK: u64 = 16;
 /// Units of work a pixel painted; made or put on another layer; and blended with what is there.
 const PAINT_WORK: u64 = 2;
 const LAYER_WORK: u64 = 4;
@@ -316,7 +318,8 @@ impl Canvas {
             Source::Gradient(gradient, _) => gradient.pixel_work(),
             Source::Pattern(..) => PATTERN_WORK,
         };
-        meter.spend(u64::try_from(len).unwrap_or(u64::MAX).saturating_mul(each))?;
+        let pixels = u64::try_from(len).unwrap_or(u64::MAX);
+        meter.spend(pixels.saturating_mul(each).saturating_add(ROW_WORK))?;
         self.use_part(Area { x: from, y, width: len, height: 1 });
         let row = self.pixels.get_mut(self.area.place(from, y, len)).unwrap_or_default();
         let clip = clip.map(|clip| clip.row(from, y, len));

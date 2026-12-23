@@ -6,7 +6,7 @@ SVG or of colour, so that other projects may use it.
 
 ```rust
 let outline = path.flatten(&transform, 0.1, &mut meter)?       // lines, for curves
-    .dashed(&[4.0, 2.0], 0.0, &mut meter)?
+    .dashed(&[4.0, 2.0], 0.0, None, &mut meter)?
     .stroked(&Stroke { width: 2.0, ..Stroke::default() }, 0.1, &mut meter)?;
 fill(&outline, Rule::NonZero, (width, height), &mut meter, |y, x, shares, _| {
     blend(y, x, shares)                                         // 0 to 255 for each pixel from x on
@@ -19,6 +19,8 @@ fill(&outline, Rule::NonZero, (width, height), &mut meter, |y, x, shares, _| {
   from the left are the winding number. *Why:* an edge at any angle has 256 true levels, for less work
   than sampling. Where edges cross within one pixel, its share is the mean winding held to 1, not the exact
   union.
+- **An outline has four million points at most,** and dashes out of sight are passed over. *Why:* memory needs a bound
+  of its own: a line of 10⁹ in dashes of 10⁻⁵ took 6 GB within the work it was allowed.
 - **A row in which a shape lies over itself is cut up first,** where its lines end and cross, and only the outline
   of what is inside is added. *Why:* a line drawn there and back was as thick as two at its soft edges.
   Of a row with many lines the cuts are even ones, 16 of them.

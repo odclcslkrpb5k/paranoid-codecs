@@ -12,7 +12,14 @@ pub struct Outline {
 }
 
 impl Outline {
+    /// The most points one has: 64 MB of them, and some 300 MB while it is filled. (Work is no bound to
+    /// memory: a file of 100 bytes asked for 6 GB within its work.)
+    pub const MAX_POINTS: usize = 1 << 22;
+
     pub(crate) fn push(&mut self, p: Point) -> Result<(), Error> {
+        if self.points.len() >= Self::MAX_POINTS {
+            return Err(Error::TooLarge);
+        }
         push(&mut self.points, p)
     }
 
@@ -73,11 +80,18 @@ impl Outline {
     }
 
     /// The outline cut into dashes: the `pattern`'s lengths are drawn and left out by turns, beginning
-    /// `offset` into it. As it is when the pattern has no length, or one that is no number.
+    /// `offset` into it. As it is when the pattern has no length, or one that is no number. Of dashes
+    /// that are all outside the box between the two corners `within`, some or all may be left out.
     ///
     /// # Errors
-    /// [`Error::WorkLimit`], [`Error::OutOfMemory`].
-    pub fn dashed(self, pattern: &[f64], offset: f64, meter: &mut Meter) -> Result<Self, Error> {
+    /// [`Error::WorkLimit`], [`Error::OutOfMemory`], [`Error::TooLarge`].
+    pub fn dashed(
+        self,
+        pattern: &[f64],
+        offset: f64,
+        within: Option<(Point, Point)>,
+        meter: &mut Meter,
+    ) -> Result<Self, Error> {
         let whole: f64 = pattern.iter().sum();
         let good = whole.is_finite() && whole > 0.0 && pattern.iter().all(|&dash| dash >= 0.0);
         if !good {
@@ -112,15 +126,29 @@ impl Outline {
             for &p in points.iter().skip(1).chain(closed.then_some(&first)) {
                 meter.spend(POINT_WORK)?;
                 let mut length = p.minus(last).length();
+                // How much of the line is left where it comes into the box, and where it goes out.
+                let (enters, leaves) = seen(last, p, within);
+                let (enters, leaves) = (length * (1.0 - enters), length * (1.0 - leaves));
                 while left < length {
                     meter.spend(POINT_WORK)?;
                     last = last.toward(p, left / length);
                     length -= left;
-                    out.push(last)?;
                     if on {
+                        out.push(last)?;
                         out.end(false)?;
                     }
+                    // Out there whole turns of the pattern are passed over.
+                    let unseen = if length <= leaves { length } else { length - enters };
+                    let turns = (unseen / around).floor();
+                    if turns >= 1.0 {
+                        let over = (turns * around).min(length);
+                        last = last.toward(p, over / length);
+                        length -= over;
+                    }
                     on = !on;
+                    if on {
+                        out.push(last)?;
+                    }
                     left = lengths.next().unwrap_or(around);
                 }
                 left -= length;
@@ -135,4 +163,22 @@ impl Outline {
         }
         Ok(out)
     }
+}
+
+/// The part of the line from `a` to `b` that is in the box between two corners, as shares of its way;
+/// from 1 on if none is.
+fn seen(a: Point, b: Point, within: Option<(Point, Point)>) -> (f64, f64) {
+    let Some((low, high)) = within else { return (0.0, 1.0) };
+    let (mut from, mut to) = (0.0f64, 1.0f64);
+    for (a, b, low, high) in [(a.x, b.x, low.x, high.x), (a.y, b.y, low.y, high.y)] {
+        let way = b - a;
+        if way.abs() > 0.0 {
+            let (one, other) = ((low - a) / way, (high - a) / way);
+            from = from.max(one.min(other));
+            to = to.min(one.max(other));
+        } else if a < low || a > high {
+            return (1.0, 1.0);
+        }
+    }
+    if from < to { (from, to) } else { (1.0, 1.0) }
 }

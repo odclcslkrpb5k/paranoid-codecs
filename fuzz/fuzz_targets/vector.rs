@@ -63,7 +63,7 @@ fn draw(input: &mut Input<'_>, meter: &mut Meter) -> Option<Result<(), Error>> {
     let mut work = || {
         let mut outline = path.flatten(&transform, 0.1, meter)?;
         if how & 64 != 0 {
-            outline = outline.dashed(&dashes, dashes[0], meter)?;
+            outline = outline.dashed(&dashes, dashes[0], None, meter)?;
         }
         if how & 32 != 0 {
             outline = outline.stroked(&stroke, 0.1, meter)?;

@@ -16,6 +16,8 @@ use crate::{Channels, Error, Image, Info, Limits, Raster, Size, push};
 use paranoid_vector::{Meter, Outline, Path, Point, Rule, Stroke, Transform, fill};
 use std::collections::VecDeque;
 
+/// The shortest turn of a pattern of dashes, in pixels. (No eye and no edge tells shorter ones apart.)
+const FINEST_DASHES: f64 = 1.0 / 16.0;
 /// How far, in pixels, lines may be from the curves they stand for.
 pub(crate) const TOLERANCE: f64 = 0.05;
 /// Units of work an element come to.
@@ -662,8 +664,36 @@ impl<'s> Drawing<'s> {
         let Some(ink) = self.ink(style.fill, style.fill_opacity, boxed, place)? else {
             return Ok(());
         };
-        let outline = path.flatten(&place.to_pixels, TOLERANCE, &mut self.meter)?;
+        let flat = path.flatten(&place.to_pixels, TOLERANCE, &mut self.meter);
+        let Some(outline) = self.held(flat)? else { return Ok(()) };
         self.cover(&outline, style.fill_rule, &ink, place)
+    }
+
+    /// An outline; none if it would have too many points, and the drawing is then not whole.
+    pub(crate) fn held(
+        &mut self,
+        outline: Result<Outline, paranoid_vector::Error>,
+    ) -> Result<Option<Outline>, Error> {
+        match outline {
+            Ok(outline) => Ok(Some(outline)),
+            Err(paranoid_vector::Error::TooLarge) => {
+                self.complete = false;
+                Ok(None)
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The box around the picture, and `reach` more, in the space `to_pixels` is from.
+    fn seen(&self, to_pixels: &Transform, reach: f64) -> Option<(Point, Point)> {
+        let back = to_pixels.inverse()?;
+        let side = |v: usize| f64::from(u32::try_from(v).unwrap_or(u32::MAX));
+        let (width, height) = (side(self.side.0), side(self.side.1));
+        let corners = [(0.0, 0.0), (width, 0.0), (0.0, height), (width, height)]
+            .map(|(x, y)| back.apply(Point::new(x, y)));
+        let least = |of: fn(&Point) -> f64| corners.iter().map(of).fold(f64::MAX, f64::min) - reach;
+        let most = |of: fn(&Point) -> f64| corners.iter().map(of).fold(f64::MIN, f64::max) + reach;
+        Some((Point::new(least(|p| p.x), least(|p| p.y)), Point::new(most(|p| p.x), most(|p| p.y))))
     }
 
     pub(crate) fn stroke(
@@ -682,7 +712,8 @@ impl<'s> Drawing<'s> {
         };
         let scale = place.to_pixels.stretch();
         let tolerance = TOLERANCE / scale;
-        let mut outline = path.flatten(&Transform::IDENTITY, tolerance, &mut self.meter)?;
+        let flat = path.flatten(&Transform::IDENTITY, tolerance, &mut self.meter);
+        let Some(mut outline) = self.held(flat)? else { return Ok(()) };
         if let Some(list) = style.dashes {
             let measure = place.measure();
             let mut dashes = Vec::new();
@@ -706,7 +737,21 @@ impl<'s> Drawing<'s> {
                 }
             }
             if by.is_finite() {
-                outline = outline.dashed(&dashes, style.dash_offset * by, &mut self.meter)?;
+                // Those much finer than a pixel are no more than a shade of grey: as many times longer
+                // each as makes them just fine enough, they are the same one.
+                let turn: f64 = dashes.iter().sum();
+                let finer = (FINEST_DASHES / (turn * scale)).ceil();
+                if finer > 1.0 && finer.is_finite() {
+                    for dash in &mut dashes {
+                        *dash *= finer;
+                    }
+                }
+                let reach = style.stroke_width * style.miter_limit.max(2.0);
+                let seen = self.seen(&place.to_pixels, reach);
+                let offset = style.dash_offset * by;
+                let cut = outline.dashed(&dashes, offset, seen, &mut self.meter);
+                let Some(cut) = self.held(cut)? else { return Ok(()) };
+                outline = cut;
             }
         }
         let stroke = Stroke {
@@ -715,7 +760,8 @@ impl<'s> Drawing<'s> {
             join: style.join,
             miter_limit: style.miter_limit,
         };
-        let mut outline = outline.stroked(&stroke, tolerance, &mut self.meter)?;
+        let stroked = outline.stroked(&stroke, tolerance, &mut self.meter);
+        let Some(mut outline) = self.held(stroked)? else { return Ok(()) };
         outline.transform(&place.to_pixels);
         self.cover(&outline, Rule::NonZero, &ink, place)
     }

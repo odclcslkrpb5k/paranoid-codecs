@@ -85,7 +85,8 @@ impl std::error::Error for Error {}
 impl From<paranoid_vector::Error> for Error {
     fn from(e: paranoid_vector::Error) -> Self {
         match e {
-            paranoid_vector::Error::WorkLimit => Self::WorkLimit,
+            // (A shape too large is left out where it is drawn; elsewhere, as in a clip path, it ends the work.)
+            paranoid_vector::Error::WorkLimit | paranoid_vector::Error::TooLarge => Self::WorkLimit,
             paranoid_vector::Error::OutOfMemory => Self::OutOfMemory,
         }
     }
