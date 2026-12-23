@@ -20,6 +20,10 @@ paranoid-pixels = { path = "../crates/pixels" }
 paranoid-inflate = { path = "../crates/inflate" }
 paranoid-lzw = { path = "../crates/lzw" }
 paranoid-png = { path = "../crates/png" }
+paranoid-ico = { path = "../crates/ico" }
+paranoid-bmp = { path = "../crates/bmp" }
+paranoid-tga = { path = "../crates/tga" }
+paranoid-pnm = { path = "../crates/pnm" }
 paranoid-qoi = { path = "../crates/qoi" }
 paranoid-webp = { path = "../crates/webp" }
 paranoid-gif = { path = "../crates/gif" }
@@ -54,6 +58,34 @@ doc = false
 [[bin]]
 name = "png"
 path = "fuzz_targets/png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ico"
+path = "fuzz_targets/ico.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bmp"
+path = "fuzz_targets/bmp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tga"
+path = "fuzz_targets/tga.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pnm"
+path = "fuzz_targets/pnm.rs"
 test = false
 doc = false
 bench = false

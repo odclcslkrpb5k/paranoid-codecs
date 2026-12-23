@@ -85,6 +85,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-bmp"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
 name = "paranoid-ccitt"
 version = "0.1.0"
 
@@ -94,16 +101,20 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "miniz_oxide",
+ "paranoid-bmp",
  "paranoid-ccitt",
  "paranoid-font",
  "paranoid-gif",
+ "paranoid-ico",
  "paranoid-inflate",
  "paranoid-jpeg",
  "paranoid-lzw",
  "paranoid-pixels",
  "paranoid-png",
+ "paranoid-pnm",
  "paranoid-qoi",
  "paranoid-svg",
+ "paranoid-tga",
  "paranoid-tiff",
  "paranoid-vector",
  "paranoid-webp",
@@ -123,6 +134,15 @@ version = "0.1.0"
 dependencies = [
  "paranoid-lzw",
  "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-ico"
+version = "0.1.0"
+dependencies = [
+ "paranoid-bmp",
+ "paranoid-pixels",
+ "paranoid-png",
 ]
 
 [[package]]
@@ -153,6 +173,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-pnm"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
 name = "paranoid-qoi"
 version = "0.1.0"
 dependencies = [
@@ -173,6 +200,13 @@ dependencies = [
  "paranoid-vector",
  "paranoid-webp",
  "paranoid-xml",
+]
+
+[[package]]
+name = "paranoid-tga"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
 ]
 
 [[package]]

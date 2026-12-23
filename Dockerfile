@@ -25,7 +25,8 @@ ARG RUSTUP_SHA256=5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24
 #   (libpng, giflib, libtiff and expat, which the conformance tests compile small reference
 #   programs against: tools/reference); libharfbuzz-bin (hb-shape, which paranoid-font's tests
 #   compare its shaping with); libwebp-dev and webp (libwebp, and cwebp, gif2webp and webpmux, which
-#   make the files paranoid-webp's tests read)
+#   make the files paranoid-webp's tests read); netpbm (the reference of paranoid-pnm's tests) and
+#   icoutils (icotool, that of paranoid-ico's)
 # - speed: valgrind (callgrind counts instructions exactly, in a container, with no perf access)
 RUN : paranoid-codecs-dev \
  && apt-get update --error-on=any \
@@ -34,6 +35,7 @@ RUN : paranoid-codecs-dev \
  && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" \
       build-essential pkg-config curl git jq shellcheck libjpeg-turbo-progs valgrind \
       libpng-dev libgif-dev libtiff-dev libexpat1-dev libharfbuzz-bin libwebp-dev webp \
+      netpbm icoutils \
  && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
@@ -99,6 +101,22 @@ RUN : paranoid-codecs-dev \
  && curl -fsSL -o /opt/qoi/qoi.h https://raw.githubusercontent.com/phoboslab/qoi/ffb2d2cb74a1de60819b21b939f7209aa53e91c1/qoi.h \
  && echo "7de6fca1a285b1c20d38f2723dec8b774eb9f144edb9710800a95feeea09375a  /opt/qoi/qoi.h" | sha256sum -c - \
  && chmod -R a+rX /opt/qoi
+
+# stb_image (public domain or MIT), the reference of paranoid-tga's and paranoid-bmp's tests; and BMP Suite
+# (its files are in the public domain, the program that writes them GPL-3: it runs here only), which
+# paranoid-bmp's tests read. Both by commit.
+ARG STB_COMMIT=21866938dc8288aec83f31bb02e655a0d3847cd7
+ARG BMPSUITE_COMMIT=555e43af40c330249234279b6d2bc6162370a2f0
+RUN : paranoid-codecs-dev \
+ && for one in "nothings/stb ${STB_COMMIT} /opt/stb" "jsummers/bmpsuite ${BMPSUITE_COMMIT} /opt/bmpsuite"; do \
+      set -- $one \
+      && git init --quiet "$3" \
+      && git -C "$3" fetch --quiet --depth 1 "https://github.com/$1" "$2" \
+      && git -C "$3" checkout --quiet FETCH_HEAD \
+      && rm -rf "$3/.git" || exit 1; \
+    done \
+ && make --silent -C /opt/bmpsuite \
+ && chmod -R a+rX /opt/stb /opt/bmpsuite
 
 # Unicode's own test of the bidirectional algorithm (Unicode licence), for paranoid-unicode.
 RUN : paranoid-codecs-dev \

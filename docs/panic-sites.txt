@@ -51,6 +51,8 @@ paranoid-font: paranoid_font::vary::changes -> alloc::raw_vec::handle_error (thr
 paranoid-font: paranoid_font::vary::numbers -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-gif: <paranoid_gif::State>::image -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-gif: <paranoid_gif::State>::image -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-ico: paranoid_ico::decode_metered -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-ico: paranoid_ico::list -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-inflate: <paranoid_inflate::Output>::grow_to -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-jpeg features=threads: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::Plane>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-jpeg features=threads: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::ScanPart>>::grow_one -> alloc::raw_vec::handle_error

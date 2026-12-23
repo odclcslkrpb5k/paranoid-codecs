@@ -280,6 +280,36 @@ plant_lzw_string_shifted() {
   # A string's place in the output is one byte late.
   sed -i 's/^        start = out\.pos;$/        start = out.pos.wrapping_add(1);/' crates/lzw/src/lib.rs
 }
+plant_ico_first_failure_final() {
+  # When the best picture of an icon is damaged none is shown.
+  sed -i 's/best(&info\.entries, wanted, &tried)/best(\&info.entries, wanted, \&[])/' crates/ico/src/lib.rs
+}
+plant_ico_smallest_not_covering() {
+  # The picture for a size need cover it only one way.
+  sed -i 's/entry\.width >= width \&\& entry\.height >= height;$/entry.width >= width || entry.height >= height;/' crates/ico/src/lib.rs
+}
+plant_bmp_short_palette_overrun() {
+  # A palette goes on into the pixels when it is said to be longer than the room before them.
+  sed -i 's/^            let room = pixels\.map_or(rest\.len(), |at| at\.saturating_sub(end))\.min(rest\.len());$/            let room = pixels.map_or(rest.len(), |_| rest.len()).min(rest.len());/' crates/bmp/src/header.rs
+}
+plant_bmp_mask_upside_down() {
+  # An icon's mask is read from the top while its colours are from the bottom.
+  sed -i '/^pub(crate) fn mask/,$s/{ rows\.next() } else { rows\.next_back() }/{ rows.next_back() } else { rows.next() }/' crates/bmp/src/pixels.rs
+}
+plant_tga_clear_picture_left_clear() {
+  # A picture whose alpha nobody wrote is shown as nothing.
+  sed -i '/^            Alpha::Unsaid if complete /s/pixel\[3\] == 0/pixel[3] == 9/' crates/tga/src/lib.rs
+}
+plant_tga_corner_ignored() {
+  sed -i 's/^        if self\.from_right {$/        if self.from_right \&\& self.from_top {/' crates/tga/src/lib.rs
+}
+plant_pnm_levels_not_rounded() {
+  # Samples are brought to eight bits by cutting off, not to the nearest.
+  sed -i 's/^        let sum = v\.min(most)\.saturating_mul(255)\.saturating_add(most \/ 2);$/        let sum = v.min(most).saturating_mul(255).saturating_add(most \/ 200);/' crates/pnm/src/lib.rs
+}
+plant_pnm_cut_file_called_whole() {
+  sed -i 's/^            pairs\.len() >= len$/            pairs.len() >= len \/ 2/' crates/pnm/src/lib.rs
+}
 plant_qoi_colours_misplaced() {
   # A colour seen is kept where another is looked for.
   sed -i 's/^            \.wrapping_add(a\.wrapping_mul(11));$/            .wrapping_add(a.wrapping_mul(13));/' crates/qoi/src/lib.rs

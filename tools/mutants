@@ -25,7 +25,7 @@ while (($# > 0)); do
   shift
 done
 if ((${#packages[@]} == 0)); then
-  packages=(paranoid-pixels paranoid-jpeg paranoid-inflate paranoid-lzw paranoid-png paranoid-gif paranoid-webp paranoid-qoi
+  packages=(paranoid-pixels paranoid-jpeg paranoid-inflate paranoid-lzw paranoid-png paranoid-gif paranoid-webp paranoid-qoi paranoid-pnm paranoid-tga paranoid-bmp paranoid-ico
     paranoid-ccitt paranoid-tiff paranoid-xml
     paranoid-vector paranoid-svg paranoid-font paranoid-unicode)
 fi

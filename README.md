@@ -34,6 +34,10 @@ Each crate's folder has a README describing the crate and justifying the decisio
   on request.
 - **[`paranoid-webp`](crates/webp/README.md)**: WebP images, lossy and lossless, with alpha and animation, equal to
   libwebp's output.
+- **[`paranoid-ico`](crates/ico/README.md)**: Windows' icons and cursors: every picture in one, and the one for a size.
+- **[`paranoid-bmp`](crates/bmp/README.md)**: Windows' and OS/2's bitmaps, of every header and depth, BMP Suite's pictures.
+- **[`paranoid-tga`](crates/tga/README.md)**: TGA images of every kind and origin, with what a file says of its alpha.
+- **[`paranoid-pnm`](crates/pnm/README.md)**: PBM, PGM, PPM and PAM images, equal to Netpbm's output.
 - **[`paranoid-qoi`](crates/qoi/README.md)**: QOI images, equal to the reference decoder's output.
 - **[`paranoid-vector`](crates/vector/README.md)**: not a codec either: paths, strokes and dashes to
   antialiased coverage, for the SVG renderer.

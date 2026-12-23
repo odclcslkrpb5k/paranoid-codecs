@@ -81,6 +81,14 @@ png_in_place_wrong_row_above|tests|samples differ
 png_in_place_stale_rows|tests|damaged_image_data_decodes_to_where_it_breaks_and_says_so
 png_strip_first_row_clobbered|tests|samples differ
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
+ico_first_failure_final|tests|FAIL .* one_that_is_damaged_leaves_the_others
+ico_smallest_not_covering|tests|FAIL .* the_picture_is_the_one_that_suits
+bmp_short_palette_overrun|tests|FAIL .* a_palette_ends_where_the_pixels_begin
+bmp_mask_upside_down|tests|FAIL .* a_bitmap_in_an_icon
+tga_clear_picture_left_clear|tests|FAIL .* alpha_is_what_the_file_says
+tga_corner_ignored|tests|FAIL .* a_picture_may_begin_at_any_corner
+pnm_levels_not_rounded|tests|FAIL .* paranoid-pnm::conformance
+pnm_cut_file_called_whole|tests|FAIL .* a_file_cut_short_is_shown
 qoi_colours_misplaced|tests|FAIL .* paranoid-qoi::conformance
 qoi_cut_file_called_whole|tests|FAIL .* a_file_cut_short_is_shown
 webp_level_nought_smoothed|tests|FAIL .* libwebps_own_files

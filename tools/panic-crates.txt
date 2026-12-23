@@ -10,6 +10,10 @@ paranoid-png
 paranoid-gif
 paranoid-webp
 paranoid-qoi
+paranoid-pnm
+paranoid-tga
+paranoid-bmp
+paranoid-ico
 paranoid-ccitt
 paranoid-tiff
 paranoid-xml

@@ -36,6 +36,7 @@ owner() { # path
     tools/reference/png-decode.c) echo paranoid-png ;;
     tools/reference/tiff.c) echo paranoid-tiff ;;
     tools/reference/webp.c) echo paranoid-webp ;;
+    tools/reference/stb.c) printf '%s\n' paranoid-tga paranoid-bmp ;;
     tools/reference/qoi.c) echo paranoid-qoi ;;
     tools/reference/xml.c) echo paranoid-xml ;;
     fuzz/seeds/inflate/*) echo paranoid-inflate ;;
