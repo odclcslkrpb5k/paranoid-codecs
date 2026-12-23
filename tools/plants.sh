@@ -449,7 +449,7 @@ plant_svg_filter_keeps_all() {
 }
 plant_svg_picture_read_again() {
   # A picture a drawing carries is decoded anew each time it is shown.
-  sed -i 's/ kept\.element == element && kept\.wanted == wanted;$/ kept.element == element \&\& kept.wanted == (0, 0);/' crates/svg/src/image.rs
+  sed -i 's/ kept\.of == of && kept\.wanted == wanted;$/ kept.of == of \&\& kept.wanted == (0, 0);/' crates/svg/src/image.rs
 }
 plant_svg_drawings_nest_free() {
   # A drawing carried within a drawing has nearly all the levels there are.
@@ -478,7 +478,15 @@ plant_font_grows_without_end() {
 # Fonts (docs/plan.md §4.1j).
 plant_font_components_free() {
   # A glyph within a glyph costs nothing, so that eight deep multiply without end.
-  sed -i 's/^        fuel\.spend(1)?;$/        fuel.spend(u64::from(depth == 0))?;/;s/^            fuel\.spend(1)?;$/            fuel.spend(0)?;/' crates/font/src/truetype.rs
+  sed -i 's/^        making\.fuel\.spend(1)?;$/        making.fuel.spend(u64::from(depth == 0))?;/;s/^\( *\)    making\.fuel\.spend(1)?;$/\1    making.fuel.spend(0)?;/' crates/font/src/truetype.rs
+}
+plant_font_paints_cut_in_silence() {
+  # Paints too deep within each other are left out, and the letter called whole.
+  sed -i '/^        if depth >= MAX_DEPTH {$/,/^        }$/s/self\.complete = false;/self.complete \&= true;/' crates/font/src/picture.rs
+}
+plant_font_forms_not_followed() {
+  # Points a form does not name stay where they are.
+  sed -i 's/^                    follow_the_told(&own, &mut moved, &told, first, last);$/                    follow_the_told(\&own, \&mut moved, \&told, last, first);/' crates/font/src/vary.rs
 }
 plant_font_features_free() {
   # A font that names the same lookups over and over is gone through for nothing.

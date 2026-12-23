@@ -34,6 +34,8 @@ pub struct Shaping {
     pub ligatures: bool,
     pub kerning: bool,
     pub small_capitals: bool,
+    /// Upright, one under the other: with the forms the font has for that, and no kerning.
+    pub vertical: bool,
 }
 
 /// A glyph in its place, in font units.
@@ -56,6 +58,8 @@ pub(crate) struct Layout<'a> {
     pub(crate) gsub: &'a [u8],
     pub(crate) gpos: &'a [u8],
     pub(crate) kern: &'a [u8],
+    /// Where a font of many forms stands on its axes; none for any other.
+    pub(crate) place: &'a [f64],
 }
 
 /// Reads a word at `at`.
@@ -451,6 +455,7 @@ impl<'a> Layout<'a> {
         fuel: &mut Fuel,
     ) -> Result<(), Error> {
         let ligatures = |tag: [u8; 4]| (tag, if how.ligatures { ALL } else { 0 });
+        let upright = |tag: [u8; 4]| (tag, if how.vertical { ALL } else { 0 });
         let capitals = (*b"smcp", if how.small_capitals { ALL } else { 0 });
         let side: [[u8; 4]; 2] =
             if how.backward { [*b"rtla", *b"rtlm"] } else { [*b"ltra", *b"ltrm"] };
@@ -478,6 +483,8 @@ impl<'a> Layout<'a> {
                 ligatures(*b"liga"),
                 ligatures(*b"clig"),
                 capitals,
+                upright(*b"vert"),
+                upright(*b"vrt2"),
             ],
         ];
         for features in if joins { &joined[..] } else { &plain[..] } {
@@ -500,7 +507,8 @@ impl<'a> Layout<'a> {
         fuel: &mut Fuel,
     ) -> Result<(), Error> {
         buffer.backward = how.backward;
-        let kerning = if how.kerning { ALL } else { 0 };
+        let kerns = how.kerning && !how.vertical;
+        let kerning = if kerns { ALL } else { 0 };
         let features: [([u8; 4], u8); 5] = [
             (*b"kern", kerning),
             (*b"mark", ALL | STOPS_AT_JOINERS),
@@ -515,7 +523,7 @@ impl<'a> Layout<'a> {
             }
         }
         let own = lookups(self.gpos, how.script, &[(*b"kern", ALL)], fuel)?;
-        if how.kerning && own.is_empty() && !joins {
+        if kerns && own.is_empty() && !joins {
             self.old_kerning(&mut buffer.items, how.backward, fuel)?;
         }
         Ok(())

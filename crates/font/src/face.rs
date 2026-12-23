@@ -1,10 +1,14 @@
 //! A font file whatever its kind: TrueType or CFF outlines, alone or one of a collection.
 
 use crate::layout::{Char, Glyph, Layout, Shaping};
+use crate::picture;
 use crate::reader::Reader;
 use crate::truetype::{CmapKind, Tables};
+use crate::vary::{self, Vary};
 use crate::{Error, Fuel, Outline, cff, truetype};
 
+/// The most fuel finding one glyph's width by its points may take.
+const ADVANCE_FUEL: u64 = 1 << 12;
 /// The most names of a font that are looked at.
 const MAX_NAMES: u16 = 1024;
 
@@ -46,6 +50,9 @@ pub struct Face<'a> {
     cff: Option<cff::Font<&'a [u8]>>,
     metrics: Metrics,
     layout: Layout<'a>,
+    vary: vary::Tables<'a>,
+    /// Where it stands on its axes, if it has any and has been set there.
+    place: Vec<f64>,
 }
 
 /// The number of 16 bits at `at`, or 0.
@@ -86,8 +93,15 @@ impl<'a> Face<'a> {
             gsub: tables.bytes(data, *b"GSUB"),
             gpos: tables.bytes(data, *b"GPOS"),
             kern: tables.bytes(data, *b"kern"),
+            place: &[],
         };
-        Ok(Self { data, tables, font, cff, metrics, layout })
+        let vary = vary::Tables {
+            fvar: tables.bytes(data, *b"fvar"),
+            avar: tables.bytes(data, *b"avar"),
+            gvar: tables.bytes(data, *b"gvar"),
+            hvar: tables.bytes(data, *b"HVAR"),
+        };
+        Ok(Self { data, tables, font, cff, metrics, layout, vary, place: Vec::new() })
     }
 
     /// Units a side of the square a glyph is designed in.
@@ -116,17 +130,45 @@ impl<'a> Face<'a> {
         Style { weight: weight.clamp(1, 1000), width: width.clamp(1, 9), italic }
     }
 
-    /// Whether it has forms between those it says ([`Style`]), of which only that one is drawn.
+    /// Whether it has forms between those it says ([`Style`]), and [`Self::set`] can choose one.
     #[must_use]
     pub fn varies(&self) -> bool {
-        self.tables.get(self.data, *b"fvar").is_some()
+        !self.vary.fvar.is_empty()
     }
 
-    /// Whether it has glyphs in colours or as pictures, which are not read.
+    /// Takes the form at one place on the font's axes: each named, and how far along. Axes not named
+    /// are where the font has them; those it has not, and what is past an end, change nothing.
+    ///
+    /// # Errors
+    /// [`Error::OutOfMemory`].
+    pub fn set(&mut self, axes: &[([u8; 4], f64)]) -> Result<(), Error> {
+        self.place = vary::place(&self.vary, axes)?;
+        if self.place.iter().all(|&at| at == 0.0) {
+            self.place.clear();
+        }
+        Ok(())
+    }
+
+    fn at_place(&self) -> Option<Vary<'_>> {
+        (!self.place.is_empty()).then_some(Vary { gvar: self.vary.gvar, place: &self.place })
+    }
+
+    /// Whether it has glyphs in colours ([`Self::picture`]).
     #[must_use]
     pub fn has_pictures(&self) -> bool {
-        let kinds = [*b"COLR", *b"SVG ", *b"sbix", *b"CBDT"];
-        kinds.into_iter().any(|tag| self.tables.get(self.data, tag).is_some())
+        self.pictures().any()
+    }
+
+    pub(crate) fn pictures(&self) -> picture::Tables<'a> {
+        let of = |tag| self.tables.bytes(self.data, tag);
+        picture::Tables {
+            colr: of(*b"COLR"),
+            cpal: of(*b"CPAL"),
+            svg: of(*b"SVG "),
+            sbix: of(*b"sbix"),
+            cblc: of(*b"CBLC"),
+            cbdt: of(*b"CBDT"),
+        }
     }
 
     /// The font's family names, each in the bytes the file has: `keep` is given them as characters, one
@@ -177,7 +219,43 @@ impl<'a> Face<'a> {
     /// How far a glyph moves the next, in font units.
     #[must_use]
     pub fn advance(&self, glyph: u16) -> u16 {
-        self.font.advance(glyph).unwrap_or(0)
+        let own = self.font.advance(glyph).unwrap_or(0);
+        let Some(vary) = self.at_place() else { return own };
+        let wide = vary::wider(self.vary.hvar, glyph, vary.place).map(|more| f64::from(own) + more);
+        let wide = wide.or_else(|| {
+            // (By the glyph's own points; a font without `HVAR` is small.)
+            self.font.advance_at(glyph, vary, &mut Fuel::new(ADVANCE_FUEL)).ok()
+        });
+        wide.map_or(own, to_width)
+    }
+
+    /// How far a glyph moves the one under it, and how far its baseline is below its top, when they stand
+    /// one under the other: as the font has it, or as high as its letters are.
+    #[must_use]
+    pub fn down(&self, glyph: u16) -> (i32, i32) {
+        let high = i32::from(self.metrics.ascent).saturating_sub(i32::from(self.metrics.descent));
+        let (vhea, vmtx) =
+            (self.tables.bytes(self.data, *b"vhea"), self.tables.bytes(self.data, *b"vmtx"));
+        let long = word(vhea, 34).unsigned_abs();
+        let (origins, ascent) =
+            (self.tables.bytes(self.data, *b"VORG"), i32::from(self.metrics.ascent));
+        if vmtx.is_empty() || long == 0 {
+            return (high, ascent);
+        }
+        let row = usize::from(glyph.min(long.saturating_sub(1))).saturating_mul(4);
+        let advance = i32::from(word(vmtx, row).cast_unsigned());
+        // (Where a font does not say where a glyph's top is, it is as far up as the letters go.)
+        let count = usize::from(word(origins, 6).unsigned_abs());
+        let at = |i: usize| 8usize.saturating_add(i.saturating_mul(4));
+        let found = crate::layout::search(count, |i| {
+            Some(crate::layout::word(origins, at(i))?.cmp(&glyph))
+        });
+        let origin = match found {
+            Some(i) => i32::from(word(origins, at(i).saturating_add(2))),
+            None if !origins.is_empty() => i32::from(word(origins, 4)),
+            None => ascent.saturating_sub(high.saturating_sub(advance) / 2),
+        };
+        (advance, origin)
     }
 
     /// The outline of a glyph, in font units.
@@ -186,7 +264,7 @@ impl<'a> Face<'a> {
     /// [`Error`], when it is damaged or the fuel ran out.
     pub fn outline(&self, glyph: u16, fuel: &mut Fuel) -> Result<Outline, Error> {
         match &self.cff {
-            None => self.font.outline(glyph, fuel),
+            None => self.font.outline_at(glyph, self.at_place(), fuel),
             Some(cff) => cff.outline(glyph, fuel),
         }
     }
@@ -197,8 +275,21 @@ impl<'a> Face<'a> {
     /// # Errors
     /// [`Error::Exhausted`]; a table that is wrong changes nothing.
     pub fn shape(&self, text: &[Char], how: Shaping, fuel: &mut Fuel) -> Result<Vec<Glyph>, Error> {
-        self.layout.shape(text, how, &|c| self.glyph(c), &|glyph| self.advance(glyph), fuel)
+        let layout = Layout { place: &self.place, ..self.layout };
+        layout.shape(text, how, &|c| self.glyph(c), &|glyph| self.advance(glyph), fuel)
     }
+}
+
+/// A width as fonts have them: a whole number, not less than 0.
+fn to_width(v: f64) -> u16 {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`as` takes what is too large, less than 0 or no number for the nearest there is"
+    )]
+    let width = v.round() as u16;
+    width
 }
 
 fn metrics(data: &[u8], tables: &Tables, em: u16) -> Metrics {

@@ -6,16 +6,18 @@
 
 use crate::canvas::Mask;
 use crate::document::Tag;
-use crate::draw::{Drawing, Place, TOLERANCE};
+use crate::draw::{Drawing, Letter as Alone, Place, TOLERANCE, render_letter};
 use crate::fonts::{Family, Query};
+use crate::image::{Owner, Picture, taken};
 use crate::keys::{ByKey, Key};
 use crate::shapes::shape;
 use crate::style::{Stage, Style};
 use crate::values::{Measure, Of, Values, path, transform};
-use crate::{Error, push};
-use paranoid_font::{Char as Letter, Face, Fuel, Glyph, Op, Shaping};
-use paranoid_unicode::{Levels, compose, is_ignorable, is_mark, script, sort};
+use crate::{Error, Size, push};
+use paranoid_font::{Char as Letter, Face, Fuel, Glyph, Op, Picture as Coloring, Shaping};
+use paranoid_unicode::{Levels, compose, is_ignorable, is_mark, is_upright, script, sort};
 use paranoid_vector::{Path, Point, Transform};
+use std::fmt::Write as _;
 
 /// Units of work a character, for each time all are gone through.
 const CHAR_WORK: u64 = 64;
@@ -30,6 +32,8 @@ const MAX_FUEL: u64 = 1 << 18;
 const CHAR_FUEL: u64 = 1 << 13;
 /// How many characters are set in one go, if there is a space to part them at.
 const MAX_RUN: usize = 500;
+/// The most axes a drawing may name.
+const MAX_AXES: usize = 64;
 /// The most families asked for at a time.
 const MAX_FAMILIES: usize = 16;
 /// Units a font opened: its tables and names are read.
@@ -83,6 +87,18 @@ struct Open<'s> {
     data: &'s [u8],
     index: u32,
     face: Face<'s>,
+    /// The form it is in, for one that has many.
+    form: Option<Form<'s>>,
+}
+
+/// What says which form a font of many takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Form<'s> {
+    weight: u16,
+    width: u16,
+    italic: bool,
+    size: f64,
+    axes: Option<&'s str>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -91,6 +107,10 @@ struct Asked<'s> {
     weight: u16,
     width: u16,
     italic: bool,
+    /// These matter to fonts of many forms alone.
+    size: f64,
+    axes: Option<&'s str>,
+    varies: bool,
     found: Option<usize>,
 }
 
@@ -144,10 +164,12 @@ struct Set {
     /// How much wider than its own it is drawn.
     stretch: f64,
     hidden: bool,
+    upright: bool,
 }
 
 /// Characters set in one go: of one font, size, script and direction.
 #[derive(Clone, Copy, PartialEq)]
+#[expect(clippy::struct_excessive_bools, reason = "each a choice by itself")]
 struct Run {
     font: usize,
     size: f64,
@@ -156,11 +178,28 @@ struct Run {
     ligatures: bool,
     kerning: bool,
     small_capitals: bool,
+    /// In a line from top to bottom, letters that stand and do not lie.
+    upright: bool,
+}
+
+/// A part of a text, all of one look.
+pub(crate) enum Piece<'s> {
+    Shape(Style<'s>, Path),
+    /// Letters in colours of their own.
+    Pictures(Style<'s>, Vec<Coloured>),
+}
+
+/// A letter in colours: its font and glyph, and from the font's units to its place.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Coloured {
+    font: usize,
+    glyph: u16,
+    to: Transform,
 }
 
 /// A text put in its place: parts of one look, in the order they are painted.
 pub(crate) struct Laid<'s> {
-    pub(crate) parts: Vec<(Style<'s>, Path)>,
+    pub(crate) parts: Vec<Piece<'s>>,
     /// The cells of its letters, which its box is around.
     pub(crate) cells: Path,
 }
@@ -171,6 +210,8 @@ struct Gathered<'s> {
     /// The last character is a space; and one that may go when nothing follows.
     space: bool,
     loose: bool,
+    /// It goes from top to bottom.
+    vertical: bool,
 }
 
 /// A line that text goes along: the corners, and how far along each is.
@@ -198,10 +239,10 @@ impl Line {
 }
 
 /// Whether a character is of a script whose letters are put together in ways that are not known here
-/// (Indic ones and those near them), or one of several that are one picture.
+/// (Indic ones and those near them).
 fn needs_more(c: char) -> bool {
     matches!(u32::from(c),
-        0x0900..=0x109F | 0x1780..=0x17FF | 0x1A20..=0x1AAF | 0xA800..=0xABFF | 0x1F3FB..=0x1F3FF)
+        0x0900..=0x109F | 0x1780..=0x17FF | 0x1A20..=0x1AAF | 0xA800..=0xABFF)
 }
 
 /// Letters of a script whose words are written in one go are not set apart.
@@ -232,6 +273,41 @@ fn families(text: &str) -> ([Family<'_>; MAX_FAMILIES], usize) {
     (out, len)
 }
 
+/// Where a font is to stand on its axes: by the style, and then by what is said of them outright.
+fn axes(form: &Form<'_>) -> Result<Vec<([u8; 4], f64)>, Error> {
+    // (CSS Fonts 4, 2.3: how wide each step is, in hundredths.)
+    const WIDTHS: [f64; 9] = [50.0, 62.5, 75.0, 87.5, 100.0, 112.5, 125.0, 150.0, 200.0];
+    let width = usize::from(form.width).checked_sub(1).and_then(|i| WIDTHS.get(i));
+    let mut out = Vec::new();
+    push(&mut out, (*b"wght", f64::from(form.weight)))?;
+    push(&mut out, (*b"wdth", width.copied().unwrap_or(100.0)))?;
+    push(&mut out, (*b"opsz", form.size))?;
+    if form.italic {
+        push(&mut out, (*b"ital", 1.0))?;
+        // (Leaning to the right is less than 0.)
+        push(&mut out, (*b"slnt", -14.0))?;
+    }
+    let mut given: Vec<([u8; 4], f64)> = Vec::new();
+    for setting in form.axes.unwrap_or_default().split(',').take(MAX_AXES) {
+        let read = || {
+            let setting = setting.trim();
+            let mark = setting.chars().next().filter(|&c| matches!(c, '"' | '\''))?;
+            let (tag, value) = setting.strip_prefix(mark)?.split_once(mark)?;
+            let mut value = Values::new(value);
+            value.space();
+            let number = value.number().filter(|_| value.is_done())?;
+            Some((<[u8; 4]>::try_from(tag.as_bytes()).ok()?, number))
+        };
+        // (One that is wrong makes all of them wrong.)
+        let Some(setting) = read() else { return Ok(out) };
+        push(&mut given, setting)?;
+    }
+    for setting in given {
+        push(&mut out, setting)?;
+    }
+    Ok(out)
+}
+
 /// Adds a box, from its corner at the top left, as `to` turns it.
 fn add_box(path: &mut Path, to: &Transform, at: Point, size: (f64, f64)) -> Result<(), Error> {
     let corner = |x: f64, y: f64| to.apply(Point::new(at.x + x, at.y + y));
@@ -258,14 +334,24 @@ impl<'s> Drawing<'s> {
             if this.measured.is_some() {
                 return this.measure(&laid.cells, place);
             }
-            for (style, path) in &laid.parts {
+            for part in &laid.parts {
+                let (Piece::Shape(style, _) | Piece::Pictures(style, _)) = part;
                 let style = Style { crisp: place.style.crisp_text, ..*style };
                 let place = Place { style, ..*place };
-                for stage in style.order {
-                    match stage {
-                        Stage::Fill => this.fill(path, &laid.cells, &place)?,
-                        Stage::Stroke => this.stroke(path, &laid.cells, None, &place)?,
-                        Stage::Markers => {}
+                match part {
+                    Piece::Shape(_, path) => {
+                        for stage in style.order {
+                            match stage {
+                                Stage::Fill => this.fill(path, &laid.cells, &place)?,
+                                Stage::Stroke => this.stroke(path, &laid.cells, None, &place)?,
+                                Stage::Markers => {}
+                            }
+                        }
+                    }
+                    Piece::Pictures(_, all) => {
+                        for letter in all {
+                            this.coloured(letter, &place)?;
+                        }
                     }
                 }
             }
@@ -281,7 +367,9 @@ impl<'s> Drawing<'s> {
     ) -> Result<Option<Mask>, Error> {
         let laid = self.lay(element, place)?;
         let mut open = None;
-        for (style, path) in &laid.parts {
+        for part in &laid.parts {
+            // (What is a picture has no shape to cut with.)
+            let Piece::Shape(style, path) = part else { continue };
             let outline = path.flatten(&place.to_pixels, TOLERANCE, &mut self.meter)?;
             let part = self.open(&outline, style.clip_rule)?;
             open = self.both(open, part)?;
@@ -291,7 +379,13 @@ impl<'s> Drawing<'s> {
 
     fn lay(&mut self, element: usize, place: &Place<'s, '_>) -> Result<Laid<'s>, Error> {
         let mut laid = Laid { parts: Vec::new(), cells: Path::new() };
-        let mut all = Gathered { chars: Vec::new(), spans: Vec::new(), space: true, loose: false };
+        let mut all = Gathered {
+            chars: Vec::new(),
+            spans: Vec::new(),
+            space: true,
+            loose: false,
+            vertical: false,
+        };
         let mut preserve = false;
         let mut at = Some(element);
         while let Some(i) = at {
@@ -302,9 +396,7 @@ impl<'s> Drawing<'s> {
             }
             at = self.document.elements.get(i).and_then(|e| e.parent);
         }
-        if place.style.vertical {
-            self.complete = false;
-        }
+        all.vertical = place.style.vertical;
         let outside = place.style.lines;
         let own = self.given.of(element, &mut self.meter)?;
         let first = Span {
@@ -594,6 +686,8 @@ impl<'s> Drawing<'s> {
         let alike = |a: &Asked<'s>| {
             (a.families, a.weight, a.width, a.italic)
                 == (style.families, style.weight, style.width, style.italic)
+                && (!a.varies
+                    || ((a.size - style.font_size).abs() < f64::EPSILON && a.axes == style.axes))
         };
         self.meter.spend(count(self.faces.asked.len()).saturating_mul(4))?;
         if let Some(i) = self.faces.asked.iter().position(alike) {
@@ -603,15 +697,21 @@ impl<'s> Drawing<'s> {
         let (names, len) = families(style.families.unwrap_or_default());
         let query = Self::query(style, names.get(..len).unwrap_or_default());
         let found = self.fonts.find(&query);
-        let found = self.opened(found)?;
-        if let Some(open) = found.and_then(|i| self.faces.open.get(i)) {
-            // The form asked for is not drawn yet.
-            self.complete &= !open.face.varies();
-        }
+        let found = self.opened(found, style)?;
+        let varies =
+            found.and_then(|i| self.faces.open.get(i)).is_some_and(|open| open.form.is_some());
         let i = self.faces.asked.len();
-        let (families, weight, width, italic) =
-            (style.families, style.weight, style.width, style.italic);
-        push(&mut self.faces.asked, Asked { families, weight, width, italic, found })?;
+        let asked = Asked {
+            families: style.families,
+            weight: style.weight,
+            width: style.width,
+            italic: style.italic,
+            size: style.font_size,
+            axes: style.axes,
+            varies,
+            found,
+        };
+        push(&mut self.faces.asked, asked)?;
         Ok(Some((i, found)))
     }
 
@@ -619,20 +719,44 @@ impl<'s> Drawing<'s> {
         Query { families, weight: style.weight, width: style.width, italic: style.italic }
     }
 
-    fn opened(&mut self, font: Option<crate::Font<'s>>) -> Result<Option<usize>, Error> {
+    fn opened(
+        &mut self,
+        font: Option<crate::Font<'s>>,
+        style: &Style<'s>,
+    ) -> Result<Option<usize>, Error> {
         let Some(font) = font else { return Ok(None) };
-        let same = |open: &Open<'_>| std::ptr::eq(open.data, font.data) && open.index == font.index;
+        let wanted = Form {
+            weight: style.weight,
+            width: style.width,
+            italic: style.italic,
+            size: style.font_size,
+            axes: style.axes,
+        };
+        let same = |open: &Open<'_>| {
+            std::ptr::eq(open.data, font.data)
+                && open.index == font.index
+                && open.form.is_none_or(|form| form == wanted)
+        };
         self.meter.spend(count(self.faces.open.len()).saturating_mul(4))?;
         if let Some(i) = self.faces.open.iter().position(same) {
             return Ok(Some(i));
         }
         self.meter.spend(OPEN_WORK)?;
-        let face = match Face::parse(font.data, font.index) {
-            Ok(face) => face,
-            Err(paranoid_font::Error::OutOfMemory) => return Err(Error::OutOfMemory),
-            Err(_) => return Ok(None),
+        let read = |e| {
+            if e == paranoid_font::Error::OutOfMemory { Err(Error::OutOfMemory) } else { Ok(None) }
         };
-        push(&mut self.faces.open, Open { data: font.data, index: font.index, face })?;
+        let mut face = match Face::parse(font.data, font.index) {
+            Ok(face) => face,
+            Err(e) => return read(e),
+        };
+        let mut form = None;
+        if face.varies() {
+            let length = count(style.axes.map_or(0, str::len));
+            self.meter.spend(length.saturating_mul(8))?;
+            face.set(&axes(&wanted)?).map_err(|_e| Error::OutOfMemory)?;
+            form = Some(wanted);
+        }
+        push(&mut self.faces.open, Open { data: font.data, index: font.index, face, form })?;
         Ok(self.faces.open.len().checked_sub(1))
     }
 
@@ -657,7 +781,7 @@ impl<'s> Drawing<'s> {
             let (names, len) = families(style.families.unwrap_or_default());
             let query = Self::query(style, names.get(..len).unwrap_or_default());
             let found = self.fonts.with(c, &query);
-            let found = self.opened(found)?;
+            let found = self.opened(found, style)?;
             push(&mut self.faces.others, (c, asked, found))?;
             found
         };
@@ -712,9 +836,12 @@ impl<'s> Drawing<'s> {
             self.space(all, &mut sets)?;
             // From the least place a letter begins at to the greatest one ends at.
             let (mut low, mut high, mut at) = (f64::INFINITY, f64::NEG_INFINITY, 0.0);
+            // (Along the line: down, when it goes down.)
+            let along = |(x, y): (f64, f64)| if all.vertical { y } else { x };
+            let own_move = along((first.dx, first.dy));
             for set in &sets {
                 // (The first character's own move is the whole chunk's.)
-                let left = at + set.moved.0 - first.dx;
+                let left = at + along(set.moved) - own_move;
                 at += set.advance;
                 low = low.min(left);
                 high = high.max(left + set.advance);
@@ -733,8 +860,12 @@ impl<'s> Drawing<'s> {
                 Anchor::End if backward => low,
                 Anchor::Start | Anchor::End => high,
             };
-            pen.x = first.x.unwrap_or(pen.x) - back;
-            pen.y = first.y.unwrap_or(pen.y);
+            pen = Point::new(first.x.unwrap_or(pen.x), first.y.unwrap_or(pen.y));
+            if all.vertical {
+                pen.y -= back;
+            } else {
+                pen.x -= back;
+            }
             let mut line = None;
             if let Some(path) = path {
                 let Some((found, start)) = self.line(path, place)? else {
@@ -805,6 +936,7 @@ impl<'s> Drawing<'s> {
         let mut runs: Vec<(Run, usize)> = Vec::new();
         let mut last: Option<(char, usize)> = None;
         let mut known = *b"zyyy";
+        let mut stands = false;
         for (i, &level) in (from..to).zip(&levels) {
             let Some(char) = all.chars.get(i) else { break };
             let Some(style) = all.spans.get(char.span).map(|span| span.style) else { break };
@@ -813,6 +945,10 @@ impl<'s> Drawing<'s> {
                 continue;
             };
             let before = last.replace((char.c, font)).map(|(c, _)| c);
+            // (A mark stands or lies as what it is on.)
+            if !is_mark(char.c) && !is_ignorable(char.c) {
+                stands = is_upright(char.c);
+            }
             let own = script(char.c);
             if own != *b"zyyy" && own != *b"zinh" {
                 if known == *b"zyyy"
@@ -831,6 +967,7 @@ impl<'s> Drawing<'s> {
                 ligatures: style.letter_spacing == 0.0,
                 kerning: style.kerning,
                 small_capitals: style.small_caps,
+                upright: all.vertical && stands,
             };
             // (A long one is set in parts, from word to word: each word costs what the rest is long.)
             let long = |begin: usize| i.saturating_sub(begin) > MAX_RUN && before == Some(' ');
@@ -919,13 +1056,14 @@ impl<'s> Drawing<'s> {
             cluster,
             apart: char.dx != 0.0 || char.dy != 0.0 || char.x.is_some() || char.y.is_some(),
         }));
-        let backward = run.level % 2 == 1;
+        let backward = run.level % 2 == 1 && !run.upright;
         let how = Shaping {
             script: run.script,
             backward,
             ligatures: run.ligatures,
             kerning: run.kerning,
             small_capitals: run.small_capitals,
+            vertical: run.upright,
         };
         let Some(open) = self.faces.open.get(run.font) else { return Ok(()) };
         let face = &open.face;
@@ -950,7 +1088,10 @@ impl<'s> Drawing<'s> {
             glyphs.try_reserve(own.len()).map_err(|_e| Error::OutOfMemory)?;
             glyphs.extend_from_slice(own);
             let char = own.iter().map(|glyph| glyph.cluster).min().unwrap_or(begin);
-            let width = own.iter().map(|glyph| f64::from(glyph.advance)).sum::<f64>() * scale;
+            let advance = |glyph: &Glyph| {
+                if run.upright && !glyph.mark { face.down(glyph.id).0 } else { glyph.advance }
+            };
+            let width = own.iter().map(|glyph| f64::from(advance(glyph))).sum::<f64>() * scale;
             push(
                 sets,
                 Set {
@@ -963,6 +1104,7 @@ impl<'s> Drawing<'s> {
                     advance: width,
                     stretch: 1.0,
                     hidden: false,
+                    upright: run.upright,
                 },
             )?;
         }
@@ -1109,18 +1251,23 @@ impl<'s> Drawing<'s> {
             let units = |v: i16| f64::from(v) * scale;
             let whole = size.max(f64::MIN_POSITIVE);
             let up = span.raised + units(metrics.superscript) * (span.steps.0 / whole)
-                - units(metrics.subscript) * (span.steps.1 / whole)
-                - match span.baseline {
-                    Baseline::Alphabetic => 0.0,
-                    Baseline::Before => units(metrics.ascent),
-                    Baseline::Middle => units(metrics.x_height) / 2.0,
-                    Baseline::Central => units(metrics.ascent).midpoint(units(metrics.descent)),
-                    Baseline::After => units(metrics.descent),
-                    Baseline::Hanging => units(metrics.ascent) * 0.8,
-                    Baseline::Mathematical => units(metrics.ascent) / 2.0,
-                };
+                - units(metrics.subscript) * (span.steps.1 / whole);
+            let middle = units(metrics.ascent).midpoint(units(metrics.descent));
+            // How far below the line it stands on a letter's own is. (Going down, that is through the
+            // middle of letters.)
+            let lower = match span.baseline {
+                _ if all.vertical => middle,
+                Baseline::Alphabetic => 0.0,
+                Baseline::Before => units(metrics.ascent),
+                Baseline::Middle => units(metrics.x_height) / 2.0,
+                Baseline::Central => middle,
+                Baseline::After => units(metrics.descent),
+                Baseline::Hanging => units(metrics.ascent) * 0.8,
+                Baseline::Mathematical => units(metrics.ascent) / 2.0,
+            };
             let turn = Transform::rotate(char.rotate);
-            let to_place = if let Some(line) = line {
+            // The line's own place and direction here.
+            let axis = if let Some(line) = line {
                 let half = set.width / 2.0;
                 let Some((at, way)) = line.at(own.x + half) else {
                     pen.x += set.advance;
@@ -1128,12 +1275,19 @@ impl<'s> Drawing<'s> {
                     continue;
                 };
                 let along = Transform::new([way.x, way.y, -way.y, way.x, at.x, at.y]);
-                along.after(&Transform::translate(-half, own.y - up)).after(&turn)
+                along.after(&Transform::translate(-half, own.y))
+            } else if all.vertical {
+                Transform::translate(own.x, own.y).after(&Transform::rotate(90.0))
             } else {
-                Transform::translate(own.x, own.y - up).after(&turn)
+                Transform::translate(own.x, own.y)
             };
-            pen.x += set.advance;
-            end = if line.is_some() { to_place.apply(Point::new(set.width, 0.0)) } else { pen };
+            let to_place = axis.after(&Transform::translate(0.0, lower - up)).after(&turn);
+            if all.vertical && line.is_none() {
+                pen.y += set.advance;
+            } else {
+                pen.x += set.advance;
+            }
+            end = if line.is_some() { axis.apply(Point::new(set.width, 0.0)) } else { pen };
             if set.span != part.span {
                 Self::finish(&mut part, all, laid)?;
                 part.span = set.span;
@@ -1143,52 +1297,203 @@ impl<'s> Drawing<'s> {
             add_box(&mut laid.cells, &to_place, top, (set.width, height))?;
             // Lines go on from letter to letter where the letters stay in a row.
             let straight = line.is_none() && char.rotate == 0.0;
-            let goes_on = part.row.as_mut().filter(|row| {
-                straight
-                    && row.straight
-                    && row.font == set.font
-                    && (row.to.f - to_place.f).abs() < f64::EPSILON
-            });
+            let across = if all.vertical { axis.e } else { axis.f - up };
+            let at = if all.vertical { own.y } else { own.x };
+            let goes_on = part
+                .row
+                .as_mut()
+                .filter(|row| straight && row.straight && (row.across - across).abs() < 1e-9);
             if let Some(row) = goes_on {
-                row.long = own.x + set.advance - row.to.e;
+                row.long = at + set.advance - row.at;
             } else {
                 part.end_row(&span.lines)?;
-                let heights = [metrics.underline, metrics.ascent, metrics.strikeout];
-                part.row = Some(Row {
-                    to: to_place,
-                    long: if straight { set.advance } else { set.width },
-                    font: set.font,
-                    straight,
-                    heights: heights.map(units),
-                    thick: units(metrics.underline_thickness),
-                });
+                if span.lines.iter().any(Option::is_some) {
+                    let (heights, thick) = self.lines_of(&span.style, set.font)?;
+                    part.row = Some(Row {
+                        to: to_place,
+                        at,
+                        across,
+                        long: if straight { set.advance } else { set.width },
+                        straight,
+                        heights,
+                        thick,
+                    });
+                }
             }
             if set.hidden || !span.style.visible {
                 continue;
             }
-            let seen = !char.c.is_whitespace() && !char.c.is_control();
-            let mut across = 0.0;
-            for glyph in glyphs.get(set.glyphs.0..set.glyphs.1).unwrap_or_default() {
-                let run = |fuel: &mut Fuel| face.outline(glyph.id, fuel);
-                let Some(outline) = Self::with_fuel(&mut self.meter, MAX_FUEL, run)? else {
-                    self.complete = false;
-                    continue;
-                };
-                if seen && (outline.ops.is_empty() || face.has_pictures()) {
-                    // One that is to be a picture, or in colours.
-                    self.complete = false;
-                }
-                self.meter.spend(count(outline.ops.len()).saturating_mul(16))?;
-                let (x, y) = (f64::from(glyph.offset.0), f64::from(glyph.offset.1));
-                let to = to_place
-                    .after(&Transform::scale(scale * set.stretch, -scale))
-                    .after(&Transform::translate(across + x, y));
-                add_glyph(&mut part.shape, &outline.ops, &to)?;
-                across += f64::from(glyph.advance);
-            }
+            let own = glyphs.get(set.glyphs.0..set.glyphs.1).unwrap_or_default();
+            let upright = axis.after(&Transform::translate(0.0, -up));
+            let upright = upright.after(&Transform::rotate(-90.0)).after(&turn);
+            let to = if set.upright { upright } else { to_place };
+            self.add_letter(set, own, char.c, &to, scale, &mut part)?;
         }
         Self::finish(&mut part, all, laid)?;
         Ok(end)
+    }
+
+    /// Adds the shapes of a letter's glyphs: `to` is where it stands, or, upright, where the middle of its
+    /// top is.
+    fn add_letter(
+        &mut self,
+        set: &Set,
+        glyphs: &[Glyph],
+        c: char,
+        to: &Transform,
+        scale: f64,
+        part: &mut Part,
+    ) -> Result<(), Error> {
+        let Some(open) = self.faces.open.get(set.font) else { return Ok(()) };
+        let face = &open.face;
+        let seen = !c.is_whitespace() && !c.is_control();
+        let pictures = face.has_pictures();
+        let mut along = 0.0;
+        for glyph in glyphs {
+            let (x, y) = (f64::from(glyph.offset.0), f64::from(glyph.offset.1));
+            let to = if set.upright {
+                let half = f64::from(face.advance(glyph.id)) / 2.0;
+                let (down, origin) = face.down(glyph.id);
+                let to = to
+                    .after(&Transform::scale(scale, -scale * set.stretch))
+                    .after(&Transform::translate(x - half, y - along - f64::from(origin)));
+                along += if glyph.mark { 0.0 } else { f64::from(down) };
+                to
+            } else {
+                let to = to
+                    .after(&Transform::scale(scale * set.stretch, -scale))
+                    .after(&Transform::translate(along + x, y));
+                along += f64::from(glyph.advance);
+                to
+            };
+            if pictures {
+                // (Which it is, or whether it is one, is found when it is painted.)
+                let letter = Coloured { font: set.font, glyph: glyph.id, to };
+                self.meter.spend(CHAR_WORK)?;
+                push(&mut part.pictures, letter)?;
+                continue;
+            }
+            let run = |fuel: &mut Fuel| face.outline(glyph.id, fuel);
+            let Some(outline) = Self::with_fuel(&mut self.meter, MAX_FUEL, run)? else {
+                self.complete = false;
+                continue;
+            };
+            // (One that is seen and has no shape is missing something.)
+            self.complete &= !seen || !outline.ops.is_empty();
+            self.meter.spend(count(outline.ops.len()).saturating_mul(16))?;
+            add_glyph(&mut part.shape, &outline.ops, &to)?;
+        }
+        Ok(())
+    }
+
+    /// Paints a letter of a font in colours: as the picture it is, or as any other letter.
+    fn coloured(&mut self, letter: &Coloured, place: &Place<'s, '_>) -> Result<(), Error> {
+        let Some(open) = self.faces.open.get(letter.font) else { return Ok(()) };
+        // (Parts of it may have the letters' colour; that of a gradient is the first it would be.)
+        let ink = place.style.solid(place.style.fill, place.style.fill_opacity);
+        let own = ink.map_or([0, 0, 0, 255], |c| [c.rgb[0], c.rgb[1], c.rgb[2], c.alpha]);
+        let face = &open.face;
+        let em = f64::from(face.units_per_em());
+        let run = |fuel: &mut Fuel| face.picture(letter.glyph, own, fuel);
+        let found = Self::with_fuel(&mut self.meter, MAX_FUEL, run)?;
+        let Some(found) = found else {
+            self.complete = false;
+            return Ok(());
+        };
+        let Some(picture) = found else {
+            let run = |fuel: &mut Fuel| face.outline(letter.glyph, fuel);
+            let Some(outline) = Self::with_fuel(&mut self.meter, MAX_FUEL, run)? else {
+                self.complete = false;
+                return Ok(());
+            };
+            let mut path = Path::new();
+            add_glyph(&mut path, &outline.ops, &letter.to)?;
+            for stage in place.style.order {
+                match stage {
+                    Stage::Fill => self.fill(&path, &path, place)?,
+                    Stage::Stroke => self.stroke(&path, &path, None, place)?,
+                    Stage::Markers => {}
+                }
+            }
+            return Ok(());
+        };
+        // The box it fills, up from the baseline. (A document's letter may go past its square.)
+        let [left, bottom, right, top] = match &picture {
+            Coloring::Image { frame, .. } | Coloring::Drawing { frame, .. } => *frame,
+            Coloring::Document { .. } => [-0.5 * em, -0.75 * em, 1.5 * em, 1.5 * em],
+        };
+        let size = (right - left, top - bottom);
+        if !(size.0 > 0.0 && size.1 > 0.0) {
+            // (Nothing in it is seen; or it could not be followed.)
+            self.complete &= !matches!(&picture, Coloring::Drawing { complete: false, .. });
+            return Ok(());
+        }
+        let to = letter.to.after(&Transform::new([1.0, 0.0, 0.0, -1.0, left, top]));
+        let mut path = Path::new();
+        add_box(&mut path, &to, Point::default(), size)?;
+        let of = Owner::Letter(letter.font, letter.glyph, own);
+        let place = Place { depth: place.depth.saturating_add(1), ..*place };
+        let read = |this: &mut Self, wanted: (usize, usize)| match &picture {
+            Coloring::Image { data, .. } => this.read(data, wanted, &place),
+            Coloring::Drawing { text, complete, .. } => {
+                let read = this.read(text.as_bytes(), wanted, &place)?;
+                Ok(read.map(|mut picture| {
+                    picture.complete &= complete;
+                    picture
+                }))
+            }
+            Coloring::Document { data, glyph } => {
+                let frame = [left, -top, right, -bottom];
+                this.document_letter(data, *glyph, em, frame, wanted, &place)
+            }
+        };
+        self.show(of, size, &to, &path, &place, &read)
+    }
+
+    /// A letter that is an element of a document a font carries.
+    fn document_letter(
+        &mut self,
+        data: &[u8],
+        glyph: u16,
+        em: f64,
+        frame: [f64; 4],
+        wanted: (usize, usize),
+        place: &Place<'s, '_>,
+    ) -> Result<Option<Picture>, Error> {
+        let Some(data) = self.inflated(data)? else { return Ok(None) };
+        let long = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
+        let limits = self.within_limits(place);
+        let size = Size::new(long(wanted.0), long(wanted.1)).filter(|_| limits.max_depth > 0);
+        let Some(size) = size else { return Ok(None) };
+        let mut name = String::new();
+        // (`glyph` and five digits.)
+        name.try_reserve(16).map_err(|_e| Error::OutOfMemory)?;
+        let _written = write!(name, "glyph{glyph}");
+        let mut work = 0;
+        let letter = Alone { name: &name, em, frame };
+        let made = render_letter(&data, &letter, size, self.fonts, limits, &mut work);
+        self.meter.did(work)?;
+        match made {
+            Ok(image) => {
+                let pixels = taken(&image.raster, (1, 1), &mut self.meter)?;
+                let size = (f64::from(size.width()), f64::from(size.height()));
+                Ok(Some(Picture { plane: pixels, size, complete: image.complete }))
+            }
+            Err(Error::OutOfMemory) => Err(Error::OutOfMemory),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// How far above the baseline an element's lines are, under, over and through, and how thick: by the
+    /// font it asks for, whatever fonts single letters come from.
+    fn lines_of(&mut self, style: &Style<'s>, font: usize) -> Result<([f64; 3], f64), Error> {
+        let own = self.font(style)?.and_then(|(_, own)| own).unwrap_or(font);
+        let Some(open) = self.faces.open.get(own) else { return Ok(([0.0; 3], 0.0)) };
+        let metrics = open.face.metrics();
+        let scale = style.font_size / f64::from(open.face.units_per_em());
+        let heights = [metrics.underline, metrics.ascent, metrics.strikeout];
+        let units = |v: i16| f64::from(v) * scale;
+        Ok((heights.map(units), units(metrics.underline_thickness)))
     }
 
     /// Adds a part that is done to what is painted: lines under and over it, itself, and the line
@@ -1201,11 +1506,22 @@ impl<'s> Drawing<'s> {
         // A line looks as the element that asked for it does.
         let style = |line: Option<usize>| line.and_then(|i| all.spans.get(i)).map(|s| s.style);
         let [a, b, c] = span.lines.map(style);
-        let parts = [(a, under), (b, over), (Some(span.style), shape), (c, through)];
-        for (style, path) in parts {
-            if let Some(style) = style.filter(|_| !path.is_empty() && span.style.visible) {
-                push(&mut laid.parts, (style, path))?;
-            }
+        let pictures = std::mem::take(&mut part.pictures);
+        if !span.style.visible {
+            return Ok(());
+        }
+        let mut add = |style: Option<Style<'s>>, path: Path| match style {
+            Some(style) if !path.is_empty() => push(&mut laid.parts, Piece::Shape(style, path)),
+            _ => Ok(()),
+        };
+        add(a, under)?;
+        add(b, over)?;
+        add(Some(span.style), shape)?;
+        if !pictures.is_empty() {
+            push(&mut laid.parts, Piece::Pictures(span.style, pictures))?;
+        }
+        if let (Some(style), false) = (c, through.is_empty()) {
+            push(&mut laid.parts, Piece::Shape(style, through))?;
         }
         Ok(())
     }
@@ -1217,6 +1533,7 @@ struct Part {
     span: usize,
     lines: [Path; 3],
     shape: Path,
+    pictures: Vec<Coloured>,
     row: Option<Row>,
 }
 
@@ -1224,8 +1541,10 @@ struct Part {
 struct Row {
     /// The first letter's place.
     to: Transform,
+    /// Where it begins along the line, and where the line is.
+    at: f64,
+    across: f64,
     long: f64,
-    font: usize,
     /// It may go on.
     straight: bool,
     heights: [f64; 3],

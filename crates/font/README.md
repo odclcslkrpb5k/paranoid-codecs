@@ -32,7 +32,12 @@ let glyphs = face.shape(&text, how, &mut fuel)?;        // each in its place, as
   no more than 16 glyphs a character, and 256.
 - **HarfBuzz is the reference, to the unit:** thousands of words by chance, of letters, marks and joiners, in
   Amiri and five Latin fonts. *Why:* browsers use it, and the specification leaves much unsaid.
-- **Not read yet:** variations, vertical metrics, coloured glyphs.
+- **A font of many forms is taken at one place on its axes** (`Face::set`): outlines, widths, kerning and marks, all
+  equal to HarfBuzz's there. Its heights are those it has by itself. `CFF2` is not read.
+- **A letter in colours is given as a file,** not drawn: the PNG or SVG the font has, or an SVG document written
+  from its layers and paints (`COLR`), at most a megabyte. *Why:* gradients, masks and blending are then
+  drawn by what draws them already, within the limits it has. A gradient round a point, which SVG lacks, is its
+  first colour, and the picture says it is not whole.
 - **Tests:** written fonts read back by encoders of the tests' own, made from the specifications: every
   form of point, composite transform, character map and charstring operator; damaged and arbitrary bytes;
   and a real font. Shaping is compared with HarfBuzz's (`hb-shape`, in the build image) for every pair of

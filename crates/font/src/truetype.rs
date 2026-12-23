@@ -9,6 +9,7 @@
 //! there. Hinting instructions are skipped, never run.
 
 use crate::reader::Reader;
+use crate::vary::Vary;
 use crate::{Error, Fuel, Op, Outline, Point, push, reserved};
 
 /// How deep composite glyphs may nest. Real fonts use one or two levels (an accented letter is a
@@ -231,10 +232,57 @@ impl<D: AsRef<[u8]>> Font<D> {
     /// [`Error::TooDeep`] for composites nested past the limit, [`Error::Exhausted`] when the
     /// fuel runs out, [`Error::Truncated`] or [`Error::Malformed`] for bad data.
     pub fn outline(&self, gid: u16, fuel: &mut Fuel) -> Result<Outline, Error> {
-        let mut outline = Outline::default();
-        let mut points = 0usize;
-        self.add_glyph(gid, Affine::IDENTITY, 0, fuel, &mut outline, &mut points)?;
-        Ok(outline)
+        self.outline_at(gid, None, fuel)
+    }
+
+    /// As [`Self::outline`], at one place on the font's axes.
+    pub(crate) fn outline_at(
+        &self,
+        gid: u16,
+        vary: Option<Vary<'_>>,
+        fuel: &mut Fuel,
+    ) -> Result<Outline, Error> {
+        let mut making = Making { vary, fuel, out: Outline::default(), points: 0 };
+        self.add_glyph(gid, Affine::IDENTITY, 0, &mut making)?;
+        Ok(making.out)
+    }
+
+    /// How wide a glyph is at one place on the font's axes, as its own points say.
+    pub(crate) fn advance_at(
+        &self,
+        gid: u16,
+        vary: Vary<'_>,
+        fuel: &mut Fuel,
+    ) -> Result<f64, Error> {
+        let own = f64::from(self.advance(gid).unwrap_or(0));
+        let data = self.glyph_data(gid)?;
+        let mut r = Reader::new(data);
+        let contours = if data.is_empty() { 0 } else { r.i16_be()? };
+        let count = if data.is_empty() {
+            0
+        } else if contours >= 0 {
+            r.skip(8)?;
+            let ends = usize::from(contours.unsigned_abs());
+            r.skip(ends.saturating_sub(1).saturating_mul(2))?;
+            if ends == 0 { 0 } else { usize::from(r.u16_be()?).saturating_add(1) }
+        } else {
+            r.skip(8)?;
+            let mut count = 0usize;
+            loop {
+                fuel.spend(1)?;
+                let part = Component::read(&mut r)?;
+                count = count.saturating_add(1);
+                if !part.more {
+                    break count;
+                }
+            }
+        };
+        // (Where they are does not matter to those named, and the last four stand by themselves.)
+        let mut points = reserved(count.saturating_add(4))?;
+        points.resize(count.saturating_add(4), (0.0, 0.0));
+        vary.move_points(gid, &mut points, &[], fuel)?;
+        let x = |i: usize| points.get(i).map_or(0.0, |point| point.0);
+        Ok(own + x(count.saturating_add(1)) - x(count))
     }
 
     fn add_glyph(
@@ -242,14 +290,12 @@ impl<D: AsRef<[u8]>> Font<D> {
         gid: u16,
         at: Affine,
         depth: u32,
-        fuel: &mut Fuel,
-        out: &mut Outline,
-        points: &mut usize,
+        making: &mut Making<'_>,
     ) -> Result<(), Error> {
         if depth > MAX_COMPOSITE_DEPTH {
             return Err(Error::TooDeep);
         }
-        fuel.spend(1)?;
+        making.fuel.spend(1)?;
         let data = self.glyph_data(gid)?;
         if data.is_empty() {
             return Ok(());
@@ -258,50 +304,95 @@ impl<D: AsRef<[u8]>> Font<D> {
         let contours = r.i16_be()?;
         r.skip(8)?;
         if contours >= 0 {
-            simple(&mut r, contours.unsigned_abs(), at, fuel, out, points)
+            simple(&mut r, gid, contours.unsigned_abs(), at, making)
         } else {
-            self.composite(&mut r, at, depth, fuel, out, points)
+            self.composite(&mut r, gid, at, depth, making)
         }
     }
 
     fn composite(
         &self,
         r: &mut Reader<'_>,
+        gid: u16,
         at: Affine,
         depth: u32,
-        fuel: &mut Fuel,
-        out: &mut Outline,
-        points: &mut usize,
+        making: &mut Making<'_>,
     ) -> Result<(), Error> {
+        let Some(vary) = making.vary else {
+            loop {
+                making.fuel.spend(1)?;
+                let part = Component::read(r)?;
+                self.add_glyph(part.glyph, part.at.then(at), depth.saturating_add(1), making)?;
+                if !part.more {
+                    return Ok(());
+                }
+            }
+        };
+        // Each component's place is a point, which forms move as any other; and four more.
+        let mut parts: Vec<Component> = Vec::new();
+        let mut points: Vec<(f64, f64)> = Vec::new();
         loop {
-            fuel.spend(1)?;
-            let flags = r.u16_be()?;
-            let component = r.u16_be()?;
-            let (dx, dy) = if flags & ARG_1_AND_2_ARE_WORDS != 0 {
-                (f64::from(r.i16_be()?), f64::from(r.i16_be()?))
-            } else {
-                let [a, b] = r.array::<2>()?;
-                (f64::from(i8::from_be_bytes([a])), f64::from(i8::from_be_bytes([b])))
-            };
-            // Point-matching placement (args are point numbers) is rare; it is placed at the
-            // origin rather than misread as an offset.
-            let (dx, dy) = if flags & ARGS_ARE_XY_VALUES != 0 { (dx, dy) } else { (0.0, 0.0) };
-            let (xx, xy, yx, yy) = if flags & WE_HAVE_A_SCALE != 0 {
-                let s = f2dot14(r)?;
-                (s, 0.0, 0.0, s)
-            } else if flags & WE_HAVE_AN_X_AND_Y_SCALE != 0 {
-                (f2dot14(r)?, 0.0, 0.0, f2dot14(r)?)
-            } else if flags & WE_HAVE_A_TWO_BY_TWO != 0 {
-                (f2dot14(r)?, f2dot14(r)?, f2dot14(r)?, f2dot14(r)?)
-            } else {
-                (1.0, 0.0, 0.0, 1.0)
-            };
-            let local = Affine { a: xx, b: xy, c: yx, d: yy, e: dx, f: dy };
-            self.add_glyph(component, local.then(at), depth.saturating_add(1), fuel, out, points)?;
-            if flags & MORE_COMPONENTS == 0 {
-                return Ok(());
+            making.fuel.spend(1)?;
+            let part = Component::read(r)?;
+            push(&mut points, (part.at.e, part.at.f))?;
+            push(&mut parts, part)?;
+            if !part.more {
+                break;
             }
         }
+        for _ in 0..4 {
+            push(&mut points, (0.0, 0.0))?;
+        }
+        vary.move_points(gid, &mut points, &[], making.fuel)?;
+        for (part, (x, y)) in parts.into_iter().zip(points) {
+            let own = Affine { e: x, f: y, ..part.at };
+            self.add_glyph(part.glyph, own.then(at), depth.saturating_add(1), making)?;
+        }
+        Ok(())
+    }
+}
+
+/// An outline being made.
+struct Making<'m> {
+    vary: Option<Vary<'m>>,
+    fuel: &'m mut Fuel,
+    out: Outline,
+    points: usize,
+}
+
+/// A glyph that is part of another.
+#[derive(Debug, Clone, Copy)]
+struct Component {
+    glyph: u16,
+    at: Affine,
+    more: bool,
+}
+
+impl Component {
+    fn read(r: &mut Reader<'_>) -> Result<Self, Error> {
+        let flags = r.u16_be()?;
+        let glyph = r.u16_be()?;
+        let (dx, dy) = if flags & ARG_1_AND_2_ARE_WORDS != 0 {
+            (f64::from(r.i16_be()?), f64::from(r.i16_be()?))
+        } else {
+            let [a, b] = r.array::<2>()?;
+            (f64::from(i8::from_be_bytes([a])), f64::from(i8::from_be_bytes([b])))
+        };
+        // Point-matching placement (args are point numbers) is rare; it is placed at the
+        // origin rather than misread as an offset.
+        let (dx, dy) = if flags & ARGS_ARE_XY_VALUES != 0 { (dx, dy) } else { (0.0, 0.0) };
+        let (xx, xy, yx, yy) = if flags & WE_HAVE_A_SCALE != 0 {
+            let s = f2dot14(r)?;
+            (s, 0.0, 0.0, s)
+        } else if flags & WE_HAVE_AN_X_AND_Y_SCALE != 0 {
+            (f2dot14(r)?, 0.0, 0.0, f2dot14(r)?)
+        } else if flags & WE_HAVE_A_TWO_BY_TWO != 0 {
+            (f2dot14(r)?, f2dot14(r)?, f2dot14(r)?, f2dot14(r)?)
+        } else {
+            (1.0, 0.0, 0.0, 1.0)
+        };
+        let at = Affine { a: xx, b: xy, c: yx, d: yy, e: dx, f: dy };
+        Ok(Self { glyph, at, more: flags & MORE_COMPONENTS != 0 })
     }
 }
 
@@ -339,11 +430,10 @@ impl Affine {
 /// A simple glyph's contours, appended to `out` under `at`.
 fn simple(
     r: &mut Reader<'_>,
+    gid: u16,
     contours: u16,
     at: Affine,
-    fuel: &mut Fuel,
-    out: &mut Outline,
-    points: &mut usize,
+    making: &mut Making<'_>,
 ) -> Result<(), Error> {
     let mut ends = reserved(usize::from(contours))?;
     for _ in 0..contours {
@@ -356,8 +446,9 @@ fn simple(
     if ends.windows(2).any(|w| matches!(w, [a, b] if b <= a)) {
         return Err(Error::Malformed);
     }
-    *points = points.checked_add(count).filter(|&p| p <= MAX_POINTS).ok_or(Error::Malformed)?;
-    fuel.spend_usize(count)?;
+    let points = making.points.checked_add(count).filter(|&p| p <= MAX_POINTS);
+    making.points = points.ok_or(Error::Malformed)?;
+    making.fuel.spend_usize(count)?;
     let instructions = usize::from(r.u16_be()?);
     r.skip(instructions)?;
     // Flags, with runs.
@@ -392,6 +483,15 @@ fn simple(
     };
     let xs = coords(r, X_SHORT, X_SAME_OR_POSITIVE)?;
     let ys = coords(r, Y_SHORT, Y_SAME_OR_POSITIVE)?;
+    let mut places: Vec<(f64, f64)> = reserved(count.saturating_add(4))?;
+    places.extend(xs.iter().zip(&ys).map(|(&x, &y)| (f64::from(x), f64::from(y))));
+    if let Some(vary) = making.vary {
+        // (And four points that say how wide it is, which are not drawn.)
+        places.resize(count.saturating_add(4), (0.0, 0.0));
+        let mut lasts = reserved(ends.len())?;
+        lasts.extend(ends.iter().map(|&end| usize::from(end)));
+        vary.move_points(gid, &mut places, &lasts, making.fuel)?;
+    }
     // (No contour has more points than all of them.)
     let mut contour: Vec<(Point, bool)> = reserved(count)?;
     let mut start = 0usize;
@@ -399,11 +499,11 @@ fn simple(
         let end = usize::from(end);
         contour.clear();
         for i in start..=end {
-            if let (Some(&x), Some(&y), Some(&flag)) = (xs.get(i), ys.get(i), flags.get(i)) {
-                contour.push((at.apply(f64::from(x), f64::from(y)), flag & ON_CURVE != 0));
+            if let (Some(&(x, y)), Some(&flag)) = (places.get(i), flags.get(i)) {
+                contour.push((at.apply(x, y), flag & ON_CURVE != 0));
             }
         }
-        contour_ops(&contour, out)?;
+        contour_ops(&contour, &mut making.out)?;
         start = end.saturating_add(1);
     }
     Ok(())
@@ -467,12 +567,23 @@ fn read_cmaps(data: &[u8], cmap: Span) -> Result<Vec<(CmapKind, Span)>, Error> {
             (0, _) | (3, 10) => CmapKind::Unicode,
             _ => continue,
         };
-        if found.iter().any(|(k, _)| *k == kind) {
+        // A map of all of Unicode goes before one of its first 65 536 characters; one of variants (0, 5) is
+        // no map by itself.
+        let whole = matches!((platform, encoding), (0, 4 | 6) | (3, 10));
+        if (platform, encoding) == (0, 5) {
+            continue;
+        }
+        let known = found.iter().position(|(k, _)| *k == kind);
+        if known.is_some() && !whole {
             continue;
         }
         let at = cmap.offset.checked_add(offset).ok_or(Error::Truncated)?;
         let len = cmap.len.checked_sub(offset).ok_or(Error::Truncated)?;
-        push(&mut found, (kind, Span { offset: at, len }))?;
+        let own = (kind, Span { offset: at, len });
+        match known.and_then(|i| found.get_mut(i)) {
+            Some(slot) => *slot = own,
+            None => push(&mut found, own)?,
+        }
     }
     Ok(found)
 }

@@ -11,6 +11,8 @@ fuzz_target!(|data: &[u8]| {
     let font = include_bytes!("../seeds/font/box");
     let mut fonts = Library::new();
     fonts.add(&font[3..]).unwrap();
+    let colours = include_bytes!("../seeds/font/colours");
+    fonts.add(&colours[3..]).unwrap();
     fonts.set_default("Box").unwrap();
     let mut work = 0;
     let image = render(data, size, &fonts, limits, &mut work);

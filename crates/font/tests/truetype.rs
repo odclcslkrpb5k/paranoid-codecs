@@ -918,11 +918,15 @@ fn each_kind_of_map_is_found_by_platform_and_encoding() {
     let listed =
         [CmapKind::Unicode, CmapKind::MacRoman, CmapKind::WindowsSymbol, CmapKind::WindowsUnicode];
     assert_eq!(kinds, listed);
-    assert_eq!(font.lookup(CmapKind::Unicode, 0x41), Some(10));
+    // (Of maps of Unicode, that of all of it: the last listed.)
+    assert_eq!(font.lookup(CmapKind::Unicode, 0x41), Some(15));
     assert_eq!(font.lookup(CmapKind::MacRoman, 0x41), Some(11));
     assert_eq!(font.lookup(CmapKind::WindowsSymbol, 0xf041), Some(12));
     assert_eq!(font.lookup(CmapKind::WindowsUnicode, 0x41), Some(13));
-    // Platform 3 encoding 10 is Unicode too, when it comes first.
+    // Platform 3 encoding 10 is Unicode too; and one of variants is no map.
+    let subtables = [(0, 3, format6(0x41, &[10])), (0, 5, format6(0x41, &[16]))];
+    let font = with_cmap(&subtables, MANY_GLYPHS);
+    assert_eq!(Font::parse(&font).unwrap().lookup(CmapKind::Unicode, 0x41), Some(10));
     let font = with_cmap(&[(3, 10, format12(&[(0x41, 0x41, 14)]))], MANY_GLYPHS);
     let font = Font::parse(&font).unwrap();
     assert_eq!(font.cmaps().collect::<Vec<_>>(), [CmapKind::Unicode]);

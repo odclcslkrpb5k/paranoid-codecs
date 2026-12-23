@@ -9,6 +9,7 @@ use crate::values::{Of, ViewBox};
 use crate::{Error, Limits};
 use paranoid_pixels::{Raster, Size};
 use paranoid_vector::{Meter, Path, Point, Transform};
+use std::borrow::Cow;
 
 /// Units a byte of an address decoded, and a sample taken in.
 const BYTE_WORK: u64 = 8;
@@ -20,21 +21,32 @@ const LEVELS: usize = 16;
 /// The most a compressed drawing may come to.
 const MAX_INFLATED: usize = 1 << 26;
 
+/// What a picture belongs to: an element, or a letter of a font, by numbers, in a colour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Owner {
+    Element(usize),
+    Letter(usize, u16, [u8; 4]),
+}
+
 /// A picture read, as large as it is first wanted.
 #[derive(Debug)]
 pub(crate) struct Kept {
-    element: usize,
+    of: Owner,
     wanted: (usize, usize),
     picture: Picture,
 }
 
 #[derive(Debug, Default)]
-struct Picture {
-    plane: Plane,
+pub(crate) struct Picture {
+    pub(crate) plane: Plane,
     /// Its own size, of which the plane may be a smaller copy.
-    size: (f64, f64),
-    complete: bool,
+    pub(crate) size: (f64, f64),
+    pub(crate) complete: bool,
 }
+
+/// Reads a picture, no smaller than so many pixels.
+pub(crate) type Read<'r, 's> =
+    &'r dyn Fn(&mut Drawing<'s>, (usize, usize)) -> Result<Option<Picture>, Error>;
 
 /// The bytes of a `data:` address; `None` when it is another, or wrong.
 fn address(text: &str) -> Result<Option<Vec<u8>>, Error> {
@@ -105,7 +117,11 @@ fn unwrapped(data: &[u8]) -> Option<&[u8]> {
 }
 
 /// Pixels of a raster, their colours multiplied by alpha, in boxes of `by` pixels each averaged.
-fn taken(raster: &Raster, by: (usize, usize), meter: &mut Meter) -> Result<Plane, Error> {
+pub(crate) fn taken(
+    raster: &Raster,
+    by: (usize, usize),
+    meter: &mut Meter,
+) -> Result<Plane, Error> {
     let side = |v: u32| usize::try_from(v).unwrap_or(0);
     let (width, height) = (side(raster.size().width()), side(raster.size().height()));
     let count = raster.channels().count().max(1);
@@ -213,47 +229,72 @@ impl<'s> Drawing<'s> {
             if this.measured.is_some() {
                 return this.measure(&path, place);
             }
-            let to_pixels = place.to_pixels.after(&to_local);
-            // As large as it is seen, up to twice the picture that is made.
-            let seen = |long: f64, scale: f64, most: usize| {
-                whole((long * scale).round(), most.saturating_mul(2)).max(1)
+            let read = |this: &mut Self, wanted| {
+                let Some(data) = this.data(href)? else { return Ok(None) };
+                this.read(&data, wanted, place)
             };
-            let wanted = (
-                seen(width, to_pixels.a.hypot(to_pixels.b), this.side.0),
-                seen(height, to_pixels.c.hypot(to_pixels.d), this.side.1),
-            );
-            let Some(picture) = this.kept(element, href, wanted, place)? else { return Ok(()) };
-            this.complete &= picture.complete;
-            let count = |v: usize| f64::from(u32::try_from(v).unwrap_or(u32::MAX));
-            let small = Transform::scale(
-                count(picture.plane.width) / picture.size.0,
-                count(picture.plane.height) / picture.size.1,
-            );
-            let Some(back) = to_pixels.inverse().map(|back| small.after(&back)) else {
-                return Ok(());
-            };
-            let Picture { plane, size, complete } = picture;
-            let sharp = place.style.sharp;
-            let ink = Ink::Pattern(Pattern { tile: plane, back, wraps: false, sharp }, 255);
-            let outline = path.flatten(&place.to_pixels, 0.05, &mut this.meter)?;
-            let mut place = *place;
-            place.style.crisp = false;
-            let result = this.cover(&outline, paranoid_vector::Rule::NonZero, &ink, &place);
-            // Back to be drawn again.
-            if let Ink::Pattern(Pattern { tile: plane, .. }, _) = ink {
-                this.keep(element, wanted, Picture { plane, size, complete })?;
-            }
-            result
+            this.show(Owner::Element(element), (width, height), &to_local, &path, place, &read)
         })
     }
 
-    /// Lets a picture be used again, in the place of older ones if there is no room.
-    fn keep(
+    /// Paints a picture of `size`, which `to_local` puts in its place, on `path`. It is what was kept, or
+    /// what `read` gives, no smaller than it is seen.
+    pub(crate) fn show(
         &mut self,
-        element: usize,
-        wanted: (usize, usize),
-        picture: Picture,
+        of: Owner,
+        (width, height): (f64, f64),
+        to_local: &Transform,
+        path: &Path,
+        place: &Place<'s, '_>,
+        read: Read<'_, 's>,
     ) -> Result<(), Error> {
+        let to_pixels = place.to_pixels.after(to_local);
+        // As large as it is seen, up to twice the picture that is made.
+        let seen = |long: f64, scale: f64, most: usize| {
+            whole((long * scale).round(), most.saturating_mul(2)).max(1)
+        };
+        let wanted = (
+            seen(width, to_pixels.a.hypot(to_pixels.b), self.side.0),
+            seen(height, to_pixels.c.hypot(to_pixels.d), self.side.1),
+        );
+        self.meter
+            .spend(u64::try_from(self.pictures.len()).unwrap_or(u64::MAX).saturating_add(1))?;
+        let same = |kept: &Kept| kept.of == of && kept.wanted == wanted;
+        let found = (0..self.pictures.len()).find(|&i| self.pictures.get(i).is_some_and(same));
+        let picture = if let Some(kept) = found.and_then(|i| self.pictures.remove(i)) {
+            kept.picture
+        } else {
+            let Some(picture) = read(self, wanted)? else {
+                self.complete = false;
+                return Ok(());
+            };
+            picture
+        };
+        self.complete &= picture.complete;
+        let count = |v: usize| f64::from(u32::try_from(v).unwrap_or(u32::MAX));
+        let small = Transform::scale(
+            count(picture.plane.width) / width,
+            count(picture.plane.height) / height,
+        );
+        let Some(back) = to_pixels.inverse().map(|back| small.after(&back)) else {
+            return Ok(());
+        };
+        let Picture { plane, size, complete } = picture;
+        let sharp = place.style.sharp;
+        let ink = Ink::Pattern(Pattern { tile: plane, back, wraps: false, sharp }, 255);
+        let outline = path.flatten(&place.to_pixels, 0.05, &mut self.meter)?;
+        let mut place = *place;
+        place.style.crisp = false;
+        let result = self.cover(&outline, paranoid_vector::Rule::NonZero, &ink, &place);
+        // Back to be drawn again.
+        if let Ink::Pattern(Pattern { tile: plane, .. }, _) = ink {
+            self.keep(of, wanted, Picture { plane, size, complete })?;
+        }
+        result
+    }
+
+    /// Lets a picture be used again, in the place of older ones if there is no room.
+    fn keep(&mut self, of: Owner, wanted: (usize, usize), picture: Picture) -> Result<(), Error> {
         if picture.plane.pixels.len() > MAX_KEPT {
             return Ok(());
         }
@@ -266,7 +307,7 @@ impl<'s> Drawing<'s> {
             }
         }
         self.pictures.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
-        self.pictures.push_back(Kept { element, wanted, picture });
+        self.pictures.push_back(Kept { of, wanted, picture });
         Ok(())
     }
 
@@ -279,7 +320,7 @@ impl<'s> Drawing<'s> {
     ) -> Result<Option<(f64, f64)>, Error> {
         self.meter
             .spend(u64::try_from(self.pictures.len()).unwrap_or(u64::MAX).saturating_add(1))?;
-        if let Some(kept) = self.pictures.iter().find(|kept| kept.element == element) {
+        if let Some(kept) = self.pictures.iter().find(|kept| kept.of == Owner::Element(element)) {
             return Ok(Some(kept.picture.size));
         }
         let Some(data) = self.data(href)? else { return Ok(None) };
@@ -329,7 +370,7 @@ impl<'s> Drawing<'s> {
     }
 
     /// What a drawing within this one may use.
-    fn within_limits(&self, place: &Place<'s, '_>) -> Limits {
+    pub(crate) fn within_limits(&self, place: &Place<'s, '_>) -> Limits {
         Limits {
             max_work: self.meter.max.saturating_sub(self.meter.spent),
             max_depth: self.limits.max_depth.saturating_sub(place.depth).saturating_sub(LEVELS),
@@ -343,43 +384,46 @@ impl<'s> Drawing<'s> {
         let length = u64::try_from(href.len()).unwrap_or(u64::MAX);
         self.meter.spend(length.saturating_mul(BYTE_WORK))?;
         let Some(data) = address(href)? else { return Ok(None) };
+        // (Compressed, they are other bytes; otherwise they are given back as they are.)
+        let inflated = match self.inflated(&data)? {
+            Some(Cow::Owned(inflated)) => Some(inflated),
+            Some(Cow::Borrowed(_)) => None,
+            None => return Ok(None),
+        };
+        Ok(Some(inflated.unwrap_or(data)))
+    }
+
+    /// Bytes as they are, or inflated if they are compressed; `None` when they are damaged.
+    pub(crate) fn inflated<'d>(&mut self, data: &'d [u8]) -> Result<Option<Cow<'d, [u8]>>, Error> {
         if !data.starts_with(&[0x1F, 0x8B, 8]) {
-            return Ok(Some(data));
+            return Ok(Some(Cow::Borrowed(data)));
         }
-        let Some(inside) = unwrapped(&data) else { return Ok(None) };
+        let Some(inside) = unwrapped(data) else { return Ok(None) };
         let mut work = 0;
         let left = self.meter.max.saturating_sub(self.meter.spent);
         let out = paranoid_inflate::inflate_metered(inside, MAX_INFLATED, left, &mut work);
         self.meter.did(work)?;
         self.complete &= out.problem.is_none();
-        Ok(Some(out.data))
+        Ok(Some(Cow::Owned(out.data)))
     }
 
-    /// The picture of an element, no smaller than `wanted` unless it is itself. (It is given away: see
-    /// [`Self::keep`].)
-    fn kept(
+    /// The picture in a file's bytes, no smaller than `wanted` unless it is itself.
+    pub(crate) fn read(
         &mut self,
-        element: usize,
-        href: &str,
+        data: &[u8],
         wanted: (usize, usize),
         place: &Place<'s, '_>,
     ) -> Result<Option<Picture>, Error> {
-        let same = |kept: &Kept| kept.element == element && kept.wanted == wanted;
-        let found = self.pictures.iter().position(same);
-        if let Some(kept) = found.and_then(|i| self.pictures.remove(i)) {
-            return Ok(Some(kept.picture));
-        }
-        let Some(data) = self.data(href)? else { return Ok(None) };
-        let Some(size) = self.size_of(&data, place)? else { return Ok(None) };
+        let Some(size) = self.size_of(data, place)? else { return Ok(None) };
         let left = self.meter.max.saturating_sub(self.meter.spent);
         let (max_pixels, max_work) = (self.limits.max_pixels, left);
         let mut work = 0;
         // Whether one stopped at the work that was left: what it then asked for is not work done.
         let mut refused = false;
-        let read = match Kind::of(&data) {
+        let read = match Kind::of(data) {
             Kind::Png => {
                 let limits = paranoid_png::Limits { max_pixels, max_work, ..Default::default() };
-                let read = paranoid_png::decode_metered(&data, limits, &mut work);
+                let read = paranoid_png::decode_metered(data, limits, &mut work);
                 refused = read.as_ref().err() == Some(&paranoid_png::Error::WorkLimit);
                 read.ok().map(|image| (image.raster, image.complete))
             }
@@ -391,7 +435,7 @@ impl<'s> Drawing<'s> {
                 let scale = paranoid_jpeg::Scale::covering(own, wide, high);
                 let auto = paranoid_jpeg::Transform::Auto;
                 let read =
-                    paranoid_jpeg::decode_metered(&data, scale, auto, false, limits, &mut work);
+                    paranoid_jpeg::decode_metered(data, scale, auto, false, limits, &mut work);
                 refused = read.as_ref().err() == Some(&paranoid_jpeg::Error::WorkLimit);
                 // (Four inks would need a profile to be colours.)
                 read.ok().map(|image| {
@@ -401,14 +445,14 @@ impl<'s> Drawing<'s> {
             }
             Kind::Gif => {
                 let limits = paranoid_gif::Limits { max_pixels, max_work, ..Default::default() };
-                Self::first_frame(&data, limits, &mut work, &mut refused)?
+                Self::first_frame(data, limits, &mut work, &mut refused)?
             }
             Kind::Drawing => {
                 let long = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
                 let limits = self.within_limits(place);
                 // (Without a level left it is not drawn.)
                 match Size::new(long(wanted.0), long(wanted.1)).filter(|_| limits.max_depth > 0) {
-                    Some(size) => match crate::render(&data, size, self.fonts, limits, &mut work) {
+                    Some(size) => match crate::render(data, size, self.fonts, limits, &mut work) {
                         Ok(image) => Some((image.raster, image.complete)),
                         Err(Error::OutOfMemory) => return Err(Error::OutOfMemory),
                         Err(_) => None,

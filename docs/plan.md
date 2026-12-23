@@ -202,8 +202,7 @@ lines a row, the pixels each passes, pixels covered.
 
 SVG to pixels. Decisions and their reasons: crates/svg/README.md. By stages: (1) shapes, fill, stroke,
 transforms, `use`, nested drawings, CSS: done; (2) gradients: done; (3) clip paths, masks, blending: done; (4) text,
-with fonts handed in: both directions, joining and marks done; vertical, variable and coloured fonts to
-come; (5) filters, patterns, markers,
+with fonts handed in: both directions, joining, marks, vertical, variable and coloured fonts: done; (5) filters, patterns, markers,
 images the file carries (WebP when it can be read): done.
 - Reference: resvg 0.51.0's test suite, 1820 drawings with pictures, fetched by commit into the build image.
   Every drawing is right or listed, with a reason if it is meant to differ.

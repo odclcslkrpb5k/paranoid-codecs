@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_font::{Char, Error, Face, Fuel, Outline, Shaping, cff, truetype};
+use paranoid_font::{Char, Error, Face, Fuel, Outline, Picture, Shaping, cff, truetype};
 
 fn check(read: impl Fn(&mut Fuel) -> Result<Outline, Error>) {
     let mut fuel = Fuel::new(1 << 12);
@@ -52,9 +52,10 @@ fuzz_target!(|data: &[u8]| {
             ligatures: a & 8 == 0,
             kerning: a & 16 == 0,
             small_capitals: a & 2 == 0,
+            vertical: a & 1 == 0,
         };
-        let glyphs = |fuel: &mut Fuel| face.shape(&text, how, fuel);
-        let shaped = glyphs(&mut Fuel::new(1 << 13));
+        let glyphs = |face: &Face<'_>, fuel: &mut Fuel| face.shape(&text, how, fuel);
+        let shaped = glyphs(&face, &mut Fuel::new(1 << 13));
         assert_ne!(shaped, Err(Error::OutOfMemory));
         if let Ok(shaped) = &shaped {
             assert!(
@@ -62,8 +63,20 @@ fuzz_target!(|data: &[u8]| {
                     && shaped.iter().all(|g| g.cluster < text.len())
             );
         }
-        assert_eq!(glyphs(&mut Fuel::new(1 << 13)), shaped);
+        assert_eq!(glyphs(&face, &mut Fuel::new(1 << 13)), shaped);
         check(|fuel| face.outline(gid, fuel));
+        let mut face = face;
+        let picture = |fuel: &mut Fuel| face.picture(gid, [1, 2, 3, 255], fuel);
+        let made = picture(&mut Fuel::new(1 << 13));
+        assert_ne!(made, Err(Error::OutOfMemory));
+        if let Ok(Some(Picture::Drawing { text, frame, .. })) = &made {
+            assert!(text.len() < (1 << 20) + 2048 && frame.iter().all(|v| v.is_finite()));
+        }
+        assert_eq!(picture(&mut Fuel::new(1 << 13)), made);
+        face.set(&[(*b"wght", f64::from(a) * 5.0), (*b"wdth", f64::from(b))]).unwrap();
+        let _ = (face.advance(gid), face.down(gid));
+        check(|fuel| face.outline(gid, fuel));
+        let _ = glyphs(&face, &mut Fuel::new(1 << 13));
     }
     if let Ok(font) = cff::Font::parse(data) {
         assert!(font.matrix().iter().all(|v| v.is_finite()));

@@ -185,7 +185,14 @@ fn per_unit_set(font: &[u8], text: &str, backward: bool) -> (f64, u64) {
     let text: Vec<Char> =
         text.chars().enumerate().map(|(cluster, c)| Char { c, cluster, apart: false }).collect();
     let script = if backward { *b"arab" } else { *b"latn" };
-    let how = Shaping { script, backward, ligatures: true, kerning: true, small_capitals: false };
+    let how = Shaping {
+        script,
+        backward,
+        ligatures: true,
+        kerning: true,
+        small_capitals: false,
+        vertical: false,
+    };
     let (mut best, mut units) = (f64::MAX, 0);
     for _ in 0..5 {
         let mut fuel = Fuel::new(ALL);

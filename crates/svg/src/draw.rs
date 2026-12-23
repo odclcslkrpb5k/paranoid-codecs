@@ -122,6 +122,30 @@ fn size(given: &ByKey<&str>) -> Result<(f64, f64), Error> {
     if good(size.0) && good(size.1) { Ok(size) } else { Err(Error::NoSize) }
 }
 
+/// An element of a document that is a font's letter.
+pub(crate) struct Letter<'l> {
+    pub(crate) name: &'l str,
+    /// The font's units a side of its square; the origin is at the letter's foot.
+    pub(crate) em: f64,
+    /// What is drawn: left, top, right and bottom in those units, down.
+    pub(crate) frame: [f64; 4],
+}
+
+/// Draws a font's letter as a picture of `size`.
+pub(crate) fn render_letter(
+    data: &[u8],
+    letter: &Letter<'_>,
+    size: Size,
+    fonts: &dyn Fonts,
+    limits: Limits,
+    work: &mut u64,
+) -> Result<Image, Error> {
+    let mut meter = Meter::new(limits.max_work);
+    let result = render_metered(data, size, fonts, limits, &mut meter, Some(letter));
+    *work = work.saturating_add(meter.spent);
+    result
+}
+
 pub(crate) fn render(
     data: &[u8],
     size: Size,
@@ -134,7 +158,7 @@ pub(crate) fn render(
         return Err(Error::TooLarge { width, height });
     }
     let mut meter = Meter::new(limits.max_work);
-    let result = render_metered(data, size, fonts, limits, &mut meter);
+    let result = render_metered(data, size, fonts, limits, &mut meter, None);
     *work = work.saturating_add(meter.spent);
     result
 }
@@ -145,6 +169,7 @@ fn render_metered(
     fonts: &dyn Fonts,
     limits: Limits,
     meter: &mut Meter,
+    letter: Option<&Letter<'_>>,
 ) -> Result<Image, Error> {
     let text = read(data, meter)?;
     let document = Document::read(&text.text, limits, meter)?;
@@ -154,7 +179,11 @@ fn render_metered(
     }
     let given = Given::new(&document, &sheet, meter)?;
     let root = given.of(0, meter)?;
-    let (own_width, own_height) = size(&root)?;
+    // (A font's letters are in its own units, whatever size its document says it has.)
+    let (own_width, own_height) = match letter {
+        Some(letter) => (letter.em, letter.em),
+        None => size(&root)?,
+    };
     let whole = |v: u32| usize::try_from(v).map_err(|_e| Error::OutOfMemory);
     let side = (whole(picture.width())?, whole(picture.height())?);
     let canvas = Canvas::new(Area::new(side), meter)?;
@@ -175,10 +204,13 @@ fn render_metered(
         complete: document.complete && text.problem.is_none(),
     };
     push(&mut drawing.layers, canvas)?;
+    let [left, top, right, bottom] =
+        letter.map_or([0.0, 0.0, own_width, own_height], |letter| letter.frame);
     let to_pixels = Transform::scale(
-        f64::from(picture.width()) / own_width,
-        f64::from(picture.height()) / own_height,
-    );
+        f64::from(picture.width()) / (right - left),
+        f64::from(picture.height()) / (bottom - top),
+    )
+    .after(&Transform::translate(-left, -top));
     let place = Place {
         style: Style::default(),
         to_pixels,
@@ -188,7 +220,10 @@ fn render_metered(
         depth: 0,
         around: None,
     };
-    let result = drawing.root(&place, (own_width, own_height));
+    let result = match letter {
+        Some(letter) => drawing.letter(&place, letter),
+        None => drawing.root(&place, (own_width, own_height)),
+    };
     *meter = drawing.meter;
     match result {
         Ok(()) => {}
@@ -211,6 +246,48 @@ fn render_metered(
 }
 
 impl<'s> Drawing<'s> {
+    /// Draws one element alone, where it stands in the document.
+    fn letter(&mut self, place: &Place<'s, '_>, letter: &Letter<'_>) -> Result<(), Error> {
+        let Some(element) = self.document.find(letter.name) else {
+            self.complete = false;
+            return Ok(());
+        };
+        let mut inner = *place;
+        let given = self.given.of(0, &mut self.meter)?;
+        if let Some(own) = given.get(Key::ViewBox).and_then(ViewBox::read) {
+            inner.to_pixels = inner.to_pixels.after(&own.fit(
+                letter.em,
+                letter.em,
+                given.get(Key::PreserveAspectRatio),
+            ));
+            inner.view = (own.width, own.height);
+        }
+        // What the elements around it say of how it looks and where it stands.
+        let mut around = Vec::new();
+        let mut at = self.document.elements.get(element).and_then(|e| e.parent);
+        while let Some(i) = at {
+            self.meter.spend(VISIT_WORK)?;
+            push(&mut around, i)?;
+            at = self.document.elements.get(i).and_then(|e| e.parent);
+        }
+        for &i in around.iter().rev().filter(|&&i| i != 0) {
+            let given = self.given.of(i, &mut self.meter)?;
+            if !Self::turn(&given, &mut inner) {
+                return Ok(());
+            }
+        }
+        if let Some(&parent) = around.first() {
+            inner.style = self.style_of(parent, inner.view)?;
+        }
+        // (Often it is the outermost itself, which here cuts nothing off.)
+        if element == 0 {
+            inner.style = self.style_of(0, inner.view)?;
+            inner.depth = 1;
+            return self.children(0, &inner);
+        }
+        self.element(element, &inner)
+    }
+
     fn root(&mut self, place: &Place<'s, '_>, size: (f64, f64)) -> Result<(), Error> {
         let given = self.given.of(0, &mut self.meter)?;
         let mut inner = *place;

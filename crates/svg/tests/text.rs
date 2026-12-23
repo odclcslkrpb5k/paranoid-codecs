@@ -66,7 +66,7 @@ fn font(family: &str, bold: bool, letters: &str) -> Vec<u8> {
     let glyph = |c: char| match c {
         ' ' => 1u32,
         'B' | 'ب' => 3,
-        'C' => 4,
+        'C' | '口' => 4,
         _ => 2,
     };
     // Format 12: a group for each letter.
@@ -508,16 +508,49 @@ fn text_from_right_to_left_is_seen_so() {
 }
 
 #[test]
+fn text_from_top_to_bottom_lies_or_stands() {
+    let file = font("Box", false, "ABC 口本");
+    let mut fonts = Library::new();
+    fonts.add(&file).unwrap();
+    let seen = |attributes: &str, inside: &str| {
+        let text = format!("<text writing-mode='tb' {attributes}>{inside}</text>");
+        let image = try_with(&fonts, &text, Limits::default()).unwrap();
+        assert!(image.complete, "{inside}");
+        image
+    };
+    let (ten, twenty) = ((10..20).collect::<Vec<_>>(), (10..30).collect::<Vec<_>>());
+    // The line goes through the middle of letters, which are ten high here.
+    let image = seen("x='20' y='10'", "A本");
+    assert_eq!(
+        (runs(&image, 12), runs(&image, 28), rows(&image, 20)),
+        (vec![(15, 25)], vec![(15, 25)], twenty.clone())
+    );
+    // One half as high lies on its side: its foot is on the left. One that stands has it below.
+    let image = seen("x='20' y='10'", "C");
+    assert_eq!((runs(&image, 12), rows(&image, 17)), (vec![(15, 20)], ten.clone()));
+    let image = seen("x='20' y='10'", "口");
+    assert_eq!((runs(&image, 17), rows(&image, 23)), (vec![(15, 25)], (15..20).collect()));
+    // Anchors, spacing and lengths go down too, and shifts go where they say.
+    let image = seen("x='20' y='20' text-anchor='middle'", "A本");
+    assert_eq!(rows(&image, 20), twenty);
+    let image = seen("x='20' y='30' text-anchor='end' letter-spacing='5'", "A本");
+    assert_eq!(rows(&image, 20), (5..15).chain(20..30).collect::<Vec<_>>());
+    let image = seen("x='20' y='10' textLength='25'", "A本");
+    assert_eq!(rows(&image, 20), (10..20).chain(25..35).collect::<Vec<_>>());
+    let image = seen("x='20' y='10' dx='0 5' dy='0 2'", "A本");
+    assert_eq!((runs(&image, 15), runs(&image, 25)), (vec![(15, 25)], vec![(20, 30)]));
+    // A line under it is on the left, from end to end.
+    let image = seen("x='20' y='10' text-decoration='underline'", "A 本");
+    assert_eq!(runs(&image, 25), [(12, 14)]);
+}
+
+#[test]
 fn what_text_cannot_do_yet_it_says() {
     let file = font("Box", false, "ABC\u{D15}\u{D4D}");
     let mut fonts = Library::new();
     fonts.add(&file).unwrap();
-    for inside in [
-        "<text x='20' y='20'>\u{D15}\u{D4D}</text>",
-        "<text x='20' y='20' writing-mode='tb'>A</text>",
-    ] {
-        assert!(!try_with(&fonts, inside, Limits::default()).unwrap().complete, "{inside}");
-    }
+    let inside = "<text x='20' y='20'>\u{D15}\u{D4D}</text>";
+    assert!(!try_with(&fonts, inside, Limits::default()).unwrap().complete);
     // Without a font there is no text, and the picture is not whole.
     let image = try_with(&NoFonts, "<text x='20' y='20'>A</text>", Limits::default()).unwrap();
     assert!(!image.complete && runs(&image, 15).is_empty());
@@ -528,6 +561,235 @@ fn what_text_cannot_do_yet_it_says() {
 fn the_font_the_fuzzers_use_is_this_one() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/seeds/font/box");
     let made = [&[0, 0, b'A'][..], &font("Box", false, ALL)].concat();
+    if std::env::var("BOX_WRITE").is_ok() {
+        std::fs::write(path, &made).unwrap();
+    }
+    assert_eq!(std::fs::read(path).unwrap(), made);
+}
+
+/// Big-endian words.
+fn words(all: &[u16]) -> Vec<u8> {
+    all.iter().flat_map(|v| v.to_be_bytes()).collect()
+}
+
+/// A font with these tables besides its own.
+fn with_tables(font: &[u8], more: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
+    let number = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap()) as usize;
+    let own = (0..count)
+        .map(|i| 12 + 16 * i)
+        .map(|at| (font[at..at + 4].to_vec(), font[number(at + 8)..][..number(at + 12)].to_vec()));
+    let all: Vec<(Vec<u8>, Vec<u8>)> =
+        own.chain(more.iter().map(|(tag, table)| (tag.to_vec(), table.clone()))).collect();
+    let mut out = [&font[..4], &(all.len() as u16).to_be_bytes(), &[0; 6]].concat();
+    let mut at = 12 + 16 * all.len();
+    for (tag, table) in &all {
+        let place = [at as u32, table.len() as u32].map(u32::to_be_bytes).concat();
+        out.extend([&tag[..], &[0; 4], &place].concat());
+        at += table.len();
+    }
+    for (_, table) in all {
+        out.extend(table);
+    }
+    out
+}
+
+/// Red, green, blue and half-clear black.
+fn palette() -> Vec<u8> {
+    let colours = [[0, 0, 255, 255], [0, 128, 0, 255], [255, 0, 0, 255], [0, 0, 0, 128]].concat();
+    [words(&[0, 4, 1, 4, 0, 14, 0]), colours].concat()
+}
+
+/// A paint whose offsets are to the paints after it, one after the other.
+fn paint(head: &[u8], after: &[u8], inner: &[&[u8]]) -> Vec<u8> {
+    let mut at = head.len() + 3 * inner.len() + after.len();
+    let mut out = head.to_vec();
+    if let [source, under] = inner {
+        // (The one kind of two has its mode between them.)
+        out.extend(&(at as u32).to_be_bytes()[1..]);
+        out.extend(after);
+        at += source.len();
+        out.extend(&(at as u32).to_be_bytes()[1..]);
+        return [out, source.to_vec(), under.to_vec()].concat();
+    }
+    out.extend(&(at as u32).to_be_bytes()[1..]);
+    out.extend(after);
+    [out, inner[0].to_vec()].concat()
+}
+
+/// `glyph`, filled with one colour of the palette.
+fn solid(glyph: u16, entry: u16) -> Vec<u8> {
+    let own = [&[2][..], &entry.to_be_bytes(), &0x4000u16.to_be_bytes()].concat();
+    paint(&[10], &glyph.to_be_bytes(), &[&own])
+}
+
+/// `COLR` of version 1: `A` is this paint, and these are the layers it may name.
+fn colours(of_a: &[u8], layers: &[Vec<u8>]) -> Vec<u8> {
+    let bases = [&1u32.to_be_bytes()[..], &2u16.to_be_bytes(), &10u32.to_be_bytes(), of_a].concat();
+    let mut list = (layers.len() as u32).to_be_bytes().to_vec();
+    let mut at = 4 + 4 * layers.len();
+    for layer in layers {
+        list.extend((at as u32).to_be_bytes());
+        at += layer.len();
+    }
+    list.extend(layers.concat());
+    let mut head = words(&[1, 0, 0, 0, 0, 0, 0]);
+    head.extend(34u32.to_be_bytes());
+    head.extend((34 + bases.len() as u32).to_be_bytes());
+    head.extend([0; 12]);
+    [head, bases, list].concat()
+}
+
+/// The colours of the letter `A`, ten pixels a side at (10, 10): a row and a column of it and what is
+/// around, as letters, and whether the picture is whole.
+fn coloured(table: Vec<u8>) -> (String, String, bool) {
+    let font = with_tables(&font("Box", false, ALL), &[(b"COLR", table), (b"CPAL", palette())]);
+    let mut fonts = Library::new();
+    fonts.add(&font).unwrap();
+    let text = "<text x='10' y='20' fill='#0000fe'>A</text>";
+    let image = try_with(&fonts, text, Limits::default()).unwrap();
+    let letter = |x: usize, y: usize| match image.raster.samples()[(y * 100 + x) * 4..][..4] {
+        [255, 0, 0, 255] => 'r',
+        [0, 128, 0, 255] => 'g',
+        [0, 0, 255, 255] => 'b',
+        [0, 0, 254, 255] => 'o',
+        [_, _, _, 0] => '.',
+        _ => '?',
+    };
+    let row = (9..21).map(|x| letter(x, 15)).collect();
+    (row, (9..21).map(|y| letter(15, y)).collect(), image.complete)
+}
+
+#[test]
+fn letters_of_layers_have_the_palettes_colours() {
+    // Version 0: `A` is all of itself in red, half its width in green, and half its height in its own.
+    let table = [words(&[0, 1, 0, 14, 0, 20, 3, 2, 0, 3]), words(&[2, 0, 3, 1, 4, 0xFFFF])];
+    assert_eq!(coloured(table.concat()), (".oooooooooo.".into(), ".rrrrrooooo.".into(), true));
+}
+
+#[test]
+fn letters_of_paints_are_as_the_paints_say() {
+    let red = solid(2, 0);
+    assert_eq!(coloured(colours(&red, &[])).0, ".rrrrrrrrrr.");
+    // Half as wide, moved by a quarter; made smaller about the middle; turned about it.
+    let moved = paint(&[14], &words(&[250, 0]), &[&solid(3, 1)]);
+    let seen = coloured(colours(&moved, &[])).0;
+    assert!(seen.contains("ggggg") || seen.contains("gggg"), "{seen}");
+    assert!(seen.starts_with("...") && seen.ends_with("..."), "{seen}");
+    let smaller = paint(&[22], &words(&[0x2000, 500, 500]), &[&red]);
+    let seen = coloured(colours(&smaller, &[]));
+    assert!(
+        seen.0.contains("rrrr") && seen.0.matches('r').count() <= 5 && seen.0 == seen.1,
+        "{seen:?}"
+    );
+    // A quarter turn to the left puts the left half below.
+    let turned = paint(&[26], &words(&[0x2000, 500, 500]), &[&solid(3, 1)]);
+    assert_eq!(
+        coloured(colours(&turned, &[])),
+        (".gggggggggg.".into(), "......ggggg.".into(), true)
+    );
+    // Layers one on the other; and one glyph that is another's paint.
+    let layers = [red.clone(), solid(3, 2)];
+    let both = [&[1, 2][..], &0u32.to_be_bytes()].concat();
+    assert_eq!(coloured(colours(&both, &layers)).0, ".bbbbbrrrrr.");
+    // From red to blue at the middle; and round it, green within.
+    let stops = |a: u16, b: u16| {
+        let stop = |at: u16, entry: u16| words(&[at, entry, 0x4000]);
+        [&[0, 0, 4][..], &stop(0, a), &stop(0x2000, a), &stop(0x2000, b), &stop(0x4000, b)].concat()
+    };
+    let across = paint(&[4], &words(&[0, 0, 1000, 0, 0, 1000]), &[&stops(0, 2)]);
+    let across = paint(&[10], &2u16.to_be_bytes(), &[&across]);
+    assert_eq!(
+        coloured(colours(&across, &[])),
+        (".rrrrrbbbbb.".into(), ".bbbbbbbbbb.".into(), true)
+    );
+    let round = paint(&[6], &words(&[500, 500, 0, 500, 500, 500]), &[&stops(1, 2)]);
+    let round = paint(&[10], &2u16.to_be_bytes(), &[&round]);
+    let (seen, _, whole) = coloured(colours(&round, &[]));
+    assert!(
+        whole && seen.starts_with(".b") && seen.contains("gggg") && seen.ends_with("b."),
+        "{seen}"
+    );
+}
+
+#[test]
+fn paints_are_put_together_as_their_mode_says() {
+    // The source is the left half in green, what is under it the lower half in blue; seen along the
+    // row through the upper half, and the lower.
+    let seen = |mode: u8| {
+        let table = colours(&paint(&[32], &[mode], &[&solid(3, 1), &solid(4, 2)]), &[]);
+        let font = with_tables(&font("Box", false, ALL), &[(b"COLR", table), (b"CPAL", palette())]);
+        let mut fonts = Library::new();
+        fonts.add(&font).unwrap();
+        let image = try_with(&fonts, "<text x='10' y='20'>A</text>", Limits::default()).unwrap();
+        assert!(image.complete, "{mode}");
+        [(12, 12), (17, 12), (12, 17), (17, 17)]
+            .map(|(x, y)| match image.raster.samples()[(y * 100 + x) * 4..][..4] {
+                [0, 128, 0, 255] => 'g',
+                [0, 0, 255, 255] => 'b',
+                [0, 128, 255, 255] => '+',
+                [0, 0, 0, 255] => 'x',
+                [_, _, _, 0] => '.',
+                _ => '?',
+            })
+            .iter()
+            .collect::<String>()
+    };
+    for (mode, expected) in [
+        (0, "...."),
+        (1, "g.g."),
+        (2, "..bb"),
+        (3, "g.gb"),
+        (4, "g.bb"),
+        (5, "..g."),
+        (6, "..b."),
+        (7, "g..."),
+        (8, "...b"),
+        (9, "..gb"),
+        (10, "g.b."),
+        (11, "g..b"),
+        (12, "g.+b"),
+        (13, "g.+b"),
+        (23, "g.xb"),
+        (99, "...."),
+    ] {
+        assert_eq!(seen(mode), expected, "mode {mode}");
+    }
+}
+
+#[test]
+fn paints_that_go_on_without_end_are_cut_off() {
+    // Layers that are the same layers again, 255 of them; and a glyph that is painted as itself.
+    let itself = [&[1, 255][..], &0u32.to_be_bytes()].concat();
+    let layers = vec![itself.clone(); 255];
+    assert!(!coloured(colours(&itself, &layers)).2);
+    let glyph = [&[11][..], &2u16.to_be_bytes()].concat();
+    assert!(!coloured(colours(&glyph, &[])).2);
+    // Put together with themselves over and over: each writes both parts twice.
+    let mut both = solid(3, 1);
+    for _ in 0..20 {
+        both = paint(&[32], &[11], &[&both, &solid(4, 2)]);
+    }
+    assert!(!coloured(colours(&both, &[])).2);
+    // Cut short anywhere they do no harm.
+    let whole = colours(&paint(&[32], &[5], &[&solid(3, 1), &solid(4, 2)]), &[solid(2, 0)]);
+    for len in 0..whole.len() {
+        coloured(whole[..len].to_vec());
+    }
+}
+
+#[test]
+fn the_coloured_font_the_fuzzers_use_is_this_one() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/seeds/font/colours");
+    let stops = [&[1, 0, 2][..], &words(&[0, 0, 0x4000, 0x2000, 2, 0x3000])].concat();
+    let round = paint(&[6], &words(&[500, 500, 0, 400, 500, 500]), &[&stops]);
+    let round = paint(&[10], &2u16.to_be_bytes(), &[&round]);
+    let turned = paint(&[26], &words(&[0x1000, 500, 500]), &[&solid(3, 1)]);
+    let layers = [&[1, 2][..], &0u32.to_be_bytes()].concat();
+    let all = paint(&[32], &[9], &[&layers, &turned]);
+    let table = colours(&all, &[round, solid(4, 3)]);
+    let font = with_tables(&font("Colours", false, "A"), &[(b"COLR", table), (b"CPAL", palette())]);
+    let made = [&[0, 0, b'A'][..], &font].concat();
     if std::env::var("BOX_WRITE").is_ok() {
         std::fs::write(path, &made).unwrap();
     }

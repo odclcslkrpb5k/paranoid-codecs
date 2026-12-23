@@ -59,6 +59,10 @@ ranges('Script', 'SCRIPTS', 'The script from each character on, as the tag fonts
 ranges('Default_Ignorable_Code_Point', 'IGNORABLE', 'Whether characters show nothing, from each on.', 'bool',
   sub { $_[0] eq 'Y' ? 'true' : 'false' });
 
+# Which stand upright in a line from top to bottom, those that take another form there included.
+ranges('Vertical_Orientation', 'UPRIGHT', 'Whether characters stand upright in vertical text.', 'bool',
+  sub { $_[0] =~ /^(R|Rotated)$/i ? 'false' : 'true' });
+
 # Pairs of characters.
 sub pairs {
   my ($property) = @_;

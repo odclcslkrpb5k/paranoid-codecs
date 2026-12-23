@@ -227,6 +227,12 @@ fn classes() -> Vec<(&'static str, String)> {
         ("directions in directions", format!("<text>{}</text>", many(40_000, "\u{2067}a\u{2066}"))),
         ("marks on marks", format!("<text>a{}</text>", many(50_000, "\u{301}\u{323}"))),
         ("small texts in Arabic", many(3000, "<text font-family='Amiri'>ا</text>")),
+        ("emoji", format!("<text font-family='Noto Color Emoji COLR'>{}</text>", many(3000, "🐶🐝"))),
+        ("emoji of all sizes", (1..300).map(|i| format!("<text font-size='{i}' font-family='Noto Color Emoji COLR'>🐶</text>")).collect::<Vec<_>>().concat()),
+        ("emoji that are pictures", (1..200).map(|i| format!("<text font-size='{i}' font-family='Noto Color Emoji'>😀</text>")).collect::<Vec<_>>().concat()),
+        ("emoji that are documents", (1..200).map(|i| format!("<text font-size='{i}' font-family='Twitter Color Emoji'>😁</text>")).collect::<Vec<_>>().concat()),
+        ("forms of a font", (100..900).map(|i| format!("<text font-weight='{i}' font-family='Roboto Flex'>Abg</text>")).collect::<Vec<_>>().concat()),
+        ("text going down", format!("<text writing-mode='tb'>{}</text>", many(5000, "Ab本"))),
         ("many texts", many(20_000, "<text x='5' y='9'>A</text>")),
         ("tspans", format!("<text>{}</text>", many(20_000, "<tspan>A</tspan>"))),
         (

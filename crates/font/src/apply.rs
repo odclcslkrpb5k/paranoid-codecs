@@ -5,7 +5,7 @@
 
 use crate::layout::{Layout, class, coverage, follow, nth, word};
 use crate::reader::Reader;
-use crate::{Error, Fuel};
+use crate::{Error, Fuel, vary};
 
 /// The most lookups within lookups.
 const MAX_DEPTH: u8 = 6;
@@ -729,21 +729,56 @@ impl<'a> Buffer<'a> {
 
     // Places.
 
+    /// How much more a number is where the font stands on its axes, by what the word at `at` leads to
+    /// from the beginning of `table`. (Changes for sizes in pixels, which it may be too, are nothing here.)
+    fn varied(&self, table: &[u8], at: usize) -> i32 {
+        if self.layout.place.is_empty() {
+            return 0;
+        }
+        let find = || {
+            let device = follow(table, at)?;
+            if word(device, 4)? != 0x8000 {
+                return None;
+            }
+            let row = (usize::from(word(device, 0)?), usize::from(word(device, 2)?));
+            let store =
+                vary::far(self.layout.gdef, 14).filter(|_| word(self.layout.gdef, 2) >= Some(3))?;
+            vary::from_store(store, row, self.layout.place)
+        };
+        find().map_or(0, to_units)
+    }
+
     /// Adds what a value record says to a glyph.
     fn value(&mut self, table: &[u8], at: usize, format: u16, i: usize) {
         let mut words = Words { table, at };
-        let mut next = |bit: u16| {
-            if format & bit == 0 {
-                0
-            } else {
-                words.next().map_or(0, |v| i32::from(v.cast_signed()))
+        let mut found = [0i32; 4];
+        for (slot, bit) in found.iter_mut().zip([1u16, 2, 4, 8]) {
+            if format & bit != 0 {
+                *slot = words.next().map_or(0, |v| i32::from(v.cast_signed()));
             }
-        };
-        let (x, y, advance) = (next(1), next(2), next(4));
+        }
+        for (slot, bit) in found.iter_mut().zip([0x10u16, 0x20, 0x40, 0x80]) {
+            if format & bit != 0 {
+                *slot = slot.saturating_add(self.varied(table, words.at));
+                words.at = words.at.saturating_add(2);
+            }
+        }
+        let [x, y, advance, _] = found;
         if let Some(item) = self.items.get_mut(i) {
             item.offset = (item.offset.0.saturating_add(x), item.offset.1.saturating_add(y));
             item.advance = item.advance.saturating_add(advance);
         }
+    }
+
+    /// A point of a glyph, at an offset of `table`.
+    fn anchor(&self, table: &[u8], at: usize) -> Option<(i32, i32)> {
+        let anchor = follow(table, at)?;
+        let of = |at| word(anchor, at).map(|v| i32::from(v.cast_signed()));
+        let (x, y) = (of(2)?, of(4)?);
+        if word(anchor, 0)? != 3 {
+            return Some((x, y));
+        }
+        Some((x.saturating_add(self.varied(anchor, 6)), y.saturating_add(self.varied(anchor, 8))))
     }
 
     fn adjust(&mut self, table: &[u8], i: usize) -> Option<usize> {
@@ -818,7 +853,7 @@ impl<'a> Buffer<'a> {
             let covered = self
                 .covered(table, 2, at)
                 .filter(|&c| word(table, 4).is_some_and(|count| c < usize::from(count)))?;
-            anchor(follow(table, nth(nth(6, covered, 4), which, 2))?)
+            self.anchor(table, nth(nth(6, covered, 4), which, 2))
         };
         let Some(entry) = point(i, 0) else { return Ok(None) };
         let Some(before) = self.beside(lookup, i, true, false, fuel, |_| false)? else {
@@ -942,7 +977,7 @@ impl<'a> Buffer<'a> {
             if class >= classes {
                 return None;
             }
-            let from = anchor(follow(marks, record.saturating_add(2))?)?;
+            let from = self.anchor(marks, record.saturating_add(2))?;
             let to = if kind == 5 {
                 let ligature = follow(bases, nth(2, on, 2))?;
                 let parts = usize::from(word(ligature, 0)?);
@@ -950,10 +985,10 @@ impl<'a> Buffer<'a> {
                 let known = own.ligature > 0 && own.ligature == under.ligature && own.part > 0;
                 let part = if known { own.part.min(parts) } else { parts }.checked_sub(1)?;
                 let row = nth(2, part, classes.saturating_mul(2));
-                anchor(follow(ligature, nth(row, class, 2))?)?
+                self.anchor(ligature, nth(row, class, 2))?
             } else {
                 let row = nth(2, on, classes.saturating_mul(2));
-                anchor(follow(bases, nth(row, class, 2))?)?
+                self.anchor(bases, nth(row, class, 2))?
             };
             Some((from, to))
         };
@@ -1002,10 +1037,15 @@ fn size_of_value(format: u16) -> usize {
     usize::try_from(format.count_ones()).unwrap_or(0).saturating_mul(2)
 }
 
-/// A point of a glyph.
-fn anchor(table: &[u8]) -> Option<(i32, i32)> {
-    let at = |at| word(table, at).map(|v| i32::from(v.cast_signed()));
-    Some((at(2)?, at(4)?))
+/// The nearest whole number of units.
+fn to_units(v: f64) -> i32 {
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "`as` takes what is too large or no number for the nearest there is"
+    )]
+    let units = v.round() as i32;
+    units
 }
 
 /// A part of a lookup, with its kind; one in an extension is looked through to.

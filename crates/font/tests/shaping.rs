@@ -85,6 +85,7 @@ const PLAIN: Shaping = Shaping {
     ligatures: true,
     kerning: true,
     small_capitals: false,
+    vertical: false,
 };
 const ARABIC: Shaping = Shaping { script: *b"arab", backward: true, ..PLAIN };
 
@@ -227,6 +228,18 @@ fn a_font_says_what_it_is() {
     let drawn = (0..300u16)
         .filter(|&g| face.outline(g, &mut Fuel::new(1 << 16)).is_ok_and(|o| !o.ops.is_empty()));
     assert!(drawn.count() > 0);
+}
+
+#[test]
+fn a_map_of_all_of_unicode_goes_before_a_part_of_it() {
+    // (These have both, the smaller first, and one of variants.)
+    for (font, c) in [
+        ("TwitterColorEmoji.subset.ttf", '😁'),
+        ("NotoZnamennyMusicalNotation-Regular.ttf", '\u{1CF1C}'),
+    ] {
+        let data = data(font);
+        assert!(Face::parse(&data, 0).unwrap().glyph(c).is_some(), "{font}");
+    }
 }
 
 #[test]
@@ -551,4 +564,110 @@ fn a_row_grows_no_longer_than_its_text_allows() {
     assert_eq!(shape(&into(3), &glyphs(&[3, 1]), 5000).unwrap(), [(3, 0), (2, 1), (2, 1), (2, 1)]);
     assert_eq!(shape(&into(0), &glyphs(&[3, 1, 3]), 5000).unwrap(), [(3, 0), (3, 2)]);
     assert_eq!(shape(&into(100), &glyphs(&[1; 60]), 1 << 24), Err(Error::Exhausted));
+}
+
+#[test]
+fn every_form_of_a_font_is_as_harfbuzz_has_it() {
+    // Width, and the box around it, of every letter, at places along each axis and off its ends.
+    let data = data("RobotoFlex.subset.ttf");
+    let letters: String = (' '..='~').collect();
+    for axes in [
+        vec![],
+        vec![("wght", 700.0)],
+        vec![("wght", 100.0)],
+        vec![("wght", 5000.0)],
+        vec![("wdth", 25.0)],
+        vec![("wdth", 130.5)],
+        vec![("slnt", -10.0)],
+        vec![("opsz", 144.0)],
+        vec![("opsz", 8.0)],
+        vec![("GRAD", -200.0)],
+        vec![("XTRA", 603.0)],
+        vec![("YOPQ", 25.0)],
+        vec![("none", 5.0)],
+        vec![("wght", 850.0), ("wdth", 75.0), ("slnt", -5.0), ("opsz", 40.0)],
+    ] {
+        let mut face = Face::parse(&data, 0).unwrap();
+        let known: Vec<([u8; 4], f64)> =
+            axes.iter().map(|&(tag, v)| (tag.as_bytes().try_into().unwrap(), v)).collect();
+        face.set(&known).unwrap();
+        let said: Vec<String> = axes.iter().map(|(tag, v)| format!("{tag}={v}")).collect();
+        let output = Command::new("hb-shape")
+            .arg("/opt/resvg-fonts/RobotoFlex.subset.ttf")
+            .arg(format!("--text={letters}"))
+            .arg(format!("--variations={}", said.join(",")))
+            .args([
+                "--no-glyph-names",
+                "--no-clusters",
+                "--show-extents",
+                "--features=-kern,-liga,-calt,-ccmp,-locl,-rvrn,-rclt",
+            ])
+            .output()
+            .unwrap();
+        let output = String::from_utf8(output.stdout).unwrap();
+        let all = output.trim().trim_matches(['[', ']']).split('|');
+        let mut count = 0;
+        for (c, theirs) in letters.chars().zip(all) {
+            // glyph+advance<x,y,width,height>
+            let (id, rest) = theirs.split_once('+').unwrap();
+            let (advance, extents) = rest.split_once('<').unwrap();
+            let glyph: u16 = id.split('@').next().unwrap().parse().unwrap();
+            assert_eq!(face.advance(glyph).to_string(), advance, "{axes:?} {c}: width");
+            let extents: Vec<f64> =
+                extents.trim_end_matches('>').split(',').map(|v| v.parse().unwrap()).collect();
+            let outline = face.outline(glyph, &mut Fuel::new(1 << 16)).unwrap();
+            // (HarfBuzz's box is around the points, those off the curve too.)
+            let mut points = Vec::new();
+            for op in &outline.ops {
+                match *op {
+                    paranoid_font::Op::MoveTo(p) | paranoid_font::Op::LineTo(p) => points.push(p),
+                    paranoid_font::Op::QuadTo(a, p) => points.extend([a, p]),
+                    paranoid_font::Op::CurveTo(a, b, p) => points.extend([a, b, p]),
+                    paranoid_font::Op::Close => {}
+                }
+            }
+            if points.is_empty() {
+                assert!(extents.iter().all(|&v| v == 0.0), "{axes:?} {c}");
+                continue;
+            }
+            let of = |f: fn(f64, f64) -> f64, v: fn(&paranoid_font::Point) -> f64| {
+                points.iter().map(v).reduce(f).unwrap()
+            };
+            let (left, right) = (of(f64::min, |p| p.x), of(f64::max, |p| p.x));
+            let (bottom, top) = (of(f64::min, |p| p.y), of(f64::max, |p| p.y));
+            for (ours, theirs) in [left, top, right - left, bottom - top].into_iter().zip(&extents)
+            {
+                assert!(
+                    (ours - theirs).abs() <= 2.0,
+                    "{axes:?} {c}: {ours}, not {theirs}: {extents:?}"
+                );
+            }
+            count += 1;
+        }
+        assert_eq!(count, 94);
+    }
+}
+
+#[test]
+fn kerning_varies_with_the_font() {
+    let data = data("RobotoFlex.subset.ttf");
+    let text = "AVATAR To We. Yo, P. LT Ty 'A' r. fj V, K- ToTa";
+    let mut seen = Vec::new();
+    for (weight, width) in [(400.0, 100.0), (1000.0, 100.0), (100.0, 25.0), (650.0, 140.0)] {
+        let mut face = Face::parse(&data, 0).unwrap();
+        face.set(&[(*b"wght", weight), (*b"wdth", width)]).unwrap();
+        let output = Command::new("hb-shape")
+            .args(["/opt/resvg-fonts/RobotoFlex.subset.ttf", "--no-glyph-names", "--no-clusters"])
+            .args([format!("--text={text}"), format!("--variations=wght={weight},wdth={width}")])
+            .output()
+            .unwrap();
+        let theirs = String::from_utf8(output.stdout).unwrap();
+        let ours: Vec<String> = ours(&face, text, PLAIN)
+            .iter()
+            .map(|glyph| format!("{}+{}", glyph.0, glyph.2))
+            .collect();
+        assert_eq!(ours.join("|"), theirs.trim().trim_matches(['[', ']']), "{weight} {width}");
+        seen.push(ours);
+    }
+    assert_ne!(seen[0], seen[1]);
 }

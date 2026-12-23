@@ -57,6 +57,7 @@ keys! {
     FontStretch "font-stretch" true
     FontStyle "font-style" true
     FontVariant "font-variant" true
+    FontVariationSettings "font-variation-settings" true
     FontWeight "font-weight" true
     Fr "fr" false
     Fx "fx" false

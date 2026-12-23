@@ -27,11 +27,14 @@ mod apply;
 pub mod cff;
 mod face;
 mod layout;
+mod picture;
 mod reader;
 pub mod truetype;
+mod vary;
 
 pub use face::{Face, Metrics, Style};
 pub use layout::{Char, Glyph, Shaping};
+pub use picture::Picture;
 
 use std::fmt;
 

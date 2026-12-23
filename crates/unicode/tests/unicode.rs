@@ -6,8 +6,8 @@
 )]
 
 use paranoid_unicode::{
-    Levels, REMOVED, combining_class, compose, decompose, is_ignorable, is_mark, mirrored, script,
-    sort,
+    Levels, REMOVED, combining_class, compose, decompose, is_ignorable, is_mark, is_upright,
+    mirrored, script, sort,
 };
 use proptest::prelude::*;
 use std::process::Command;
@@ -108,6 +108,7 @@ fn small_facts_hold() {
     let scripts = ['a', 'ا', 'ひ', 'ລ', ' ', '\u{301}'].map(script);
     assert_eq!(scripts, [*b"latn", *b"arab", *b"kana", *b"lao ", *b"zyyy", *b"zinh"]);
     assert!(is_ignorable('\u{200D}') && is_ignorable('\u{FE0F}') && !is_ignorable('a'));
+    assert!(is_upright('本') && is_upright('。') && !is_upright('a') && !is_upright('ا'));
     let empty = Levels::new(&[], None).unwrap();
     assert!(empty.base == 0 && empty.order().unwrap().is_empty());
 }

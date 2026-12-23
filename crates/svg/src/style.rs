@@ -63,6 +63,8 @@ pub(crate) struct Style<'s> {
     pub(crate) width: u16,
     pub(crate) italic: bool,
     pub(crate) small_caps: bool,
+    /// Where a font of many forms is to stand on axes named.
+    pub(crate) axes: Option<&'s str>,
     pub(crate) anchor: Anchor,
     pub(crate) baseline: Baseline,
     pub(crate) letter_spacing: f64,
@@ -107,6 +109,7 @@ impl Default for Style<'_> {
             width: 5,
             italic: false,
             small_caps: false,
+            axes: None,
             anchor: Anchor::Start,
             baseline: Baseline::Alphabetic,
             letter_spacing: 0.0,
@@ -443,6 +446,9 @@ impl<'s> Style<'s> {
             Some("normal") => self.small_caps = false,
             Some("small-caps") => self.small_caps = true,
             _ => {}
+        }
+        if let Some(axes) = own(Key::FontVariationSettings) {
+            self.axes = Some(axes).filter(|&axes| axes != "normal");
         }
         match own(Key::TextAnchor) {
             Some("start") => self.anchor = Anchor::Start,

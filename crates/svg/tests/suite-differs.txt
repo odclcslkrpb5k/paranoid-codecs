@@ -106,3 +106,14 @@ structure/image/recursive-2: (up to 44) nothing outside the file is looked for, 
 text/direction/rtl: (up to 13) text from right to left starts at the right (SVG 2, 11.10.1), so it ends where this one begins
 text/unicode-bidi/bidi-override: (up to 16) an override turns all letters about, whatever they are (CSS Writing Modes 3, 2.2)
 text/letter-spacing/mixed-scripts: (up to 15) a full stop after Arabic is of its script (UAX 24), which has another in this font
+text/direction/rtl-with-vertical-writing-mode: (up to 65) as text/direction/rtl: it starts at the end, which going down is below
+text/writing-mode/tb-and-punctuation: (up to 5) a comma and a full stop stand at the upper right in vertical text, as this font has them (`vert`)
+text/textPath/writing-mode=tb: (up to 12) places along the path: ours are exact, resvg's up to half a unit off
+text/textPath/complex: (up to 26) places along the path, and what follows it: ours begins after the last letter on it
+text/writing-mode/mixed-languages-with-tb-and-underline: (up to 8) a line under text is where the font asked for has it, not where that of its first letter does
+text/writing-mode/tb-with-rotate-and-underline: (up to 10) as text/writing-mode/mixed-languages-with-tb-and-underline
+text/color-font/colrv1: (up to 3) a letter that is a picture is made in its own pixels and then put in its place, so its edges are softened by less than one
+text/color-font/compound-emojis-and-coordinates-list: (up to 5) a letter that is a picture is made in its own pixels and then put in its place, so its edges are softened by less than one
+text/color-font/compound-emojis: (up to 6) a letter that is a picture is made in its own pixels and then put in its place, so its edges are softened by less than one
+text/color-font/mixed-text-rtl: (up to 20) as text/direction/rtl: it starts at the right
+text/color-font/sbix: (up to 8) a letter that is a picture is made in its own pixels and then put in its place, so its edges are softened by less than one

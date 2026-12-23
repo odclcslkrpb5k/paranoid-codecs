@@ -113,6 +113,12 @@ pub fn script(c: char) -> [u8; 4] {
     look(tables::SCRIPTS, c).unwrap_or(*b"zzzz")
 }
 
+/// Whether a character stands upright in a line from top to bottom (UAX 50), and does not lie on its side.
+#[must_use]
+pub fn is_upright(c: char) -> bool {
+    look(tables::UPRIGHT, c).unwrap_or(false)
+}
+
 /// Whether a character shows nothing by itself: a joiner, or what chooses a variant.
 #[must_use]
 pub fn is_ignorable(c: char) -> bool {
