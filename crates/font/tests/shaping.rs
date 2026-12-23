@@ -905,12 +905,21 @@ impl Chance {
     }
 
     /// `GSUB` or `GPOS`: some lookups asked for, and some that only others call.
-    fn layout(&mut self, forms: bool) -> Vec<u8> {
+    ///
+    /// With `joined`, mostly ligatures with marks between their letters, and marks on their parts.
+    fn layout(&mut self, forms: bool, joined: bool) -> Vec<u8> {
         let (asked, all) = (1 + self.below(4), 6);
         let kinds = if forms { 8 } else { 9 };
         let extension = if forms { 7 } else { 9 };
         let lookups = (0..all).map(|own| {
             let mut kind = 1 + self.below(kinds);
+            if joined && !self.one_in(4) {
+                kind = if forms {
+                    [4, 4, 4, 2][usize::from(self.below(4))]
+                } else {
+                    4 + self.below(3)
+                };
+            }
             if kind == extension || (forms && kind == 8 && own >= asked) {
                 kind = 1;
             }
@@ -925,6 +934,7 @@ impl Chance {
                 })
                 .collect();
             let looks_past = [0, 0, 0, 2, 4, 8, 8, 0x100, 0x200, 0x10][usize::from(self.below(10))];
+            let looks_past = if joined && forms && !self.one_in(4) { 8 } else { looks_past };
             let flags = looks_past | self.below(2);
             let extended = self.one_in(6);
             let tree = Tree::of(&[if extended { extension } else { kind }, flags, count]);
@@ -939,19 +949,21 @@ impl Chance {
         });
         let lookups = lookups.collect::<Vec<_>>();
         let list = Tree::of(&[all]).all(lookups);
-        // Two features, which may ask for the same.
-        let tags: [[u16; 2]; 2] = if forms {
-            [[0x6361, 0x6C74], [0x6C69, 0x6761]]
+        // Two features, which may ask for the same; and one of no name that is known, which is done if the
+        // script cannot do without it.
+        let names: [[u16; 2]; 3] = if forms {
+            [[0x6361, 0x6C74], [0x6C69, 0x6761], [0x7A7A, 0x7A7A]]
         } else {
-            [[0x6B65, 0x726E], [0x6D61, 0x726B]]
+            [[0x6B65, 0x726E], [0x6D61, 0x726B], [0x7A7A, 0x7A7A]]
         };
-        let features = tags.into_iter().fold(Tree::of(&[2]), |tree, tag| {
+        let features = names.into_iter().fold(Tree::of(&[3]), |tree, tag| {
             let own: Vec<u16> = (0..asked).filter(|_| !self.one_in(3)).collect();
             tree.and(&tag).to(Tree::of(&[0, own.len() as u16]).and(&own))
         });
-        let language = Tree::of(&[0, 0xFFFF, 2, 0, 1]);
-        let scripts = Tree::of(&[1, 0x4446, 0x4C54])
-            .to(Tree { words: vec![0, 0], under: vec![(0, language)] });
+        let needed = if self.one_in(4) { 2 } else { 0xFFFF };
+        let language = Tree::of(&[0, needed, 3, 0, 1, 2]);
+        let script = Tree { words: vec![0, 0], under: vec![(0, language)] };
+        let scripts = Tree::of(&[1, 0x4446, 0x4C54]).to(script);
         Tree::of(&[1, 0]).to(scripts).to(features).to(list).bytes()
     }
 
@@ -980,7 +992,7 @@ impl MapWith for Vec<u16> {
 /// Fonts of every kind of rule there is, and texts in them, as `HarfBuzz` has them.
 #[test]
 fn made_up_fonts_are_shaped_as_harfbuzz_shapes_them() {
-    let fonts: u64 = std::env::var("FONTS").map_or(150, |v| v.parse().unwrap());
+    let fonts: u64 = std::env::var("FONTS").map_or(400, |v| v.parse().unwrap());
     let first: u64 = std::env::var("FIRST").map_or(1, |v| v.parse().unwrap());
     let folder = std::env::temp_dir().join(format!("paranoid-font-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
@@ -994,12 +1006,12 @@ fn made_up_fonts_are_shaped_as_harfbuzz_shapes_them() {
             (b"GDEF", chance.kinds()),
         ];
         // (One of the two is often enough, and easier to see through.)
-        let which = chance.below(3);
-        if which != 0 {
-            tables.push((b"GSUB", chance.layout(true)));
+        let which = if seed % 3 == 0 { 0 } else { chance.below(3) };
+        if which != 2 {
+            tables.push((b"GSUB", chance.layout(true, seed % 3 == 0)));
         }
         if which != 1 {
-            tables.push((b"GPOS", chance.layout(false)));
+            tables.push((b"GPOS", chance.layout(false, seed % 3 == 0)));
         }
         let font = with(&tables);
         let path = folder.join(format!("{seed}.ttf"));
@@ -1025,7 +1037,8 @@ fn made_up_fonts_are_shaped_as_harfbuzz_shapes_them() {
                 |all: Vec<Seen>| all.into_iter().map(|g| (g.0, g.2, g.3)).collect::<Vec<_>>();
             for (line, theirs) in lines.iter().zip(theirs) {
                 let (ours, theirs) = (plain(ours(&face, line, how)), plain(theirs));
-                if ours != theirs {
+                // (Of letters that stand by one another in a row of more than 64 HarfBuzz leaves off.)
+                if ours != theirs && ours.len() <= 64 {
                     let line: Vec<u32> = line.chars().map(|c| u32::from(c) & 0xFFF).collect();
                     wrong.push((
                         seed,

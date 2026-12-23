@@ -178,9 +178,9 @@ fn lookups(
         }
         Ok(())
     };
-    // (One that a script cannot do without is asked for by no name.)
+    // (One that a script cannot do without is asked for by no name, and is done before all others.)
     if let Some(needed) = word(language, 2).filter(|&needed| needed != 0xFFFF)
-        && features.iter().any(|feature| &feature.0 == b"ccmp" || &feature.0 == b"mark")
+        && features.iter().any(|feature| &feature.0 == b"rvrn" || &feature.0 == b"mark")
     {
         add(needed, Some(ALL), fuel)?;
     }
@@ -460,8 +460,9 @@ impl<'a> Layout<'a> {
         let side: [[u8; 4]; 2] =
             if how.backward { [*b"rtla", *b"rtlm"] } else { [*b"ltra", *b"ltrm"] };
         // Joined scripts are done step by step, each seeing what the one before has made.
-        let joined: [&Features; 8] = [
-            &[(side[0], ALL), (side[1], ALL), (*b"ccmp", ALL), (*b"locl", ALL), (*b"rvrn", ALL)],
+        let joined: [&Features; 9] = [
+            &[(*b"rvrn", ALL)],
+            &[(side[0], ALL), (side[1], ALL), (*b"ccmp", ALL), (*b"locl", ALL)],
             &[(*b"isol", ALONE)],
             &[(*b"fina", LAST)],
             &[(*b"medi", BETWEEN)],
