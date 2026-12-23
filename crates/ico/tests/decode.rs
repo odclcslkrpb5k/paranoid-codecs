@@ -122,10 +122,17 @@ fn work_is_paid_for_before_it_is_done() {
     assert_eq!(with(100), Err(Error::WorkLimit));
 }
 
+/// Three by two pixels, all black.
+const PNG: [u8; 68] = [
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 3, 0, 0, 0, 2, 8, 2, 0,
+    0, 0, 18, 22, 241, 77, 0, 0, 0, 11, 73, 68, 65, 84, 120, 156, 99, 96, 192, 4, 0, 0, 20, 0, 1,
+    125, 254, 30, 238, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+
 #[test]
 fn a_png_in_an_icon_is_paid_for_as_well() {
     // A bitmap of four by four, and a PNG of three by two.
-    let data = include_bytes!("../../../fuzz/seeds/ico/both");
+    let data = &icon(1, &[bitmap(4, 40), PNG.to_vec()])[..];
     let info = probe(data, Limits::default()).unwrap();
     assert_eq!(info.best(None), info.entries.first());
     assert_eq!(info.best(Some((3, 5))), info.entries.first());
@@ -138,6 +145,20 @@ fn a_png_in_an_icon_is_paid_for_as_well() {
     let with = |max_work| decode_entry(data, png, Limits { max_work, ..Limits::default() }, &mut 0);
     assert_eq!(with(work), Ok(image));
     assert_eq!(with(work - 1), Err(Error::WorkLimit));
+}
+
+#[test]
+fn a_png_that_costs_too_much_leaves_the_smaller_picture() {
+    // It says that it is 3000 pixels each way.
+    let mut large = PNG.to_vec();
+    large.splice(16..24, [0, 0, 11, 184, 0, 0, 11, 184]);
+    large.splice(29..33, [254, 119, 98, 46]);
+    let data = icon(1, &[large, bitmap(4, 40)]);
+    let limits = Limits { max_work: 100_000, ..Limits::default() };
+    let mut work = 0;
+    let image = decode_metered(&data, None, limits, &mut work).unwrap();
+    assert_eq!((image.raster.size().width(), image.raster.samples()[2]), (4, 40));
+    assert!(work <= limits.max_work, "{work}");
 }
 
 #[test]

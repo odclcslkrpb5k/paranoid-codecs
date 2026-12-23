@@ -104,7 +104,8 @@ pub struct Animation {
     pub background: [u8; 4],
 }
 
-/// A decoded picture: RGB, or RGBA (straight) if it may be seen through.
+/// A decoded picture: RGB, or RGBA (straight) if it may be seen through. Of an animation always RGBA, whatever
+/// [`Info::alpha`] says: a frame need not fill the whole.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
     pub raster: Raster,

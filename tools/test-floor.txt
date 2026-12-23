@@ -8,7 +8,7 @@ paranoid-gif::conformance 2
 paranoid-gif::decode 15
 paranoid-gif::meter 1
 paranoid-ico::conformance 1
-paranoid-ico::decode 8
+paranoid-ico::decode 9
 paranoid-ico::meter 1
 paranoid-bmp::conformance 4
 paranoid-bmp::decode 10

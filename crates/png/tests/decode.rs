@@ -207,13 +207,13 @@ fn work_is_charged_before_the_decode_and_reported_whatever_the_outcome() {
     let whole = decode_metered(&data, Limits::default(), &mut plain).unwrap();
     // At least a unit a sample written and two a byte unfiltered.
     assert!(plain >= 64 * 64 * 3 * 3, "{plain}");
-    // Exactly the allowance decodes; one unit less does not, and reports what was charged.
+    // Exactly the allowance decodes; one unit less does not, and what was refused is not reported as done.
     let limits = Limits { max_work: plain, ..Limits::default() };
     assert_eq!(decode(&data, limits).unwrap(), whole);
     let mut spent = 0;
     let limits = Limits { max_work: plain - 1, ..Limits::default() };
     assert_eq!(decode_metered(&data, limits, &mut spent), Err(Error::WorkLimit));
-    assert_eq!(spent, plain);
+    assert!(spent > 0 && spent < plain, "{spent} of {plain}");
     // The probe pays for the walk alone.
     let walk = Limits { max_work: plain / 2, ..Limits::default() };
     assert!(probe(&data, walk).is_ok());

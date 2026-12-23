@@ -7,7 +7,7 @@ sites. It charges every unit of work before doing it. Its only dependency is `pa
 use paranoid_webp::{Frames, Limits, decode, probe};
 
 let info = probe(&bytes, Limits::default())?;    // size, alpha, ICC, EXIF, XMP, animation
-let image = decode(&bytes, Limits::default())?;  // RGB, or RGBA if it may be seen through
+let image = decode(&bytes, Limits::default())?;  // RGB, or RGBA if it may be seen through (an animation: always)
 let mut frames = Frames::new(&bytes, Limits::default())?;
 while let Some(frame) = frames.next_frame()? {   // each frame's own pixels, place, time and how it is put on
 }

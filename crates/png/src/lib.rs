@@ -262,9 +262,18 @@ struct Meter {
 }
 
 impl Meter {
+    /// Pays for work before it is done. What is refused is not done, so it does not count as spent (an
+    /// icon goes on to a smaller picture with what is left); but nothing more is allowed after it.
+    // (Out of line: within the decoder it cost a picture with a palette 1.4% more instructions.)
+    #[inline(never)]
     fn spend(&mut self, units: u64) -> Result<(), Error> {
-        self.spent = self.spent.saturating_add(units);
-        if self.spent > self.max { Err(Error::WorkLimit) } else { Ok(()) }
+        let spent = self.spent.saturating_add(units);
+        if spent > self.max {
+            self.max = self.spent;
+            return Err(Error::WorkLimit);
+        }
+        self.spent = spent;
+        Ok(())
     }
 
     /// The cost of a chunk walked.
@@ -307,7 +316,8 @@ impl Meter {
             accept_raw: false,
         };
         let decoded = paranoid_inflate::zlib_parts(parts, options, &mut blocks);
-        self.spend(blocks)?;
+        // (When it stops at what was left, it says how much it would have been.)
+        self.spend(blocks.min(left))?;
         match decoded.problem {
             Some(paranoid_inflate::Error::WorkLimit) => Err(Error::WorkLimit),
             Some(paranoid_inflate::Error::AllocationFailed) => Err(Error::OutOfMemory),
@@ -840,7 +850,7 @@ pub fn decode(data: &[u8], limits: Limits) -> Result<Image, Error> {
 }
 
 /// [`decode`], adding the work it was charged to `work` (units of about a nanosecond, see
-/// [`Limits::max_work`]) whether it succeeds or fails.
+/// [`Limits::max_work`]) whether it succeeds or fails: never more than was allowed.
 ///
 /// # Errors
 /// As [`decode`].
