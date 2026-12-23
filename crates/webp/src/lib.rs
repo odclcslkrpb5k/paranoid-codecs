@@ -272,10 +272,31 @@ fn picture(
         let decoded = lossless::decode(piece.data.get(5..).unwrap_or_default(), sides, meter)?;
         meter.each(count, 4)?;
         let mut samples = zeroed(count.saturating_mul(each), 0u8)?;
-        for (slot, pixel) in samples.chunks_mut(each.max(1)).zip(&decoded.pixels) {
-            let [blue, green, red, alpha] = pixel.to_le_bytes();
-            for (slot, v) in slot.iter_mut().zip([red, green, blue, alpha]) {
-                *slot = v;
+        if each == 4 {
+            let slots = samples.as_chunks_mut::<4>().0.iter_mut();
+            for (slot, pixel) in slots.zip(&decoded.pixels) {
+                let [blue, green, red, alpha] = pixel.to_le_bytes();
+                *slot = [red, green, blue, alpha];
+            }
+        } else {
+            // Four pixels at a time are three numbers of four bytes.
+            let (fours, rest) = samples.as_chunks_mut::<12>();
+            let (own, last) = decoded.pixels.as_chunks::<4>();
+            for (slot, own) in fours.iter_mut().zip(own) {
+                // (Red first.)
+                let [a, b, c, d] = own.map(|v| v.swap_bytes().wrapping_shr(8));
+                let all = [
+                    a | b.wrapping_shl(24),
+                    b.wrapping_shr(8) | c.wrapping_shl(16),
+                    c.wrapping_shr(16) | d.wrapping_shl(8),
+                ];
+                for (slot, v) in slot.as_chunks_mut::<4>().0.iter_mut().zip(all) {
+                    *slot = v.to_le_bytes();
+                }
+            }
+            for (slot, pixel) in rest.as_chunks_mut::<3>().0.iter_mut().zip(last) {
+                let [blue, green, red, _] = pixel.to_le_bytes();
+                *slot = [red, green, blue];
             }
         }
         (samples, decoded.rows, true)

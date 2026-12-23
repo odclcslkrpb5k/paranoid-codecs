@@ -319,3 +319,120 @@ fn prefix_codes_take_no_more_memory_than_an_image_needs() {
     let image = decode(&data, Limits::default());
     assert_eq!(image, Err(Error::Corrupt("more prefix codes than any image needs")));
 }
+
+/// A prefix code of these two green symbols, one bit each, the smaller first; and of its other four codes
+/// one symbol each.
+fn green_of(out: &mut Writer, first: u32, second: u32, distance: u32) {
+    // (Symbols past 255 need their lengths written: each 0 or 1, by a code of one bit.)
+    out.put(0, 1).put(0, 4).put(0, 3).put(0, 3).put(1, 3).put(1, 3).put(0, 1);
+    for symbol in 0..280 {
+        out.put(u32::from(symbol == first || symbol == second), 1);
+    }
+    for symbol in [7, 8, 255, distance] {
+        one(out, symbol);
+    }
+}
+
+#[test]
+fn a_copy_from_nowhere_ends_the_picture_where_it_is() {
+    // Green 5, or a copy: how long and from how far the numbers after it say.
+    let with = |symbol: u32, distance: u32, steps: &[u32]| {
+        let mut out = head(6, 2, false);
+        out.put(0, 3);
+        green_of(&mut out, 5, symbol, distance);
+        for &step in steps {
+            out.put(step, 1);
+        }
+        out.put(0, 32);
+        let image = decode(&riff(&[chunk(*b"VP8L", &out.bytes())]), Limits::default()).unwrap();
+        let known =
+            image.raster.samples().chunks(3).take_while(|&pixel| pixel == [7, 5, 8]).count();
+        (known, image.complete)
+    };
+    // A copy of one pixel (256) or four (259), from the one to the left (1 is the second nearest).
+    assert_eq!(with(256, 1, &[0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]), (12, true));
+    assert_eq!(with(259, 1, &[0, 1, 1, 0, 0, 0]), (12, true));
+    // The first pixel has none before it.
+    assert_eq!(with(256, 1, &[1, 0, 0]), (0, false));
+    // Four more than there is room for: the rows before stand.
+    assert_eq!(with(259, 1, &[0, 1, 1, 0, 1]), (6, false));
+    // The one above (0 is the nearest): there is none in the first row.
+    assert_eq!(with(256, 0, &[0, 0, 0, 0, 0, 1]), (0, false));
+    assert_eq!(with(256, 0, &[0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1]), (12, true));
+}
+
+#[test]
+fn limits_are_as_exact_as_they_say() {
+    let data = plain(20, 10, [1, 2, 3, 255]);
+    let with = |max_side, max_pixels| {
+        probe(&data, Limits { max_side, max_pixels, ..Limits::default() }).is_ok()
+    };
+    assert!(with(20, 200) && !with(19, 200) && !with(20, 199));
+    let tall = plain(10, 20, [1, 2, 3, 255]);
+    let with = |max_side| probe(&tall, Limits { max_side, ..Limits::default() }).is_ok();
+    assert!(with(20) && !with(19));
+    assert!(format!("{}", Error::TooLarge { width: 7, height: 9 }).contains("7×9"));
+    // Work is no less than there are pixels, whatever the file; and frames count it as well.
+    for data in
+        [plain(300, 200, [1, 2, 3, 255]), known("lossy_alpha1.webp"), known("lossless1.webp")]
+    {
+        let info = probe(&data, Limits::default()).unwrap();
+        let mut work = 0;
+        decode_metered(&data, Limits::default(), &mut work).unwrap();
+        let pixels = u64::from(info.width) * u64::from(info.height);
+        assert!(work > pixels * 4, "{work} for {pixels}");
+        let mut frames = Frames::new(&data, Limits::default()).unwrap();
+        assert_eq!((frames.size(), frames.spent()), ((info.width, info.height), 0));
+        frames.next_frame().unwrap().unwrap();
+        assert!(frames.spent() > pixels * 4);
+        assert_eq!(frames.next_frame(), Ok(None));
+    }
+}
+
+#[test]
+fn a_frame_cut_short_says_so() {
+    let own = plain(6, 4, [1, 2, 3, 128])[12..].to_vec();
+    let head = [0, 0, 0, 0, 0, 0, 5, 0, 0, 3, 0, 0, 40, 0, 0, 0];
+    let data = riff(&[
+        chunk(*b"VP8X", &[0x12, 0, 0, 0, 5, 0, 0, 3, 0, 0]),
+        chunk(*b"ANIM", &[0; 6]),
+        chunk(*b"ANMF", &[&head[..], &own].concat()),
+    ]);
+    let complete = |data: &[u8]| {
+        let mut frames = Frames::new(data, Limits::default()).unwrap();
+        frames.next_frame().unwrap().map(|frame| frame.image.complete)
+    };
+    assert_eq!(complete(&data), Some(true));
+    // (One byte less: the byte that makes the length even, which the frame's length counts.)
+    assert_eq!(complete(&data[..data.len() - 1]), Some(false));
+    // Not begun as a WebP is, in either half.
+    for at in [0, 8] {
+        let mut wrong = data.clone();
+        wrong[at] = b'x';
+        assert!(matches!(probe(&wrong, Limits::default()), Err(Error::Corrupt(_))));
+    }
+}
+
+#[test]
+fn a_picture_whose_data_stops_is_not_whole_though_its_lengths_are_right() {
+    for (name, kind) in [("lossless1.webp", *b"VP8L"), ("vp80-00-comprehensive-003.webp", *b"VP8 ")]
+    {
+        let data = known(name);
+        let at = data.windows(4).position(|name| name == kind).unwrap() + 8;
+        let own = &data[at..];
+        let whole = decode(&data, Limits::default()).unwrap();
+        for part in [3, 5, 7] {
+            let short = riff(&[chunk(kind, &own[..own.len() * part / 10])]);
+            let image = decode(&short, Limits::default()).unwrap();
+            assert!(!image.complete, "{name}, {part} tenths");
+            // Its last rows are nothing, not what might be made of nothing.
+            let line = image.raster.size().width() as usize * image.raster.channels().count();
+            let rows = image.raster.samples().rchunks(line);
+            let empty = rows.take_while(|row| row.iter().all(|&v| v == 0)).count();
+            assert!(empty > 0, "{name}, {part} tenths");
+            // And those there are are right, but for the last sixteen that a next row would smooth.
+            let known = image.raster.samples().len() - (empty + 16) * line;
+            assert_eq!(image.raster.samples()[..known], whole.raster.samples()[..known]);
+        }
+    }
+}

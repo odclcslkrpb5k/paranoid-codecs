@@ -290,7 +290,11 @@ plant_webp_corners_smoothed_wide() {
 }
 plant_webp_guess_off_by_one() {
   # One of the fourteen lossless guesses takes the wrong neighbour.
-  sed -i 's/^        9 => along(own, &|_, t, r, _| average(t, r)),$/        9 => along(own, \&|l, t, _, _| average(t, l)),/' crates/webp/src/lossless.rs
+  sed -i 's/^        9 => row\.along(|_, t, r, _| average(t, r)),$/        9 => row.along(|l, t, _, _| average(t, l)),/' crates/webp/src/lossless.rs
+}
+plant_webp_end_not_seen() {
+  # What is read past the end of lossless data is taken for data.
+  sed -i 's/^        self\.count < 0$/        self.count < i32::MIN + 1/' crates/webp/src/bits.rs
 }
 plant_webp_tables_without_end() {
   # Prefix codes may take as much memory as they are given bytes for.

@@ -8,7 +8,7 @@ paranoid-gif::conformance 2
 paranoid-gif::decode 15
 paranoid-gif::meter 1
 paranoid-webp::conformance 3
-paranoid-webp::decode 8
+paranoid-webp::decode 12
 paranoid-webp::meter 1
 paranoid-inflate::generated 2
 paranoid-inflate::inflate 30

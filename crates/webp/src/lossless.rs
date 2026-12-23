@@ -12,7 +12,7 @@ const CODE_WORK: u64 = 256;
 const ENTRY_WORK: u64 = 4;
 
 /// Bits looked up at once; longer codes have a second table.
-const ROOT: u32 = 8;
+const ROOT: u32 = 10;
 const LONGEST: usize = 15;
 /// A mark on an entry of the first table that leads to a second.
 const FURTHER: u32 = 0x80;
@@ -165,6 +165,14 @@ struct Code {
 /// The codes of a part of the image: green, lengths and the cache; red; blue; alpha; distances.
 type Group = [Code; 5];
 
+/// A group's codes, and what they say that is the same for all of its pixels: alpha; and all but green.
+#[derive(Debug, Clone, Copy, Default)]
+struct Known {
+    group: Group,
+    alpha: Option<u32>,
+    rest: Option<u32>,
+}
+
 /// Tables of all codes: entries of a symbol, or the place of a second table, and the bits it takes.
 #[derive(Debug, Default)]
 struct Tables {
@@ -284,11 +292,18 @@ impl Tables {
         self.entries.try_reserve(more).map_err(|_e| Error::OutOfMemory)
     }
 
-    /// The next symbol.
+    /// The next symbol, by itself.
     #[inline]
     fn symbol(&self, code: Code, bits: &mut Bits<'_>) -> usize {
+        bits.fill();
+        self.held_symbol(code, bits)
+    }
+
+    /// The next symbol, of whose bits (15 at most) all that there are must be held.
+    #[inline]
+    fn held_symbol(&self, code: Code, bits: &mut Bits<'_>) -> usize {
         let place = |v: u32| usize::try_from(v).unwrap_or(usize::MAX);
-        let window = bits.window();
+        let window = bits.held();
         let at = code.at.wrapping_add(place(window & code.mask));
         let mut found = self.entries.get(at).copied().unwrap_or(0);
         if found & FURTHER != 0 {
@@ -301,10 +316,33 @@ impl Tables {
         bits.skip(found & 0x7F);
         place(found.wrapping_shr(8))
     }
+
+    /// A group's codes with what is the same for all of its pixels: what has one symbol only.
+    fn known(&self, group: Group) -> Known {
+        let [_, red, blue, alpha, _] = &group;
+        let of = |code: &Code, by: u32| {
+            let entry = self.entries.get(code.at).copied().unwrap_or(0);
+            (code.mask == 0).then_some((entry.wrapping_shr(8) & 0xFF).wrapping_shl(by))
+        };
+        let alpha = of(alpha, 24);
+        let rest = match (of(red, 16), of(blue, 0), alpha) {
+            (Some(red), Some(blue), Some(alpha)) => Some(red | blue | alpha),
+            _ => None,
+        };
+        Known { group, alpha, rest }
+    }
 }
 
 fn entry(value: usize, bits: u32) -> u32 {
     u32::try_from(value).unwrap_or(0).wrapping_shl(8) | bits
+}
+
+/// All that says how an image is coded: its tables, its groups, and which of them each part has.
+struct Codes {
+    tables: Tables,
+    all: Vec<Known>,
+    parts: Vec<u32>,
+    part_bits: u32,
 }
 
 /// Something done to the image before it was coded.
@@ -460,93 +498,127 @@ impl Decoder<'_, '_> {
             }
         }
         let (tables, all) = self.groups(groups, cache_size)?;
+        let cache = Cache { colours: zeroed(cache_size, 0u32)?, bits: cache_bits };
+        let codes = Codes { tables, all, parts, part_bits };
+        self.walk((width, height), &codes, cache)
+    }
+
+    /// The pixels of an image whose codes are known, and how many there are.
+    fn walk(
+        &mut self,
+        (width, height): (usize, usize),
+        codes: &Codes,
+        mut cache: Cache,
+    ) -> Result<(Vec<u32>, usize), Error> {
+        let Codes { tables, all, parts, part_bits } = codes;
+        let (part_bits, cached) = (*part_bits, cache.bits > 0);
+        let count = width.saturating_mul(height);
         let mut pixels = zeroed(count, 0u32)?;
-        let mut cache = Cache { colours: zeroed(cache_size, 0u32)?, bits: cache_bits };
         let across = squares(width, part_bits);
-        let of = |x: usize, y: usize| -> Group {
+        let nothing = Known::default();
+        let of = |x: usize, y: usize| -> &Known {
             let place = y
                 .wrapping_shr(part_bits)
                 .wrapping_mul(across)
                 .wrapping_add(x.wrapping_shr(part_bits));
             let part = parts.get(place).copied().unwrap_or(0);
-            all.get(usize::try_from(part).unwrap_or(0)).copied().unwrap_or_default()
+            all.get(usize::try_from(part).unwrap_or(0)).unwrap_or(&nothing)
         };
-        // (Without parts, all is one.)
-        let mask = if parts.is_empty() {
-            usize::MAX
-        } else {
-            1usize.wrapping_shl(part_bits).wrapping_sub(1)
-        };
-        let (mut at, mut x, mut y) = (0usize, 0usize, 0usize);
-        let mut group = of(0, 0);
-        while at < count {
-            if x & mask == 0 {
-                group = of(x, y);
+        // How far from one pixel on its row its part goes; without parts, all is one.
+        let side = 1usize.wrapping_shl(part_bits);
+        let end_of = |at: usize, x: usize| {
+            if parts.is_empty() {
+                return count;
             }
-            let green = tables.symbol(group[0], &mut self.bits);
-            if green < LITERALS {
-                let red = tables.symbol(group[1], &mut self.bits);
-                let blue = tables.symbol(group[2], &mut self.bits);
-                let alpha = tables.symbol(group[3], &mut self.bits);
-                if self.bits.is_over() {
+            let end = (x | side.wrapping_sub(1)).wrapping_add(1).min(width);
+            at.wrapping_add(end.wrapping_sub(x))
+        };
+        // (Held here, where the compiler can see that nothing else changes them.)
+        let mut bits = std::mem::replace(&mut self.bits, Bits::new(&[]));
+        let (mut at, mut stop) = (0usize, 0usize);
+        let mut known = &nothing;
+        while at < count {
+            if at >= stop {
+                let x = at.checked_rem(width).unwrap_or(0);
+                known = of(x, at.checked_div(width).unwrap_or(0));
+                stop = end_of(at, x);
+                if let Some(rest) = known.rest
+                    && known.group[0].mask == 0
+                    && let green = tables.held_symbol(known.group[0], &mut bits)
+                    && green < LITERALS
+                {
+                    // One colour all along, for which there are no bits.
+                    let pixel = rest | u32::try_from(green).unwrap_or(0).wrapping_shl(8);
+                    pixels.get_mut(at..stop.min(count)).unwrap_or_default().fill(pixel);
+                    if cached {
+                        cache.add(pixel);
+                    }
+                    at = stop;
+                    continue;
+                }
+            }
+            let Known { group, alpha, rest } = known;
+            bits.fill();
+            let green = tables.held_symbol(group[0], &mut bits);
+            let pixel = if green < LITERALS {
+                let green = u32::try_from(green).unwrap_or(0).wrapping_shl(8);
+                if let Some(rest) = rest {
+                    rest | green
+                } else {
+                    let of =
+                        |v: usize, by: u32| u32::try_from(v & 0xFF).unwrap_or(0).wrapping_shl(by);
+                    let red = of(tables.held_symbol(group[1], &mut bits), 16);
+                    let blue = of(tables.held_symbol(group[2], &mut bits), 0);
+                    let alpha = if let Some(alpha) = alpha {
+                        *alpha
+                    } else {
+                        bits.fill();
+                        of(tables.held_symbol(group[3], &mut bits), 24)
+                    };
+                    blue | green | red | alpha
+                }
+            } else if let Some(length) =
+                green.checked_sub(LITERALS).filter(|&length| length < LENGTHS)
+            {
+                let length = amount(&mut bits, length);
+                let distance = tables.symbol(group[4], &mut bits);
+                let distance = far(amount(&mut bits, distance), width);
+                if bits.is_over() || distance > at || length > count.saturating_sub(at) {
                     break;
                 }
-                let own = [blue, green, red, alpha].map(|v| u8::try_from(v).unwrap_or(0));
-                let pixel = u32::from_le_bytes(own);
-                if let Some(slot) = pixels.get_mut(at) {
-                    *slot = pixel;
+                copy(&mut pixels, at, distance, length);
+                if cached {
+                    let made = pixels.get(at..at.wrapping_add(length)).unwrap_or_default();
+                    for &pixel in made {
+                        cache.add(pixel);
+                    }
                 }
-                cache.add(pixel);
-                at = at.wrapping_add(1);
-                x = x.wrapping_add(1);
-                if x >= width {
-                    (x, y) = (0, y.wrapping_add(1));
-                }
+                at = at.wrapping_add(length);
                 continue;
-            }
-            let Some(length) = green.checked_sub(LITERALS).filter(|&length| length < LENGTHS)
-            else {
+            } else {
                 let k = green.wrapping_sub(LITERALS.wrapping_add(LENGTHS));
                 let Some(&pixel) = cache.colours.get(k) else { break };
-                if self.bits.is_over() {
-                    break;
-                }
-                if let Some(slot) = pixels.get_mut(at) {
-                    *slot = pixel;
-                }
-                cache.add(pixel);
-                at = at.wrapping_add(1);
-                x = x.wrapping_add(1);
-                if x >= width {
-                    (x, y) = (0, y.wrapping_add(1));
-                }
-                continue;
+                pixel
             };
-            let length = self.amount(length);
-            let distance = tables.symbol(group[4], &mut self.bits);
-            let distance = far(self.amount(distance), width);
-            if self.bits.is_over() || distance > at || length > count.saturating_sub(at) {
+            if bits.is_over() {
                 break;
             }
-            copy(&mut pixels, at, distance, length);
-            for &pixel in pixels.get(at..at.wrapping_add(length)).unwrap_or_default() {
-                if !cached {
-                    break;
-                }
+            if let Some(slot) = pixels.get_mut(at) {
+                *slot = pixel;
+            }
+            if cached {
                 cache.add(pixel);
             }
-            at = at.wrapping_add(length);
-            x = at.checked_rem(width).unwrap_or(0);
-            y = at.checked_div(width).unwrap_or(0);
-            group = of(x, y);
+            at = at.wrapping_add(1);
         }
-        Ok((pixels, at))
+        self.bits = bits;
+        Ok((pixels, at.min(count)))
     }
 
     /// The prefix codes of so many parts of an image.
-    fn groups(&mut self, count: usize, cache_size: usize) -> Result<(Tables, Vec<Group>), Error> {
+    fn groups(&mut self, count: usize, cache_size: usize) -> Result<(Tables, Vec<Known>), Error> {
         let mut tables = Tables::default();
-        let mut all: Vec<Group> = Vec::new();
+        let mut all: Vec<Known> = Vec::new();
         all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
         for _ in 0..count {
             let mut group = Group::default();
@@ -555,40 +627,34 @@ impl Decoder<'_, '_> {
             for (code, size) in group.iter_mut().zip(sizes) {
                 *code = self.code(&mut tables, size)?;
             }
-            all.push(group);
+            all.push(tables.known(group));
         }
         Ok((tables, all))
-    }
-
-    /// A length or a distance from its prefix code, by the bits after it.
-    fn amount(&mut self, prefix: usize) -> usize {
-        if prefix < 4 {
-            return prefix.wrapping_add(1);
-        }
-        let more = u32::try_from(prefix.wrapping_sub(2) / 2).unwrap_or(0);
-        let from = (prefix & 1).wrapping_add(2).wrapping_shl(more);
-        let rest = usize::try_from(self.bits.read(more)).unwrap_or(0);
-        from.wrapping_add(rest).wrapping_add(1)
     }
 
     /// Reads one prefix code for `size` symbols.
     fn code(&mut self, tables: &mut Tables, size: usize) -> Result<Code, Error> {
         // What is said of all that is wrong with one.
         const WRONG: Error = Error::Corrupt("a prefix code that is none");
-        // The most symbols there are: with the largest cache.
-        let mut lengths = [0u8; LITERALS + LENGTHS + (1 << MAX_CACHE_BITS)];
-        let lengths = lengths.get_mut(..size).ok_or(WRONG)?;
         if self.bits.read(1) == 1 {
             // One symbol or two.
             let two = self.bits.read(1) == 1;
             let wide = if self.bits.read(1) == 1 { 8 } else { 1 };
-            let first = self.bits.read(wide);
-            let second = two.then(|| self.bits.read(8));
-            for symbol in [Some(first), second].into_iter().flatten() {
-                let slot = lengths.get_mut(usize::try_from(symbol).unwrap_or(usize::MAX));
-                *slot.ok_or(WRONG)? = 1;
+            let first = usize::try_from(self.bits.read(wide)).unwrap_or(0);
+            let second = if two { usize::try_from(self.bits.read(8)).unwrap_or(0) } else { first };
+            if first >= size || second >= size {
+                return Err(WRONG);
             }
-            return tables.build(lengths, self.meter)?.ok_or(WRONG);
+            self.meter.spend(CODE_WORK)?;
+            tables.reserve(2)?;
+            let at = tables.entries.len();
+            if first == second {
+                tables.entries.push(entry(first, 0));
+                return Ok(Code { at, mask: 0 });
+            }
+            tables.entries.push(entry(first.min(second), 1));
+            tables.entries.push(entry(first.max(second), 1));
+            return Ok(Code { at, mask: 1 });
         }
         // The lengths are coded themselves.
         let mut own = [0u8; LENGTH_ORDER.len()];
@@ -608,6 +674,9 @@ impl Decoder<'_, '_> {
                 return Err(WRONG);
             }
         }
+        // The most symbols there are: with the largest cache.
+        let mut lengths = [0u8; LITERALS + LENGTHS + (1 << MAX_CACHE_BITS)];
+        let lengths = lengths.get_mut(..size).ok_or(WRONG)?;
         let (mut at, mut last) = (0usize, 8u8);
         while at < size && left > 0 {
             left = left.wrapping_sub(1);
@@ -635,6 +704,18 @@ impl Decoder<'_, '_> {
         tables.entries.truncate(keep);
         tables.build(lengths, self.meter)?.ok_or(WRONG)
     }
+}
+
+/// A length or a distance from its prefix code, by the bits after it.
+#[inline]
+fn amount(bits: &mut Bits<'_>, prefix: usize) -> usize {
+    if prefix < 4 {
+        return prefix.wrapping_add(1);
+    }
+    let more = u32::try_from(prefix.wrapping_sub(2) / 2).unwrap_or(0);
+    let from = (prefix & 1).wrapping_add(2).wrapping_shl(more);
+    let rest = usize::try_from(bits.read(more)).unwrap_or(0);
+    from.wrapping_add(rest).wrapping_add(1)
 }
 
 /// Colours seen, each in the place its bits say.
@@ -696,24 +777,66 @@ fn average(a: u32, b: u32) -> u32 {
     ((a ^ b) & 0xFEFE_FEFE).wrapping_shr(1).wrapping_add(a & b)
 }
 
-/// Whichever of the pixels above and to the left is nearer to what a slope through them comes to.
-fn select(above: u32, left: u32, corner: u32) -> u32 {
-    let (above_, left_, corner_) = (above.to_le_bytes(), left.to_le_bytes(), corner.to_le_bytes());
-    let mut more = 0i32;
-    for ((&a, &l), &c) in above_.iter().zip(&left_).zip(&corner_) {
-        more = more.wrapping_add(i32::from(l.abs_diff(c))).wrapping_sub(i32::from(a.abs_diff(c)));
-    }
-    if more <= 0 { above } else { left }
+/// One in each of four numbers of sixteen bits.
+const ONES: u64 = 0x0001_0001_0001_0001;
+
+/// A pixel's four as numbers of sixteen bits, all in one.
+#[inline]
+fn apart(pixel: u32) -> u64 {
+    let v = u64::from(pixel);
+    let v = (v | v.wrapping_shl(16)) & 0x0000_FFFF_0000_FFFF;
+    (v | v.wrapping_shl(8)) & ONES.wrapping_mul(0xFF)
 }
 
-fn each(a: u32, b: u32, c: u32, of: impl Fn(i32, i32, i32) -> i32) -> u32 {
-    let (a, b, c) = (a.to_le_bytes(), b.to_le_bytes(), c.to_le_bytes());
-    let mut out = [0u8; 4];
-    for (slot, ((&a, &b), &c)) in out.iter_mut().zip(a.iter().zip(&b).zip(&c)) {
-        let v = of(i32::from(a), i32::from(b), i32::from(c));
-        *slot = u8::try_from(v.max(0)).unwrap_or(u8::MAX);
-    }
-    u32::from_le_bytes(out)
+/// The other way about, for numbers below 256.
+#[inline]
+fn together(v: u64) -> u32 {
+    let v = (v | v.wrapping_shr(8)) & 0x0000_FFFF_0000_FFFF;
+    u32::try_from((v | v.wrapping_shr(16)) & 0xFFFF_FFFF).unwrap_or(0)
+}
+
+/// Each held to a byte: `v` has them 256 more than they are, which is from 1 to 766. (By arithmetic: a
+/// branch would be as good as random.)
+#[inline]
+fn held(v: u64) -> u64 {
+    let most = v.wrapping_shr(9) & ONES;
+    let some = (v.wrapping_shr(8) & ONES) | most;
+    let all = |ones: u64| ones.wrapping_shl(8).wrapping_sub(ones);
+    (v | all(most)) & all(some)
+}
+
+/// The pixel to the left and the one above, less the one between them.
+#[inline]
+fn slope(left: u64, above: u64, corner: u64) -> u64 {
+    let more = above.wrapping_add(ONES.wrapping_mul(256)).wrapping_sub(corner);
+    held(left.wrapping_add(more))
+}
+
+/// The mean of the pixel to the left and the one above, and half as much more as it is more than the one
+/// between them, without what is less than one.
+#[inline]
+fn half_slope(left: u64, above: u64, corner: u64) -> u64 {
+    let mean = left.wrapping_add(above).wrapping_shr(1) & ONES.wrapping_mul(0xFF);
+    let more = mean.wrapping_add(ONES.wrapping_mul(256).wrapping_sub(corner));
+    let less = !more.wrapping_shr(8) & ONES;
+    let half = more.wrapping_add(mean.wrapping_mul(2)).wrapping_add(less).wrapping_shr(1);
+    held((half & ONES.wrapping_mul(0x7FFF)).wrapping_add(ONES.wrapping_mul(128)))
+}
+
+/// Whichever of the pixels above and to the left is nearer to what a slope through them comes to.
+#[inline]
+fn select(left: u64, above: u64, corner: u64) -> u64 {
+    let four = |v: u64| -> [i16; 4] {
+        let [a, _, b, _, c, _, d, _] = v.to_le_bytes();
+        [a, b, c, d].map(i16::from)
+    };
+    let corner = four(corner);
+    let far = |v: u64| {
+        let apart = four(v).into_iter().zip(corner).map(|(v, c)| v.wrapping_sub(c).wrapping_abs());
+        apart.fold(0i16, i16::wrapping_add)
+    };
+    // (Which it is is as good as random: no branch.)
+    std::hint::select_unpredictable(far(left) <= far(above), above, left)
 }
 
 /// What the first pixel is guessed to be: opaque black.
@@ -754,43 +877,71 @@ fn predict(pixels: &mut [u32], width: usize, bits: u32, kinds: &[u32]) {
 /// Undoes one kind of guess along part of a row: `above` begins one pixel before it, `left` is the pixel
 /// before it, and `wrapped` what stands to the right of the row above: the first of this one.
 fn guess(own: &mut [u32], above: &[u32], left: u32, wrapped: u32, kind: u32) -> u32 {
-    fn along(
-        own: &mut [u32],
-        above: &[u32],
-        left: u32,
-        wrapped: u32,
-        of: impl Fn(u32, u32, u32, u32) -> u32,
-    ) -> u32 {
-        let mut left = left;
-        let corners = above.iter();
-        let tops = above.iter().skip(1);
-        let rights = above.iter().skip(2).copied().chain(std::iter::once(wrapped));
-        for (pixel, ((&corner, &top), right)) in own.iter_mut().zip(corners.zip(tops).zip(rights)) {
+    let row = Row { own, above, left, wrapped };
+    match kind {
+        1 => row.along(|l, _, _, _| l),
+        2 => row.along(|_, t, _, _| t),
+        3 => row.along(|_, _, r, _| r),
+        4 => row.along(|_, _, _, c| c),
+        5 => row.along(|l, t, r, _| average(average(l, r), t)),
+        6 => row.along(|l, _, _, c| average(l, c)),
+        7 => row.along(|l, t, _, _| average(l, t)),
+        8 => row.along(|_, t, _, c| average(c, t)),
+        9 => row.along(|_, t, r, _| average(t, r)),
+        10 => row.along(|l, t, r, c| average(average(l, c), average(t, r))),
+        11 => row.along_wide(select),
+        12 => row.along_wide(slope),
+        13 => row.along_wide(half_slope),
+        _ => row.along(|_, _, _, _| BLACK),
+    }
+}
+
+struct Row<'r> {
+    own: &'r mut [u32],
+    above: &'r [u32],
+    left: u32,
+    wrapped: u32,
+}
+
+impl Row<'_> {
+    /// The same for guesses from the pixel to the left, the one above and the one between them, all with
+    /// their four apart: each waits for the one before, so nothing else is to be waited for.
+    #[inline]
+    fn along_wide(self, of: impl Fn(u64, u64, u64) -> u64) -> u32 {
+        let Self { own, above, left, .. } = self;
+        let mut last = apart(left);
+        let mut corner = apart(above.first().copied().unwrap_or(0));
+        for (pixel, &top) in own.iter_mut().zip(above.iter().skip(1)) {
+            let top = apart(top);
+            let sum = apart(*pixel).wrapping_add(of(last, top, corner));
+            last = sum & ONES.wrapping_mul(0xFF);
+            *pixel = together(last);
+            corner = top;
+        }
+        together(last)
+    }
+
+    /// Adds to each pixel what `of` guesses from those to its left, above, above to the right and above to
+    /// the left; the last.
+    #[inline]
+    fn along(self, of: impl Fn(u32, u32, u32, u32) -> u32) -> u32 {
+        let Self { own, above, mut left, wrapped } = self;
+        let mut corner = above.first().copied().unwrap_or(0);
+        let above = above.get(1..).unwrap_or_default();
+        // (Only the last of a row has nothing above to its right.)
+        let whole = own.len().min(above.len().saturating_sub(1));
+        let (most, rest) = own.split_at_mut_checked(whole).unwrap_or_default();
+        for (pixel, near) in most.iter_mut().zip(above.windows(2)) {
+            let &[top, right] = near else { break };
             *pixel = add(*pixel, of(left, top, right, corner));
-            left = *pixel;
+            (left, corner) = (*pixel, top);
+        }
+        let after = above.get(whole..).unwrap_or_default();
+        for (pixel, &top) in rest.iter_mut().zip(after) {
+            *pixel = add(*pixel, of(left, top, wrapped, corner));
+            (left, corner) = (*pixel, top);
         }
         left
-    }
-    let along = |own: &mut [u32], of: &dyn Fn(u32, u32, u32, u32) -> u32| {
-        along(own, above, left, wrapped, of)
-    };
-    match kind {
-        1 => along(own, &|l, _, _, _| l),
-        2 => along(own, &|_, t, _, _| t),
-        3 => along(own, &|_, _, r, _| r),
-        4 => along(own, &|_, _, _, c| c),
-        5 => along(own, &|l, t, r, _| average(average(l, r), t)),
-        6 => along(own, &|l, _, _, c| average(l, c)),
-        7 => along(own, &|l, t, _, _| average(l, t)),
-        8 => along(own, &|_, t, _, c| average(c, t)),
-        9 => along(own, &|_, t, r, _| average(t, r)),
-        10 => along(own, &|l, t, r, c| average(average(l, c), average(t, r))),
-        11 => along(own, &|l, t, _, c| select(t, l, c)),
-        12 => along(own, &|l, t, _, c| each(l, t, c, |l, t, c| l.wrapping_add(t).wrapping_sub(c))),
-        13 => along(own, &|l, t, _, c| {
-            each(average(l, t), c, 0, |v, c, _| v.wrapping_add(v.wrapping_sub(c) / 2))
-        }),
-        _ => along(own, &|_, _, _, _| BLACK),
     }
 }
 
@@ -798,22 +949,22 @@ fn guess(own: &mut [u32], above: &[u32], left: u32, wrapped: u32, kind: u32) -> 
 fn colours(pixels: &mut [u32], width: usize, bits: u32, shares: &[u32]) {
     let across = squares(width, bits);
     let side = 1usize.wrapping_shl(bits);
-    let share = |by: u8, of: u8| {
-        i32::from(by.cast_signed()).wrapping_mul(i32::from(of.cast_signed())).wrapping_shr(5)
-    };
-    let more = |v: u8, by: i32| {
-        let [low, ..] = i32::from(v).wrapping_add(by).to_le_bytes();
-        low
-    };
+    // One byte of a pixel, the one `up` bits below its top, as a number with a sign.
+    let signed = |pixel: u32, up: u32| pixel.wrapping_shl(up).cast_signed().wrapping_shr(24);
     for (y, row) in (0..usize::MAX).zip(pixels.chunks_mut(width.max(1))) {
         let shares = shares.get(y.wrapping_shr(bits).saturating_mul(across)..).unwrap_or_default();
         for (part, &by) in row.chunks_mut(side.max(1)).zip(shares) {
-            let [green_red, green_blue, red_blue, _] = by.to_le_bytes();
+            let (green_red, green_blue, red_blue) = (signed(by, 24), signed(by, 16), signed(by, 8));
+            // (In whole pixels, so that a processor does several at once.)
             for pixel in part {
-                let [blue, green, red, alpha] = pixel.to_le_bytes();
-                let red = more(red, share(green_red, green));
-                let blue = more(blue, share(green_blue, green).wrapping_add(share(red_blue, red)));
-                *pixel = u32::from_le_bytes([blue, green, red, alpha]);
+                let own = *pixel;
+                let green = signed(own, 16);
+                let more = green.wrapping_mul(green_red).wrapping_shr(5).cast_unsigned();
+                let red = own.wrapping_shr(16).wrapping_add(more) & 0xFF;
+                let more = green.wrapping_mul(green_blue).wrapping_shr(5).cast_unsigned();
+                let by_red = signed(red, 24).wrapping_mul(red_blue).wrapping_shr(5);
+                let blue = own.wrapping_add(more).wrapping_add(by_red.cast_unsigned()) & 0xFF;
+                *pixel = own & 0xFF00_FF00 | red.wrapping_shl(16) | blue;
             }
         }
     }
