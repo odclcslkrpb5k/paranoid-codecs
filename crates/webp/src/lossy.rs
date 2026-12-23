@@ -822,83 +822,108 @@ impl Plane {
         }
     }
 
-    /// Smooths across an edge of `count` pixels from `at` on: `along` is from one to the next, `over`
-    /// from one side to the other.
-    fn smooth(&mut self, at: usize, (along, over): (usize, usize), count: usize, how: How) {
-        for k in 0..count {
-            let at = at.wrapping_add(k.wrapping_mul(along));
-            let place =
-                |i: usize| at.wrapping_add(i.wrapping_mul(over)).wrapping_sub(over.wrapping_mul(4));
-            let of = |i: usize| i32::from(self.pixels.get(place(i)).copied().unwrap_or(0));
-            let near = [of(2), of(3), of(4), of(5)];
-            let apart = |a: i32, b: i32| a.wrapping_sub(b).wrapping_abs();
-            let step = apart(near[1], near[2]).wrapping_mul(4);
-            if step.wrapping_add(apart(near[0], near[3])) > how.limit {
-                continue;
+    /// Smooths across an edge of `N` pixels that goes along a row (`level`) or a column, `at` its first
+    /// pixel after the edge.
+    fn smooth<const N: usize>(&mut self, at: usize, level: bool, how: How) {
+        let line = self.line;
+        let mut rows = [[0u8; N]; 8];
+        if level {
+            let first = at.wrapping_sub(line.wrapping_mul(4));
+            for (row, k) in rows.iter_mut().zip(0usize..) {
+                *row = self.some::<N>(first.wrapping_add(k.wrapping_mul(line)));
             }
-            let mut set = |i: usize, v: i32| {
-                if let Some(slot) = self.pixels.get_mut(place(i)) {
-                    *slot = held_byte(v);
+            if smoothed(&mut rows, how) {
+                // (The first and the last are only looked at.)
+                for (k, row) in (1usize..7).zip(rows.iter().skip(1)) {
+                    if let Some(own) = self.some_mut::<N>(first.wrapping_add(k.wrapping_mul(line)))
+                    {
+                        *own = *row;
+                    }
                 }
-            };
-            // As far as a byte with a sign goes.
-            let short = |v: i32| v.clamp(-128, 127);
-            let few = |v: i32| v.wrapping_shr(3).clamp(-16, 15);
-            let [p1, p0, q0, q1] = near;
-            let slope = q0.wrapping_sub(p0).wrapping_mul(3);
-            let Some((most, corner)) = how.inner else {
-                let v = slope.wrapping_add(short(p1.wrapping_sub(q1)));
-                set(3, p0.wrapping_add(few(v.wrapping_add(3))));
-                set(4, q0.wrapping_sub(few(v.wrapping_add(4))));
-                continue;
-            };
-            let far = [
-                i32::from(self.pixels.get(place(0)).copied().unwrap_or(0)),
-                i32::from(self.pixels.get(place(1)).copied().unwrap_or(0)),
-                i32::from(self.pixels.get(place(6)).copied().unwrap_or(0)),
-                i32::from(self.pixels.get(place(7)).copied().unwrap_or(0)),
-            ];
-            let [p3, p2, q2, q3] = far;
-            let steps = [
-                apart(p3, p2),
-                apart(p2, p1),
-                apart(p1, p0),
-                apart(q0, q1),
-                apart(q1, q2),
-                apart(q2, q3),
-            ];
-            if steps.iter().any(|&step| step > most) {
-                continue;
             }
-            let mut set = |i: usize, v: i32| {
-                if let Some(slot) = self.pixels.get_mut(place(i)) {
-                    *slot = held_byte(v);
+            return;
+        }
+        let first = at.wrapping_sub(4);
+        for k in 0..N {
+            let across = self.some::<8>(first.wrapping_add(k.wrapping_mul(line)));
+            for (row, v) in rows.iter_mut().zip(across) {
+                if let Some(slot) = row.get_mut(k) {
+                    *slot = v;
                 }
-            };
-            if steps[2] > corner || steps[3] > corner {
-                let v = slope.wrapping_add(short(p1.wrapping_sub(q1)));
-                set(3, p0.wrapping_add(few(v.wrapping_add(3))));
-                set(4, q0.wrapping_sub(few(v.wrapping_add(4))));
-            } else if how.wide {
-                let v = short(slope.wrapping_add(short(p1.wrapping_sub(q1))));
-                let part = |by: i32| v.wrapping_mul(by).wrapping_add(63).wrapping_shr(7);
-                let (near, next, far) = (part(27), part(18), part(9));
-                set(1, p2.wrapping_add(far));
-                set(2, p1.wrapping_add(next));
-                set(3, p0.wrapping_add(near));
-                set(4, q0.wrapping_sub(near));
-                set(5, q1.wrapping_sub(next));
-                set(6, q2.wrapping_sub(far));
-            } else {
-                let (over, under) = (few(slope.wrapping_add(4)), few(slope.wrapping_add(3)));
-                let half = over.wrapping_add(1).wrapping_shr(1);
-                set(2, p1.wrapping_add(half));
-                set(3, p0.wrapping_add(under));
-                set(4, q0.wrapping_sub(over));
-                set(5, q1.wrapping_sub(half));
+            }
+        }
+        if smoothed(&mut rows, how) {
+            for k in 0..N {
+                if let Some(own) = self.some_mut::<8>(first.wrapping_add(k.wrapping_mul(line))) {
+                    for (slot, row) in own.iter_mut().zip(&rows) {
+                        *slot = row.get(k).copied().unwrap_or(0);
+                    }
+                }
             }
         }
     }
+}
+
+/// Smooths between the fourth and the fifth of eight rows (15.2 and 15.3); whether anything was changed.
+/// Without a branch for any pixel, so that a processor does them side by side.
+fn smoothed<const N: usize>(rows: &mut [[u8; N]; 8], how: How) -> bool {
+    let [p3, p2, p1, p0, q0, q1, q2, q3] = &mut *rows;
+    let (simple, (most, corner)) = (how.inner.is_none(), how.inner.unwrap_or((0, 0)));
+    let small = |v: i32| i16::try_from(v).unwrap_or(i16::MAX);
+    let (limit, most, corner) = (small(how.limit), small(most), small(corner));
+    let mut need = [0i16; N];
+    let mut any = 0i16;
+    let near = p1.iter().zip(&*p0).zip(q0.iter().zip(&*q1));
+    let far = p3.iter().zip(&*p2).zip(q2.iter().zip(&*q3));
+    let apart = |a: &u8, b: &u8| i16::from(a.abs_diff(*b));
+    for (need, (((p1, p0), (q0, q1)), ((p3, p2), (q2, q3)))) in need.iter_mut().zip(near.zip(far)) {
+        let step = apart(p0, q0).wrapping_mul(4).wrapping_add(apart(p1, q1));
+        let steps = apart(p3, p2).max(apart(p2, p1)).max(apart(p1, p0));
+        let steps = steps.max(apart(q0, q1)).max(apart(q1, q2)).max(apart(q2, q3));
+        // All bits, or none.
+        let yes = i16::from(step <= limit && (simple || steps <= most)).wrapping_neg();
+        *need = yes;
+        any |= yes;
+    }
+    if any == 0 {
+        return false;
+    }
+    let wide = i16::from(how.wide && !simple).wrapping_neg();
+    let near = p1.iter_mut().zip(p0).zip(q0.iter_mut().zip(q1));
+    for ((need, (p2, q2)), ((p1, p0), (q0, q1))) in need.iter().zip(p2.iter_mut().zip(q2)).zip(near)
+    {
+        let of = |v: &u8| i16::from(*v);
+        let sharp = (apart(p1, p0) > corner) | (apart(q0, q1) > corner) | simple;
+        let sharp = i16::from(sharp).wrapping_neg();
+        // As far as a byte with a sign goes; and an eighth of it.
+        let short = |v: i16| v.clamp(-128, 127);
+        let few = |v: i16| v.wrapping_shr(3).clamp(-16, 15);
+        let slope = of(q0).wrapping_sub(of(p0)).wrapping_mul(3);
+        let base = short(of(p1).wrapping_sub(of(q1)));
+        // Over a corner, two pixels are changed.
+        let all = slope.wrapping_add(base);
+        let (corner_up, corner_down) = (few(all.wrapping_add(3)), few(all.wrapping_add(4)));
+        // Else six of them, between squares, or four, within one.
+        let part = |by: i16| short(all).wrapping_mul(by).wrapping_add(63).wrapping_shr(7);
+        let (up, down) = (few(slope.wrapping_add(3)), few(slope.wrapping_add(4)));
+        let half = down.wrapping_add(1).wrapping_shr(1);
+        let pick = |mask: i16, yes: i16, no: i16| (yes & mask) | (no & !mask);
+        let up = pick(sharp, corner_up, pick(wide, part(27), up)) & need;
+        let down = pick(sharp, corner_down, pick(wide, part(27), down)) & need;
+        let next = pick(wide, part(18), half) & !sharp & need;
+        let last = part(9) & wide & !sharp & need;
+        let held = |v: i16| {
+            let [low, _] = v.clamp(0, 255).to_le_bytes();
+            low
+        };
+        *p2 = held(of(p2).wrapping_add(last));
+        *p1 = held(of(p1).wrapping_add(next));
+        *p0 = held(of(p0).wrapping_add(up));
+        *q0 = held(of(q0).wrapping_sub(down));
+        *q1 = held(of(q1).wrapping_sub(next));
+        *q2 = held(of(q2).wrapping_sub(last));
+    }
+    true
 }
 
 /// How an edge is smoothed: when, and, but for the simple way, when not; and how far to either side.
@@ -979,14 +1004,21 @@ impl Picture {
             let side = *side;
             let line = plane.line;
             let at = plane.at(x.wrapping_mul(side), y.wrapping_mul(side));
-            for (ways, step, edge) in [((line, 1), 1usize, x > 0), ((1, line), line, y > 0)] {
+            for (level, step, edge) in [(false, 1usize, x > 0), (true, line, y > 0)] {
+                let mut one = |at: usize, how: How| {
+                    if side == 16 {
+                        plane.smooth::<16>(at, level, how);
+                    } else {
+                        plane.smooth::<8>(at, level, how);
+                    }
+                };
                 if edge {
-                    plane.smooth(at, ways, side, outer);
+                    one(at, outer);
                 }
                 if inside {
                     let mut k = 4usize;
                     while k < side {
-                        plane.smooth(at.wrapping_add(k.wrapping_mul(step)), ways, side, inner);
+                        one(at.wrapping_add(k.wrapping_mul(step)), inner);
                         k = k.wrapping_add(4);
                     }
                 }
@@ -1065,15 +1097,28 @@ pub(crate) fn decode(
     Ok(Decoded { samples, rows: whole.saturating_mul(16).min(height) })
 }
 
-/// Red, green and blue from light and two colours.
+/// How many pixels get their colours side by side.
+const TOGETHER: usize = 16;
+
+/// Red, green and blue from light and two colours, as libwebp rounds them.
 #[inline]
-fn rgb(y: u8, u: u8, v: u8) -> [u8; 3] {
-    let by = |v: u8, by: i32| i32::from(v).wrapping_mul(by).wrapping_shr(8);
-    let light = by(y, 19077);
-    let red = light.wrapping_add(by(v, 26149)).wrapping_sub(14234);
-    let green = light.wrapping_sub(by(u, 6419)).wrapping_sub(by(v, 13320)).wrapping_add(8708);
-    let blue = light.wrapping_add(by(u, 33050)).wrapping_sub(17685);
-    [red, green, blue].map(|v| held_byte(v.wrapping_shr(6)))
+fn colour(light: &[u8; TOGETHER], u: &[u8; TOGETHER], v: &[u8; TOGETHER]) -> [[u8; TOGETHER]; 3] {
+    let mut out = [[0u8; TOGETHER]; 3];
+    let [red, green, blue] = &mut out;
+    // (The high half of a product of two times 16 bits, which processors have.)
+    let by = |v: u8, by: u16| {
+        let product = u32::from(u16::from(v).wrapping_shl(8)).wrapping_mul(u32::from(by));
+        product.wrapping_shr(16).cast_signed()
+    };
+    let slots = red.iter_mut().zip(green).zip(blue);
+    for (((red, green), blue), (&y, (&u, &v))) in slots.zip(light.iter().zip(u.iter().zip(v))) {
+        let light = by(y, 19077);
+        *red = held_byte(light.wrapping_add(by(v, 26149)).wrapping_sub(14234).wrapping_shr(6));
+        let less = by(u, 6419).wrapping_add(by(v, 13320));
+        *green = held_byte(light.wrapping_sub(less).wrapping_add(8708).wrapping_shr(6));
+        *blue = held_byte(light.wrapping_add(by(u, 33050)).wrapping_sub(17685).wrapping_shr(6));
+    }
+    out
 }
 
 /// The picture's colours, drawn as large as its light: each from the four around it, the nearest most.
@@ -1085,64 +1130,75 @@ fn coloured(
     let line = width.saturating_mul(each);
     let mut out = zeroed(line.saturating_mul(height), 255u8)?;
     let half = height.div_ceil(2);
-    let row = |plane: &Plane, y: usize| -> std::ops::Range<usize> {
-        let at = plane.at(0, y);
-        at..at.wrapping_add(plane.line).wrapping_sub(BEFORE)
-    };
-    let [us, vs] = &picture.colours;
+    // A row of each colour, as wide as the light; some more, so that the last sixteen are all there.
+    let room = width.saturating_add(TOGETHER);
+    let (mut us, mut vs) = (zeroed(room, 0u8)?, zeroed(room, 0u8)?);
+    let across = width.div_ceil(2);
     for (y, out) in (0..height).zip(out.chunks_mut(line.max(1))) {
         let near = y / 2;
         let far = if y & 1 == 0 { near.saturating_sub(1) } else { near.wrapping_add(1) };
         let far = far.min(half.saturating_sub(1));
-        let light = picture.light.pixels.get(row(&picture.light, y)).unwrap_or_default();
-        let rows = |plane| (row(plane, near), row(plane, far));
-        let (un, uf) = rows(us);
-        let (vn, vf) = rows(vs);
-        let un = us.pixels.get(un).unwrap_or_default();
-        let uf = us.pixels.get(uf).unwrap_or_default();
-        let vn = vs.pixels.get(vn).unwrap_or_default();
-        let vf = vs.pixels.get(vf).unwrap_or_default();
-        // The first by itself, then two at a time between two colours.
-        let ends = |near: &[u8], far: &[u8], x: usize| {
-            let of = |row: &[u8]| u32::from(row.get(x).copied().unwrap_or(0));
-            let sum = of(near).wrapping_mul(3).wrapping_add(of(far)).wrapping_add(2);
-            u8::try_from(sum.wrapping_shr(2)).unwrap_or(u8::MAX)
-        };
-        let mut pixels = out.chunks_mut(each.max(1)).zip(light);
-        let put = |slot: &mut [u8], y: u8, u: u8, v: u8| {
-            if let Some(slot) = slot.first_chunk_mut::<3>() {
-                *slot = rgb(y, u, v);
-            }
-        };
-        if let Some((slot, &y)) = pixels.next() {
-            put(slot, y, ends(un, uf, 0), ends(vn, vf, 0));
+        for (plane, row) in picture.colours.iter().zip([&mut us, &mut vs]) {
+            let of = |y: usize| {
+                let at = plane.at(0, y);
+                plane.pixels.get(at..at.wrapping_add(across)).unwrap_or_default()
+            };
+            enlarge(of(near), of(far), row);
         }
-        let pairs = un.windows(2).zip(uf.windows(2)).zip(vn.windows(2).zip(vf.windows(2)));
-        for ((un, uf), (vn, vf)) in pairs.take(width.div_ceil(2).saturating_sub(1)) {
-            let (u, v) = (between(un, uf), between(vn, vf));
-            for k in 0..2usize {
-                if let Some((slot, &y)) = pixels.next() {
-                    put(slot, y, u.get(k).copied().unwrap_or(0), v.get(k).copied().unwrap_or(0));
+        let at = picture.light.at(0, y);
+        let light = picture.light.pixels.get(at..).unwrap_or_default();
+        let parts = light.chunks(TOGETHER).zip(us.chunks(TOGETHER).zip(vs.chunks(TOGETHER)));
+        for (out, (light, (u, v))) in
+            out.chunks_mut(TOGETHER.saturating_mul(each).max(1)).zip(parts)
+        {
+            // (Past the end is nothing that is seen.)
+            let whole = |some: &[u8]| {
+                some.first_chunk::<TOGETHER>().copied().unwrap_or_else(|| {
+                    let mut all = [0; TOGETHER];
+                    for (slot, &v) in all.iter_mut().zip(some) {
+                        *slot = v;
+                    }
+                    all
+                })
+            };
+            let [red, green, blue] = colour(&whole(light), &whole(u), &whole(v));
+            let all = red.iter().zip(&green).zip(&blue);
+            for (pixel, ((&red, &green), &blue)) in out.chunks_mut(each.max(1)).zip(all) {
+                if let Some(slot) = pixel.first_chunk_mut::<3>() {
+                    *slot = [red, green, blue];
                 }
             }
-        }
-        if let Some((slot, &y)) = pixels.next() {
-            let x = width.div_ceil(2).saturating_sub(1);
-            put(slot, y, ends(un, uf, x), ends(vn, vf, x));
         }
     }
     Ok(out)
 }
 
-/// The two pixels between two colours side by side, with the two of the row beyond: nine, three, three and
-/// one sixteenths, rounded as libwebp rounds.
-#[inline]
-fn between(near: &[u8], far: &[u8]) -> [u8; 2] {
-    let (&[a, b], &[c, d]) = (near, far) else { return [0; 2] };
-    let [a, b, c, d] = [a, b, c, d].map(u32::from);
-    let all = a.wrapping_add(b).wrapping_add(c).wrapping_add(d).wrapping_add(8);
-    let one = all.wrapping_add(b.wrapping_add(c).wrapping_mul(2)).wrapping_shr(3);
-    let other = all.wrapping_add(a.wrapping_add(d).wrapping_mul(2)).wrapping_shr(3);
-    [one.wrapping_add(a), other.wrapping_add(b)]
-        .map(|v| u8::try_from(v.wrapping_shr(1)).unwrap_or(u8::MAX))
+/// A row of a colour at twice its width, with the nearer of the rows above and below: nine, three, three
+/// and one sixteenths, rounded as libwebp rounds.
+fn enlarge(near: &[u8], far: &[u8], out: &mut [u8]) {
+    let end = |a: Option<&u8>, b: Option<&u8>| {
+        let of = |v: Option<&u8>| u16::from(v.copied().unwrap_or(0));
+        let sum = of(a).wrapping_mul(3).wrapping_add(of(b)).wrapping_add(2);
+        let [low, _] = sum.wrapping_shr(2).to_le_bytes();
+        low
+    };
+    let Some((first, rest)) = out.split_first_mut() else { return };
+    *first = end(near.first(), far.first());
+    let count = near.len().min(far.len()).saturating_sub(1).saturating_mul(2);
+    let (pairs, after) = rest.split_at_mut_checked(count).unwrap_or_default();
+    let next = near.iter().skip(1).zip(far.iter().skip(1));
+    let four = near.iter().zip(far).zip(next);
+    for ([one, other], ((&a, &c), (&b, &d))) in pairs.as_chunks_mut::<2>().0.iter_mut().zip(four) {
+        let [a, b, c, d] = [a, b, c, d].map(u16::from);
+        let all = a.wrapping_add(b).wrapping_add(c).wrapping_add(d).wrapping_add(8);
+        let left = all.wrapping_add(b.wrapping_add(c).wrapping_mul(2)).wrapping_shr(3);
+        let right = all.wrapping_add(a.wrapping_add(d).wrapping_mul(2)).wrapping_shr(3);
+        let [low, _] = left.wrapping_add(a).wrapping_shr(1).to_le_bytes();
+        *one = low;
+        let [low, _] = right.wrapping_add(b).wrapping_shr(1).to_le_bytes();
+        *other = low;
+    }
+    if let Some(last) = after.first_mut() {
+        *last = end(near.last(), far.last());
+    }
 }

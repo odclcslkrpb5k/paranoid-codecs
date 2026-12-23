@@ -284,6 +284,10 @@ plant_webp_level_nought_smoothed() {
   # A lossy frame that says its edges are not smoothed is smoothed by what its parts say.
   sed -i 's/^\( *\)if level == 0 {$/\1if level < 0 {/' crates/webp/src/lossy.rs
 }
+plant_webp_corners_smoothed_wide() {
+  # An edge that is a corner of the picture's own is smoothed as widely as any.
+  sed -i 's/^        let sharp = i16::from(sharp)\.wrapping_neg();$/        let sharp = i16::from(sharp \&\& simple).wrapping_neg();/' crates/webp/src/lossy.rs
+}
 plant_webp_guess_off_by_one() {
   # One of the fourteen lossless guesses takes the wrong neighbour.
   sed -i 's/^        9 => along(own, &|_, t, r, _| average(t, r)),$/        9 => along(own, \&|l, t, _, _| average(t, l)),/' crates/webp/src/lossless.rs
