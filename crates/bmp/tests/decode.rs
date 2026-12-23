@@ -170,7 +170,7 @@ fn limits_are_applied_before_anything_is_made() {
     let side = |max_side| decode(&tall, Limits { max_side, ..Limits::default() }).is_ok();
     assert_eq!((side(1), side(2), side(3)), (false, false, true));
     let icon = decode_icon(
-        &bitmap((20, 20), 24, 0, &[], &[]),
+        &bitmap((20, 20), 24, 0, &[], &[0; 4]),
         Limits { max_work: work / 2, ..Limits::default() },
         &mut 0,
     );

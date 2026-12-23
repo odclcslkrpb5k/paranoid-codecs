@@ -284,6 +284,10 @@ plant_png_refused_work_counted() {
   # What the PNG in an icon asked for and did not get counts as done, so nothing is left for a smaller one.
   sed -i 's/^            self\.max = self\.spent;$/            self.spent = spent;/' crates/png/src/lib.rs
 }
+plant_ico_blank_picture_shown() {
+  # A bitmap of which there is only the header is a picture, and no other is tried.
+  sed -i 's/filter(|pixels| !pixels\.is_empty())/filter(|pixels| pixels.len() < usize::MAX)/' crates/bmp/src/lib.rs
+}
 plant_ico_first_failure_final() {
   # When the best picture of an icon is damaged none is shown.
   sed -i 's/best(&info\.entries, wanted, &tried)/best(\&info.entries, wanted, \&[])/' crates/ico/src/lib.rs

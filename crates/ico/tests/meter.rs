@@ -35,7 +35,7 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
     };
     for (name, data) in [
         ("a large bitmap", one(&bitmap(1024, 4 << 20))),
-        ("a large bitmap that is not there", one(&bitmap(4096, 0))),
+        ("a large bitmap that is not there", one(&bitmap(4096, 4))),
         ("many small ones", list(&bitmap(1, 8))),
         ("many that are none", list(&broken)),
         ("many of nothing", list(&[])),

@@ -19,4 +19,5 @@ let image = decode(&bytes, Some((32, 32)), Limits::default())?;  // the one for 
 - **One that cannot be shown leaves the others:** the next best is taken, up to eight. *Why:* an icon is one thing
   in many sizes, and a slightly wrong size is better than nothing.
 - **icoutils' pictures** (`tests/conformance.rs`), of every depth, as bitmaps and as PNGs.
-- **A picture cut short is shown as far as it goes,** and `Image::complete` is false.
+- **A picture cut short is shown as far as it goes,** and `Image::complete` is false. One of which not a pixel
+  is there is no picture, and the next best is taken.

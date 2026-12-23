@@ -88,6 +88,16 @@ fn an_icon_cut_short_is_shown_as_far_as_it_goes() {
     assert!(!small.complete && small.raster.samples()[2] == 0);
     assert_eq!(small.raster.samples()[62], 40);
     assert_eq!(taken(cut, None), 80);
+    // The largest cut off right after its header is no picture, and the smaller is taken; with one pixel it is.
+    let last = icon(1, &[bitmap(4, 40), bitmap(8, 80)]);
+    let end = last.len() - 8 * 8 * 4;
+    assert_eq!(taken(&last[..end], None), 40);
+    let one = decode(&last[..end + 4], None, Limits::default()).unwrap();
+    assert!(!one.complete && one.raster.size().width() == 8);
+    // When there is no other there is nothing to show.
+    let alone = icon(1, &[bitmap(8, 80)]);
+    let nothing = decode(&alone[..alone.len() - 8 * 8 * 4], None, Limits::default());
+    assert_eq!(nothing, Err(Error::Truncated));
     for len in 0..data.len() {
         let image = decode(&data[..len], None, Limits::default());
         assert!(!image.is_ok_and(|image| image.complete) || len >= 38 + 40 + 256);

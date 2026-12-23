@@ -200,16 +200,18 @@ pub fn probe_icon(data: &[u8]) -> Result<(u32, u32, u8), Error> {
 /// have alpha of their own needs none.
 ///
 /// # Errors
-/// As [`Error`] says.
+/// As [`Error`] says; [`Error::Truncated`] when none of its pixels are there.
 pub fn decode_icon(data: &[u8], limits: Limits, work: &mut u64) -> Result<Image, Error> {
     *work = 0;
     let mut header = Header::read(data, None)?;
     header.size.1 /= 2;
     let size = limits.allow(header.size)?;
+    // One without a single pixel is no picture: the icon may have another.
+    let pixels = data.get(header.end..).filter(|pixels| !pixels.is_empty());
+    let pixels = pixels.ok_or(Error::Truncated)?;
     *work = limits.pay(size, data.len())?;
     // (Here the fourth byte is alpha, though the header does not say so.)
     header.fourth_is_alpha();
-    let pixels = data.get(header.end..).unwrap_or_default();
     let (mut samples, complete) = pixels::read(&header, pixels, 4)?;
     let out = samples.as_chunks_mut::<4>().0;
     if !(header.has_alpha() && out.iter().any(|pixel| pixel[3] != 0)) {
