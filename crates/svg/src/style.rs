@@ -1,9 +1,10 @@
 //! What an element looks like: its properties, and those it has from the elements around it.
 
 use crate::colour::{Colour, byte, colour};
+use crate::css::has_name;
 use crate::keys::{ByKey, Key};
 use crate::text::{Anchor, Baseline};
-use crate::values::{Measure, Of, Values};
+use crate::values::{Measure, Of, Values, transform};
 use paranoid_vector::{Cap, Join, Rule};
 
 /// What an area is painted with.
@@ -203,6 +204,45 @@ pub(crate) fn opacity(text: &str) -> Option<f64> {
     let v = values.number()?;
     let v = if values.take("%") { v / 100.0 } else { v };
     values.is_done().then_some(v.clamp(0.0, 1.0))
+}
+
+/// Whether a value is one its property may have, as far as it matters: one that is not is passed over in
+/// a style, for any said before it. (What this does not know it lets be.)
+#[expect(clippy::wildcard_enum_match_arm, reason = "the properties that are often said twice")]
+pub(crate) fn is_valid(key: Key, value: &str) -> bool {
+    let value = value.trim();
+    if has_name(value) || matches!(value, "inherit" | "initial" | "unset" | "revert") {
+        return true;
+    }
+    let one_of = |all: &[&str]| all.contains(&value);
+    match key {
+        Key::Fill | Key::Stroke => paint(value).is_some(),
+        Key::Color
+        | Key::StopColor
+        | Key::FloodColor
+        | Key::LightingColor
+        | Key::BackgroundColor => {
+            let mut values = Values::new(value);
+            value.eq_ignore_ascii_case("currentColor")
+                || (colour(&mut values).is_some() && values.is_done())
+        }
+        Key::Opacity
+        | Key::FillOpacity
+        | Key::StrokeOpacity
+        | Key::StopOpacity
+        | Key::FloodOpacity => opacity(value).is_some(),
+        Key::StrokeWidth | Key::StrokeDashoffset => {
+            let any = Measure { width: 1.0, height: 1.0, font_size: 1.0, root_font_size: 1.0 };
+            any.length(value, Of::Both).is_some()
+        }
+        Key::FontSize => font_size(value, 1.0, 1.0).is_some(),
+        Key::FillRule | Key::ClipRule => one_of(&["nonzero", "evenodd"]),
+        Key::StrokeLinecap => one_of(&["butt", "round", "square"]),
+        Key::StrokeLinejoin => one_of(&["miter", "miter-clip", "round", "bevel", "arcs"]),
+        Key::Visibility => one_of(&["visible", "hidden", "collapse"]),
+        Key::Transform => transform(value).is_some(),
+        _ => true,
+    }
 }
 
 fn font_size(text: &str, parent: f64, root: f64) -> Option<f64> {

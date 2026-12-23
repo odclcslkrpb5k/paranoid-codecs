@@ -36,6 +36,11 @@ fn count(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
 }
 
+/// A share of 65536, from one that is not negative.
+fn level(v: f64) -> u32 {
+    u32::try_from(whole(v, 1 << 16)).unwrap_or(0)
+}
+
 /// A number held to `0..=most`.
 pub(crate) fn whole(v: f64, most: usize) -> usize {
     #[expect(
@@ -226,38 +231,66 @@ impl Plane {
         Ok(())
     }
 
-    /// Does `run` to every row, or to every column, as a line of its own; it has a second line to use.
+    /// Does `run` to every row, or to every column, as a line of its own, some of them side by side; it has
+    /// a second line to use. Lines with nothing in them stay so.
     fn lines(
         &mut self,
         across: bool,
         mut run: impl FnMut(&mut Vec<Wide>, &mut Vec<Wide>),
     ) -> Result<(), Error> {
-        let len = if across { self.width } else { self.height };
+        let (len, count) =
+            if across { (self.width, self.height) } else { (self.height, self.width) };
         let (mut line, mut spare): (Vec<Wide>, Vec<Wide>) = (Vec::new(), Vec::new());
         line.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
         spare.try_reserve_exact(len.saturating_mul(3)).map_err(|_e| Error::OutOfMemory)?;
-        let wide = |pixel: &Pixel| pixel.map(|v| u32::from(v).wrapping_shl(8));
-        let narrow =
-            |v: u32| u8::try_from(v.saturating_add(128).wrapping_shr(8)).unwrap_or(u8::MAX);
-        if across {
-            for y in 0..self.height {
-                let row = self.row_mut(y);
-                line.clear();
-                line.extend(row.iter().map(wide));
-                run(&mut line, &mut spare);
-                for (pixel, line) in row.iter_mut().zip(&line) {
-                    *pixel = line.map(narrow);
+        let width = self.width.max(1);
+        for first in (0..count).step_by(BESIDE) {
+            line.clear();
+            line.resize(len, NOTHING);
+            let mut any = 0;
+            let mut take = |slot: &mut [u32; 4], pixel: Pixel| {
+                any |= u32::from_ne_bytes(pixel);
+                *slot = pixel.map(|v| u32::from(v).wrapping_shl(8));
+            };
+            if across {
+                let rows = self.pixels.chunks(width).skip(first).take(BESIDE);
+                for (i, row) in rows.enumerate() {
+                    for (wide, &pixel) in line.iter_mut().zip(row) {
+                        if let Some(slot) = wide.as_chunks_mut().0.get_mut(i) {
+                            take(slot, pixel);
+                        }
+                    }
+                }
+            } else {
+                for (wide, row) in line.iter_mut().zip(self.pixels.chunks(width)) {
+                    let pixels = row.iter().skip(first);
+                    for (slot, &pixel) in wide.as_chunks_mut().0.iter_mut().zip(pixels) {
+                        take(slot, pixel);
+                    }
                 }
             }
-            return Ok(());
-        }
-        let width = self.width.max(1);
-        for x in 0..self.width {
-            line.clear();
-            line.extend(self.pixels.iter().skip(x).step_by(width).map(wide));
+            if any == 0 {
+                continue;
+            }
             run(&mut line, &mut spare);
-            for (pixel, line) in self.pixels.iter_mut().skip(x).step_by(width).zip(&line) {
-                *pixel = line.map(narrow);
+            let narrow =
+                |v: u32| u8::try_from(v.saturating_add(128).wrapping_shr(8)).unwrap_or(u8::MAX);
+            if across {
+                let rows = self.pixels.chunks_mut(width).skip(first).take(BESIDE);
+                for (i, row) in rows.enumerate() {
+                    for (wide, pixel) in line.iter().zip(row) {
+                        if let Some(slot) = wide.as_chunks().0.get(i) {
+                            *pixel = slot.map(narrow);
+                        }
+                    }
+                }
+            } else {
+                for (wide, row) in line.iter().zip(self.pixels.chunks_mut(width)) {
+                    let pixels = row.iter_mut().skip(first);
+                    for (slot, pixel) in wide.as_chunks().0.iter().zip(pixels) {
+                        *pixel = slot.map(narrow);
+                    }
+                }
             }
         }
         Ok(())
@@ -424,13 +457,17 @@ pub(crate) struct Matrix {
     pub(crate) keeps_alpha: bool,
 }
 
-/// A pixel with 8 bits more for each number.
-type Wide = [u32; 4];
+/// How many lines are worked on side by side: a processor does as much to several numbers as to one.
+const BESIDE: usize = 8;
+/// Pixels in one place of lines side by side, each of the four a number of 256ths.
+type Wide = [u32; 4 * BESIDE];
+/// Clear ones.
+const NOTHING: Wide = [0; 4 * BESIDE];
 
 /// How to blur along a line.
 enum Blur {
     /// Shares of the pixel itself and of those to either side, of 65536 in all.
-    Near([u64; 7]),
+    Near([u32; 7]),
     /// Three boxes, one after the other, which come close to a bell curve: how far each goes back
     /// and on. The cost is the same for every size.
     Boxes([(usize, usize); 3]),
@@ -448,7 +485,7 @@ impl Blur {
                 *slot = (-i * i / (2.0 * deviation * deviation)).exp();
             }
             let all = 2.0 * shares.iter().sum::<f64>() - shares[0];
-            let shares = shares.map(|share| count(whole(share / all * 65536.0 + 0.5, 1 << 16)));
+            let shares = shares.map(|share| level(share / all * 65536.0 + 0.5));
             return Self::Near(shares);
         }
         // (Filter Effects 1, 9.14.)
@@ -467,10 +504,11 @@ impl Blur {
             Self::Near(shares) => {
                 spare.clear();
                 for i in 0..line.len() {
-                    let mut sum = [0u64; 4];
-                    let mut add = |pixel: Option<&Wide>, share: u64| {
-                        for (sum, &v) in sum.iter_mut().zip(pixel.unwrap_or(&[0; 4])) {
-                            *sum = sum.wrapping_add(u64::from(v).wrapping_mul(share));
+                    // (Sums of 65280 times shares that make 65536 and a few: they fit.)
+                    let mut sum = NOTHING;
+                    let mut add = |pixel: Option<&Wide>, share: u32| {
+                        for (sum, &v) in sum.iter_mut().zip(pixel.unwrap_or(&NOTHING)) {
+                            *sum = sum.wrapping_add(v.wrapping_mul(share));
                         }
                     };
                     add(line.get(i), shares[0]);
@@ -481,7 +519,7 @@ impl Blur {
                         add(i.checked_sub(away).and_then(|i| line.get(i)), share);
                         add(line.get(i.saturating_add(away)), share);
                     }
-                    spare.push(sum.map(|v| u32::try_from(v.wrapping_shr(16)).unwrap_or(u32::MAX)));
+                    spare.push(sum.map(|v| v.wrapping_shr(16)));
                 }
                 std::mem::swap(line, spare);
             }
@@ -499,12 +537,15 @@ impl Blur {
 fn average(line: &[Wide], out: &mut Vec<Wide>, back: usize, on: usize) {
     out.clear();
     let size = count(back).saturating_add(count(on)).saturating_add(1);
-    // A division by `size` as a product: sums are less than 2^16 times it.
-    let by = (1u64 << 40).checked_div(size).unwrap_or(0).saturating_add(1);
-    let mut sum = [0u64; 4];
-    let add = |sum: &mut [u64; 4], pixel: &Wide| {
+    // A division by `size` as a product, by a number of 31 bits; exact for every `size` below 2^15.
+    let bits = u64::BITS.saturating_sub(size.leading_zeros()).saturating_add(30);
+    let by = 1u64.wrapping_shl(bits).checked_div(size).unwrap_or(0).saturating_add(1);
+    // (Of more pixels than any picture is wide the sums would not fit, but for the whole levels.)
+    let less = if size > 1 << 16 { 8 } else { 0 };
+    let mut sum = NOTHING;
+    let add = |sum: &mut Wide, pixel: &Wide| {
         for (sum, &v) in sum.iter_mut().zip(pixel) {
-            *sum = sum.wrapping_add(u64::from(v));
+            *sum = sum.wrapping_add(v.wrapping_shr(less));
         }
     };
     for pixel in line.iter().take(on) {
@@ -517,13 +558,14 @@ fn average(line: &[Wide], out: &mut Vec<Wide>, back: usize, on: usize) {
             add(&mut sum, pixel);
         }
         out.push(sum.map(|v| {
-            u32::try_from(v.wrapping_mul(by).wrapping_shr(40)).unwrap_or(u32::MAX).min(0xFF00)
+            let v = u64::from(v).wrapping_mul(by).wrapping_shr(bits) & 0xFFFF;
+            u32::try_from(v).unwrap_or(0).wrapping_shl(less).min(0xFF00)
         }));
         if i >= back
             && let Some(pixel) = going.next()
         {
             for (sum, &v) in sum.iter_mut().zip(pixel) {
-                *sum = sum.wrapping_sub(u64::from(v));
+                *sum = sum.wrapping_sub(v.wrapping_shr(less));
             }
         }
     }
@@ -545,18 +587,18 @@ fn extremes(
     let place = |k: usize| k.checked_rem(block).unwrap_or(0);
     // The line with nothing for a radius at both ends; then for each place the extreme from it to the
     // end of its block.
-    let nothing = || std::iter::repeat_n([0; 4], radius);
+    let nothing = || std::iter::repeat_n(NOTHING, radius);
     spare.clear();
     spare.extend(nothing().chain(line.iter().copied()).chain(nothing()));
-    let mut best = [0; 4];
+    let mut best = NOTHING;
     for (k, slot) in (0..spare.len()).zip(spare.iter_mut()).rev() {
         best = if place(k) == around { *slot } else { pick(best, *slot) };
         *slot = best;
     }
     // And from its beginning on. The two that end where a place's neighbours do take in all of them.
-    let mut best = [0; 4];
+    let mut best = NOTHING;
     for k in 0..len.saturating_add(around) {
-        let own = k.checked_sub(radius).and_then(|i| line.get(i)).copied().unwrap_or_default();
+        let own = k.checked_sub(radius).and_then(|i| line.get(i)).copied().unwrap_or(NOTHING);
         best = if place(k) == 0 { own } else { pick(best, own) };
         if let Some(i) = k.checked_sub(around)
             && let (Some(slot), Some(&other)) = (line.get_mut(i), spare.get(i))

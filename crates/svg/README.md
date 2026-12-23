@@ -101,3 +101,6 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
   the font has for that. The line goes through their middle.
 - **A line under text is one line,** where the font asked for has it, whatever fonts single letters come from.
 - **An emoji is a picture carried by a font,** drawn at the size it is seen and kept, like any other.
+- **A value that is wrong is passed over in a style,** and one said before it stands, as CSS has it. Values may have
+  names: `var(--name, or this)`, when it is the whole value.
+- **A layer remembers what part of it was painted,** and only that is put on the picture.

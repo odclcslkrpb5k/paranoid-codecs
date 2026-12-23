@@ -233,6 +233,10 @@ fn classes() -> Vec<(&'static str, String)> {
         ("emoji that are documents", (1..200).map(|i| format!("<text font-size='{i}' font-family='Twitter Color Emoji'>😁</text>")).collect::<Vec<_>>().concat()),
         ("forms of a font", (100..900).map(|i| format!("<text font-weight='{i}' font-family='Roboto Flex'>Abg</text>")).collect::<Vec<_>>().concat()),
         ("text going down", format!("<text writing-mode='tb'>{}</text>", many(5000, "Ab本"))),
+        ("lines over themselves", format!("<path fill='none' stroke='red' stroke-width='3' d='M0 0{}'/>", (0..20_000).map(|i| format!("L{} {}", i * 37 % 211, i * 53 % 197)).collect::<Vec<_>>().concat())),
+        ("rows full of lines", format!("<path d='M0 0{}'/>", (0..20_000).map(|i| format!("L{} {}", i * 37 % 211, 9 + i % 2)).collect::<Vec<_>>().concat())),
+        ("named values", format!("{}{}", (0..60).map(|i| format!("<g style='--a{i}:red'>")).collect::<Vec<_>>().concat(), "<rect width='1' height='1' fill='var(--b, var(--a0))'/>".repeat(3000)) + &"</g>".repeat(60)),
+        ("names for everything", format!("<style>*{{{}}}</style>{}", (0..300).map(|i| format!("--a{i}:red;")).collect::<Vec<_>>().concat(), "<rect fill='var(--a7)' width='1' height='1'/>".repeat(1000))),
         ("many texts", many(20_000, "<text x='5' y='9'>A</text>")),
         ("tspans", format!("<text>{}</text>", many(20_000, "<tspan>A</tspan>"))),
         (

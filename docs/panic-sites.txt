@@ -157,8 +157,8 @@ paranoid-svg: <paranoid_svg::draw::Drawing>::first_frame -> alloc::raw_vec::hand
 paranoid-svg: <paranoid_svg::draw::Drawing>::keep -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
 paranoid-svg: <paranoid_svg::draw::Drawing>::levels -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: <paranoid_svg::effects::Blur>::run -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-svg: <paranoid_svg::effects::Plane>::lines::<<paranoid_svg::effects::Plane>::blur::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
-paranoid-svg: <paranoid_svg::effects::Plane>::lines::<<paranoid_svg::effects::Plane>::spread::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-svg: <paranoid_svg::effects::Plane>::lines::<<paranoid_svg::effects::Plane>::blur::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-svg: <paranoid_svg::effects::Plane>::lines::<<paranoid_svg::effects::Plane>::spread::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-svg: <paranoid_svg::gradient::Gradient>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: <paranoid_svg::noise::Noise>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-svg: paranoid_svg::document::borrow -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
@@ -185,6 +185,7 @@ paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error 
 paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-unicode: <paranoid_unicode::bidi::Levels>::order -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::fill::Line>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::fill::Piece>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::path::Segment>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-vector: <paranoid_vector::outline::Outline>::stroked -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::attribute -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

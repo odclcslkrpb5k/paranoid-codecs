@@ -13,7 +13,6 @@ structure/svg/not-UTF-8-encoding: in Windows-1251, which is not read
 shapes/path/M-C: edges a little apart, within what resvg's sampling allows (1.1 pixels in a thousand)
 shapes/path/invalid-transform: edges a little apart, as shapes/path/M-C
 painting/stroke-dasharray/comma-ws-separator: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
-painting/stroke-dasharray/em-units: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
 painting/stroke-dasharray/even-count: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
 painting/stroke-dasharray/mm-units: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
 painting/stroke-dasharray/n-0: dashes on a circle: ours end within 0.05 of the exact angle, resvg's drift by 0.3 in one round
@@ -73,7 +72,6 @@ text/font-size/negative-size: (up to 4) a size below 0 is no size (CSS Fonts 3, 
 text/tref/link-to-a-non-text-element: (up to 47) `tref` (gone from SVG 2) brings in the characters of texts alone
 text/tspan/mixed-font-size: (up to 34) letters of two sizes are not kerned with each other, as in browsers
 text/tspan/text-shaping-across-multiple-tspan-2: (up to 25) letters of two fonts are not kerned with each other, as in browsers
-text/text-decoration/tspan-decoration: (up to 3) edges a little apart: strokes thinner than a pixel, which ours cover exactly
 filters/feDiffuseLighting/complex-transform: (up to 27) at a slant: how many pixels a unit is while a filter works is not said; ours are as many as the picture's along each axis
 filters/feSpotLight/complex-transform: (up to 24) as filters/feDiffuseLighting/complex-transform
 filters/feFlood/complex-transform: (up to 7) as filters/feDiffuseLighting/complex-transform: edges

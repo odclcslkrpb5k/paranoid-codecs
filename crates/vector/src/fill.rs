@@ -6,12 +6,23 @@
 //! line on: a long thin line costs its length, not the box around it.
 
 use crate::{Error, Meter, Outline, Point, push};
+use paranoid_unicode::sort;
 
 /// Units of work a line, and a line in a row.
 const LINE_WORK: u64 = 16;
 const CROSSING_WORK: u64 = 12;
 /// Units of work a pixel a line passes through in a row.
 const PASSED_WORK: u64 = 4;
+/// Units of work a line in one part of a row, where a shape lies over itself.
+const PART_WORK: u64 = 40;
+/// The most lines of a row that are looked at in pairs, for where they cross; and the most places a row is
+/// then parted at. With more of either it is parted evenly instead, which is near enough.
+const MAX_PAIRED: usize = 24;
+const MAX_CUTS: usize = 64;
+/// The even parts of such a row.
+const EVEN_PARTS: u8 = 16;
+/// Units of work a pair of lines.
+const PAIR_WORK: u64 = 8;
 /// Units of work a pixel looked at.
 const PIXEL_WORK: u64 = 2;
 
@@ -113,6 +124,7 @@ pub fn fill(
         next.push(begin.get_mut(whole(line.top)).and_then(|slot| slot.replace(i)));
     }
     let mut crossing: Vec<usize> = Vec::new();
+    let mut parts = Parts::default();
     for y in 0..height {
         let mut new = begin.get(y).copied().flatten();
         while let Some(i) = new {
@@ -125,6 +137,9 @@ pub fn fill(
         }
         meter.spend_each(crossing.len(), CROSSING_WORK)?;
         let floor = real(y) + 1.0;
+        // Where a shape lies over itself its edges' shares would be added up: there what is inside is
+        // found first, and only its outline is added.
+        let doubled = crossing.len() > 3 && parts.doubled(&crossing, &lines, floor, meter)?;
         let (mut low, mut high) = (width, 0usize);
         // All but level lines each pass through many pixels of a row. They are counted as they are
         // drawn, and no more are drawn once there is no work left for them.
@@ -142,6 +157,10 @@ pub fn fill(
             if passed > budget {
                 return true;
             }
+            if doubled {
+                (line.x, line.top) = (to, bottom);
+                return line.bottom > floor;
+            }
             let (from, to_last) = add(&mut sums, line.x, to, (bottom - line.top, line.way), right);
             low = low.min(from);
             high = high.max(to_last);
@@ -149,6 +168,9 @@ pub fn fill(
             line.bottom > floor
         });
         meter.spend(passed)?;
+        if doubled {
+            (low, high) = parts.outline(rule, floor, right, &mut sums, meter)?;
+        }
         let span = sums.get_mut(low..high.min(width)).unwrap_or_default();
         meter.spend_each(span.len(), PIXEL_WORK)?;
         covered.clear();
@@ -172,6 +194,163 @@ pub fn fill(
         }
     }
     Ok(())
+}
+
+/// A line's part in one row.
+#[derive(Debug, Clone, Copy)]
+struct Piece {
+    top: f64,
+    bottom: f64,
+    x: f64,
+    slope: f64,
+    way: f32,
+}
+
+impl Piece {
+    fn at(&self, y: f64) -> f64 {
+        // (It is nowhere past its ends, where one all but level would be far away.)
+        self.x + self.slope * (y.min(self.bottom).max(self.top) - self.top)
+    }
+}
+
+/// A row in which a shape lies over itself.
+#[derive(Debug, Default)]
+struct Parts {
+    pieces: Vec<Piece>,
+    /// All of them, by where they are at one height; those that are not there, where they end.
+    order: Vec<(f64, usize)>,
+    /// Where one part ends and the next begins.
+    cuts: Vec<f64>,
+}
+
+impl Parts {
+    /// Takes in a row's lines, and says whether anything lies twice over in its middle; or near its top or
+    /// bottom, if a line ends within it.
+    fn doubled(
+        &mut self,
+        crossing: &[usize],
+        lines: &[Line],
+        floor: f64,
+        meter: &mut Meter,
+    ) -> Result<bool, Error> {
+        self.pieces.clear();
+        self.order.clear();
+        for line in crossing.iter().filter_map(|&i| lines.get(i)) {
+            let Line { top, bottom, x, slope, way } = *line;
+            push(&mut self.pieces, Piece { top, bottom: bottom.min(floor), x, slope, way })?;
+            let i = self.order.len();
+            push(&mut self.order, (0.0, i))?;
+        }
+        let ends = |piece: &Piece| piece.top > floor - 1.0 || piece.bottom < floor;
+        let heights = [0.5, 0.125, 0.875];
+        let looks = if self.pieces.iter().any(ends) { heights.len() } else { 1 };
+        for up in heights.into_iter().take(looks) {
+            self.sort(floor - up, meter)?;
+            let mut winding = 0.0f32;
+            for piece in self.there(floor - up) {
+                winding += piece.way;
+                if winding.abs() > 1.5 {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Puts the lines in their order at `y`. (It begins with the last order, which is much the same.)
+    fn sort(&mut self, y: f64, meter: &mut Meter) -> Result<(), Error> {
+        // (Its steps are as many as the logarithm says.)
+        let steps = usize::BITS.saturating_sub(self.order.len().leading_zeros());
+        meter.spend_each(self.order.len(), u64::from(steps).saturating_mul(6).saturating_add(4))?;
+        for (x, i) in &mut self.order {
+            *x = self.pieces.get(*i).map_or(0.0, |piece| piece.at(y));
+        }
+        sort(&mut self.order, |a, b| a.0 <= b.0);
+        Ok(())
+    }
+
+    /// Those that are at `y`, in the order they were put in.
+    fn there(&self, y: f64) -> impl Iterator<Item = &Piece> {
+        let pieces = self.order.iter().filter_map(|&(_, i)| self.pieces.get(i));
+        pieces.filter(move |piece| piece.top <= y && y < piece.bottom)
+    }
+
+    /// Finds where lines end or cross within the row, between which none changes places with another;
+    /// `false` if those are too many.
+    fn cut(&mut self, roof: f64, floor: f64, meter: &mut Meter) -> Result<bool, Error> {
+        self.cuts.clear();
+        if self.pieces.len() > MAX_PAIRED {
+            return Ok(false);
+        }
+        for (i, a) in (1..).zip(&self.pieces) {
+            meter.spend_each(self.pieces.len(), PAIR_WORK)?;
+            let crossings = self.pieces.iter().skip(i).filter_map(|b| {
+                // (Side by side they cross nowhere: that is no number, or endless.)
+                let y = a.top + (b.x + b.slope * (a.top - b.top) - a.x) / (a.slope - b.slope);
+                (y > a.top.max(b.top) && y < a.bottom.min(b.bottom)).then_some(y)
+            });
+            for y in [a.top, a.bottom].into_iter().chain(crossings) {
+                if y > roof && y < floor {
+                    push(&mut self.cuts, y)?;
+                }
+            }
+            if self.cuts.len() > MAX_CUTS {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Adds the outline of what is inside, part by part: the first pixel it touched, and past the last.
+    fn outline(
+        &mut self,
+        rule: Rule,
+        floor: f64,
+        right: f64,
+        sums: &mut [f32],
+        meter: &mut Meter,
+    ) -> Result<(usize, usize), Error> {
+        let roof = floor - 1.0;
+        if !self.cut(roof, floor, meter)? {
+            self.cuts.clear();
+            for i in 1..EVEN_PARTS {
+                push(&mut self.cuts, roof + f64::from(i) / f64::from(EVEN_PARTS))?;
+            }
+        }
+        push(&mut self.cuts, floor)?;
+        sort(&mut self.cuts, |a, b| a <= b);
+        let (mut low, mut high) = (usize::MAX, 0usize);
+        let mut top = roof;
+        for k in 0..self.cuts.len() {
+            let Some(&bottom) = self.cuts.get(k) else { break };
+            let above = std::mem::replace(&mut top, bottom);
+            if bottom - above < 1e-6 {
+                continue;
+            }
+            meter.spend_each(self.pieces.len(), PART_WORK)?;
+            let middle = f64::midpoint(above, bottom);
+            self.sort(middle, meter)?;
+            let (mut winding, mut was) = (0.0f32, false);
+            for piece in self.there(middle) {
+                winding += piece.way;
+                let inside = match rule {
+                    Rule::NonZero => winding.abs() > 0.5,
+                    Rule::EvenOdd => (winding.abs() % 2.0) > 0.5,
+                };
+                if inside == was {
+                    continue;
+                }
+                was = inside;
+                let way = if inside { 1.0 } else { -1.0 };
+                let (from, to) = (piece.at(above), piece.at(bottom));
+                let passed = (from.max(0.0).min(right) - to.max(0.0).min(right)).abs();
+                meter.spend_each(whole(passed), PASSED_WORK)?;
+                let (first, last) = add(sums, from, to, (bottom - above, way), right);
+                (low, high) = (low.min(first), high.max(last));
+            }
+        }
+        Ok((low.min(whole(right)), high))
+    }
 }
 
 /// A winding number, or the mean of a pixel's, as the share covered, of 255.

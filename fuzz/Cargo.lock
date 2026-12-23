@@ -183,6 +183,9 @@ version = "0.1.0"
 [[package]]
 name = "paranoid-vector"
 version = "0.1.0"
+dependencies = [
+ "paranoid-unicode",
+]
 
 [[package]]
 name = "paranoid-xml"

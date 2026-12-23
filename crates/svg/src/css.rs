@@ -1,14 +1,108 @@
 //! Style sheets, as far as SVG files have them (CSS 2.1): types, classes, identifiers, attributes,
-//! `:first-child`, and elements within and right within others. What is not known matches nothing.
+//! `:first-child`, `:root`, and elements within and right within others. What is not known matches nothing.
 
 use crate::document::{Document, Tag};
 use crate::keys::{ByKey, Key, key};
+use crate::style::is_valid;
 use crate::values::{Values, find};
 use crate::{Error, push};
 use paranoid_vector::Meter;
 
 /// Units of work a selector tried on an element, and each part of it.
 const SELECTOR_WORK: u64 = 16;
+/// Units a named value an element is given: so many that they never take more than some 80 MB.
+const NAMED_WORK: u64 = 4096;
+
+/// Values with names of their own (CSS Custom Properties 1), as elements say them.
+#[derive(Debug, Default)]
+struct Named<'s> {
+    /// By element, in their order.
+    all: Vec<(usize, &'s str, Weight, &'s str)>,
+}
+
+/// The most values named by each other in a row.
+const MAX_NAMED: usize = 16;
+
+impl<'s> Named<'s> {
+    fn offer(
+        &mut self,
+        element: usize,
+        d: &Declaration<'s>,
+        weight: Weight,
+        meter: &mut Meter,
+    ) -> Result<(), Error> {
+        meter.spend(NAMED_WORK)?;
+        push(&mut self.all, (element, d.name, weight, d.value))
+    }
+
+    /// What an element or the nearest around it says a name is, and which that is.
+    fn find(
+        &self,
+        document: &Document<'_>,
+        element: usize,
+        name: &str,
+        meter: &mut Meter,
+    ) -> Result<Option<(usize, &'s str)>, Error> {
+        let mut at = if self.all.is_empty() { None } else { Some(element) };
+        while let Some(i) = at {
+            meter.spend(SELECTOR_WORK)?;
+            let from = self.all.partition_point(|row| row.0 < i);
+            let mut best: Option<(Weight, &'s str)> = None;
+            for row in self.all.iter().skip(from).take_while(|row| row.0 == i) {
+                meter.spend(SELECTOR_WORK)?;
+                if row.1 == name && best.is_none_or(|best| best.0 <= row.2) {
+                    best = Some((row.2, row.3));
+                }
+            }
+            if let Some((_, value)) = best {
+                return Ok(Some((i, value)));
+            }
+            at = document.elements.get(i).and_then(|element| element.parent);
+        }
+        Ok(None)
+    }
+
+    /// A value, or what it names: `var(--name, or this)`. `None` when that is nothing, and for one that is
+    /// only partly a name, which is not put together here.
+    fn resolve(
+        &self,
+        document: &Document<'_>,
+        element: usize,
+        value: &'s str,
+        meter: &mut Meter,
+    ) -> Result<Option<&'s str>, Error> {
+        if !has_name(value) {
+            return Ok(Some(value));
+        }
+        // (A name in what a name stands for is looked up where that was said.)
+        let (mut element, mut value) = (element, value);
+        for _ in 0..MAX_NAMED {
+            if !has_name(value) {
+                // (These say it is what it would be by itself.)
+                return Ok(Some(value).filter(|v| !matches!(v.trim(), "unset" | "revert" | "")));
+            }
+            meter.spend(u64::try_from(value.len()).unwrap_or(u64::MAX).saturating_mul(8))?;
+            let inside = value.trim().strip_prefix("var(").and_then(|v| v.strip_suffix(')'));
+            let Some(inside) = inside else { return Ok(None) };
+            let (name, other) = match inside.split_once(',') {
+                Some((name, other)) => (name, Some(other)),
+                None => (inside, None),
+            };
+            match (self.find(document, element, name.trim(), meter)?, other) {
+                (Some(found), _) => (element, value) = found,
+                (None, Some(other)) => value = other,
+                (None, None) => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// Whether there is a name in a value: `var(` in it.
+pub(crate) fn has_name(value: &str) -> bool {
+    value.as_bytes().windows(4).any(|part| part == b"var(")
+}
+
 /// Units a byte of the values an element is given, each time they are read.
 const VALUE_BYTE_WORK: u64 = 8;
 /// The most parts, each of an element, a selector may have.
@@ -22,6 +116,8 @@ enum Simple<'s> {
     /// The attribute is there, and its value as the test has it.
     Attribute(&'s str, Test, &'s str),
     FirstChild,
+    /// The outermost element.
+    Root,
     Never,
 }
 
@@ -55,7 +151,9 @@ struct Rule {
 /// `property: value`
 #[derive(Debug, Clone, Copy)]
 struct Declaration<'s> {
-    key: Key,
+    /// The property; none for a value that has a name of its own (`--name`).
+    key: Option<Key>,
+    name: &'s str,
     value: &'s str,
     important: bool,
 }
@@ -189,6 +287,7 @@ impl<'s> Sheet<'s> {
                     Simple::Class(_)
                     | Simple::Attribute(..)
                     | Simple::FirstChild
+                    | Simple::Root
                     | Simple::Never => 1 << 8,
                 });
                 push(&mut self.simples, simple)?;
@@ -264,11 +363,18 @@ fn declarations(body: &str) -> impl Iterator<Item = Declaration<'_>> {
                 }
                 _ => (value, false),
             };
-            if has_value
-                && !value.is_empty()
-                && let Some((key, true)) = key(name)
-            {
-                return Some(Declaration { key, value, important });
+            if !has_value || value.is_empty() {
+                continue;
+            }
+            // (One that is not known is as if it were not there, so that it hides none before it.)
+            match key(name) {
+                Some((key, true)) if is_valid(key, value) => {
+                    return Some(Declaration { key: Some(key), name, value, important });
+                }
+                None if name.starts_with("--") => {
+                    return Some(Declaration { key: None, name, value, important });
+                }
+                _ => {}
             }
         }
         None
@@ -297,6 +403,7 @@ fn simple<'s>(css: &mut Values<'s>) -> Option<Simple<'s>> {
             css.next_char();
             named(css).map(Simple::Class)
         }
+        b':' if css.take(":root") => Some(Simple::Root),
         b':' => css.take(":first-child").then_some(Simple::FirstChild),
         b'[' => {
             css.next_char();
@@ -340,6 +447,7 @@ fn is(
     let own = document.attributes(element);
     let (name, test, wanted) = match *simple {
         Simple::Type(name) => return Ok(name == "*" || name == this.name),
+        Simple::Root => return Ok(this.parent.is_none()),
         Simple::FirstChild => {
             // (Characters are no children.)
             let mut before = this.previous.and_then(|i| document.elements.get(i));
@@ -392,6 +500,7 @@ impl<'s> Given<'s> {
         sheet: &Sheet<'s>,
         meter: &mut Meter,
     ) -> Result<Self, Error> {
+        let mut named = Named::default();
         let mut this = Self { all: Vec::new(), ranges: Vec::new(), asks_around: false };
         for i in 0..document.elements.len() {
             if document.elements.get(i).is_some_and(|element| element.tag == Tag::Characters) {
@@ -417,7 +526,11 @@ impl<'s> Given<'s> {
                     let (from, to) = rule.declarations;
                     for d in sheet.declarations.get(from..to).unwrap_or_default() {
                         meter.spend(SELECTOR_WORK)?;
-                        offer(d.key, (d.important, 1, rule.specificity), d.value);
+                        let weight = (d.important, 1, rule.specificity);
+                        match d.key {
+                            Some(key) => offer(key, weight, d.value),
+                            None => named.offer(i, d, weight, meter)?,
+                        }
                     }
                 }
             }
@@ -425,11 +538,17 @@ impl<'s> Given<'s> {
                 let style = style.value.as_ref();
                 meter.spend(u64::try_from(style.len()).unwrap_or(u64::MAX).saturating_mul(8))?;
                 for d in declarations(style) {
-                    offer(d.key, (d.important, 2, 0), d.value);
+                    let weight = (d.important, 2, 0);
+                    match d.key {
+                        Some(key) => offer(key, weight, d.value),
+                        None => named.offer(i, &d, weight, meter)?,
+                    }
                 }
             }
             let from = this.all.len();
             for (key, (_, value)) in found.iter() {
+                // (One that comes to nothing is as if nothing had been said.)
+                let Some(value) = named.resolve(document, i, value, meter)? else { continue };
                 this.asks_around |= value.trim_start().starts_with("context-");
                 push(&mut this.all, (key, value))?;
             }

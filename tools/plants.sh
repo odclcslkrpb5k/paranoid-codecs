@@ -397,7 +397,8 @@ plant_svg_bomb_shows_nothing() {
   sed -i 's/^        Err(Error::WorkLimit) => drawing\.complete = false,$/        Err(Error::WorkLimit) => return Err(Error::WorkLimit),/' crates/svg/src/draw.rs
 }
 plant_svg_specificity_ignored() {
-  sed -i 's/^                        offer(d\.key, (d\.important, 1, rule\.specificity), d\.value);$/                        offer(d.key, (d.important, 1, rule.specificity >> 31), d.value);/' crates/svg/src/css.rs
+  # Of two rules the later wins, however little its selector says.
+  sed -i 's/^\( *\)let weight = (d\.important, 1, rule\.specificity);$/\1let weight = (d.important, 1, rule.specificity >> 31);/' crates/svg/src/css.rs
 }
 plant_svg_drawing_not_as_listed() {
   sed -i '/^shapes\/rect\/ch-values/d' crates/svg/tests/suite-differs.txt
@@ -487,6 +488,22 @@ plant_font_paints_cut_in_silence() {
 plant_font_forms_not_followed() {
   # Points a form does not name stay where they are.
   sed -i 's/^                    follow_the_told(&own, &mut moved, &told, first, last);$/                    follow_the_told(\&own, \&mut moved, \&told, last, first);/' crates/font/src/vary.rs
+}
+plant_svg_wrong_value_hides_good() {
+  # A value that is not known takes the place of one said before it.
+  sed -i 's/^        Key::Fill | Key::Stroke => paint(value)\.is_some(),$/        Key::Fill | Key::Stroke => paint(value).is_some() || !value.is_empty(),/' crates/svg/src/style.rs
+}
+plant_svg_named_values_free() {
+  # Named values cost nothing to keep, however many there are.
+  sed -i 's/^        meter\.spend(NAMED_WORK)?;$/        meter.spend(NAMED_WORK \& 1)?;/' crates/svg/src/css.rs
+}
+plant_vector_overlaps_added_up() {
+  # A line that goes back over itself is drawn thicker at its edges.
+  sed -i 's/^\( *\)if winding\.abs() > 1\.5 {$/\1if winding.abs() > 1.0e9 {/' crates/vector/src/fill.rs
+}
+plant_svg_layer_part_forgotten() {
+  # What a layer puts on another is not noted as painted, so that groups within groups are lost.
+  sed -i 's/^        self\.use_part(area);$/        self.use_part(Area { width: 0, height: 0, ..area });/' crates/svg/src/canvas.rs
 }
 plant_font_features_free() {
   # A font that names the same lookups over and over is gone through for nothing.

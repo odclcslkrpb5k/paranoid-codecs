@@ -17,8 +17,11 @@ fill(&outline, Rule::NonZero, (width, height), &mut meter, |y, x, shares, _| {
 
 - **Exact areas, not samples.** A line adds to each pixel it crosses the area beside it, and the sums
   from the left are the winding number. *Why:* an edge at any angle has 256 true levels, for less work
-  than sampling. The price: where two edges cross within one pixel, that pixel's share is the mean
-  winding held to 1, not the exact union. No other pixel is touched by it.
+  than sampling. Where edges cross within one pixel, its share is the mean winding held to 1, not the exact
+  union.
+- **A row in which a shape lies over itself is cut up first,** where its lines end and cross, and only the outline
+  of what is inside is added. *Why:* a line drawn there and back was as thick as two at its soft edges.
+  Of a row with many lines the cuts are even ones, 16 of them.
 - **Rows, not boxes.** Only lines that cross a row are looked at in it, and only from the first on. *Why:* a
   hostile drawing has many long thin lines, each with a box the size of the image.
 - **A line is charged for the pixels it passes in a row** before it is drawn. *Why:* one all but level crosses

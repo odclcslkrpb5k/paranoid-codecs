@@ -107,6 +107,8 @@ impl Area {
 pub(crate) struct Canvas {
     area: Area,
     pixels: Vec<[u8; 4]>,
+    /// The part something may have been painted on; all else is clear.
+    used: Option<Area>,
 }
 
 /// What is painted with.
@@ -201,13 +203,25 @@ pub(crate) fn part(a: u8, b: u8) -> u8 {
     u8::try_from(part & 0xFF).unwrap_or(u8::MAX)
 }
 
+/// Each of a pixel's four as [`part`] has it, two at a time.
+#[inline]
+pub(crate) fn times(pixel: [u8; 4], by: u8) -> [u8; 4] {
+    // (Each half holds two products, which with what is added stay below 2^16.)
+    const TWO: u32 = 0x00FF_00FF; // Every other byte.
+    let two = |v: u32| {
+        let v = (v & TWO).wrapping_mul(u32::from(by)).wrapping_add(0x0080_0080);
+        v.wrapping_add(v.wrapping_shr(8) & TWO).wrapping_shr(8) & TWO
+    };
+    let v = u32::from_le_bytes(pixel);
+    (two(v) | two(v.wrapping_shr(8)).wrapping_shl(8)).to_le_bytes()
+}
+
 /// `source` over `under`, both multiplied by their alpha.
 #[inline]
 pub(crate) fn over(source: [u8; 4], under: [u8; 4]) -> [u8; 4] {
-    let left = 255u8.wrapping_sub(source[3]);
     let mut out = source;
-    for (to, under) in out.iter_mut().zip(under) {
-        *to = to.saturating_add(part(under, left));
+    for (to, under) in out.iter_mut().zip(times(under, 255u8.wrapping_sub(source[3]))) {
+        *to = to.saturating_add(under);
     }
     out
 }
@@ -254,12 +268,12 @@ fn spend(meter: &mut Meter, pixels: usize, units: u64) -> Result<(), Error> {
 impl Canvas {
     pub(crate) fn new(area: Area, meter: &mut Meter) -> Result<Self, Error> {
         spend(meter, area.pixels(), LAYER_WORK)?;
-        Ok(Self { area, pixels: zeroed(area.pixels(), [0; 4])? })
+        Ok(Self { area, pixels: zeroed(area.pixels(), [0; 4])?, used: None })
     }
 
     /// One of these pixels, row by row: as many as the area has.
     pub(crate) fn of(area: Area, pixels: Vec<[u8; 4]>) -> Option<Self> {
-        (pixels.len() == area.pixels()).then_some(Self { area, pixels })
+        (pixels.len() == area.pixels()).then_some(Self { area, pixels, used: Some(area) })
     }
 
     pub(crate) fn into_pixels(self) -> Vec<[u8; 4]> {
@@ -270,11 +284,17 @@ impl Canvas {
         self.area
     }
 
+    /// Notes that this part is painted on.
+    fn use_part(&mut self, part: Area) {
+        self.used = Some(self.used.map_or(part, |used| used.around_both(&part)));
+    }
+
     /// Fills everything with `colour`, before anything is painted.
     pub(crate) fn ground(&mut self, colour: Colour, meter: &mut Meter) -> Result<(), Error> {
         spend(meter, self.pixels.len(), PAINT_WORK)?;
         let [r, g, b] = colour.rgb.map(|v| part(v, colour.alpha));
         self.pixels.fill([r, g, b, colour.alpha]);
+        self.used = Some(self.area);
         Ok(())
     }
 
@@ -297,6 +317,7 @@ impl Canvas {
             Source::Pattern(..) => PATTERN_WORK,
         };
         meter.spend(u64::try_from(len).unwrap_or(u64::MAX).saturating_mul(each))?;
+        self.use_part(Area { x: from, y, width: len, height: 1 });
         let row = self.pixels.get_mut(self.area.place(from, y, len)).unwrap_or_default();
         let clip = clip.map(|clip| clip.row(from, y, len));
         match source {
@@ -309,14 +330,14 @@ impl Canvas {
                 let mut next = gradient.row(from, y);
                 lay(row, shares, clip, |share| {
                     let by = part(share, *opacity);
-                    next().map(|v| part(v, by))
+                    times(next(), by)
                 });
             }
             Source::Pattern(pattern, opacity) => {
                 let mut next = pattern.row(from, y);
                 lay(row, shares, clip, |share| {
                     let by = part(share, *opacity);
-                    next().map(|v| part(v, by))
+                    times(next(), by)
                 });
             }
         }
@@ -330,26 +351,38 @@ impl Canvas {
         how: &How<'_>,
         meter: &mut Meter,
     ) -> Result<(), Error> {
-        let mut area = layer.area.within(&self.area);
+        let Some(used) = layer.used else { return Ok(()) };
+        let mut area = used.within(&self.area);
         for mask in how.through.into_iter().flatten() {
             area = area.within(&mask.area);
         }
         let each = if how.blend == Blend::Normal { LAYER_WORK } else { BLEND_WORK };
+        if area.pixels() == 0 {
+            return Ok(());
+        }
         spend(meter, area.pixels(), each)?;
+        self.use_part(area);
         for y in area.rows() {
             let row = |of: &Area| of.place(area.x, y, area.width);
             let under = self.pixels.get_mut(row(&self.area)).unwrap_or_default();
             let above = layer.pixels.get(row(&layer.area)).unwrap_or_default();
             let through = how.through.map(|mask| mask.map(|mask| mask.row(area.x, y, area.width)));
+            let plain = how.opacity == 255
+                && how.blend == Blend::Normal
+                && how.through.iter().all(Option::is_none);
             for (i, (under, &pixel)) in (0..area.width).zip(under.iter_mut().zip(above)) {
                 if pixel[3] == 0 {
+                    continue;
+                }
+                if pixel[3] == 255 && plain {
+                    *under = pixel;
                     continue;
                 }
                 let mut share = how.opacity;
                 for mask in through.into_iter().flatten() {
                     share = part(share, mask.get(i).copied().unwrap_or(0));
                 }
-                let pixel = pixel.map(|v| part(v, share));
+                let pixel = times(pixel, share);
                 *under = if how.blend == Blend::Normal {
                     over(pixel, *under)
                 } else {

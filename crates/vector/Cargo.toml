@@ -1,6 +1,6 @@
 [package]
 name = "paranoid-vector"
-description = "Paths to coverage for untrusted drawings, held to the Paranoid standard: transforms, curves, strokes, dashes and antialiased filling, metered, no panics, no dependencies."
+description = "Paths to coverage for untrusted drawings, held to the Paranoid standard: transforms, curves, strokes, dashes and antialiased filling, metered, no panics, no outside dependencies."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,9 @@ publish.workspace = true
 [lib]
 # Tested from tests/, which have floors (tools/test-floor.txt); no unit tests here.
 test = false
+
+[dependencies]
+paranoid-unicode.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

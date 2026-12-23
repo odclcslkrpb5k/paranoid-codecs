@@ -136,6 +136,10 @@ font_lookups_nest_deep|tests|FAIL .* lookups_that_call_themselves_end
 font_grows_without_end|tests|FAIL .* a_row_grows_no_longer
 font_paints_cut_in_silence|tests|FAIL .* paints_that_go_on_without_end
 font_forms_not_followed|tests|FAIL .* every_form_of_a_font_is
+svg_wrong_value_hides_good|tests|FAIL .* a_value_that_is_wrong_hides_none
+svg_named_values_free|tests|FAIL .* named_values_take_no_more
+vector_overlaps_added_up|tests|FAIL .* what_lies_over_itself_is_no_thicker
+svg_layer_part_forgotten|tests|FAIL .* groups_within_groups_are_seen
 font_features_free|tests|FAIL .* a_lookup_asked_for_often_is_done_once
 font_components_free|tests|FAIL .* components_are_paid_for_however_little_they_draw
 font_accent_by_the_wrong_number|tests|FAIL .* an_accented_glyph_is_composed_from_two

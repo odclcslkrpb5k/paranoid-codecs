@@ -848,3 +848,116 @@ fn work_is_counted_and_enough_is_enough() {
     probe(file.as_bytes(), Limits::default(), &mut twice).unwrap();
     assert!(twice > 5 && twice < work);
 }
+
+#[test]
+fn a_value_that_is_wrong_hides_none_said_before_it() {
+    let red = |file: &str| {
+        assert_eq!(at(&draw(file, Limits::default()).0.unwrap(), 10, 10), RED, "{file}");
+    };
+    let rect = |own: &str| {
+        svg("width='20' height='20' fill='none'", &format!("<rect width='20' height='20' {own}/>"))
+    };
+    for wrong in ["color(display-p3 1 0 0)", "nonsense", "#12", "rgb(1,2)", "url(#x) nonsense"] {
+        red(&rect(&format!("style='fill:#f00;fill:{wrong}'")));
+        red(&rect(&format!("fill='#f00' style='fill:{wrong}'")));
+        let sheet = format!(
+            "<style>rect{{fill:red}} rect{{fill:{wrong}}}</style><rect width='20' height='20'/>"
+        );
+        red(&svg("width='20' height='20' fill='none'", &sheet));
+    }
+    let faint =
+        "style='fill:red;opacity:1;opacity:much;display:inline;visibility:visible;visibility:no'";
+    red(&rect(faint));
+}
+
+#[test]
+fn values_may_have_names() {
+    let of = |outer: &str, inside: &str| {
+        let file = svg(&format!("width='20' height='20' {outer}"), inside);
+        at(&draw(&file, Limits::default()).0.unwrap(), 10, 10)
+    };
+    let rect = |own: &str| format!("<rect width='20' height='20' {own}/>");
+    // One that is not known is what comes after it, which may have a name in it too, and commas.
+    assert_eq!(of("fill='none'", &rect("fill='var(--a, #f00)'")), RED);
+    assert_eq!(of("fill='none'", &rect("style='fill:var(--a,rgb(255,0,0))'")), RED);
+    assert_eq!(of("fill='none'", &rect("style='fill:var(--a, var(--b, red))'")), RED);
+    // One that is known is that of the nearest that says it.
+    let group = "<g style='--a: green'>";
+    assert_eq!(of("style='--a:red'", &rect("fill='var(--a, blue)'")), RED);
+    assert_eq!(of("style='--a:red'", &format!("{group}{}</g>", rect("fill='var(--a)'"))), GREEN);
+    let sheet = "<style>:root{--main:red} rect{fill:var(--main)}</style>";
+    assert_eq!(of("", &format!("{sheet}{}", rect(""))), RED);
+    // A name within one is that of where it was said, not of where it is used.
+    let within = format!("<g style='--b:blue'>{}</g>", rect("fill='var(--a)'"));
+    assert_eq!(of("style='--a:var(--b);--b:red'", &within), RED);
+    // One that comes to nothing leaves what is inherited, not what was said before it.
+    assert_eq!(of("fill='red'", &rect("style='fill:green;fill:var(--none)'")), RED);
+    assert_eq!(of("fill='red' style='--a:var(--b);--b:var(--a)'", &rect("fill='var(--a)'")), RED);
+}
+
+#[test]
+fn what_lies_over_itself_is_no_thicker() {
+    let ink = |file: &str| -> f64 {
+        let image = draw(&svg("width='20' height='20'", file), Limits::default()).0.unwrap();
+        image.raster.samples().chunks(4).map(|p| f64::from(p[3]) / 255.0).sum()
+    };
+    // There and back, or three times over: as much ink as once, which is its length times its width.
+    for width in ["0.4", "1.3", "2.6"] {
+        let of = |path: &str| {
+            ink(&format!("<path d='{path}' stroke='#000' fill='none' stroke-width='{width}'/>"))
+        };
+        let once = of("M3 4L16 17");
+        let expected = 13.0 * 2f64.sqrt() * width.parse::<f64>().unwrap();
+        assert!((once - expected).abs() < 0.2, "{once}, {expected}");
+        assert!(
+            (of("M3 4L16 17L3 4") - once).abs() < 0.3,
+            "{width}: {} {once}",
+            of("M3 4L16 17L3 4")
+        );
+        assert!((of("M3 4L16 17L3 4L16 17") - once).abs() < 0.3, "{width}");
+    }
+    // A shape drawn twice is itself, and by the other rule nothing.
+    let star = "M10 1.3L15.2 17.1L1.7 7.4H18.3L4.8 17.1Z";
+    let once = ink(&format!("<path d='{star}'/>"));
+    assert!((ink(&format!("<path d='{star}{star}'/>")) - once).abs() < 0.2);
+    assert!(ink(&format!("<path fill-rule='evenodd' d='{star}{star}'/>")) < 0.2);
+}
+
+#[test]
+fn named_values_take_no_more_memory_than_work_allows() {
+    // A thousand names for each of many elements: refused long before they are all kept.
+    let names = (0..1000).map(|i| format!("--a{i}:red;")).collect::<Vec<_>>().concat();
+    let rects = "<rect width='9' height='9'/>".repeat(20_000);
+    let file = svg("width='20' height='20'", &format!("<style>*{{{names}}}</style>{rects}"));
+    assert!(draw(&file, Limits::default()).0.is_err());
+}
+
+#[test]
+fn groups_within_groups_are_seen() {
+    let rect = "<rect x='5' y='5' width='10' height='10' fill='red'/>";
+    let file =
+        svg("width='20' height='20'", &format!("<g opacity='.99'><g opacity='.99'>{rect}</g></g>"));
+    let image = draw(&file, Limits::default()).0.unwrap();
+    assert!(at(&image, 5, 5)[3] > 240 && at(&image, 14, 14)[3] > 240);
+    assert_eq!(at(&image, 4, 4)[3], 0);
+}
+
+#[test]
+fn a_group_seen_through_keeps_its_colours() {
+    // Each of the four by itself: none has a part of its neighbour's.
+    let rect =
+        "<rect width='20' height='20' fill='#ff00c8'/><rect width='20' height='9' fill='#01fe64'/>";
+    for of in (15..=255u8).step_by(5) {
+        let opacity = f64::from(of) / 255.0;
+        let file = svg("width='20' height='20'", &format!("<g opacity='{opacity}'>{rect}</g>"));
+        let image = draw(&file, Limits::default()).0.unwrap();
+        for (y, colour) in [(15, [255, 0, 200]), (4, [1, 254, 100])] {
+            let [r, g, b, a] = at(&image, 10, y);
+            assert_eq!(a, of);
+            for (v, expected) in [r, g, b].into_iter().zip(colour) {
+                let apart = f64::from(v.abs_diff(expected));
+                assert!(apart <= 128.0 / f64::from(of) + 1.0, "{of}: {v}, not {expected}");
+            }
+        }
+    }
+}
