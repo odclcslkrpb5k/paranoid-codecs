@@ -361,7 +361,8 @@ impl<'a> Frames<'a> {
     /// As [`decode`], for a frame of which nothing can be shown: the one after it may be asked for.
     pub fn next_frame(&mut self) -> Result<Option<Frame>, Error> {
         if self.still {
-            self.still = false;
+            // (Frames that a picture which is no animation has beside it are none of it.)
+            (self.still, self.rest) = (false, &[]);
             let image = picture(&self.file.first, self.file.size, 4, self.limits, &mut self.meter)?;
             let (dispose, blend) = (Dispose::Keep, Blend::Source);
             return Ok(Some(Frame { x: 0, y: 0, image, duration: 0, dispose, blend }));

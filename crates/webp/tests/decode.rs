@@ -436,3 +436,17 @@ fn a_picture_whose_data_stops_is_not_whole_though_its_lengths_are_right() {
         }
     }
 }
+
+#[test]
+fn a_still_picture_has_one_frame_whatever_lies_beside_it() {
+    let own = plain(6, 4, [1, 2, 3, 128])[12..].to_vec();
+    let head = [0, 0, 0, 0, 0, 0, 5, 0, 0, 3, 0, 0, 40, 0, 0, 0];
+    let frame = chunk(*b"ANMF", &[&head[..], &own].concat());
+    // (Without the flag of an animation.)
+    let size = chunk(*b"VP8X", &[0x10, 0, 0, 0, 5, 0, 0, 3, 0, 0]);
+    let data = riff(&[size, own, frame.clone(), frame]);
+    assert_eq!(probe(&data, Limits::default()).unwrap().animation, None);
+    let mut frames = Frames::new(&data, Limits::default()).unwrap();
+    assert!(frames.next_frame().unwrap().is_some());
+    assert_eq!(frames.next_frame(), Ok(None));
+}
