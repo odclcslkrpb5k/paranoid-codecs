@@ -223,6 +223,16 @@ pub(crate) fn times(pixel: [u8; 4], by: u8) -> [u8; 4] {
     (two_parts(v, by) | two_parts(v.wrapping_shr(8), by).wrapping_shl(8)).to_le_bytes()
 }
 
+/// A division by each alpha as a product and a shift by 24: exact for a byte times 255 and half the
+/// alpha more, which is all that is divided so.
+pub(crate) fn divisions() -> [u64; 256] {
+    let mut shares = [0; 256];
+    for (share, alpha) in shares.iter_mut().zip(0u64..) {
+        *share = (1u64 << 24).checked_div(alpha).map_or(0, |share| share.saturating_add(1));
+    }
+    shares
+}
+
 /// `source` over `under`, both multiplied by their alpha.
 #[inline]
 pub(crate) fn over(source: [u8; 4], under: [u8; 4]) -> [u8; 4] {
@@ -262,6 +272,27 @@ fn lay(
         for (pixel, &share) in row.iter_mut().zip(shares) {
             put(pixel, share);
         }
+    }
+}
+
+/// Puts one opaque colour on a row: at once where all of a pixel is covered, as most of a shape is.
+fn lay_solid(row: &mut [[u8; 4]], shares: &[u8], colour: [u8; 4]) {
+    let mut row = row;
+    let mut shares = shares;
+    while !shares.is_empty() {
+        let len = shares.iter().take_while(|&&share| share == 255).count();
+        let (inside, rest) = row.split_at_mut_checked(len).unwrap_or_default();
+        inside.fill(colour);
+        shares = shares.get(len..).unwrap_or_default();
+        let edge = shares.iter().take_while(|&&share| share != 255).count();
+        let (beside, after) = rest.split_at_mut_checked(edge).unwrap_or_default();
+        for (pixel, &share) in beside.iter_mut().zip(shares) {
+            if share != 0 {
+                *pixel = over(times(colour, share), *pixel);
+            }
+        }
+        row = after;
+        shares = shares.get(edge..).unwrap_or_default();
     }
 }
 
@@ -334,11 +365,19 @@ impl Canvas {
         let row = self.pixels.get_mut(self.area.place(from, y, len)).unwrap_or_default();
         let clip = clip.map(|clip| clip.row(from, y, len));
         match source {
-            Source::Solid(colour) => lay(row, shares, clip, |share| {
-                let alpha = part(share, colour.alpha);
-                let [red, green, blue] = colour.rgb.map(|v| part(v, alpha));
-                [red, green, blue, alpha]
-            }),
+            Source::Solid(colour) => {
+                let of = |share: u8| {
+                    let alpha = part(share, colour.alpha);
+                    let [red, green, blue] = colour.rgb.map(|v| part(v, alpha));
+                    [red, green, blue, alpha]
+                };
+                let whole = of(255);
+                if clip.is_none() && colour.alpha == 255 {
+                    lay_solid(row, shares, whole);
+                } else {
+                    lay(row, shares, clip, |share| if share == 255 { whole } else { of(share) });
+                }
+            }
             Source::Gradient(gradient, opacity) => {
                 let mut next = gradient.row(from, y);
                 lay(row, shares, clip, |share| {
@@ -383,12 +422,18 @@ impl Canvas {
             let plain = how.opacity == 255
                 && how.blend == Blend::Normal
                 && how.through.iter().all(Option::is_none);
+            if plain {
+                for (under, &pixel) in under.iter_mut().zip(above) {
+                    match pixel[3] {
+                        0 => {}
+                        255 => *under = pixel,
+                        _ => *under = over(pixel, *under),
+                    }
+                }
+                continue;
+            }
             for (i, (under, &pixel)) in (0..area.width).zip(under.iter_mut().zip(above)) {
                 if pixel[3] == 0 {
-                    continue;
-                }
-                if pixel[3] == 255 && plain {
-                    *under = pixel;
                     continue;
                 }
                 let mut share = how.opacity;
@@ -425,15 +470,17 @@ impl Canvas {
         spend(meter, self.pixels.len(), LAYER_WORK)?;
         // (Where they are: a picture is most of the memory there is.)
         let mut pixels = self.pixels;
+        let shares = divisions();
         for pixel in &mut pixels {
             let [red, green, blue, a] = *pixel;
             if a == 255 || a == 0 {
                 continue;
             }
-            let alpha = u32::from(a);
+            let alpha = u64::from(a);
+            let share = shares.get(usize::from(a)).copied().unwrap_or(0);
             let whole = |v: u8| {
-                let v = u32::from(v).saturating_mul(255).saturating_add(alpha / 2);
-                u8::try_from(v.checked_div(alpha).unwrap_or(0)).unwrap_or(u8::MAX)
+                let v = u64::from(v).wrapping_mul(255).wrapping_add(alpha / 2);
+                u8::try_from(v.wrapping_mul(share).wrapping_shr(24)).unwrap_or(u8::MAX)
             };
             *pixel = [whole(red), whole(green), whole(blue), a];
         }

@@ -177,11 +177,7 @@ pub fn fill(
         let span = sums.get_mut(low..high.min(width)).unwrap_or_default();
         meter.spend_each(span.len(), PIXEL_WORK)?;
         covered.clear();
-        let mut sum = 0.0f32;
-        for slot in span {
-            sum += std::mem::take(slot);
-            covered.push(share(sum, rule));
-        }
+        let sum = add_up(span, rule, &mut covered);
         // What was added past the image's edge; and what is still open there covers all to it.
         for slot in sums.iter_mut().skip(high.min(width)).take(2) {
             *slot = 0.0;
@@ -354,6 +350,21 @@ impl Parts {
         }
         Ok((low.min(whole(right)), high))
     }
+}
+
+/// Adds up a row's sums, which are taken away, as the shares they come to; the last sum.
+fn add_up(sums: &mut [f32], rule: Rule, covered: &mut Vec<u8>) -> f32 {
+    let (mut sum, mut last) = (0.0f32, 0u8);
+    for slot in sums {
+        // (Between lines nothing changes, which is most of a large shape.)
+        let more = std::mem::take(slot);
+        if more != 0.0 {
+            sum += more;
+            last = share(sum, rule);
+        }
+        covered.push(last);
+    }
+    sum
 }
 
 /// A winding number, or the mean of a pixel's, as the share covered, of 255.

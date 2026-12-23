@@ -529,6 +529,14 @@ plant_font_marks_of_two_parts_joined() {
   # Marks on different parts of a ligature are made one.
   sed -i 's/^        \*apart = Some(passed);$/        *apart = Some(passed || i64::MAX > 0);/;s/^        Ok(passed)$/        Ok(true)/' crates/font/src/apply.rs
 }
+plant_font_bitmap_sizes_mixed_up() {
+  # Of the sizes a font has pictures in the first is taken, not the largest.
+  sed -i 's/^            if best\.as_ref()\.is_none_or(|(known, _)| high > \*known)$/            if best.as_ref().is_none_or(|(known, _)| high > *known \&\& *known == 0)/' crates/font/src/picture.rs
+}
+plant_svg_row_inside_lost() {
+  # Where a shape covers pixels whole, one of each row is left out.
+  sed -i 's/^        inside\.fill(colour);$/        inside.split_first_mut().map_or(\&mut [][..], |(_, rest)| rest).fill(colour);/' crates/svg/src/canvas.rs
+}
 plant_font_features_free() {
   # A font that names the same lookups over and over is gone through for nothing.
   sed -i '/^fn lookups($/,/^}$/s/^            fuel\.spend(4)?;$/            fuel.spend(0)?;/' crates/font/src/layout.rs

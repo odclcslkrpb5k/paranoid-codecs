@@ -3,7 +3,7 @@
 
 use crate::Error;
 use crate::blur::{self, NOTHING, Wide, level, lines};
-use crate::canvas::part;
+use crate::canvas::{divisions, part};
 use crate::colour::byte;
 use crate::gradient::{from_light, to_light};
 use paranoid_vector::Meter;
@@ -185,11 +185,7 @@ impl Plane {
         meter: &mut Meter,
     ) -> Result<(), Error> {
         self.spend(meter, PLAIN_WORK)?;
-        // A division by each alpha, as a product: exact for all there is to divide.
-        let mut shares = [0u64; 256];
-        for (share, alpha) in shares.iter_mut().zip(0u64..) {
-            *share = (1u64 << 24).checked_div(alpha).map_or(0, |share| share.saturating_add(1));
-        }
+        let shares = divisions();
         // (Pixels are often those before them again.)
         let mut last = [0; 4];
         let mut made = through(last, tables, &shares);
