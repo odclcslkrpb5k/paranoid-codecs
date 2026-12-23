@@ -501,6 +501,10 @@ plant_vector_unseen_dashes_cut() {
   # Dashes far outside the picture are cut one by one.
   sed -i 's/^\( *\)if turns >= 1\.0 {$/\1if turns >= f64::MAX {/' crates/vector/src/outline.rs
 }
+plant_svg_wide_blur_spreads_more() {
+  # A blur on a smaller copy does not allow for what making the copy and drawing it large blur too.
+  sed -i 's/(spread - side \/ 4\.0)/(spread + side \/ 4.0)/' crates/svg/src/blur.rs
+}
 plant_svg_values_without_end() {
   # A style may give a million elements everything, whatever memory that takes.
   sed -i 's/^const MAX_VALUES: usize = 1 << 22;$/const MAX_VALUES: usize = 1 << 40;/' crates/svg/src/css.rs

@@ -18,6 +18,7 @@
 
 mod apart;
 mod blend;
+mod blur;
 mod canvas;
 mod colour;
 mod css;

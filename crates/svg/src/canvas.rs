@@ -205,27 +205,37 @@ pub(crate) fn part(a: u8, b: u8) -> u8 {
     u8::try_from(part & 0xFF).unwrap_or(u8::MAX)
 }
 
+/// Every other byte of a pixel.
+const TWO: u32 = 0x00FF_00FF;
+
+/// Two of a pixel's four as [`part`] has them, each with a byte above it to spare.
+#[inline]
+fn two_parts(v: u32, by: u8) -> u32 {
+    // (Each product, with what is added, stays below 2^16.)
+    let v = (v & TWO).wrapping_mul(u32::from(by)).wrapping_add(0x0080_0080);
+    v.wrapping_add(v.wrapping_shr(8) & TWO).wrapping_shr(8) & TWO
+}
+
 /// Each of a pixel's four as [`part`] has it, two at a time.
 #[inline]
 pub(crate) fn times(pixel: [u8; 4], by: u8) -> [u8; 4] {
-    // (Each half holds two products, which with what is added stay below 2^16.)
-    const TWO: u32 = 0x00FF_00FF; // Every other byte.
-    let two = |v: u32| {
-        let v = (v & TWO).wrapping_mul(u32::from(by)).wrapping_add(0x0080_0080);
-        v.wrapping_add(v.wrapping_shr(8) & TWO).wrapping_shr(8) & TWO
-    };
     let v = u32::from_le_bytes(pixel);
-    (two(v) | two(v.wrapping_shr(8)).wrapping_shl(8)).to_le_bytes()
+    (two_parts(v, by) | two_parts(v.wrapping_shr(8), by).wrapping_shl(8)).to_le_bytes()
 }
 
 /// `source` over `under`, both multiplied by their alpha.
 #[inline]
 pub(crate) fn over(source: [u8; 4], under: [u8; 4]) -> [u8; 4] {
-    let mut out = source;
-    for (to, under) in out.iter_mut().zip(times(under, 255u8.wrapping_sub(source[3]))) {
-        *to = to.saturating_add(under);
-    }
-    out
+    let left = 255u8.wrapping_sub(source[3]);
+    let (source, under) = (u32::from_le_bytes(source), u32::from_le_bytes(under));
+    let both = |source: u32, under: u32| {
+        let sum = (source & TWO).wrapping_add(two_parts(under, left));
+        // What is more than 255 is that.
+        let more = sum & 0x0100_0100;
+        (sum | more.wrapping_sub(more.wrapping_shr(8))) & TWO
+    };
+    let high = both(source.wrapping_shr(8), under.wrapping_shr(8)).wrapping_shl(8);
+    (both(source, under) | high).to_le_bytes()
 }
 
 /// Puts on each pixel of a row what `source` gives for its share. (It is asked for every pixel, those
@@ -332,15 +342,15 @@ impl Canvas {
             Source::Gradient(gradient, opacity) => {
                 let mut next = gradient.row(from, y);
                 lay(row, shares, clip, |share| {
-                    let by = part(share, *opacity);
-                    times(next(), by)
+                    let (pixel, by) = (next(), part(share, *opacity));
+                    if by == 255 { pixel } else { times(pixel, by) }
                 });
             }
             Source::Pattern(pattern, opacity) => {
                 let mut next = pattern.row(from, y);
                 lay(row, shares, clip, |share| {
-                    let by = part(share, *opacity);
-                    times(next(), by)
+                    let (pixel, by) = (next(), part(share, *opacity));
+                    if by == 255 { pixel } else { times(pixel, by) }
                 });
             }
         }
@@ -413,19 +423,21 @@ impl Canvas {
     /// The samples with alpha straight.
     pub(crate) fn straight(self, meter: &mut Meter) -> Result<Vec<u8>, Error> {
         spend(meter, self.pixels.len(), LAYER_WORK)?;
-        let mut out = Vec::new();
-        out.try_reserve_exact(self.pixels.len().saturating_mul(4))
-            .map_err(|_e| Error::OutOfMemory)?;
-        for [r, g, b, a] in self.pixels {
+        // (Where they are: a picture is most of the memory there is.)
+        let mut pixels = self.pixels;
+        for pixel in &mut pixels {
+            let [red, green, blue, a] = *pixel;
+            if a == 255 || a == 0 {
+                continue;
+            }
             let alpha = u32::from(a);
             let whole = |v: u8| {
                 let v = u32::from(v).saturating_mul(255).saturating_add(alpha / 2);
                 u8::try_from(v.checked_div(alpha).unwrap_or(0)).unwrap_or(u8::MAX)
             };
-            let pixel = if a == 255 { [r, g, b, a] } else { [whole(r), whole(g), whole(b), a] };
-            out.extend_from_slice(&pixel);
+            *pixel = [whole(red), whole(green), whole(blue), a];
         }
-        Ok(out)
+        Ok(pixels.into_flattened())
     }
 }
 

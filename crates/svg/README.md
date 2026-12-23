@@ -108,3 +108,5 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
   styles is counted (`tests/memory.rs` draws the worst files known and looks at what the process took).
   What the picture's own size takes is the caller's to bound: `Limits::max_pixels`, for each of up to `max_layers`.
 - **Dashes finer than a sixteenth of a pixel are drawn that fine:** the same shade, for less.
+- **A wide blur is done on a smaller copy,** on which it still reaches five pixels, and drawn large again. *Why:* it
+  costs a quarter or less, and is nowhere two levels of 255 from the whole (3.4 at an edge between the copy's pixels).

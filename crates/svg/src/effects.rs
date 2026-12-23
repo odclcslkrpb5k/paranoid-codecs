@@ -2,6 +2,7 @@
 //! larger radius; what does cost more for a larger number (a matrix, octaves) charges by it.
 
 use crate::Error;
+use crate::blur::{self, NOTHING, Wide, level, lines};
 use crate::canvas::part;
 use crate::colour::byte;
 use crate::gradient::{from_light, to_light};
@@ -31,14 +32,11 @@ const COPY_WORK: u64 = 2;
 const PLAIN_WORK: u64 = 8;
 const FLOAT_WORK: u64 = 32;
 const BLUR_WORK: u64 = 24;
+/// Units of work a pixel blurred on a smaller copy, both ways.
+const WIDE_WORK: u64 = 24;
 
 fn count(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
-}
-
-/// A share of 65536, from one that is not negative.
-fn level(v: f64) -> u32 {
-    u32::try_from(whole(v, 1 << 16)).unwrap_or(0)
 }
 
 /// A number held to `0..=most`.
@@ -67,11 +65,12 @@ pub(crate) fn multiplied([r, g, b, a]: [f64; 4]) -> Pixel {
 }
 
 /// Changes each colour, not multiplied, by a table for it, and alpha too.
-fn through(pixel: Pixel, tables: &[[u8; 256]; 4]) -> Pixel {
-    let alpha = u32::from(pixel[3]);
+fn through(pixel: Pixel, tables: &[[u8; 256]; 4], shares: &[u64; 256]) -> Pixel {
+    let alpha = u64::from(pixel[3]);
+    let share = shares.get(usize::from(pixel[3])).copied().unwrap_or(0);
     let own = |v: u8| {
-        let v = u32::from(v).saturating_mul(255).saturating_add(alpha / 2);
-        usize::try_from(v.checked_div(alpha).unwrap_or(0)).unwrap_or(0).min(255)
+        let v = u64::from(v).wrapping_mul(255).wrapping_add(alpha / 2);
+        usize::try_from(v.wrapping_mul(share).wrapping_shr(24)).unwrap_or(0).min(255)
     };
     let look = |table: &[u8; 256], v: usize| table.get(v).copied().unwrap_or(0);
     let opaque = look(&tables[3], usize::from(pixel[3]));
@@ -185,7 +184,23 @@ impl Plane {
         tables: &[[u8; 256]; 4],
         meter: &mut Meter,
     ) -> Result<(), Error> {
-        self.each(PLAIN_WORK, meter, |pixel| through(pixel, tables))
+        self.spend(meter, PLAIN_WORK)?;
+        // A division by each alpha, as a product: exact for all there is to divide.
+        let mut shares = [0u64; 256];
+        for (share, alpha) in shares.iter_mut().zip(0u64..) {
+            *share = (1u64 << 24).checked_div(alpha).map_or(0, |share| share.saturating_add(1));
+        }
+        // (Pixels are often those before them again.)
+        let mut last = [0; 4];
+        let mut made = through(last, tables, &shares);
+        for pixel in &mut self.pixels {
+            if *pixel != last {
+                last = *pixel;
+                made = through(last, tables, &shares);
+            }
+            *pixel = made;
+        }
+        Ok(())
     }
 
     /// Multiplies each pixel, as four numbers and 1, by a matrix of five columns.
@@ -221,79 +236,10 @@ impl Plane {
 
     /// Blurs by a deviation of this many pixels across and down.
     pub(crate) fn blur(&mut self, (x, y): (f64, f64), meter: &mut Meter) -> Result<(), Error> {
-        for (deviation, across) in [(x, true), (y, false)] {
-            if deviation > 0.0 {
-                self.spend(meter, BLUR_WORK)?;
-                let blur = Blur::new(deviation);
-                self.lines(across, |line, spare| blur.run(line, spare))?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Does `run` to every row, or to every column, as a line of its own, some of them side by side; it has
-    /// a second line to use. Lines with nothing in them stay so.
-    fn lines(
-        &mut self,
-        across: bool,
-        mut run: impl FnMut(&mut Vec<Wide>, &mut Vec<Wide>),
-    ) -> Result<(), Error> {
-        let (len, count) =
-            if across { (self.width, self.height) } else { (self.height, self.width) };
-        let (mut line, mut spare): (Vec<Wide>, Vec<Wide>) = (Vec::new(), Vec::new());
-        line.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
-        spare.try_reserve_exact(len.saturating_mul(3)).map_err(|_e| Error::OutOfMemory)?;
-        let width = self.width.max(1);
-        for first in (0..count).step_by(BESIDE) {
-            line.clear();
-            line.resize(len, NOTHING);
-            let mut any = 0;
-            let mut take = |slot: &mut [u32; 4], pixel: Pixel| {
-                any |= u32::from_ne_bytes(pixel);
-                *slot = pixel.map(|v| u32::from(v).wrapping_shl(8));
-            };
-            if across {
-                let rows = self.pixels.chunks(width).skip(first).take(BESIDE);
-                for (i, row) in rows.enumerate() {
-                    for (wide, &pixel) in line.iter_mut().zip(row) {
-                        if let Some(slot) = wide.as_chunks_mut().0.get_mut(i) {
-                            take(slot, pixel);
-                        }
-                    }
-                }
-            } else {
-                for (wide, row) in line.iter_mut().zip(self.pixels.chunks(width)) {
-                    let pixels = row.iter().skip(first);
-                    for (slot, &pixel) in wide.as_chunks_mut().0.iter_mut().zip(pixels) {
-                        take(slot, pixel);
-                    }
-                }
-            }
-            if any == 0 {
-                continue;
-            }
-            run(&mut line, &mut spare);
-            let narrow =
-                |v: u32| u8::try_from(v.saturating_add(128).wrapping_shr(8)).unwrap_or(u8::MAX);
-            if across {
-                let rows = self.pixels.chunks_mut(width).skip(first).take(BESIDE);
-                for (i, row) in rows.enumerate() {
-                    for (wide, pixel) in line.iter().zip(row) {
-                        if let Some(slot) = wide.as_chunks().0.get(i) {
-                            *pixel = slot.map(narrow);
-                        }
-                    }
-                }
-            } else {
-                for (wide, row) in line.iter().zip(self.pixels.chunks_mut(width)) {
-                    let pixels = row.iter_mut().skip(first);
-                    for (slot, pixel) in wide.as_chunks().0.iter().zip(pixels) {
-                        *pixel = slot.map(narrow);
-                    }
-                }
-            }
-        }
-        Ok(())
+        let ways = u64::from(x > 0.0).saturating_add(u64::from(y > 0.0));
+        let each = if blur::is_wide((x, y)) { WIDE_WORK } else { BLUR_WORK.saturating_mul(ways) };
+        self.spend(meter, each)?;
+        blur::blur(&mut self.pixels, self.width, (x, y))
     }
 
     /// The least or the greatest of each colour and alpha within `radius` pixels.
@@ -313,7 +259,12 @@ impl Plane {
         for (radius, across) in [(radius.0, true), (radius.1, false)] {
             if radius > 0 {
                 self.spend(meter, FLOAT_WORK)?;
-                self.lines(across, |line, spare| extremes(line, spare, radius, pick))?;
+                let open = |pixel: Pixel| pixel.map(f32::from);
+                let close = |v: [f32; 4]| v.map(level);
+                let run = |line: &mut Vec<Wide>, spare: &mut Vec<Wide>| {
+                    extremes(line, spare, radius, pick);
+                };
+                lines(&mut self.pixels, self.width, across, open, close, run)?;
             }
         }
         Ok(())
@@ -455,120 +406,6 @@ pub(crate) struct Matrix {
     pub(crate) bias: f64,
     pub(crate) edge: Edge,
     pub(crate) keeps_alpha: bool,
-}
-
-/// How many lines are worked on side by side: a processor does as much to several numbers as to one.
-const BESIDE: usize = 8;
-/// Pixels in one place of lines side by side, each of the four a number of 256ths.
-type Wide = [u32; 4 * BESIDE];
-/// Clear ones.
-const NOTHING: Wide = [0; 4 * BESIDE];
-
-/// How to blur along a line.
-enum Blur {
-    /// Shares of the pixel itself and of those to either side, of 65536 in all.
-    Near([u32; 7]),
-    /// Three boxes, one after the other, which come close to a bell curve: how far each goes back
-    /// and on. The cost is the same for every size.
-    Boxes([(usize, usize); 3]),
-}
-
-/// The widest box: beyond any picture, and small enough for the sums.
-const MAX_BOX: usize = 1 << 24;
-
-impl Blur {
-    fn new(deviation: f64) -> Self {
-        if deviation < 2.0 {
-            let mut shares = [0.0f64; 7];
-            for (slot, i) in shares.iter_mut().zip(0..u8::MAX) {
-                let i = f64::from(i);
-                *slot = (-i * i / (2.0 * deviation * deviation)).exp();
-            }
-            let all = 2.0 * shares.iter().sum::<f64>() - shares[0];
-            let shares = shares.map(|share| level(share / all * 65536.0 + 0.5));
-            return Self::Near(shares);
-        }
-        // (Filter Effects 1, 9.14.)
-        let size = deviation * 3.0 * (2.0 * std::f64::consts::PI).sqrt() / 4.0 + 0.5;
-        let size = whole(size, MAX_BOX);
-        let half = size / 2;
-        Self::Boxes(if size % 2 == 1 {
-            [(half, half); 3]
-        } else {
-            [(half, half.saturating_sub(1)), (half.saturating_sub(1), half), (half, half)]
-        })
-    }
-
-    fn run(&self, line: &mut Vec<Wide>, spare: &mut Vec<Wide>) {
-        match self {
-            Self::Near(shares) => {
-                spare.clear();
-                for i in 0..line.len() {
-                    // (Sums of 65280 times shares that make 65536 and a few: they fit.)
-                    let mut sum = NOTHING;
-                    let mut add = |pixel: Option<&Wide>, share: u32| {
-                        for (sum, &v) in sum.iter_mut().zip(pixel.unwrap_or(&NOTHING)) {
-                            *sum = sum.wrapping_add(v.wrapping_mul(share));
-                        }
-                    };
-                    add(line.get(i), shares[0]);
-                    for (away, &share) in (1..usize::MAX).zip(shares.iter().skip(1)) {
-                        if share == 0 {
-                            break;
-                        }
-                        add(i.checked_sub(away).and_then(|i| line.get(i)), share);
-                        add(line.get(i.saturating_add(away)), share);
-                    }
-                    spare.push(sum.map(|v| v.wrapping_shr(16)));
-                }
-                std::mem::swap(line, spare);
-            }
-            Self::Boxes(boxes) => {
-                for &(back, on) in boxes {
-                    average(line, spare, back, on);
-                    std::mem::swap(line, spare);
-                }
-            }
-        }
-    }
-}
-
-/// The average of each pixel, `back` before it and `on` after it; outside there is nothing.
-fn average(line: &[Wide], out: &mut Vec<Wide>, back: usize, on: usize) {
-    out.clear();
-    let size = count(back).saturating_add(count(on)).saturating_add(1);
-    // A division by `size` as a product, by a number of 31 bits; exact for every `size` below 2^15.
-    let bits = u64::BITS.saturating_sub(size.leading_zeros()).saturating_add(30);
-    let by = 1u64.wrapping_shl(bits).checked_div(size).unwrap_or(0).saturating_add(1);
-    // (Of more pixels than any picture is wide the sums would not fit, but for the whole levels.)
-    let less = if size > 1 << 16 { 8 } else { 0 };
-    let mut sum = NOTHING;
-    let add = |sum: &mut Wide, pixel: &Wide| {
-        for (sum, &v) in sum.iter_mut().zip(pixel) {
-            *sum = sum.wrapping_add(v.wrapping_shr(less));
-        }
-    };
-    for pixel in line.iter().take(on) {
-        add(&mut sum, pixel);
-    }
-    let mut coming = line.iter().skip(on);
-    let mut going = line.iter();
-    for i in 0..line.len() {
-        if let Some(pixel) = coming.next() {
-            add(&mut sum, pixel);
-        }
-        out.push(sum.map(|v| {
-            let v = u64::from(v).wrapping_mul(by).wrapping_shr(bits) & 0xFFFF;
-            u32::try_from(v).unwrap_or(0).wrapping_shl(less).min(0xFF00)
-        }));
-        if i >= back
-            && let Some(pixel) = going.next()
-        {
-            for (sum, &v) in sum.iter_mut().zip(pixel) {
-                *sum = sum.wrapping_sub(v.wrapping_shr(less));
-            }
-        }
-    }
 }
 
 /// The extreme of each pixel and those `radius` to either side; nothing is outside. By blocks as long

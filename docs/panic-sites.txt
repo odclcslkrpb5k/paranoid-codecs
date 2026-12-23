@@ -150,18 +150,18 @@ paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Char>>::grow_one -> al
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Coloured>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Set>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<paranoid_svg::text::Span>>::grow_one -> alloc::raw_vec::handle_error
-paranoid-svg: <paranoid_svg::canvas::Canvas>::straight -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-svg: <paranoid_svg::blur::Average>::run -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-svg: <paranoid_svg::blur::Blur>::run -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: <paranoid_svg::draw::Drawing>::cover::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-svg: <paranoid_svg::draw::Drawing>::first_frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-svg: <paranoid_svg::draw::Drawing>::keep -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
 paranoid-svg: <paranoid_svg::draw::Drawing>::levels -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-svg: <paranoid_svg::effects::Blur>::run -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-svg: <paranoid_svg::effects::Plane>::lines::<<paranoid_svg::effects::Plane>::blur::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
-paranoid-svg: <paranoid_svg::effects::Plane>::lines::<<paranoid_svg::effects::Plane>::spread::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-svg: <paranoid_svg::gradient::Gradient>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: <paranoid_svg::noise::Noise>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-svg: paranoid_svg::blur::lines::<[f32; 4], paranoid_svg::blur::blur_smaller::{closure#6}, paranoid_svg::blur::blur_smaller::{closure#7}, paranoid_svg::blur::blur_smaller::{closure#8}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-svg: paranoid_svg::blur::lines::<[u8; 4], <paranoid_svg::effects::Plane>::spread::{closure#1}, <paranoid_svg::effects::Plane>::spread::{closure#2}, <paranoid_svg::effects::Plane>::spread::{closure#3}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-svg: paranoid_svg::blur::lines::<[u8; 4], paranoid_svg::blur::blur::{closure#0}, paranoid_svg::blur::blur::{closure#1}, paranoid_svg::blur::blur::{closure#2}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-svg: paranoid_svg::document::borrow -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
-paranoid-svg: paranoid_svg::effects::average -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_svg::effects::extremes::<<paranoid_svg::effects::Plane>::spread::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-svg: paranoid_svg::fonts::owned -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-svg: paranoid_svg::image::address -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

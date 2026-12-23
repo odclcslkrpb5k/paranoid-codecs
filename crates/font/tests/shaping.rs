@@ -1107,3 +1107,27 @@ fn made_up_fonts_are_shaped_as_harfbuzz_shapes_them() {
         .collect();
     assert!(wrong.is_empty(), "{} in fonts {seeds:?}\n{}", wrong.len(), shown.join("\n"));
 }
+
+#[test]
+fn marks_on_two_parts_of_a_ligature_stay_two() {
+    // 1 and 2 become 3, marks between them passed over; and marks 4 and 5 next to each other become 6.
+    let one = |first: u16, second: u16, whole: u16| {
+        let sets = Tree::of(&[1]).to(Tree::of(&[whole, 2, second]));
+        Tree::of(&[1]).to(Tree::of(&[1, 1, first])).and(&[1]).to(sets)
+    };
+    let list = Tree::of(&[2])
+        .all([Tree::of(&[4, 8, 1]).to(one(1, 2, 3)), Tree::of(&[4, 0, 1]).to(one(4, 5, 6))]);
+    let feature = Tree::of(&[1, 0x6C69, 0x6761]).to(Tree::of(&[0, 2, 0, 1]));
+    let script = Tree::of(&[]).to(Tree::of(&[0, 0xFFFF, 1, 0])).and(&[0]);
+    let scripts = Tree::of(&[1, 0x4446, 0x4C54]).to(script);
+    let table = Tree::of(&[1, 0]).to(scripts).to(feature).to(list).bytes();
+    let kinds = Tree::of(&[1, 0]).to(Tree::of(&[1, 1, 6, 1, 1, 2, 3, 3, 3])).and(&[0, 0, 0]);
+    let font = with(&[(b"GSUB", table), (b"GDEF", kinds.bytes())]);
+    let ids = |given: &[u16]| -> Vec<u16> {
+        shape(&font, &glyphs(given), 1000).unwrap().iter().map(|glyph| glyph.0).collect()
+    };
+    assert_eq!(ids(&[4, 5]), [6]);
+    assert_eq!(ids(&[1, 2, 4, 5]), [3, 6]);
+    assert_eq!(ids(&[1, 4, 5, 2]), [3, 6]);
+    assert_eq!(ids(&[1, 4, 2, 5]), [3, 4, 5]);
+}

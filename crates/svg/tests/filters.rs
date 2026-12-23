@@ -783,3 +783,98 @@ fn clouds_are_made_of_waves_and_waves_of_half_their_length() {
         }
     }
 }
+
+/// A picture `width` by `height`, the colours multiplied by alpha.
+fn picture(inside: &str, (width, height): (usize, usize)) -> Vec<[f64; 4]> {
+    let file = format!(
+        "<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='{height}'>{inside}</svg>"
+    );
+    let size = Size::new(width as u32, height as u32).unwrap();
+    let image = render(file.as_bytes(), size, &NoFonts, Limits::default(), &mut 0).unwrap();
+    let of = |p: &[u8]| [p[0], p[1], p[2], 255].map(|v| f64::from(v) * f64::from(p[3]) / 255.0);
+    image.raster.samples().chunks(4).map(of).collect()
+}
+
+#[test]
+fn a_wide_blur_is_the_same_average() {
+    // Done on a smaller copy, which nothing shows: up to the edges, whatever the sides, and each way
+    // by itself.
+    let shapes = "<rect x='40' y='31' width='90' height='77' fill='#c86432'/>\
+        <circle cx='190' cy='100' r='60' fill='#fff'/><rect x='0' y='150' width='70' height='99'/>\
+        <rect x='250' y='5' width='99' height='40' fill='#0f0'/><path d='M130 0L139 220L133 0'/>";
+    let sizes = [(301, 203), (256, 160), (99, 239)];
+    for (i, (dx, dy)) in [
+        (9.9, 9.9),
+        (10.0, 10.0),
+        (13.7, 11.2),
+        (20.0, 31.0),
+        (45.0, 0.0),
+        (3.0, 27.0),
+        (52.0, 1.2),
+        (81.0, 90.0),
+        (400.0, 333.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let (width, height) = sizes[i % sizes.len()];
+        let line = |mut line: Vec<[f64; 4]>, deviation: f64| -> Vec<[f64; 4]> {
+            let len = line.len();
+            if deviation == 0.0 {
+                return line;
+            }
+            if deviation < 2.0 {
+                let share =
+                    |away: usize| (-((away * away) as f64) / (2.0 * deviation * deviation)).exp();
+                let all: f64 = 2.0 * (1..=6).map(share).sum::<f64>() + 1.0;
+                let near = |v: usize| {
+                    let near = v.saturating_sub(6)..(v + 7).min(len);
+                    sum(near.map(|i| (line[i], share(i.abs_diff(v)) / all)))
+                };
+                return (0..len).map(near).collect();
+            }
+            let d = (deviation * 3.0 * (2.0 * std::f64::consts::PI).sqrt() / 4.0 + 0.5) as usize;
+            let boxes = if d % 2 == 1 {
+                [(d / 2, d / 2); 3]
+            } else {
+                [(d / 2, d / 2 - 1), (d / 2 - 1, d / 2), (d / 2, d / 2)]
+            };
+            for (back, on) in boxes {
+                let mut sums = vec![[0.0; 4]];
+                for pixel in &line {
+                    let last = sums[sums.len() - 1];
+                    sums.push([0, 1, 2, 3].map(|k| last[k] + pixel[k]));
+                }
+                let of = |v: usize| {
+                    let (from, to) = (v.saturating_sub(back), (v + on + 1).min(len));
+                    [0, 1, 2, 3].map(|k| (sums[to][k] - sums[from][k]) / (back + on + 1) as f64)
+                };
+                line = (0..len).map(of).collect();
+            }
+            line
+        };
+        let source = picture(shapes, (width, height));
+        let across: Vec<[f64; 4]> =
+            source.chunks(width).flat_map(|row| line(row.to_vec(), dx)).collect();
+        let columns: Vec<Vec<[f64; 4]>> = (0..width)
+            .map(|x| line(across.iter().skip(x).step_by(width).copied().collect(), dy))
+            .collect();
+        let blurred = format!(
+            "<filter id='f' filterUnits='userSpaceOnUse' x='0' y='0' width='{width}' height='{height}' \
+             color-interpolation-filters='sRGB'><feGaussianBlur stdDeviation='{dx} {dy}'/></filter>\
+             <g filter='url(#f)'>{shapes}</g>"
+        );
+        let ours = picture(&blurred, (width, height));
+        let mut worst = (0.0f64, 0, 0);
+        for (i, pixel) in ours.iter().enumerate() {
+            let (x, y) = (i % width, i / width);
+            for (a, b) in pixel.iter().zip(columns[x][y]) {
+                if (a - b).abs() > worst.0 {
+                    worst = ((a - b).abs(), x, y);
+                }
+            }
+        }
+        // (Rounding alone is 1.4 of it; the rest is where a side is no whole number of the copy's pixels.)
+        assert!(worst.0 < 3.6, "{dx} {dy} of {width} by {height}: {worst:?}");
+    }
+}

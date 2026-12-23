@@ -362,7 +362,9 @@ fn share(sum: f32, rule: Rule) -> u8 {
         Rule::NonZero => sum.abs().min(1.0),
         // Up from 0 to 1 and down again, for ever.
         Rule::EvenOdd => {
-            let part = sum.abs() % 2.0;
+            let sum = sum.abs();
+            // (A remainder is slow, and mostly there is none.)
+            let part = if sum < 2.0 { sum } else { sum % 2.0 };
             if part > 1.0 { 2.0 - part } else { part }
         }
     };
