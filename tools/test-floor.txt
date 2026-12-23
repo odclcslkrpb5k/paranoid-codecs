@@ -37,6 +37,7 @@ paranoid-svg::suite 1
 paranoid-svg::text 23
 paranoid-font::cff 26
 paranoid-font::meter 2
+paranoid-font::picture 6
 paranoid-font::shaping 23
 paranoid-font::truetype 25
 paranoid-unicode::unicode 7

@@ -12,15 +12,14 @@
     reason = "a test: real fonts and a reference, where a failure is a test failure"
 )]
 
+mod made;
+
+use made::{data, table, with, words};
 use paranoid_font::{Char, Error, Face, Fuel, Shaping};
 use paranoid_unicode::{is_ignorable, is_mark};
 use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-fn data(name: &str) -> Vec<u8> {
-    std::fs::read(Path::new("/opt/resvg-fonts").join(name)).unwrap()
-}
 
 /// A glyph: its number, the character it stands for, how far it moves the next, and where it stands.
 type Seen = (u16, usize, i32, (i32, i32));
@@ -269,11 +268,6 @@ fn a_collection_holds_several_fonts() {
     assert_eq!(Face::parse(&fonts[0], 1).err(), Some(Error::Malformed));
 }
 
-/// Big-endian words.
-fn words(all: &[u16]) -> Vec<u8> {
-    all.iter().flat_map(|v| v.to_be_bytes()).collect()
-}
-
 /// `GSUB` of one script and one feature `liga`, which asks for `lookups` lookups of the list, with one
 /// lookup of `kind` whose only part is `part`.
 fn gsub(asked: &[u16], kind: u16, part: &[u8]) -> Vec<u8> {
@@ -357,58 +351,6 @@ fn tables_cut_short_change_nothing() {
         assert_eq!(done, [(1, 0), (2, 1)], "{len}");
     }
     assert_eq!(shape(&with_gsub(&whole), &glyphs(&[1, 2]), 1000).unwrap(), [(3, 0)]);
-}
-
-/// A small real font, with these tables in the place of its own or added.
-fn with(own: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
-    let font = data("NotoSansNoOS2.subset.ttf");
-    // 63 glyphs of no width, at U+E001 and after.
-    let mut cmap = words(&[0, 1, 3, 10, 0, 12, 12, 0]);
-    cmap.extend([28u32, 0, 1, 0xE001, 0xE03F, 1].map(u32::to_be_bytes).concat());
-    let known: [(&[u8; 4], Vec<u8>); 4] = [
-        (b"cmap", cmap),
-        (b"maxp", [&[0, 0, 0x50, 0][..], &[0, 64]].concat()),
-        (b"hhea", table(36, &[(34, 1)])),
-        (b"hmtx", vec![0; 4]),
-    ];
-    let asked = |tag: &[u8; 4]| own.iter().any(|(new, _)| *new == tag);
-    let own: Vec<(&[u8; 4], Vec<u8>)> =
-        own.iter().cloned().chain(known.into_iter().filter(|(tag, _)| !asked(tag))).collect();
-    let count = usize::from(u16::from_be_bytes([font[4], font[5]]));
-    let number = |at: usize| u32::from_be_bytes(font[at..at + 4].try_into().unwrap()) as usize;
-    let mut tables: Vec<([u8; 4], Vec<u8>)> = (0..count)
-        .map(|i| 12 + 16 * i)
-        .map(|at| {
-            let start = number(at + 8);
-            (font[at..at + 4].try_into().unwrap(), font[start..start + number(at + 12)].to_vec())
-        })
-        .filter(|(tag, _)| {
-            !own.iter().any(|(new, _)| *new == tag) && tag != b"GPOS" && tag != b"GSUB"
-        })
-        .collect();
-    tables.extend(own.iter().map(|(tag, table)| (**tag, table.clone())));
-    tables.sort();
-    let mut out =
-        [&[0, 1, 0, 0][..], &u16::try_from(tables.len()).unwrap().to_be_bytes(), &[0; 6]].concat();
-    let mut at = 12 + 16 * tables.len();
-    for (tag, table) in &tables {
-        let place = [at, table.len()].map(|v| u32::try_from(v).unwrap().to_be_bytes()).concat();
-        out.extend([&tag[..], &[0; 4], &place].concat());
-        at += table.len();
-    }
-    for (_, table) in tables {
-        out.extend(table);
-    }
-    out
-}
-
-/// Words put at places of a table of `len` bytes.
-fn table(len: usize, words: &[(usize, i16)]) -> Vec<u8> {
-    let mut out = vec![0; len];
-    for &(at, v) in words {
-        out.splice(at..at + 2, v.to_be_bytes());
-    }
-    out
 }
 
 fn advances(font: &[u8], ids: &[u16], kerning: bool) -> Vec<i32> {

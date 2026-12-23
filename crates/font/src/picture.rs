@@ -279,7 +279,15 @@ impl Writer<'_> {
 
     /// Writes a glyph's outline as a path's data, and takes it into the frame.
     fn outline(&mut self, glyph: u16, at: Matrix) -> Result<(), Error> {
-        let outline = self.face.outline(glyph, self.fuel)?;
+        let outline = match self.face.outline(glyph, self.fuel) {
+            Ok(outline) => outline,
+            Err(error @ (Error::Exhausted | Error::OutOfMemory)) => return Err(error),
+            // (One shape that is damaged leaves the others.)
+            Err(_) => {
+                self.complete = false;
+                return Ok(());
+            }
+        };
         let mut seen = |x: f64, y: f64| {
             let (px, py) = (at[0] * x + at[2] * y + at[4], at[1] * x + at[3] * y + at[5]);
             let own = [px, py, px, py];
