@@ -35,6 +35,12 @@ pub struct Font<'f> {
 }
 
 /// Where fonts come from.
+///
+/// What these do is outside the drawing's work: [`render`](crate::render) charges a fixed sum for a question,
+/// and cannot know or end what one takes. Each is asked once a drawing for the same thing, but a small
+/// file may still ask for thousands of characters no font has. If `with` looks through hundreds of
+/// files for each, that is a minute, whatever the limits say. So remember which characters each font
+/// has, or stop looking after so many questions of one drawing.
 pub trait Fonts {
     /// The font that comes nearest to `query`; `None` when no family of it is there, nor another to
     /// use instead.

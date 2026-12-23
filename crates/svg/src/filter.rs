@@ -14,6 +14,7 @@ use crate::effects::{Edge, Matrix, Part, Plane, multiplied, nearest, table, whol
 use crate::gradient::to_light;
 use crate::keys::{ByKey, Key};
 use crate::light::{Lamp, Light, lit, unit};
+use crate::missing::Missing;
 use crate::noise::{Clouds, Noise, Stitch};
 use crate::style::url;
 use crate::values::{Measure, Of, Values};
@@ -1081,7 +1082,7 @@ impl<'s> Drawing<'s> {
         let most = (4.0 * width * height + 65536.0)
             .min(f64::from(u32::try_from(self.limits.max_pixels).unwrap_or(u32::MAX)));
         if across * down > most {
-            self.complete = false;
+            self.missing.add(Missing::LIMITED);
             return None;
         }
         let side = (whole(across, usize::MAX), whole(down, usize::MAX));
@@ -1278,7 +1279,7 @@ impl<'s> Drawing<'s> {
             }
             self.meter.spend(u64::try_from(made.len()).unwrap_or(u64::MAX))?;
             if held.saturating_add(self.held) > MAX_HELD {
-                self.complete = false;
+                self.missing.add(Missing::LIMITED);
                 break;
             }
             if last_source <= n {
@@ -1417,7 +1418,7 @@ impl<'s> Drawing<'s> {
         place: &Place<'s, '_>,
     ) -> Result<Plane, Error> {
         if self.within.len() >= self.limits.max_depth || self.limits.max_layers == 0 {
-            self.complete = false;
+            self.missing.add(Missing::LIMITED);
             return Ok(self.clear(frame)?.plane);
         }
         let around = self.document.elements.get(element).and_then(|e| e.parent);

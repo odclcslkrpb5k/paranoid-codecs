@@ -8,8 +8,9 @@ use crate::canvas::Mask;
 use crate::document::Tag;
 use crate::draw::{Drawing, Letter as Alone, Place, TOLERANCE, render_letter};
 use crate::fonts::{Family, Query};
-use crate::image::{Owner, Picture, taken};
+use crate::image::{Had, Owner, Picture, taken};
 use crate::keys::{ByKey, Key};
+use crate::missing::Missing;
 use crate::shapes::shape;
 use crate::style::{Stage, Style};
 use crate::values::{Measure, Of, Values, path, transform};
@@ -470,7 +471,7 @@ impl<'s> Drawing<'s> {
         depth: usize,
     ) -> Result<(), Error> {
         if depth >= self.limits.max_depth {
-            self.complete = false;
+            self.missing.add(Missing::LIMITED);
             return Ok(());
         }
         let number = all.spans.len();
@@ -616,7 +617,7 @@ impl<'s> Drawing<'s> {
             all.loose = space && !preserve;
             let none = Char { c, span, x: None, y: None, dx: 0.0, dy: 0.0, rotate: 0.0 };
             push(&mut all.chars, none)?;
-            self.complete &= !needs_more(c);
+            self.missing.add(Missing::LEFT_OUT.when(needs_more(c)));
         }
         Ok(())
     }
@@ -788,7 +789,7 @@ impl<'s> Drawing<'s> {
         if let Some(found) = glyph(self, other) {
             return Ok(Some(found));
         }
-        self.complete = false;
+        self.missing.add(Missing::LEFT_OUT);
         Ok(own.map(|own| (own, 0)))
     }
 
@@ -941,7 +942,7 @@ impl<'s> Drawing<'s> {
             let Some(char) = all.chars.get(i) else { break };
             let Some(style) = all.spans.get(char.span).map(|span| span.style) else { break };
             let Some(font) = self.font_with(char.c, &style, last)? else {
-                self.complete = false;
+                self.missing.add(Missing::LEFT_OUT);
                 continue;
             };
             let before = last.replace((char.c, font)).map(|(c, _)| c);
@@ -1070,7 +1071,7 @@ impl<'s> Drawing<'s> {
         let most = count(chars.len()).saturating_mul(CHAR_FUEL).saturating_add(MAX_FUEL);
         let shaped = Self::with_fuel(&mut self.meter, most, |fuel| face.shape(&text, how, fuel))?;
         let Some(shaped) = shaped else {
-            self.complete = false;
+            self.missing.add(Missing::LEFT_OUT);
             return Ok(());
         };
         let scale = run.size / f64::from(face.units_per_em());
@@ -1375,11 +1376,11 @@ impl<'s> Drawing<'s> {
             }
             let run = |fuel: &mut Fuel| face.outline(glyph.id, fuel);
             let Some(outline) = Self::with_fuel(&mut self.meter, MAX_FUEL, run)? else {
-                self.complete = false;
+                self.missing.add(Missing::LEFT_OUT);
                 continue;
             };
             // (One that is seen and has no shape is missing something.)
-            self.complete &= !seen || !outline.ops.is_empty();
+            self.missing.add(Missing::LEFT_OUT.when(seen && outline.ops.is_empty()));
             self.meter.spend(count(outline.ops.len()).saturating_mul(16))?;
             add_glyph(&mut part.shape, &outline.ops, &to)?;
         }
@@ -1397,13 +1398,13 @@ impl<'s> Drawing<'s> {
         let run = |fuel: &mut Fuel| face.picture(letter.glyph, own, fuel);
         let found = Self::with_fuel(&mut self.meter, MAX_FUEL, run)?;
         let Some(found) = found else {
-            self.complete = false;
+            self.missing.add(Missing::LEFT_OUT);
             return Ok(());
         };
         let Some(picture) = found else {
             let run = |fuel: &mut Fuel| face.outline(letter.glyph, fuel);
             let Some(outline) = Self::with_fuel(&mut self.meter, MAX_FUEL, run)? else {
-                self.complete = false;
+                self.missing.add(Missing::LEFT_OUT);
                 return Ok(());
             };
             let mut path = Path::new();
@@ -1425,7 +1426,8 @@ impl<'s> Drawing<'s> {
         let size = (right - left, top - bottom);
         if !(size.0 > 0.0 && size.1 > 0.0) {
             // (Nothing in it is seen; or it could not be followed.)
-            self.complete &= !matches!(&picture, Coloring::Drawing { complete: false, .. });
+            let lost = matches!(&picture, Coloring::Drawing { complete: false, .. });
+            self.missing.add(Missing::LEFT_OUT.when(lost));
             return Ok(());
         }
         let to = letter.to.after(&Transform::new([1.0, 0.0, 0.0, -1.0, left, top]));
@@ -1433,18 +1435,22 @@ impl<'s> Drawing<'s> {
         add_box(&mut path, &to, Point::default(), size)?;
         let of = Owner::Letter(letter.font, letter.glyph, own);
         let place = Place { depth: place.depth.saturating_add(1), ..*place };
+        let in_font = |read: Had<Picture>| match read {
+            Ok(picture) => Ok(Picture { missing: picture.missing.in_font(), ..picture }),
+            Err(missing) => Err(missing.in_font()),
+        };
         let read = |this: &mut Self, wanted: (usize, usize)| match &picture {
-            Coloring::Image { data, .. } => this.read(data, wanted, &place),
+            Coloring::Image { data, .. } => Ok(in_font(this.read(data, wanted, &place)?)),
             Coloring::Drawing { text, complete, .. } => {
                 let read = this.read(text.as_bytes(), wanted, &place)?;
-                Ok(read.map(|mut picture| {
-                    picture.complete &= complete;
+                Ok(in_font(read).map(|mut picture| {
+                    picture.missing.add(Missing::LEFT_OUT.when(!complete));
                     picture
                 }))
             }
             Coloring::Document { data, glyph } => {
                 let frame = [left, -top, right, -bottom];
-                this.document_letter(data, *glyph, em, frame, wanted, &place)
+                Ok(in_font(this.document_letter(data, *glyph, em, frame, wanted, &place)?))
             }
         };
         self.show(of, size, &to, &path, &place, &read)
@@ -1459,12 +1465,15 @@ impl<'s> Drawing<'s> {
         frame: [f64; 4],
         wanted: (usize, usize),
         place: &Place<'s, '_>,
-    ) -> Result<Option<Picture>, Error> {
-        let Some(data) = self.inflated(data)? else { return Ok(None) };
+    ) -> Result<Had<Picture>, Error> {
+        let (data, missing) = match self.inflated(data)? {
+            Ok(inflated) => inflated,
+            Err(missing) => return Ok(Err(missing)),
+        };
         let long = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
         let limits = self.within_limits(place);
         let size = Size::new(long(wanted.0), long(wanted.1)).filter(|_| limits.max_depth > 0);
-        let Some(size) = size else { return Ok(None) };
+        let Some(size) = size else { return Ok(Err(Missing::LIMITED)) };
         let mut name = String::new();
         // (`glyph` and five digits.)
         name.try_reserve(16).map_err(|_e| Error::OutOfMemory)?;
@@ -1477,10 +1486,10 @@ impl<'s> Drawing<'s> {
             Ok(image) => {
                 let pixels = taken(&image.raster, (1, 1), &mut self.meter)?;
                 let size = (f64::from(size.width()), f64::from(size.height()));
-                Ok(Some(Picture { plane: pixels, size, complete: image.complete }))
+                Ok(Ok(Picture { plane: pixels, size, missing: missing.and(image.missing) }))
             }
             Err(Error::OutOfMemory) => Err(Error::OutOfMemory),
-            Err(_) => Ok(None),
+            Err(error) => Ok(Err(missing.and(Missing::of_drawing(error, &data)))),
         }
     }
 

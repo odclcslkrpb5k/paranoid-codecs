@@ -9,6 +9,7 @@ use crate::draw::{Bounds, Drawing, Place, TOLERANCE};
 use crate::filter::Wanted;
 use crate::gradient::to_light;
 use crate::keys::{ByKey, Key};
+use crate::missing::Missing;
 use crate::shapes::shape;
 use crate::style::{Style, url};
 use crate::values::{Measure, Of, Values, transform};
@@ -73,7 +74,7 @@ impl<'s> Drawing<'s> {
             && filters.is_none();
         let full = self.layers.len() > self.limits.max_layers;
         if (plain && (simple || clip.is_none())) || full {
-            self.complete &= plain;
+            self.missing.add(Missing::LIMITED.when(!plain));
             let mut inner = *place;
             if let Some(mask) = &mask {
                 inner.clip = Some(mask);
@@ -191,7 +192,7 @@ impl<'s> Drawing<'s> {
             return Ok(Through::All);
         }
         if self.within.len() >= self.limits.max_depth {
-            self.complete = false;
+            self.missing.add(Missing::LIMITED);
             return Ok(Through::Nothing);
         }
         push(&mut self.within, clip)?;
@@ -342,7 +343,7 @@ impl<'s> Drawing<'s> {
         }
         if self.layers.len() > self.limits.max_layers || self.within.len() >= self.limits.max_depth
         {
-            self.complete = false;
+            self.missing.add(Missing::LIMITED);
             return Ok(Through::Nothing);
         }
         push(&mut self.within, mask)?;
@@ -399,7 +400,7 @@ impl<'s> Drawing<'s> {
         let result = if inner.depth < self.limits.max_depth {
             self.children(mask, &inner)
         } else {
-            self.complete = false;
+            self.missing.add(Missing::LIMITED);
             Ok(())
         };
         let layer = self.layers.pop();

@@ -6,6 +6,7 @@ use crate::document::Tag;
 use crate::draw::{Drawing, Place, TOLERANCE};
 use crate::gradient::{Gradient, Shape, Spread, Stop, add_stop};
 use crate::keys::{ByKey, Key};
+use crate::missing::Missing;
 use crate::style::{Fallback, Paint, opacity};
 use crate::values::{Measure, Of, Values, ViewBox, transform};
 use crate::{Error, push};
@@ -296,7 +297,7 @@ impl<'s> Drawing<'s> {
             .after(&Transform::translate(-origin.x, -origin.y));
         if self.layers.len() > self.limits.max_layers || self.within.len() >= self.limits.max_depth
         {
-            self.complete = false;
+            self.missing.add(Missing::LIMITED);
             return Ok(None);
         }
         // The tile in whole pixels, no more than twice the picture each way.
@@ -309,7 +310,7 @@ impl<'s> Drawing<'s> {
         let (across, wide) = pixels(size.0, to_pixels.a.hypot(to_pixels.b), self.side.0);
         let (down, high) = pixels(size.1, to_pixels.c.hypot(to_pixels.d), self.side.1);
         // (Larger, it is drawn coarser than it should be.)
-        self.complete &= !wide && !high;
+        self.missing.add(Missing::LIMITED.when(wide || high));
         let count = |v: usize| f64::from(u32::try_from(v).unwrap_or(u32::MAX));
         let to_tile = Transform::scale(count(across) / size.0, count(down) / size.1);
         // (What is in it is placed from the tile's corner.)

@@ -12,8 +12,19 @@ let info = probe(data, Limits::default(), &mut work)?;                  // its o
 let image = render(data, size, &fonts, Limits::default(), &mut work)?;  // RGBA, straight alpha
 ```
 
-`image.complete` is false when the file is damaged, when a limit left something out, and when it uses
-what is not drawn yet, or a picture outside the file.
+`image.complete` is false when something is missing, and `image.missing` says why. More than one may be so:
+
+| | |
+|---|---|
+| `damaged` | the file is, or a picture in it |
+| `limited` | a limit ended it, left something out, or made it coarser |
+| `left_out` | it uses what is not drawn here or was not handed in: a picture in another file, a character no font has |
+
+A file for which only `left_out` is so may well be sound: do not call it damaged.
+
+**If you write your own `Fonts`:** its two questions are outside the work limit. A file of 9 kB can ask `with` for
+3000 characters that no font has. Looking through 659 fonts for each took Cartouche a minute. Remember
+which characters each font has, or stop after so many questions a drawing.
 
 ## What is drawn
 
@@ -83,6 +94,7 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
   browsers do; keeping it would take three times the work, for 2 levels of 255 at that edge.
 - **`BackgroundImage`, `FillPaint` and `StrokePaint` are names of nothing,** so what was made last is taken, as
   browsers do.
+- **What is wrong with a font is `left_out`, not damage.** *Why:* it is not the file's fault.
 - **A picture is only ever taken from the file itself,** from a `data:` address. *Why:* anything else is a way to
   read a file or call a server from inside a drawing. What it is, its first bytes say, not its address.
 - **A picture is decoded once,** at the size it is seen, and kept (2^25 pixels in all, the oldest going

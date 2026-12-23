@@ -14,7 +14,8 @@
 //! [`probe`] gives a drawing's size; [`render`] draws it at any other. Nothing is ever fetched: no
 //! file, no address, no font but those the caller hands in. All work is charged, memory is reserved
 //! fallibly and bounded by [`Limits`], and a damaged drawing shows what comes before the damage
-//! ([`Image::complete`] is then false, as it is when it uses something not drawn here yet).
+//! ([`Image::complete`] is then false, as it is when it uses something not drawn here yet;
+//! [`Image::missing`] tells which).
 
 mod apart;
 mod blend;
@@ -32,6 +33,7 @@ mod image;
 mod keys;
 mod light;
 mod marker;
+mod missing;
 mod noise;
 mod paint;
 mod shapes;
@@ -40,6 +42,7 @@ mod text;
 mod values;
 
 pub use fonts::{Family, Font, Fonts, Library, NoFonts, Query};
+pub use missing::Missing;
 pub use paranoid_pixels::{Channels, Raster, Size};
 
 use std::fmt;
@@ -133,8 +136,10 @@ pub struct Info {
 pub struct Image {
     /// RGBA, straight alpha, transparent where nothing is drawn.
     pub raster: Raster,
-    /// Whether all of the drawing is there.
+    /// Whether all of the drawing is there: nothing is [`missing`](Self::missing).
     pub complete: bool,
+    /// Why it is not, when it is not. (That it is not does not mean that the file is damaged.)
+    pub missing: Missing,
 }
 
 /// The size of the drawing in `data`.

@@ -4,6 +4,8 @@ use crate::canvas::{Pattern, part};
 use crate::draw::{Drawing, Place};
 use crate::effects::{Plane, whole};
 use crate::keys::{ByKey, Key};
+use crate::missing::Missing;
+use crate::missing::Why as _;
 use crate::paint::Ink;
 use crate::values::{Of, ViewBox};
 use crate::{Error, Limits};
@@ -41,19 +43,23 @@ pub(crate) struct Picture {
     pub(crate) plane: Plane,
     /// Its own size, of which the plane may be a smaller copy.
     pub(crate) size: (f64, f64),
-    pub(crate) complete: bool,
+    pub(crate) missing: Missing,
 }
+
+/// What was looked for in a drawing, or why it is not to be had.
+pub(crate) type Had<T> = Result<T, Missing>;
+
+/// Bytes, inflated or as they were, and what of them is missing.
+type Inflated<'d> = (Cow<'d, [u8]>, Missing);
 
 /// Reads a picture, no smaller than so many pixels.
 pub(crate) type Read<'r, 's> =
-    &'r dyn Fn(&mut Drawing<'s>, (usize, usize)) -> Result<Option<Picture>, Error>;
+    &'r dyn Fn(&mut Drawing<'s>, (usize, usize)) -> Result<Had<Picture>, Error>;
 
-/// The bytes of a `data:` address; `None` when it is another, or wrong.
-fn address(text: &str) -> Result<Option<Vec<u8>>, Error> {
-    let Some((kind, data)) = text.trim().strip_prefix("data:").and_then(|t| t.split_once(','))
-    else {
-        return Ok(None);
-    };
+/// The bytes of a `data:` address.
+fn address(text: &str) -> Result<Had<Vec<u8>>, Error> {
+    let Some(own) = text.trim().strip_prefix("data:") else { return Ok(Err(Missing::LEFT_OUT)) };
+    let Some((kind, data)) = own.split_once(',') else { return Ok(Err(Missing::DAMAGED)) };
     let mut out = Vec::new();
     out.try_reserve_exact(data.len()).map_err(|_e| Error::OutOfMemory)?;
     // Either way `%2B` is a byte.
@@ -74,7 +80,7 @@ fn address(text: &str) -> Result<Option<Vec<u8>>, Error> {
         while let Some(byte) = next() {
             out.push(byte);
         }
-        return Ok(Some(out));
+        return Ok(Ok(out));
     }
     let (mut held, mut bits) = (0u32, 0u32);
     while let Some(byte) = next() {
@@ -86,7 +92,7 @@ fn address(text: &str) -> Result<Option<Vec<u8>>, Error> {
             b'/' | b'_' => 63,
             b'=' => break,
             b' ' | b'\n' | b'\r' | b'\t' | 0x0C => continue,
-            _ => return Ok(None),
+            _ => return Ok(Err(Missing::DAMAGED)),
         };
         held = held.wrapping_shl(6) | u32::from(v);
         bits = bits.wrapping_add(6);
@@ -95,7 +101,7 @@ fn address(text: &str) -> Result<Option<Vec<u8>>, Error> {
             out.push(u8::try_from(held.wrapping_shr(bits) & 0xFF).unwrap_or(0));
         }
     }
-    Ok(Some(out))
+    Ok(Ok(out))
 }
 
 /// The deflated data of a gzip file, past its header.
@@ -200,10 +206,12 @@ impl<'s> Drawing<'s> {
             return Ok(());
         }
         let Some(href) = carried.get(Key::Href) else { return Ok(()) };
-        let own = self.own_size(element, href, place)?;
-        let Some((width, height)) = own else {
-            self.complete = false;
-            return Ok(());
+        let (width, height) = match self.own_size(element, href, place)? {
+            Ok(size) => size,
+            Err(missing) => {
+                self.missing.add(missing);
+                return Ok(());
+            }
         };
         let size = match size {
             (Some(w), Some(h)) => (w, h),
@@ -230,8 +238,15 @@ impl<'s> Drawing<'s> {
                 return this.measure(&path, place);
             }
             let read = |this: &mut Self, wanted| {
-                let Some(data) = this.data(href)? else { return Ok(None) };
-                this.read(&data, wanted, place)
+                let (data, missing) = match this.data(href)? {
+                    Ok(data) => data,
+                    Err(missing) => return Ok(Err(missing)),
+                };
+                let read = this.read(&data, wanted, place)?;
+                Ok(match read {
+                    Ok(picture) => Ok(Picture { missing: picture.missing.and(missing), ..picture }),
+                    Err(own) => Err(own.and(missing)),
+                })
             };
             this.show(Owner::Element(element), (width, height), &to_local, &path, place, &read)
         })
@@ -264,13 +279,15 @@ impl<'s> Drawing<'s> {
         let picture = if let Some(kept) = found.and_then(|i| self.pictures.remove(i)) {
             kept.picture
         } else {
-            let Some(picture) = read(self, wanted)? else {
-                self.complete = false;
-                return Ok(());
-            };
-            picture
+            match read(self, wanted)? {
+                Ok(picture) => picture,
+                Err(missing) => {
+                    self.missing.add(missing);
+                    return Ok(());
+                }
+            }
         };
-        self.complete &= picture.complete;
+        self.missing.add(picture.missing);
         let count = |v: usize| f64::from(u32::try_from(v).unwrap_or(u32::MAX));
         let small = Transform::scale(
             count(picture.plane.width) / width,
@@ -279,7 +296,7 @@ impl<'s> Drawing<'s> {
         let Some(back) = to_pixels.inverse().map(|back| small.after(&back)) else {
             return Ok(());
         };
-        let Picture { plane, size, complete } = picture;
+        let Picture { plane, size, missing } = picture;
         let sharp = place.style.sharp;
         let ink = Ink::Pattern(Pattern { tile: plane, back, wraps: false, sharp }, 255);
         let outline = path.flatten(&place.to_pixels, 0.05, &mut self.meter)?;
@@ -288,7 +305,7 @@ impl<'s> Drawing<'s> {
         let result = self.cover(&outline, paranoid_vector::Rule::NonZero, &ink, &place);
         // Back to be drawn again.
         if let Ink::Pattern(Pattern { tile: plane, .. }, _) = ink {
-            self.keep(of, wanted, Picture { plane, size, complete })?;
+            self.keep(of, wanted, Picture { plane, size, missing })?;
         }
         result
     }
@@ -311,28 +328,31 @@ impl<'s> Drawing<'s> {
         Ok(())
     }
 
-    /// A picture's own size; `None` when there is none that can be read.
+    /// A picture's own size.
     fn own_size(
         &mut self,
         element: usize,
         href: &str,
         place: &Place<'s, '_>,
-    ) -> Result<Option<(f64, f64)>, Error> {
+    ) -> Result<Had<(f64, f64)>, Error> {
         self.meter
             .spend(u64::try_from(self.pictures.len()).unwrap_or(u64::MAX).saturating_add(1))?;
         if let Some(kept) = self.pictures.iter().find(|kept| kept.of == Owner::Element(element)) {
-            return Ok(Some(kept.picture.size));
+            return Ok(Ok(kept.picture.size));
         }
-        let Some(data) = self.data(href)? else { return Ok(None) };
-        self.size_of(&data, place)
+        match self.data(href)? {
+            // (Bytes that are damaged and then give nothing give nothing for that.)
+            Ok((data, missing)) => Ok(self.size_of(&data, place)?.map_err(|own| own.and(missing))),
+            Err(missing) => Ok(Err(missing)),
+        }
     }
 
-    fn size_of(&mut self, data: &[u8], place: &Place<'s, '_>) -> Result<Option<(f64, f64)>, Error> {
+    fn size_of(&mut self, data: &[u8], place: &Place<'s, '_>) -> Result<Had<(f64, f64)>, Error> {
         let left = self.meter.max.saturating_sub(self.meter.spent);
         let pixels = self.limits.max_pixels;
         // (Reading a header is paid for by what the file is.)
         self.meter.spend(u64::try_from(data.len()).unwrap_or(u64::MAX).saturating_mul(2))?;
-        let of = |width: u32, height: u32| Some((f64::from(width), f64::from(height)));
+        let of = |width: u32, height: u32| (f64::from(width), f64::from(height));
         let size = match Kind::of(data) {
             Kind::Png => {
                 let limits = paranoid_png::Limits {
@@ -340,7 +360,8 @@ impl<'s> Drawing<'s> {
                     max_work: left,
                     ..Default::default()
                 };
-                paranoid_png::probe(data, limits).ok().and_then(|info| of(info.width, info.height))
+                let info = paranoid_png::probe(data, limits).map_err(|e| e.why());
+                info.map(|info| of(info.width, info.height))
             }
             Kind::Jpeg => {
                 let limits = paranoid_jpeg::Limits {
@@ -348,7 +369,8 @@ impl<'s> Drawing<'s> {
                     max_work: left,
                     ..Default::default()
                 };
-                paranoid_jpeg::probe(data, limits).ok().and_then(|info| of(info.width, info.height))
+                let info = paranoid_jpeg::probe(data, limits).map_err(|e| e.why());
+                info.map(|info| of(info.width, info.height))
             }
             Kind::Gif => {
                 let limits = paranoid_gif::Limits {
@@ -356,8 +378,8 @@ impl<'s> Drawing<'s> {
                     max_work: left,
                     ..Default::default()
                 };
-                let info = paranoid_gif::probe(data, limits).ok();
-                info.and_then(|info| of(info.width.into(), info.height.into()))
+                let info = paranoid_gif::probe(data, limits).map_err(|e| e.why());
+                info.map(|info| of(info.width.into(), info.height.into()))
             }
             Kind::Webp => {
                 let limits = paranoid_webp::Limits {
@@ -365,16 +387,19 @@ impl<'s> Drawing<'s> {
                     max_work: left,
                     ..Default::default()
                 };
-                paranoid_webp::probe(data, limits).ok().and_then(|info| of(info.width, info.height))
+                let info = paranoid_webp::probe(data, limits).map_err(|e| e.why());
+                info.map(|info| of(info.width, info.height))
             }
             Kind::Drawing => {
                 let mut work = 0;
                 let info = crate::probe(data, self.within_limits(place), &mut work);
                 self.meter.did(work)?;
-                info.ok().map(|info| (info.width, info.height))
+                let info = info.map_err(|error| Missing::of_drawing(error, data));
+                info.map(|info| (info.width, info.height))
             }
         };
-        Ok(size.filter(|size| size.0 > 0.0 && size.1 > 0.0))
+        let good = |size: (f64, f64)| size.0 > 0.0 && size.1 > 0.0;
+        Ok(size.and_then(|size| if good(size) { Ok(size) } else { Err(Missing::LEFT_OUT) }))
     }
 
     /// What a drawing within this one may use.
@@ -387,32 +412,43 @@ impl<'s> Drawing<'s> {
         }
     }
 
-    /// The bytes an address holds, inflated if they are compressed.
-    fn data(&mut self, href: &str) -> Result<Option<Vec<u8>>, Error> {
+    /// The bytes an address holds, inflated if they are compressed, and what of them is missing.
+    fn data(&mut self, href: &str) -> Result<Had<(Vec<u8>, Missing)>, Error> {
         let length = u64::try_from(href.len()).unwrap_or(u64::MAX);
         self.meter.spend(length.saturating_mul(BYTE_WORK))?;
-        let Some(data) = address(href)? else { return Ok(None) };
-        // (Compressed, they are other bytes; otherwise they are given back as they are.)
-        let inflated = match self.inflated(&data)? {
-            Some(Cow::Owned(inflated)) => Some(inflated),
-            Some(Cow::Borrowed(_)) => None,
-            None => return Ok(None),
+        let data = match address(href)? {
+            Ok(data) => data,
+            Err(missing) => return Ok(Err(missing)),
         };
-        Ok(Some(inflated.unwrap_or(data)))
+        // (Compressed, they are other bytes; otherwise they are given back as they are.)
+        let (inflated, missing) = match self.inflated(&data)? {
+            Ok((Cow::Owned(inflated), missing)) => (Some(inflated), missing),
+            Ok((Cow::Borrowed(_), missing)) => (None, missing),
+            Err(missing) => return Ok(Err(missing)),
+        };
+        Ok(Ok((inflated.unwrap_or(data), missing)))
     }
 
-    /// Bytes as they are, or inflated if they are compressed; `None` when they are damaged.
-    pub(crate) fn inflated<'d>(&mut self, data: &'d [u8]) -> Result<Option<Cow<'d, [u8]>>, Error> {
+    /// Bytes as they are, or inflated if they are compressed, and what of them is missing.
+    pub(crate) fn inflated<'d>(&mut self, data: &'d [u8]) -> Result<Had<Inflated<'d>>, Error> {
         if !data.starts_with(&[0x1F, 0x8B, 8]) {
-            return Ok(Some(Cow::Borrowed(data)));
+            return Ok(Ok((Cow::Borrowed(data), Missing::NOTHING)));
         }
-        let Some(inside) = unwrapped(data) else { return Ok(None) };
+        let Some(inside) = unwrapped(data) else { return Ok(Err(Missing::DAMAGED)) };
         let mut work = 0;
         let left = self.meter.max.saturating_sub(self.meter.spent);
         let out = paranoid_inflate::inflate_metered(inside, MAX_INFLATED, left, &mut work);
         self.meter.did(work)?;
-        self.complete &= out.problem.is_none();
-        Ok(Some(Cow::Owned(out.data)))
+        let missing = match out.problem {
+            None => Missing::NOTHING,
+            Some(
+                paranoid_inflate::Error::OutputLimit { .. }
+                | paranoid_inflate::Error::AllocationFailed
+                | paranoid_inflate::Error::WorkLimit,
+            ) => Missing::LIMITED,
+            Some(_) => Missing::DAMAGED,
+        };
+        Ok(Ok((Cow::Owned(out.data), missing)))
     }
 
     /// The picture in a file's bytes, no smaller than `wanted` unless it is itself.
@@ -421,11 +457,15 @@ impl<'s> Drawing<'s> {
         data: &[u8],
         wanted: (usize, usize),
         place: &Place<'s, '_>,
-    ) -> Result<Option<Picture>, Error> {
-        let Some(size) = self.size_of(data, place)? else { return Ok(None) };
+    ) -> Result<Had<Picture>, Error> {
+        let size = match self.size_of(data, place)? {
+            Ok(size) => size,
+            Err(missing) => return Ok(Err(missing)),
+        };
         let left = self.meter.max.saturating_sub(self.meter.spent);
         let (max_pixels, max_work) = (self.limits.max_pixels, left);
         let mut work = 0;
+        let damage = |complete: bool| Missing::DAMAGED.when(!complete);
         // Whether one stopped at the work that was left: what it then asked for is not work done.
         let mut refused = false;
         let read = match Kind::of(data) {
@@ -433,7 +473,7 @@ impl<'s> Drawing<'s> {
                 let limits = paranoid_png::Limits { max_pixels, max_work, ..Default::default() };
                 let read = paranoid_png::decode_metered(data, limits, &mut work);
                 refused = read.as_ref().err() == Some(&paranoid_png::Error::WorkLimit);
-                read.ok().map(|image| (image.raster, image.complete))
+                read.map_err(|e| e.why()).map(|image| (image.raster, damage(image.complete)))
             }
             Kind::Jpeg => {
                 let limits = paranoid_jpeg::Limits { max_pixels, max_work, ..Default::default() };
@@ -446,9 +486,11 @@ impl<'s> Drawing<'s> {
                     paranoid_jpeg::decode_metered(data, scale, auto, false, limits, &mut work);
                 refused = read.as_ref().err() == Some(&paranoid_jpeg::Error::WorkLimit);
                 // (Four inks would need a profile to be colours.)
-                read.ok().map(|image| {
+                read.map_err(|e| e.why()).map(|image| {
                     let inks = image.raster.channels().count() == 4;
-                    (image.raster, image.complete && !inks)
+                    let mut missing = damage(image.complete);
+                    missing.add(Missing::LEFT_OUT.when(inks));
+                    (image.raster, missing)
                 })
             }
             Kind::Gif => {
@@ -459,7 +501,7 @@ impl<'s> Drawing<'s> {
                 let limits = paranoid_webp::Limits { max_pixels, max_work, ..Default::default() };
                 let read = paranoid_webp::decode_metered(data, limits, &mut work);
                 refused = read.as_ref().err() == Some(&paranoid_webp::Error::WorkLimit);
-                read.ok().map(|image| (image.raster, image.complete))
+                read.map_err(|e| e.why()).map(|image| (image.raster, damage(image.complete)))
             }
             Kind::Drawing => {
                 let long = |v: usize| u32::try_from(v).unwrap_or(u32::MAX);
@@ -467,18 +509,18 @@ impl<'s> Drawing<'s> {
                 // (Without a level left it is not drawn.)
                 match Size::new(long(wanted.0), long(wanted.1)).filter(|_| limits.max_depth > 0) {
                     Some(size) => match crate::render(data, size, self.fonts, limits, &mut work) {
-                        Ok(image) => Some((image.raster, image.complete)),
+                        Ok(image) => Ok((image.raster, image.missing)),
                         Err(Error::OutOfMemory) => return Err(Error::OutOfMemory),
-                        Err(_) => None,
+                        Err(error) => Err(Missing::of_drawing(error, data)),
                     },
-                    None => None,
+                    None => Err(Missing::LIMITED),
                 }
             }
         };
         self.meter.did(if refused { work.min(left) } else { work })?;
-        let Some((raster, complete)) = read else {
-            self.complete = false;
-            return Ok(None);
+        let (raster, missing) = match read {
+            Ok(read) => read,
+            Err(missing) => return Ok(Err(missing)),
         };
         // So many of its pixels are seen as one: averaged, they are what they look like.
         let long = |v: u32| usize::try_from(v).unwrap_or(1);
@@ -488,7 +530,7 @@ impl<'s> Drawing<'s> {
         );
         let by = if place.style.sharp { (1, 1) } else { by };
         let pixels = taken(&raster, by, &mut self.meter)?;
-        Ok(Some(Picture { plane: pixels, size, complete }))
+        Ok(Ok(Picture { plane: pixels, size, missing }))
     }
 
     /// A GIF's first frame, on its whole screen.
@@ -497,25 +539,33 @@ impl<'s> Drawing<'s> {
         limits: paranoid_gif::Limits,
         work: &mut u64,
         refused: &mut bool,
-    ) -> Result<Option<(Raster, bool)>, Error> {
-        let Ok(mut frames) = paranoid_gif::Frames::new(data, limits) else { return Ok(None) };
+    ) -> Result<Had<(Raster, Missing)>, Error> {
+        let mut frames = match paranoid_gif::Frames::new(data, limits) {
+            Ok(frames) => frames,
+            Err(error) => return Ok(Err(error.why())),
+        };
         let frame = frames.next_frame();
         *work = frames.spent();
         *refused = frame.as_ref().err() == Some(&paranoid_gif::Error::WorkLimit);
-        let (Ok(Some(frame)), screen) = (frame, frames.info()) else { return Ok(None) };
+        let screen = frames.info();
+        let frame = match frame {
+            Ok(Some(frame)) => frame,
+            Ok(None) => return Ok(Err(Missing::DAMAGED)),
+            Err(error) => return Ok(Err(error.why())),
+        };
         let long = |v: u16| usize::from(v);
         let (width, height) = (long(screen.width), long(screen.height));
         let Some(size) = Size::new(screen.width.into(), screen.height.into()) else {
-            return Ok(None);
+            return Ok(Err(Missing::DAMAGED));
         };
-        let Ok(own) = frame.rgba() else { return Ok(None) };
+        let Ok(own) = frame.rgba() else { return Ok(Err(Missing::LIMITED)) };
         let rect = frame.rect;
         let len = width.saturating_mul(height).saturating_mul(4);
         // (From the same allowance as the reading.)
         *work = work.saturating_add(u64::try_from(len).unwrap_or(u64::MAX));
         if *work > limits.max_work {
             *refused = true;
-            return Ok(None);
+            return Ok(Err(Missing::LIMITED));
         }
         let mut out = Vec::new();
         out.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
@@ -534,7 +584,7 @@ impl<'s> Drawing<'s> {
         }
         let raster =
             Raster::new(size, crate::Channels::RGBA, out).map_err(|_e| Error::OutOfMemory)?;
-        Ok(Some((raster, frame.complete())))
+        Ok(Ok((raster, Missing::DAMAGED.when(!frame.complete()))))
     }
 }
 

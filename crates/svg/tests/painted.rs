@@ -306,6 +306,71 @@ fn nothing_outside_the_file_is_looked_for_and_damage_is_said() {
     assert!(!image.complete && row(&image, 0, 3) == "rr.");
 }
 
+#[test]
+fn what_is_missing_says_why() {
+    let of = |inside: &str, limits: Limits| {
+        let image = try_draw(inside, limits, &mut 0).unwrap();
+        assert_eq!(image.complete, image.missing.is_nothing(), "{inside}");
+        (image.missing.damaged, image.missing.limited, image.missing.left_out)
+    };
+    let picture = |href: &str| format!("<image width='9' height='9' href='{href}'/>");
+    let data = |bytes: &[u8]| picture(&format!("data:;base64,{}", base64(bytes)));
+    let (damaged, limited, left_out) =
+        ((true, false, false), (false, true, false), (false, false, true));
+    let good = png(2, 2, &[R, R, R, R]);
+    let inner = "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'>";
+    let within = |inside: &str| data(format!("{inner}{inside}</svg>").as_bytes());
+    // A stream within gzip that ends early, and one that is whole but for its drawing.
+    let zipped = |bytes: &[u8]| [&[0x1F, 0x8B, 8, 0, 0, 0, 0, 0, 0, 3][..], bytes].concat();
+    let whole = stored(format!("{inner}</svg>").as_bytes());
+    let all = Limits::default();
+    for (inside, limits, why) in [
+        ("<rect width='9' height='9'/>".to_owned(), all, (false, false, false)),
+        (data(&good), all, (false, false, false)),
+        (data(&zipped(&whole)), all, (false, false, false)),
+        // In another file, of a kind that is not read, and letters without a font.
+        (picture("beside.svg"), all, left_out),
+        (picture("http://example.org/a.png"), all, left_out),
+        (data(b"BM and so on"), all, left_out),
+        ("<text>a</text>".to_owned(), all, left_out),
+        (within("<text>a</text>"), all, left_out),
+        (within(&picture("beside.svg")), all, left_out),
+        // Not what it says it is, or not all of it.
+        ("<g><rect".to_owned(), all, damaged),
+        (picture("data:"), all, damaged),
+        (picture("data:;base64,!!!"), all, damaged),
+        (data(&good[..20]), all, damaged),
+        (data(&good[..good.len() - 24]), all, damaged),
+        (data(b"\xFF\xD8\xFF"), all, damaged),
+        (data(b"GIF89a"), all, damaged),
+        (data(b"RIFF\x04\0\0\0WEBP"), all, damaged),
+        (data(b"<svg"), all, damaged),
+        (within("<g"), all, damaged),
+        (data(&zipped(&whole[..whole.len() - 6])), all, damaged),
+        (data(&zipped(b"")), all, (true, false, true)),
+        // Sound, and more than there may be.
+        (data(&good), Limits { max_pixels: 3, ..all }, limited),
+        (within("<g/>"), Limits { max_depth: 4, ..all }, limited),
+        ("<g/>".repeat(9), Limits { max_elements: 5, ..all }, limited),
+        ("<g>".repeat(9) + &"</g>".repeat(9), Limits { max_depth: 5, ..all }, limited),
+        // More than one of them.
+        (picture("beside.svg") + "<g><rect", all, (true, false, true)),
+    ] {
+        // (A limit on pixels is one on the whole picture as well.)
+        if limits.max_pixels == 3 {
+            let size = Size::new(1, 1).unwrap();
+            let file = format!("<svg xmlns='http://www.w3.org/2000/svg'>{inside}</svg>");
+            let image = render(file.as_bytes(), size, &NoFonts, limits, &mut 0).unwrap();
+            assert!(image.missing.limited && !image.missing.damaged && !image.missing.left_out);
+            continue;
+        }
+        assert_eq!(of(&inside, limits), why, "{inside}");
+    }
+    let (mut work, busy) = (0, "<rect width='9' height='9'/>".repeat(400));
+    try_draw(&busy, all, &mut work).unwrap();
+    assert_eq!(of(&busy, Limits { max_work: work * 3 / 4, ..all }), limited);
+}
+
 /// What a bomb comes to: it ends, having spent no more than it may, and says it is not whole.
 fn bomb(inside: &str, max_work: u64) {
     let mut work = 0;

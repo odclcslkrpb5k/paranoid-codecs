@@ -4,6 +4,7 @@ use crate::apart::frame;
 use crate::document::Tag;
 use crate::draw::{Drawing, Place, TOLERANCE};
 use crate::keys::Key;
+use crate::missing::Missing;
 use crate::style::url;
 use crate::values::{Of, Values, ViewBox};
 use crate::{Error, push};
@@ -201,7 +202,7 @@ impl<'s> Drawing<'s> {
             return Ok(());
         }
         if self.within.len() >= self.limits.max_depth || place.depth >= self.limits.max_depth {
-            self.complete = false;
+            self.missing.add(Missing::LIMITED);
             return Ok(());
         }
         let given = self.given.of(marker, &mut self.meter)?;

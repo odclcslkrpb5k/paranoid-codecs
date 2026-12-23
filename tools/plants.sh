@@ -456,7 +456,7 @@ plant_svg_use_loops() {
   sed -i 's/^        if self\.used\.contains(&target) {$/        if self.used.contains(\&target) \&\& self.used.len() > 99 {/' crates/svg/src/draw.rs
 }
 plant_svg_bomb_shows_nothing() {
-  sed -i 's/^        Err(Error::WorkLimit) => drawing\.complete = false,$/        Err(Error::WorkLimit) => return Err(Error::WorkLimit),/' crates/svg/src/draw.rs
+  sed -i 's/^        Err(Error::WorkLimit) => drawing\.missing\.add(Missing::LIMITED),$/        Err(Error::WorkLimit) => return Err(Error::WorkLimit),/' crates/svg/src/draw.rs
 }
 plant_svg_specificity_ignored() {
   # Of two rules the later wins, however little its selector says.
@@ -471,9 +471,13 @@ plant_svg_gradient_links_unbounded() {
 plant_svg_gradient_ends_lost() {
   sed -i 's/^        let ends = \[whole(mixed(first)), whole(mixed(last))\];$/        let ends = [whole(mixed(last)), whole(mixed(last))];/' crates/svg/src/gradient.rs
 }
+plant_svg_link_called_damage() {
+  # A sound drawing that links to a picture beside it is called damaged.
+  sed -i '/^fn address/,/^}/s/return Ok(Err(Missing::LEFT_OUT))/return Ok(Err(Missing::DAMAGED))/' crates/svg/src/image.rs
+}
 plant_svg_undrawn_in_silence() {
   # A picture that cannot be had is left out, and the drawing called whole.
-  sed -i '/^        let Some((width, height)) = own else {$/,/^        };$/s/self\.complete = false;/self.complete \&= true;/' crates/svg/src/image.rs
+  sed -i '/^        let (width, height) = match self\.own_size/,/^        };$/s/self\.missing\.add(missing);/self.missing.add(missing.when(false));/' crates/svg/src/image.rs
 }
 plant_svg_clip_loops() {
   sed -i 's/^        if self\.within\.contains(&clip) {$/        if self.within.contains(\&clip) \&\& self.within.len() > 99 {/' crates/svg/src/apart.rs
@@ -492,7 +496,7 @@ plant_svg_fonts_sought_for_nothing() {
 }
 plant_svg_missing_letters_in_silence() {
   # A letter no font has is left out, and the picture is called whole.
-  sed -i 's/^        self\.complete = false;\n        Ok(own\.map/&/;/^        if let Some(found) = glyph(self, other) {$/,/^        Ok(own/s/^        self\.complete = false;$/        self.complete \&= true;/' crates/svg/src/text.rs
+  sed -i '/^        if let Some(found) = glyph(self, other) {$/,/^        Ok(own/s/^        self\.missing\.add(Missing::LEFT_OUT);$/        self.missing.add(Missing::NOTHING);/' crates/svg/src/text.rs
 }
 plant_svg_matrix_costs_as_one() {
   # A filter's matrix of thousands of cells is charged as none.

@@ -1,6 +1,7 @@
 //! The drawing as a tree of elements, built from the XML's events.
 
 use crate::keys::{Key, key};
+use crate::missing::Missing;
 use crate::{Error, Limits, push};
 use paranoid_vector::Meter;
 use paranoid_xml::{Kind, Namespace, Options, Reader, Start};
@@ -152,8 +153,8 @@ pub(crate) struct Document<'a> {
     pub(crate) texts: Vec<Cow<'a, str>>,
     /// The text of each style sheet.
     pub(crate) sheets: Vec<Cow<'a, str>>,
-    /// Whether the file was read to its end without an error.
-    pub(crate) complete: bool,
+    /// Why the file was not read to its end.
+    pub(crate) missing: Missing,
 }
 
 impl<'a> Document<'a> {
@@ -164,7 +165,7 @@ impl<'a> Document<'a> {
             ids: Vec::new(),
             texts: Vec::new(),
             sheets: Vec::new(),
-            complete: true,
+            missing: Missing::NOTHING,
         };
         let options = Options {
             limits: paranoid_xml::Limits {
@@ -197,10 +198,16 @@ impl<'a> Document<'a> {
             let event = match reader.next_event() {
                 Ok(Some(event)) => event,
                 Ok(None) => return Ok(()),
-                Err(paranoid_xml::Error::OutOfMemory) => return Err(Error::OutOfMemory),
-                Err(paranoid_xml::Error::WorkLimit) => return Err(Error::WorkLimit),
-                Err(_) => {
-                    self.complete = false;
+                Err(error) => {
+                    self.missing.add(match error {
+                        paranoid_xml::Error::Limit { .. } => Missing::LIMITED,
+                        paranoid_xml::Error::Unsupported(_) => Missing::LEFT_OUT,
+                        paranoid_xml::Error::Syntax { .. }
+                        | paranoid_xml::Error::Unfinished
+                        | paranoid_xml::Error::UnknownEntity { .. } => Missing::DAMAGED,
+                        paranoid_xml::Error::OutOfMemory => return Err(Error::OutOfMemory),
+                        paranoid_xml::Error::WorkLimit => return Err(Error::WorkLimit),
+                    });
                     return Ok(());
                 }
             };
@@ -208,7 +215,7 @@ impl<'a> Document<'a> {
                 Kind::Start(start) => {
                     meter.spend(ELEMENT_WORK)?;
                     if self.elements.len() >= limits.max_elements {
-                        self.complete = false;
+                        self.missing.add(Missing::LIMITED);
                         return Ok(());
                     }
                     open = Some(self.element(&start, open)?);
@@ -222,7 +229,7 @@ impl<'a> Document<'a> {
                     } else if let Some(parent) = open.filter(|&i| self.may_hold_text(i)) {
                         meter.spend(ELEMENT_WORK)?;
                         if self.elements.len() >= limits.max_elements {
-                            self.complete = false;
+                            self.missing.add(Missing::LIMITED);
                             return Ok(());
                         }
                         push(&mut self.texts, text)?;

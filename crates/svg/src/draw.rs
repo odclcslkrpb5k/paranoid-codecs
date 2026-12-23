@@ -7,6 +7,7 @@ use crate::css::{Given, Sheet};
 use crate::document::{Document, Tag};
 use crate::fonts::Fonts;
 use crate::keys::{ByKey, Key};
+use crate::missing::Missing;
 use crate::paint::Ink;
 use crate::shapes::shape;
 use crate::style::{Paint, Stage, Style, is_spoken};
@@ -81,7 +82,7 @@ pub(crate) struct Drawing<'s> {
     pub(crate) layers: Vec<Canvas>,
     /// The elements `use` is bringing in, one within the other.
     used: Vec<usize>,
-    pub(crate) complete: bool,
+    pub(crate) missing: Missing,
     /// Pictures that filters keep while others within them are done.
     pub(crate) held: usize,
     /// Pictures read, to be drawn again.
@@ -203,8 +204,9 @@ fn render_metered(
         within: Vec::new(),
         held: 0,
         pictures: VecDeque::new(),
-        complete: document.complete && text.problem.is_none(),
+        missing: document.missing,
     };
+    drawing.missing.add(Missing::DAMAGED.when(text.problem.is_some()));
     push(&mut drawing.layers, canvas)?;
     let [left, top, right, bottom] =
         letter.map_or([0.0, 0.0, own_width, own_height], |letter| letter.frame);
@@ -230,7 +232,7 @@ fn render_metered(
     match result {
         Ok(()) => {}
         // What was drawn before is shown.
-        Err(Error::WorkLimit) => drawing.complete = false,
+        Err(Error::WorkLimit) => drawing.missing.add(Missing::LIMITED),
         Err(error) => return Err(error),
     }
     // (Layers left open by an error are put down as they are.)
@@ -244,14 +246,15 @@ fn render_metered(
     let samples = canvas.straight(&mut last)?;
     meter.spent = meter.spent.saturating_add(last.spent);
     let raster = Raster::new(picture, Channels::RGBA, samples).map_err(|_e| Error::OutOfMemory)?;
-    Ok(Image { raster, complete: drawing.complete })
+    let missing = drawing.missing;
+    Ok(Image { raster, complete: missing.is_nothing(), missing })
 }
 
 impl<'s> Drawing<'s> {
     /// Draws one element alone, where it stands in the document.
     fn letter(&mut self, place: &Place<'s, '_>, letter: &Letter<'_>) -> Result<(), Error> {
         let Some(element) = self.document.find(letter.name) else {
-            self.complete = false;
+            self.missing.add(Missing::LEFT_OUT);
             return Ok(());
         };
         let mut inner = *place;
@@ -333,7 +336,7 @@ impl<'s> Drawing<'s> {
             return Ok(());
         };
         if around.depth >= self.limits.max_depth {
-            self.complete = false;
+            self.missing.add(Missing::LIMITED);
             return Ok(());
         }
         let given = self.given.of(i, &mut self.meter)?;
@@ -577,7 +580,7 @@ impl<'s> Drawing<'s> {
 
     fn symbol(&mut self, i: usize, around: &Place<'s, '_>) -> Result<(), Error> {
         if around.depth >= self.limits.max_depth {
-            self.complete = false;
+            self.missing.add(Missing::LIMITED);
             return Ok(());
         }
         let given = self.given.of(i, &mut self.meter)?;
@@ -677,7 +680,7 @@ impl<'s> Drawing<'s> {
         match outline {
             Ok(outline) => Ok(Some(outline)),
             Err(paranoid_vector::Error::TooLarge) => {
-                self.complete = false;
+                self.missing.add(Missing::LIMITED);
                 Ok(None)
             }
             Err(error) => Err(error.into()),
