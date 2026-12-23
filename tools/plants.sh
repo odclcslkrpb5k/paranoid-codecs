@@ -280,6 +280,13 @@ plant_lzw_string_shifted() {
   # A string's place in the output is one byte late.
   sed -i 's/^        start = out\.pos;$/        start = out.pos.wrapping_add(1);/' crates/lzw/src/lib.rs
 }
+plant_qoi_colours_misplaced() {
+  # A colour seen is kept where another is looked for.
+  sed -i 's/^            \.wrapping_add(a\.wrapping_mul(11));$/            .wrapping_add(a.wrapping_mul(13));/' crates/qoi/src/lib.rs
+}
+plant_qoi_cut_file_called_whole() {
+  sed -i 's/^        let Some(&first) = data\.next() else { return false };$/        let Some(\&first) = data.next() else { return data.as_slice().is_empty() };/' crates/qoi/src/lib.rs
+}
 plant_webp_level_nought_smoothed() {
   # A lossy frame that says its edges are not smoothed is smoothed by what its parts say.
   sed -i 's/^\( *\)if level == 0 {$/\1if level < 0 {/' crates/webp/src/lossy.rs

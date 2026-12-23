@@ -146,6 +146,11 @@ place, duration, dispose and blend. A file cut short gives the rows it has. Deci
 Conformance: libwebp through `tools/reference/webp.c`: its own 131 test files (fetched by commit into the build
 image), 246 pictures its encoder makes in 82 ways, and animations. Every byte of every frame equal.
 
+### 4.1l paranoid-qoi (C11, 2026-12-23)
+
+The first of Cartouche's small formats. Equal to the format's own decoder (`tools/reference/qoi.c`, its header by
+commit in the build image) on pictures of every kind its encoder makes and on bytes at random.
+
 ### 4.1e paranoid-ccitt (C7, 2026-12-21)
 
 Group 3, one- and two-dimensional, and Group 4 fax data to packed rows, 1 for black, for Mainsheet's
@@ -431,3 +436,4 @@ photo: 50 → 47 (50).
 | C8 | TIFF, in place of the `tiff` crate in Cartouche | done (2026-12-21): §4.1f; adoption is Cartouche's |
 | C9 | SVG, with an XML parser for the whole family (owner, 2026-12-21); where it lives is open | next |
 | C10 | WebP, in place of `image-webp` in Cartouche | decoder done (2026-12-22): §4.1k; Cartouche to take it |
+| C11 | Cartouche's small formats: QOI, PNM, TGA, BMP, ICO | QOI done (2026-12-23): §4.1l |

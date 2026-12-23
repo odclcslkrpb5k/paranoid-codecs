@@ -9,6 +9,7 @@ paranoid-lzw
 paranoid-png
 paranoid-gif
 paranoid-webp
+paranoid-qoi
 paranoid-ccitt
 paranoid-tiff
 paranoid-xml

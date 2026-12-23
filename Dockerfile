@@ -93,6 +93,13 @@ RUN : paranoid-codecs-dev \
  && chmod -R a+rX /opt/webp-tests \
  && rm -rf /tmp/webp
 
+# QOI's own encoder and decoder (MIT), the reference of paranoid-qoi's tests: one header, by commit.
+RUN : paranoid-codecs-dev \
+ && mkdir /opt/qoi \
+ && curl -fsSL -o /opt/qoi/qoi.h https://raw.githubusercontent.com/phoboslab/qoi/ffb2d2cb74a1de60819b21b939f7209aa53e91c1/qoi.h \
+ && echo "7de6fca1a285b1c20d38f2723dec8b774eb9f144edb9710800a95feeea09375a  /opt/qoi/qoi.h" | sha256sum -c - \
+ && chmod -R a+rX /opt/qoi
+
 # Unicode's own test of the bidirectional algorithm (Unicode licence), for paranoid-unicode.
 RUN : paranoid-codecs-dev \
  && mkdir /opt/unicode \

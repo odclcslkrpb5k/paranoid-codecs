@@ -17,6 +17,7 @@ default-members = [
     "crates/tiff",
     "crates/unicode",
     "crates/vector",
+    "crates/qoi",
     "crates/webp",
     "crates/xml",
 ]
@@ -40,6 +41,7 @@ paranoid-lzw = { path = "crates/lzw" }
 paranoid-png = { path = "crates/png" }
 paranoid-gif = { path = "crates/gif" }
 paranoid-webp = { path = "crates/webp" }
+paranoid-qoi = { path = "crates/qoi" }
 paranoid-ccitt = { path = "crates/ccitt" }
 paranoid-tiff = { path = "crates/tiff" }
 paranoid-xml = { path = "crates/xml" }

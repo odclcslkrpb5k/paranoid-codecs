@@ -81,6 +81,8 @@ png_in_place_wrong_row_above|tests|samples differ
 png_in_place_stale_rows|tests|damaged_image_data_decodes_to_where_it_breaks_and_says_so
 png_strip_first_row_clobbered|tests|samples differ
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
+qoi_colours_misplaced|tests|FAIL .* paranoid-qoi::conformance
+qoi_cut_file_called_whole|tests|FAIL .* a_file_cut_short_is_shown
 webp_level_nought_smoothed|tests|FAIL .* libwebps_own_files
 webp_corners_smoothed_wide|tests|FAIL .* paranoid-webp::conformance
 webp_guess_off_by_one|tests|FAIL .* paranoid-webp::conformance

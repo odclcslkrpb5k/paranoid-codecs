@@ -34,6 +34,7 @@ Each crate's folder has a README describing the crate and justifying the decisio
   on request.
 - **[`paranoid-webp`](crates/webp/README.md)**: WebP images, lossy and lossless, with alpha and animation, equal to
   libwebp's output.
+- **[`paranoid-qoi`](crates/qoi/README.md)**: QOI images, equal to the reference decoder's output.
 - **[`paranoid-vector`](crates/vector/README.md)**: not a codec either: paths, strokes and dashes to
   antialiased coverage, for the SVG renderer.
 - **[`paranoid-svg`](crates/svg/README.md)**: SVG to pixels: shapes, strokes, styles, gradients, clipping
