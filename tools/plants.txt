@@ -91,6 +91,7 @@ pnm_levels_not_rounded|tests|FAIL .* paranoid-pnm::conformance
 pnm_cut_file_called_whole|tests|FAIL .* a_file_cut_short_is_shown
 qoi_colours_misplaced|tests|FAIL .* paranoid-qoi::conformance
 qoi_cut_file_called_whole|tests|FAIL .* a_file_cut_short_is_shown
+webp_frames_past_the_end|tests|FAIL .* frames_may_own_their_data
 webp_level_nought_smoothed|tests|FAIL .* libwebps_own_files
 webp_corners_smoothed_wide|tests|FAIL .* paranoid-webp::conformance
 webp_guess_off_by_one|tests|FAIL .* paranoid-webp::conformance

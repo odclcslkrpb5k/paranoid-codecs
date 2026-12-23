@@ -23,7 +23,7 @@ paranoid-qoi::conformance 2
 paranoid-qoi::decode 3
 paranoid-qoi::meter 1
 paranoid-webp::conformance 3
-paranoid-webp::decode 13
+paranoid-webp::decode 14
 paranoid-webp::meter 1
 paranoid-inflate::generated 2
 paranoid-inflate::inflate 30

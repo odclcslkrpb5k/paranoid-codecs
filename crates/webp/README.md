@@ -18,6 +18,8 @@ while let Some(frame) = frames.next_frame()? {   // each frame's own pixels, pla
 Lossless images; lossy ones, with alpha beside them compressed or not; animations. Of an animation `decode` gives
 the first frame where it stands. Putting frames on each other is the caller's, as for GIF and PNG.
 
+`Frames` holds its data as any `AsRef<[u8]>`: a slice, or an `Arc<[u8]>` for a player that keeps it.
+
 ## Decisions
 
 - **libwebp's pixels, byte for byte.** `tests/conformance.rs` holds every frame equal to libwebp's: its own 131 test

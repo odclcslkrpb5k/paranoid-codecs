@@ -56,6 +56,8 @@ pub(crate) struct File<'a> {
     pub(crate) first: Piece<'a>,
     /// All chunks.
     pub(crate) rest: &'a [u8],
+    /// Where they end in the file.
+    pub(crate) end: usize,
 }
 
 /// A lossless image's own size, and whether it says it has alpha.
@@ -115,6 +117,7 @@ impl<'a> File<'a> {
             animation: None,
             first: nothing,
             rest: chunks,
+            end: chunks.len().saturating_add(head.len()),
         };
         if &name != b"VP8X" {
             file.first = Piece::find(chunks).ok_or(Error::Truncated)?;

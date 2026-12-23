@@ -450,3 +450,43 @@ fn a_still_picture_has_one_frame_whatever_lies_beside_it() {
     assert!(frames.next_frame().unwrap().is_some());
     assert_eq!(frames.next_frame(), Ok(None));
 }
+
+/// What a viewer keeps while an animation plays: nothing in it borrows.
+struct Player {
+    frames: Frames<std::sync::Arc<[u8]>>,
+}
+
+#[test]
+fn frames_may_own_their_data() {
+    let frame = |x: u8, colour: [u32; 4], time: u8| {
+        let own = plain(6, 4, colour)[12..].to_vec();
+        let head = [x / 2, 0, 0, 0, 0, 0, 5, 0, 0, 3, 0, 0, time, 0, 0, 0];
+        chunk(*b"ANMF", &[&head[..], &own].concat())
+    };
+    let mut data = riff(&[
+        chunk(*b"VP8X", &[0x12, 0, 0, 0, 9, 0, 0, 3, 0, 0]),
+        chunk(*b"ANIM", &[1, 2, 3, 4, 5, 0]),
+        frame(0, [1, 2, 3, 128], 40),
+        // (Of an odd length, so a byte comes after it.)
+        chunk(*b"none", &[7; 5]),
+        frame(4, [4, 5, 6, 255], 50),
+        frame(2, [7, 8, 9, 0], 60),
+    ]);
+    // What is past the end the file says it has is none of it, though it looks like a frame.
+    data.extend(frame(0, [9, 9, 9, 255], 70));
+    let still = plain(6, 4, [1, 2, 3, 128]);
+    for (data, count) in [(data, 3), (still, 1)] {
+        let mut player =
+            Player { frames: Frames::new(data.clone().into(), Limits::default()).unwrap() };
+        assert_eq!(player.frames.info(), &probe(&data, Limits::default()).unwrap());
+        let mut lent = Frames::new(&data, Limits::default()).unwrap();
+        let mut seen = Vec::new();
+        while let Some(frame) = player.frames.next_frame().unwrap() {
+            assert_eq!(lent.next_frame().unwrap().as_ref(), Some(&frame));
+            seen.push((frame.x, frame.duration));
+        }
+        assert_eq!(player.frames.next_frame(), Ok(None));
+        assert_eq!(seen.len(), count);
+        assert!(count == 1 || seen == [(0, 40), (4, 50), (2, 60)], "{seen:?}");
+    }
+}

@@ -191,6 +191,10 @@ impl Limits {
 pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
     let file = File::read(data)?;
     limits.allow(file.size)?;
+    about(&file)
+}
+
+fn about(file: &File<'_>) -> Result<Info, Error> {
     let owned = |part: Option<&[u8]>| -> Result<Option<Vec<u8>>, Error> {
         let Some(part) = part else { return Ok(None) };
         let mut own = Vec::new();
@@ -317,36 +321,49 @@ fn picture(
 }
 
 /// The frames of an animation in turn; of a still picture, that one.
-pub struct Frames<'a> {
-    file: File<'a>,
-    /// Where the next begins.
-    rest: &'a [u8],
+///
+/// It holds its data as any `D: AsRef<[u8]>`: a borrowed slice, or an owner such as `Arc<[u8]>`, so that a
+/// viewer can keep an animation for as long as it plays.
+pub struct Frames<D> {
+    data: D,
+    info: Info,
+    /// Where the chunks end, and how many bytes before that the next begins.
+    end: usize,
+    left: usize,
     still: bool,
     limits: Limits,
     meter: Meter,
 }
 
-impl fmt::Debug for Frames<'_> {
+impl<D> fmt::Debug for Frames<D> {
+    /// The data is left out: it may be megabytes.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Frames").field("left", &self.rest.len()).finish_non_exhaustive()
+        f.debug_struct("Frames").field("left", &self.left).finish_non_exhaustive()
     }
 }
 
-impl<'a> Frames<'a> {
+impl<D: AsRef<[u8]>> Frames<D> {
     /// # Errors
     /// As [`probe`].
-    pub fn new(data: &'a [u8], limits: Limits) -> Result<Self, Error> {
-        let file = File::read(data)?;
+    pub fn new(data: D, limits: Limits) -> Result<Self, Error> {
+        let file = File::read(data.as_ref())?;
         limits.allow(file.size)?;
-        let still = file.animation.is_none();
+        let info = about(&file)?;
+        let (end, left, still) = (file.end, file.rest.len(), file.animation.is_none());
         let meter = Meter { spent: 0, max: limits.max_work };
-        Ok(Self { rest: file.rest, file, still, limits, meter })
+        Ok(Self { data, info, end, left, still, limits, meter })
+    }
+
+    /// What [`probe`] says of the file.
+    #[must_use]
+    pub fn info(&self) -> &Info {
+        &self.info
     }
 
     /// How large all of it is.
     #[must_use]
     pub fn size(&self) -> (u32, u32) {
-        self.file.size
+        (self.info.width, self.info.height)
     }
 
     /// The work done so far.
@@ -360,16 +377,18 @@ impl<'a> Frames<'a> {
     /// # Errors
     /// As [`decode`], for a frame of which nothing can be shown: the one after it may be asked for.
     pub fn next_frame(&mut self) -> Result<Option<Frame>, Error> {
+        let (data, size) = (self.data.as_ref(), (self.info.width, self.info.height));
         if self.still {
             // (Frames that a picture which is no animation has beside it are none of it.)
-            (self.still, self.rest) = (false, &[]);
-            let image = picture(&self.file.first, self.file.size, 4, self.limits, &mut self.meter)?;
+            (self.still, self.left) = (false, 0);
+            let image = picture(&File::read(data)?.first, size, 4, self.limits, &mut self.meter)?;
             let (dispose, blend) = (Dispose::Keep, Blend::Source);
             return Ok(Some(Frame { x: 0, y: 0, image, duration: 0, dispose, blend }));
         }
-        let mut all = container::Pieces { rest: self.rest, size: self.file.size };
+        let rest = data.get(self.end.saturating_sub(self.left)..self.end).unwrap_or_default();
+        let mut all = container::Pieces { rest, size };
         let found = all.next();
-        self.rest = all.rest;
+        self.left = all.rest.len();
         let Some(found) = found else { return Ok(None) };
         let image = picture(&found.piece, found.size, 4, self.limits, &mut self.meter)?;
         let (x, y) = found.at;

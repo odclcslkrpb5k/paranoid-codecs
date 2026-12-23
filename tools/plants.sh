@@ -317,6 +317,10 @@ plant_qoi_colours_misplaced() {
 plant_qoi_cut_file_called_whole() {
   sed -i 's/^        let Some(&first) = data\.next() else { return false };$/        let Some(\&first) = data.next() else { return data.as_slice().is_empty() };/' crates/qoi/src/lib.rs
 }
+plant_webp_frames_past_the_end() {
+  # The frames are looked for from the wrong place: bytes past the end the file says it has count.
+  sed -i 's/^            end: chunks\.len()\.saturating_add(head\.len()),$/            end: data.len(),/' crates/webp/src/container.rs
+}
 plant_webp_level_nought_smoothed() {
   # A lossy frame that says its edges are not smoothed is smoothed by what its parts say.
   sed -i 's/^\( *\)if level == 0 {$/\1if level < 0 {/' crates/webp/src/lossy.rs
