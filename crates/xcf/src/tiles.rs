@@ -2,6 +2,7 @@
 
 use crate::file::{Colours, Document, Layer, Number, Packing, Reader};
 use crate::{Error, Meter, many};
+use paranoid_pixels::from_half;
 
 /// A tile's side.
 pub(crate) const SIDE: usize = 64;
@@ -194,12 +195,9 @@ impl Document<'_> {
             }
             Number::Word => each!(u16, 2, |v: u16| f32::from(v) / 65_535.0),
             Number::Long => each!(u32, 4, |v: u32| to_single(f64::from(v) / 4_294_967_295.0)),
-            Number::Half => each!(u16, 2, from_half),
-            Number::Float => each!(f32, 4, |v: f32| if v.is_finite() { v } else { 0.0 }),
-            Number::Double => each!(f64, 8, |v: f64| {
-                let v = to_single(v);
-                if v.is_finite() { v } else { 0.0 }
-            }),
+            Number::Half => each!(u16, 2, |v: u16| finite(from_half(v))),
+            Number::Float => each!(f32, 4, finite),
+            Number::Double => each!(f64, 8, |v: f64| finite(to_single(v))),
         }
     }
 
@@ -328,6 +326,11 @@ fn colour<T: Copy + Default>(own: &[T], full: T) -> ([T; 3], T) {
     }
 }
 
+/// (What is endless or no number is nothing.)
+fn finite(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
 fn to_single(v: f64) -> f32 {
     #[expect(
         clippy::as_conversions,
@@ -336,18 +339,6 @@ fn to_single(v: f64) -> f32 {
     )]
     let v = v as f32;
     v
-}
-
-/// A number of 16 bits (IEEE 754's binary16).
-fn from_half(v: u16) -> f32 {
-    let (exponent, part) = (u32::from(v.wrapping_shr(10) & 31), u32::from(v & 0x3FF));
-    let size = match exponent {
-        0 => f32::from(v & 0x3FF) / 16_777_216.0,
-        // (What is endless or no number is nothing.)
-        31 => 0.0,
-        _ => f32::from_bits(exponent.wrapping_add(112).wrapping_shl(23) | part.wrapping_shl(13)),
-    };
-    if v & 0x8000 == 0 { size } else { -size }
 }
 
 /// Undoes GIMP's runs: all first bytes of a tile's pixels, then all second, and so on. How many bytes it had.

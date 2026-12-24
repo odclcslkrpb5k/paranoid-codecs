@@ -103,6 +103,7 @@ dependencies = [
  "miniz_oxide",
  "paranoid-bmp",
  "paranoid-ccitt",
+ "paranoid-exr",
  "paranoid-font",
  "paranoid-gif",
  "paranoid-hdr",
@@ -123,6 +124,14 @@ dependencies = [
  "paranoid-webp",
  "paranoid-xcf",
  "paranoid-xml",
+]
+
+[[package]]
+name = "paranoid-exr"
+version = "0.1.0"
+dependencies = [
+ "paranoid-inflate",
+ "paranoid-pixels",
 ]
 
 [[package]]

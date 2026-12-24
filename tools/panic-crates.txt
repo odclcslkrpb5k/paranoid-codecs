@@ -18,6 +18,7 @@ paranoid-raw
 paranoid-psd
 paranoid-xcf
 paranoid-hdr
+paranoid-exr
 paranoid-ccitt
 paranoid-tiff
 paranoid-xml

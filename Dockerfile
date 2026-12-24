@@ -172,6 +172,12 @@ dabd5e74521a6980156be9fd4b88d0c37b0fe4d0e0e6f5c12db8cffff1b76297 raf https://raw
 d142a23aca836053ed53e9ce3cb3ed2d434541d734d71a94a6eefadcd08bd31b rw2 https://raw.pixls.us/getfile.php/7008/nice/Panasonic%20-%20DMC-LX7%20-%201:1.RW2
 EOF
 
+# OpenEXR's own library: the reference of paranoid-exr's tests, and the encoder that makes their files.
+RUN : paranoid-codecs-dev \
+ && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
+ && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" libopenexr-dev \
+ && rm -rf /var/lib/apt/lists/*
+
 # Per-run caches live in the bind-mounted tree (gitignored), so the container runs as the host
 # user and nothing is shared between copies of the tree (TS-8).
 ENV CODECS_DEV_CONTAINER=1 CARGO_HOME=/work/.cache/cargo

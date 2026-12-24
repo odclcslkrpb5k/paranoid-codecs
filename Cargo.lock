@@ -195,6 +195,15 @@ name = "paranoid-codecs-lint-canary"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-exr"
+version = "0.1.0"
+dependencies = [
+ "paranoid-inflate",
+ "paranoid-pixels",
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-font"
 version = "0.1.0"
 dependencies = [

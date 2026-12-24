@@ -7,6 +7,9 @@ paranoid-ccitt::meter 1
 paranoid-gif::conformance 2
 paranoid-gif::decode 15
 paranoid-gif::meter 1
+paranoid-exr::conformance 3
+paranoid-exr::decode 8
+paranoid-exr::meter 1
 paranoid-hdr::conformance 1
 paranoid-hdr::decode 6
 paranoid-hdr::meter 1
@@ -46,7 +49,7 @@ paranoid-jpeg::memory 1
 paranoid-jpeg::meter 1
 paranoid-lzw::model 3
 paranoid-lzw::lzw 12
-paranoid-pixels::light 4
+paranoid-pixels::light 5
 paranoid-pixels::pyramid 9
 paranoid-png::conformance 4
 paranoid-png::decode 16

@@ -285,6 +285,24 @@ plant_png_refused_work_counted() {
   # What the PNG in an icon asked for and did not get counts as done, so nothing is left for a smaller one.
   sed -i 's/^            self\.max = self\.spent;$/            self.spent = spent;/' crates/png/src/lib.rs
 }
+plant_exr_lost_places_not_searched() {
+  # A file whose list of places was never written is shown as nothing.
+  sed -i 's/^        let mut at = self\.document\.pieces;$/        let mut at = usize::MAX;/' crates/exr/src/paint.rs
+}
+plant_exr_alpha_left_in() {
+  sed -i 's|^            let by = if a > 0\.0 \&\& a < 1\.0 { 1\.0 / a } else { 1\.0 };$|            let by = if a > 0.0 \&\& a < 0.0 { 1.0 / a } else { 1.0 };|' crates/exr/src/paint.rs
+}
+plant_exr_wave_always_small() {
+  # Values of all 16 bits are unwaved as if they had fewer.
+  sed -i 's/^            if count <= 1 << 14 {$/            if count <= 1 << 17 {/' crates/exr/src/piz.rs
+}
+plant_exr_runs_of_nothing_ignored() {
+  sed -i 's/^            at = at\.saturating_add(if count == 0 { 64 } else { count });$/            at = at.saturating_add(count.max(1));/' crates/exr/src/dwa.rs
+}
+plant_exr_layer_before_picture() {
+  # A layer is shown though a later part has the picture itself.
+  sed -i 's/^            if let Some(own) = colours(&part\.channels, b"") {$/            if let Some(own) = named(part, meter)? {/' crates/exr/src/paint.rs
+}
 plant_hdr_run_digits_forgotten() {
   # Each run is counted by itself, and long ones, which are said in several digits, come out short.
   sed -i 's/^            shift = shift\.saturating_add(8);$/            shift = shift.saturating_add(0);/' crates/hdr/src/rows.rs

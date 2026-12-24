@@ -185,6 +185,20 @@ impl Shade {
     }
 }
 
+/// A number of 16 bits (IEEE 754's binary16).
+#[must_use]
+pub fn from_half(v: u16) -> f32 {
+    let size = u32::from(v & 0x7FFF).wrapping_shl(13);
+    let sign = u32::from(v & 0x8000).wrapping_shl(16);
+    if v & 0x7C00 == 0x7C00 {
+        // Endless, or no number.
+        return f32::from_bits(sign | 0x7F80_0000 | size);
+    }
+    // (Exponents begin elsewhere: two to the power of 112 apart. The least numbers come right too.)
+    let v = f32::from_bits(size) * f32::from_bits(0x7780_0000);
+    f32::from_bits(v.to_bits() | sign)
+}
+
 /// Where the colours of a picture are, as x and y of CIE 1931: red, green, blue, and white.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Primaries(pub [[f32; 2]; 4]);
@@ -261,19 +275,38 @@ impl Primaries {
         Some((turned(scaled(rows, much)), white))
     }
 
+    /// How much each colour has to do with how light it is: they are 1 together. (Those of sRGB, if these are no
+    /// colours.)
+    #[must_use]
+    pub fn luma(self) -> [f32; 3] {
+        let own = self.to_xyz().map(|(all, _)| {
+            let [_, light, _] = nearest(all);
+            light
+        });
+        own.unwrap_or([0.2126, 0.7152, 0.0722])
+    }
+
     /// From XYZ to these colours: a row for each. `None` if they are no colours.
     #[must_use]
     pub fn from_xyz(self) -> Option<[[f32; 3]; 3]> {
         Some(nearest(inverse(self.to_xyz()?.0)?))
     }
 
-    /// What makes light of these colours that of sRGB's: a row for each of its three. White stays white. `None`
+    /// What makes light of these colours that of sRGB's: a row for each of its three. White stays white, but
+    /// where they are X, Y and Z, as such a picture says itself what its white is. `None`
     /// if there is nothing to do, or these are no colours.
     #[must_use]
     pub fn to_srgb(self) -> Option<[[f32; 3]; 3]> {
-        let near = |(a, b): (&f32, &f32)| (a - b).abs() < 1e-3;
-        if self.0.iter().flatten().zip(Self::SRGB.0.iter().flatten()).all(near) {
+        let is = |other: &[[f32; 2]]| {
+            let pairs = self.0.iter().flatten().zip(other.iter().flatten());
+            pairs.into_iter().all(|(a, b)| (a - b).abs() < 1e-3)
+        };
+        if is(&Self::SRGB.0) {
             return None;
+        }
+        // Where the colours are X, Y and Z themselves, each colour is one the eye sees, and so is white.
+        if is(&[[1.0, 0.0], [0.0, 1.0], [0.0, 0.0]]) {
+            return Self::SRGB.from_xyz();
         }
         let ((from, white), (to, white2)) = (self.to_xyz()?, Self::SRGB.to_xyz()?);
         let (seen, seen2) = (EYE.map(|row| dot(row, white)), EYE.map(|row| dot(row, white2)));

@@ -98,6 +98,11 @@ png_in_place_stale_rows|tests|damaged_image_data_decodes_to_where_it_breaks_and_
 png_strip_first_row_clobbered|tests|samples differ
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
 png_refused_work_counted|tests|FAIL .* (work_is_charged_before_the_decode|a_png_that_costs_too_much)
+exr_lost_places_not_searched|tests|FAIL .* pieces_are_found_wherever_they_are
+exr_alpha_left_in|tests|FAIL .* the_picture_is_that_of_no_layer_or_else_of_the_first
+exr_wave_always_small|tests|FAIL .* paranoid-exr::conformance
+exr_runs_of_nothing_ignored|tests|FAIL .* paranoid-exr::conformance
+exr_layer_before_picture|tests|FAIL .* the_picture_is_that_of_no_layer_or_else_of_the_first
 hdr_run_digits_forgotten|tests|FAIL .* paranoid-hdr::
 hdr_cut_row_shown|tests|FAIL .* a_damaged_file_is_shown_as_far_as_it_goes
 light_no_number_is_white|tests|FAIL .* paranoid-pixels::light

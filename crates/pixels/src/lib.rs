@@ -20,7 +20,7 @@
 mod light;
 mod pyramid;
 
-pub use light::{Light, Look, Primaries, Shade};
+pub use light::{Light, Look, Primaries, Shade, from_half};
 pub use pyramid::{Pyramid, halve};
 
 use std::fmt;

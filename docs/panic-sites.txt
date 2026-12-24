@@ -23,6 +23,11 @@
 #   Builder::spawn_scoped returns it, and the bands run on the caller's thread.
 paranoid-ccitt: <paranoid_ccitt::Decoder>::begin_row -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::finish -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-exr: <alloc::raw_vec::RawVec<(paranoid_exr::unpack::Plane, usize)>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::dwa::How>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::dwa::Rule>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::head::Channel>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::head::Part>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-font: <alloc::raw_vec::RawVec<([u8; 4], paranoid_font::truetype::Span)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-font: <alloc::raw_vec::RawVec<(paranoid_font::truetype::CmapKind, paranoid_font::truetype::Span)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-font: <alloc::raw_vec::RawVec<(u16, paranoid_font::cff::Stack)>>::grow_one -> alloc::raw_vec::handle_error

@@ -1,6 +1,6 @@
 //! Light: to bytes as sRGB has them, brighter and softer, and colours that are not sRGB's.
 
-use paranoid_pixels::{Channels, Light, Look, Primaries, Shade, Size};
+use paranoid_pixels::{Channels, Light, Look, Primaries, Shade, Size, from_half};
 
 /// What sRGB says, worked out as it is written.
 fn written(light: f64) -> f64 {
@@ -61,6 +61,13 @@ fn colours_that_are_not_srgbs() {
     for row in aces.to_srgb().unwrap_or_default() {
         assert!((row.iter().sum::<f32>() - 1.0).abs() < 1e-4, "{row:?}");
     }
+    // X, Y and Z are what they are: sRGB's white is not as much of each.
+    let third = 1.0 / 3.0;
+    let xyz = Primaries([[1.0, 0.0], [0.0, 1.0], [0.0, 0.0], [third, third]]).to_srgb();
+    let known = [[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.204, 1.057]];
+    for (a, b) in xyz.unwrap_or_default().iter().flatten().zip(known.iter().flatten()) {
+        assert!((a - b).abs() < 1e-3, "{xyz:?}");
+    }
     for bad in [0.0, f32::NAN, 1e30, 0.3] {
         assert_eq!(Primaries([[bad; 2]; 4]).to_srgb(), None, "{bad}");
     }
@@ -81,4 +88,23 @@ fn a_picture_of_light_is_one_to_show() {
     let clear = [1.0, 0.0, 0.5, 0.5, 0.0, 1.0, 9.0, 7.0];
     assert_eq!(of(Channels::RGBA, &clear), Some(vec![255, 0, 188, 128, 0, 255, 255, 255]));
     assert_eq!(of(Channels::RGB, &[1.0; 5]), None);
+}
+
+#[test]
+fn halves_are_what_they_are_written_to_be() {
+    for v in 0..=u16::MAX {
+        let (exponent, part) = (i32::from(v >> 10 & 31), f32::from(v & 0x3FF));
+        let size = match exponent {
+            0 => part * 2f32.powi(-24),
+            31 if part > 0.0 => f32::NAN,
+            31 => f32::INFINITY,
+            _ => (1024.0 + part) * 2f32.powi(exponent - 25),
+        };
+        let expected = if v & 0x8000 == 0 { size } else { -size };
+        let found = from_half(v);
+        assert!(
+            found.to_bits() == expected.to_bits() || found.is_nan() && expected.is_nan(),
+            "{v}"
+        );
+    }
 }
