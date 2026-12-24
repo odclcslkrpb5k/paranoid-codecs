@@ -4,7 +4,7 @@
 # The planted bugs of tools/plants.txt, one function each, run at the top of a copy of the tree by the
 # standard's prove-checks (TS-5). A plant changes a value by arithmetic no lint can reason about,
 # keeps its line as rustfmt would have it, and keeps bindings used: one that fails at an earlier
-# step proves nothing. Definitions only: this file is sourced.
+# step proves nothing (./dev tools/plant-try NAME says so in seconds). Definitions only: this file is sourced.
 
 # --- structure -----------------------------------------------------------------------------
 plant_unsafe_call() {
@@ -298,11 +298,12 @@ plant_dds_smaller_sizes_flat() {
   sed -i 's/^            at\.saturating_add(own\.saturating_mul(deep))$/            at.saturating_add(own.saturating_mul(deep.min(1)))/' crates/dds/src/lib.rs
 }
 plant_exr_lost_places_not_searched() {
-  # A file whose list of places was never written is shown as nothing.
-  sed -i 's/^        let mut at = self\.document\.pieces;$/        let mut at = usize::MAX;/' crates/exr/src/paint.rs
+  # A file whose list of places was never written is searched from the wrong place, and shown as nothing.
+  sed -i 's/^        let mut at = self\.document\.pieces;$/        let mut at = self.document.pieces.saturating_mul(2);/' crates/exr/src/paint.rs
 }
 plant_exr_alpha_left_in() {
-  sed -i 's|^            let by = if a > 0\.0 \&\& a < 1\.0 { 1\.0 / a } else { 1\.0 };$|            let by = if a > 0.0 \&\& a < 0.0 { 1.0 / a } else { 1.0 };|' crates/exr/src/paint.rs
+  # What is mixed with alpha is mixed once more, and not taken out.
+  sed -i 's|a < 1\.0 { 1\.0 / a }|a < 1.0 { 1.0 * a }|' crates/exr/src/paint.rs
 }
 plant_exr_wave_always_small() {
   # Values of all 16 bits are unwaved as if they had fewer.
@@ -319,20 +320,20 @@ plant_hdr_run_digits_forgotten() {
   # Each run is counted by itself, and long ones, which are said in several digits, come out short.
   sed -i 's/^            shift = shift\.saturating_add(8);$/            shift = shift.saturating_add(0);/' crates/hdr/src/rows.rs
 }
-plant_hdr_cut_row_shown() {
-  # A row of which only some colours are there is shown in those.
-  sed -i 's/^    if which == 3 { usize::MAX } else { 0 }$/    if which > 0 { usize::MAX } else { 0 }/' crates/hdr/src/rows.rs
+plant_hdr_cut_row_keeps_last() {
+  # A row that is cut short is shown with how bright the one before it was.
+  sed -i 's/^        \*pixel = \[0; 4\];$/        pixel[0] = 0;/' crates/hdr/src/rows.rs
 }
 plant_light_no_number_is_white() {
-  sed -i 's/^        let much = |v: f32| if v > 0\.0 {/        let much = |v: f32| if !(v <= 0.0) {/' crates/pixels/src/light.rs
+  sed -i 's/(v \* self\.by)\.min(BRIGHTEST) } else { 0\.0 };$/(v * self.by).min(BRIGHTEST) } else { 1.0 };/' crates/pixels/src/light.rs
 }
 plant_light_white_moves() {
-  # Colours of another white are not brought to that of sRGB.
-  sed -i 's|^        let adapted = times(inverse(EYE)?, scaled(EYE, \[r2 / r, g2 / g, b2 / b\]));$|        let adapted = times(inverse(EYE)?, scaled(EYE, [r2 / r2, g2 / g, b2 / b]));|' crates/pixels/src/light.rs
+  # Colours of another white are brought away from that of sRGB.
+  sed -i 's|scaled(EYE, \[r2 / r, g2 / g, b2 / b\])|scaled(EYE, [r / r2, g / g2, b / b2])|' crates/pixels/src/light.rs
 }
 plant_xcf_lowest_layer_in_its_mode() {
-  # The lowest layer is put on nothing in its own mode, and most modes then leave nothing of it.
-  sed -i 's/^            let first = std::mem::replace(bare, false);$/            let first = std::mem::take(\&mut false);/' crates/xcf/src/paint.rs
+  # Every layer is taken for the lowest, which is shown as it is, and no mode is used.
+  sed -i 's/^            let first = std::mem::replace(bare, false);$/            let first = std::mem::replace(bare, true);/' crates/xcf/src/paint.rs
 }
 plant_xcf_mask_not_used() {
   sed -i 's/^                11 => masked = value != Some(0),$/                11 => masked = value == Some(2),/' crates/xcf/src/file.rs

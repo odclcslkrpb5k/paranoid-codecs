@@ -82,7 +82,10 @@ fn other_colours_are_brought_to_srgbs() {
 #[test]
 fn a_damaged_file_is_shown_as_far_as_it_goes() {
     for packing in [Packing::None, Packing::Old, Packing::New] {
-        let data = file("-Y 9 +X 40", 40, &light(360, 5), packing);
+        // (No long runs: a row like the one before it would hide what is left of that.)
+        let mut pixels = light(100_000, 5);
+        pixels.dedup();
+        let data = file("-Y 9 +X 40", 40, &pixels[..360], packing);
         let start = data.windows(4).position(|own| own == b" 40\n").unwrap() + 4;
         let (whole, _) = decode_light(&data, Limits::default()).unwrap();
         for len in 0..data.len() {

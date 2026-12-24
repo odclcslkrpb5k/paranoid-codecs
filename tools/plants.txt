@@ -107,7 +107,7 @@ exr_wave_always_small|tests|FAIL .* paranoid-exr::conformance
 exr_runs_of_nothing_ignored|tests|FAIL .* paranoid-exr::conformance
 exr_layer_before_picture|tests|FAIL .* the_picture_is_that_of_no_layer_or_else_of_the_first
 hdr_run_digits_forgotten|tests|FAIL .* paranoid-hdr::
-hdr_cut_row_shown|tests|FAIL .* a_damaged_file_is_shown_as_far_as_it_goes
+hdr_cut_row_keeps_last|tests|FAIL .* a_damaged_file_is_shown_as_far_as_it_goes
 light_no_number_is_white|tests|FAIL .* paranoid-pixels::light
 light_white_moves|tests|FAIL .* colours_that_are_not_srgbs
 xcf_lowest_layer_in_its_mode|tests|FAIL .* every_file_is_as_gimp_shows_it

@@ -31,6 +31,8 @@ fn brighter_and_softer() {
         shade(0.0, false).colour([0.5, 1.0, 6.0])
     );
     assert_eq!(shade(f32::NAN, false).colour([0.5; 3]), shade(0.0, false).colour([0.5; 3]));
+    let odd = shade(0.0, true).colour([f32::NAN, -1.0, 0.0]);
+    assert_eq!(odd, [0; 3]);
     // As it is up to a half; from there on less and less, never white, and the brighter the lighter.
     let (soft, hard) = (shade(0.0, true), shade(0.0, false));
     assert_eq!(soft.colour([0.1, 0.3, 0.5]), hard.colour([0.1, 0.3, 0.5]));

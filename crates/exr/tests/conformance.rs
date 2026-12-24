@@ -61,6 +61,14 @@ fn rows_of_every_packing() {
 }
 
 #[test]
+fn more_values_than_14_bits_have() {
+    // PIZ has another wavelet for them, which takes many pixels in one piece that are all different.
+    let spec = "4 1500 40 0 0 0 fff B,G,R";
+    let far = far(spec, &openexr(&["write", spec], &[]));
+    assert!(far <= 1e-6, "{far}");
+}
+
+#[test]
 fn tiles_of_every_packing() {
     let kinds = [("h", "B,G,R"), ("ffhf", "A,B,G,R")];
     check(&["130 70 5 3 64", "100 90 -7 0 13", "20 300 0 0 256"], &kinds);

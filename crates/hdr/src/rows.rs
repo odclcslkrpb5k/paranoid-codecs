@@ -33,7 +33,7 @@ pub(crate) fn unpack(rest: &mut &[u8], row: &mut [[u8; 4]]) -> usize {
 }
 
 fn apart(rest: &mut &[u8], row: &mut [[u8; 4]]) -> usize {
-    // What a cut row lacks is not of any colour yet: without exponents there is no light.
+    // (Exponents come last, so of a row that is cut before them nothing is seen.)
     for pixel in row.iter_mut() {
         *pixel = [0; 4];
     }
@@ -43,11 +43,11 @@ fn apart(rest: &mut &[u8], row: &mut [[u8; 4]]) -> usize {
         let mut slots = row.iter_mut().filter_map(|pixel| pixel.get_mut(which));
         let len = slots.size_hint().1.unwrap_or(0);
         while known < len {
-            let Some((&count, after)) = rest.split_first() else { return known.min(done(which)) };
+            let Some((&count, after)) = rest.split_first() else { return known };
             *rest = after;
             // More than 128: so many less 128 of the same. Else so many as they are.
             if count > 128 {
-                let Some((&v, after)) = rest.split_first() else { return known.min(done(which)) };
+                let Some((&v, after)) = rest.split_first() else { return known };
                 *rest = after;
                 let count = usize::from(count & 127);
                 slots.by_ref().take(count).for_each(|slot| *slot = v);
@@ -58,17 +58,12 @@ fn apart(rest: &mut &[u8], row: &mut [[u8; 4]]) -> usize {
                 own.iter().zip(slots.by_ref()).for_each(|(&v, slot)| *slot = v);
                 known = known.saturating_add(own.len());
                 if own.len() < usize::from(count) || count == 0 {
-                    return known.min(done(which));
+                    return known;
                 }
             }
         }
     }
     known.min(row.len())
-}
-
-/// Whether what is known of a row is of use when it ends in this one of its four parts: only in the last.
-fn done(which: usize) -> usize {
-    if which == 3 { usize::MAX } else { 0 }
 }
 
 /// Pixels one after the other, where one of 1, 1, 1 is so many of the one before.

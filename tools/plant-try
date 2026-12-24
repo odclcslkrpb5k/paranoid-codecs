@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# A quick try of planted bugs (tools/plants.sh) before prove-checks, which takes minutes to begin and has
+# the last word: each is put into a copy of the tree, and then format, clippy and the tests of the first
+# crate it changes are run. It finds the plants that fail before any test is run, and prove nothing.
+#   ./dev tools/plant-try NAME...
+# Exit status 1 if one is not caught by a test.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_DIR="$PWD/.cache/plant-try-target"
+copy=.cache/plant-try
+missed=0
+
+try() {
+  local name=$1 crate
+  rm -rf "$copy"
+  mkdir -p "$copy"
+  tar c --exclude=./.cache --exclude=./.git . | tar x -C "$copy"
+  cd "$copy"
+  # shellcheck source=/dev/null
+  source tools/plants.sh
+  "plant_$name"
+  crate=$({ diff -rq --exclude=.cache --exclude=.git ../.. . || true; } | grep -om1 'crates/[a-z0-9]*' | head -n 1) || true
+  if [[ -z "$crate" ]]; then
+    printf 'NOTHING  %s changes no crate\n' "$name"
+    return 1
+  fi
+  crate="paranoid-${crate#crates/}"
+  if ! cargo fmt --all --check >/dev/null 2>&1; then
+    printf 'FORMAT   %s\n' "$name"
+    return 1
+  fi
+  if ! cargo clippy --quiet --package "$crate" --all-targets -- -D warnings >try.log 2>&1; then
+    printf 'CLIPPY   %s: %s\n' "$name" "$(grep -m1 '^error' try.log)"
+    return 1
+  fi
+  if cargo nextest run --no-fail-fast --package "$crate" >try.log 2>&1; then
+    printf 'MISSED   %s\n' "$name"
+    return 1
+  fi
+  printf 'caught   %s: %s\n' "$name" "$(grep -E '^ *FAIL ' try.log | grep -oE '[a-z_0-9]+$' | sort -u | tr '\n' ' ')"
+}
+
+for name in "$@"; do
+  (try "$name") || missed=1
+done
+exit "$missed"

@@ -10,7 +10,7 @@ paranoid-gif::meter 1
 paranoid-dds::conformance 4
 paranoid-dds::decode 7
 paranoid-dds::meter 1
-paranoid-exr::conformance 3
+paranoid-exr::conformance 4
 paranoid-exr::decode 8
 paranoid-exr::meter 1
 paranoid-hdr::conformance 1
