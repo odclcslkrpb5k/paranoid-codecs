@@ -285,6 +285,18 @@ plant_png_refused_work_counted() {
   # What the PNG in an icon asked for and did not get counts as done, so nothing is left for a smaller one.
   sed -i 's/^            self\.max = self\.spent;$/            self.spent = spent;/' crates/png/src/lib.rs
 }
+plant_dds_solid_squares_clear() {
+  # The colours of BC2 and BC3 may be nothing, as BC1's may.
+  sed -i 's/^    let between = if first > second || solid {$/    let between = if first > second || !solid {/' crates/dds/src/blocks.rs
+}
+plant_dds_ends_share_no_bit() {
+  # Each end of BC7's second way has a bit of its own, and not each two.
+  sed -i 's/^                if i == 1 \&\& way\.more == More::Each {$/                if i == 1 \&\& way.more != More::None {/' crates/dds/src/blocks.rs
+}
+plant_dds_smaller_sizes_flat() {
+  # A volume's layers are not counted before its next size.
+  sed -i 's/^            at\.saturating_add(own\.saturating_mul(deep))$/            at.saturating_add(own.saturating_mul(deep.min(1)))/' crates/dds/src/lib.rs
+}
 plant_exr_lost_places_not_searched() {
   # A file whose list of places was never written is shown as nothing.
   sed -i 's/^        let mut at = self\.document\.pieces;$/        let mut at = usize::MAX;/' crates/exr/src/paint.rs

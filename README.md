@@ -34,6 +34,7 @@ Each crate's folder has a README describing the crate and justifying the decisio
   on request.
 - **[`paranoid-webp`](crates/webp/README.md)**: WebP images, lossy and lossless, with alpha and animation, equal to
   libwebp's output.
+- **[`paranoid-dds`](crates/dds/README.md)**: DirectDraw surfaces (DDS): BC1 to BC7 and all plain kinds, in any of the sizes a file has.
 - **[`paranoid-exr`](crates/exr/README.md)**: OpenEXR pictures (EXR), as light or as pictures to show.
 - **[`paranoid-hdr`](crates/hdr/README.md)**: Radiance pictures (HDR, RGBE), as light or as pictures to show.
 - **[`paranoid-xcf`](crates/xcf/README.md)**: GIMP's files (XCF): the layers put together as GIMP shows them, with every version, precision and mode.

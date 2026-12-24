@@ -114,7 +114,8 @@ const KNEE: f32 = 0.5;
 const BRIGHTEST: f32 = 1e30;
 
 /// Light, from as it is stored in sRGB.
-fn to_light(v: f32) -> f32 {
+#[must_use]
+pub fn to_light(v: f32) -> f32 {
     if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
 }
 

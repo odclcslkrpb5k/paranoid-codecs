@@ -178,6 +178,14 @@ RUN : paranoid-codecs-dev \
  && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" libopenexr-dev \
  && rm -rf /var/lib/apt/lists/*
 
+# bcdec (public domain or MIT): the reference of paranoid-dds's tests, a header fetched by commit.
+RUN : paranoid-codecs-dev \
+ && mkdir /opt/bcdec && cd /opt/bcdec \
+ && curl -fsSL --retry 3 -O \
+      https://raw.githubusercontent.com/iOrange/bcdec/80859ed3b7afb1c527a2a99d70c61457bea72d0c/bcdec.h \
+ && echo "134520764d96f70a27db814173616c89ad85db95fbd3328417c7a8c77e7ca189  bcdec.h" | sha256sum -c - \
+ && chmod -R a+rX /opt/bcdec
+
 # Per-run caches live in the bind-mounted tree (gitignored), so the container runs as the host
 # user and nothing is shared between copies of the tree (TS-8).
 ENV CODECS_DEV_CONTAINER=1 CARGO_HOME=/work/.cache/cargo
