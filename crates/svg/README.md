@@ -31,7 +31,7 @@ which characters each font has, or stop after so many questions a drawing.
 | | |
 |---|---|
 | Now | paths and basic shapes, fill, stroke, dashes; gradients; patterns; markers; clip paths, masks, blending; filters; PNG, JPEG, GIF and SVG images in `data:` addresses; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; text in both directions and from top to bottom, along paths too, in variable and coloured fonts; style sheets, `style`, `important`; colours of CSS 3 and 4 |
-| Next | Phags-pa; gradients round a point in coloured fonts |
+| Next | Phags-pa |
 
 The scoreboard is resvg's own test suite: 1820 small drawings, each with its picture
 (`tests/suite.rs`). `tests/suite-not-yet.txt` lists those that wait for a later stage;

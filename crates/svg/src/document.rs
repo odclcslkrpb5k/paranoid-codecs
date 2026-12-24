@@ -84,6 +84,7 @@ tags! {
     Stop "stop"
     Style "style"
     Svg "svg"
+    SweepGradient "sweepGradient"
     Switch "switch"
     Symbol "symbol"
     Text "text"

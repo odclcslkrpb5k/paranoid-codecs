@@ -306,6 +306,31 @@ fn nothing_outside_the_file_is_looked_for_and_damage_is_said() {
     assert!(!image.complete && row(&image, 0, 3) == "rr.");
 }
 
+/// What paranoid-font writes for a letter coloured round a point; SVG has none such.
+#[test]
+fn colours_go_round_a_point() {
+    let of = |more: &str| {
+        draw(&format!(
+            "<sweepGradient id='g' gradientUnits='userSpaceOnUse' cx='20' cy='20' {more}>\
+             <stop offset='0' stop-color='#000'/><stop offset='1' stop-color='#fff'/>\
+             </sweepGradient><rect {ALL} fill='url(#g)'/>"
+        ))
+    };
+    // A little past each quarter of a turn: to the right, below, to the left, above.
+    let around =
+        |image: &Image| [(39, 20), (19, 39), (0, 19), (20, 0)].map(|(x, y)| at(image, x, y)[0]);
+    let near = |found: [u8; 4], expected: [u8; 4], what: &str| {
+        let far = found.iter().zip(expected).any(|(a, b)| a.abs_diff(b) > 3);
+        assert!(!far, "{what}: {found:?}, not {expected:?}");
+    };
+    near(around(&of("x1='0' x2='1'")), [1, 65, 129, 193], "all the way round");
+    near(around(&of("x1='1' x2='0'")), [254, 190, 126, 62], "the other way");
+    near(around(&of("x1='.25' x2='.75'")), [0, 2, 129, 255], "half of it");
+    near(around(&of("x1='0' x2='.5' spreadMethod='repeat'")), [2, 130, 2, 130], "twice");
+    near(around(&of("x1='0' x2='.5' spreadMethod='reflect'")), [2, 130, 253, 125], "and back");
+    near(around(&of("x1='.4' x2='.4'")), [0, 0, 255, 255], "at once");
+}
+
 #[test]
 fn a_jpeg_in_four_inks_has_their_colours() {
     // Cyan 133, magenta 138, yellow 143 and black 148, as Adobe stores them: how much is not there.

@@ -407,6 +407,7 @@ impl<'s> Drawing<'s> {
             | Tag::RadialGradient
             | Tag::Stop
             | Tag::Style
+            | Tag::SweepGradient
             | Tag::Symbol
             | Tag::TextPath
             | Tag::Tref

@@ -130,6 +130,10 @@ fn classes() -> Vec<(&'static str, String)> {
             format!("{radial}{}", many(60, "<rect width='100' height='100' fill='url(#r)'/>")),
         ),
         (
+            "a gradient round a point",
+            format!("<sweepGradient id='s' cx='.5' cy='.5'><stop/><stop offset='1' stop-color='red'/></sweepGradient>{}", many(60, "<rect width='100' height='100' fill='url(#s)'/>")),
+        ),
+        (
             "gradients on small shapes",
             format!("{linear}{}", many(10_000, "<rect width='1' height='1' fill='url(#l)'/>")),
         ),

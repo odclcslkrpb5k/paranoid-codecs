@@ -546,10 +546,17 @@ impl Writer<'_> {
                 ))?;
             }
             _ => {
-                // Round a point: there is none such in SVG. Its first colour stands for it.
-                self.complete = false;
-                stops.truncate(1);
-                self.write(format_args!("<linearGradient id='g{name}'"))?;
+                // Round a point, from one angle to another, in whole turns: an element of our own, which
+                // paranoid-svg knows and SVG does not.
+                let turns = |at| fraction(paint, at).map(|v| f64::midpoint(v, 1.0));
+                let (Some(from), Some(to)) = (turns(8), turns(10)) else { return Ok(false) };
+                self.write(format_args!(
+                    "<sweepGradient id='g{name}' cx='{}' cy='{}' x1='{}' x2='{}'",
+                    number(0),
+                    number(1),
+                    along(from, to, low),
+                    along(from, to, low + long),
+                ))?;
             }
         }
         self.write(format_args!(" gradientUnits='userSpaceOnUse' spreadMethod='{spread}'"))?;
@@ -560,7 +567,11 @@ impl Writer<'_> {
             self.colour("stop-color", entry, alpha)?;
             self.write(format_args!("/>"))?;
         }
-        let end = if kind == 6 || kind == 7 { "radialGradient" } else { "linearGradient" };
+        let end = match kind {
+            4 | 5 => "linearGradient",
+            6 | 7 => "radialGradient",
+            _ => "sweepGradient",
+        };
         self.write(format_args!("</{end}>"))?;
         Ok(true)
     }

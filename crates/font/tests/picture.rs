@@ -374,9 +374,15 @@ fn colours_and_gradients_have_the_paints_numbers() {
         &[1.0, 0.0, 0.0, 1.0, 30.0, 40.0],
         "both moved",
     );
-    // Round a point there is none in SVG: its first colour, and it is not whole.
-    let (text, whole) = written(&through(around(8, &[0, 0, 0, 0], two())));
-    assert!(!whole && text.matches("<stop").count() == 1);
+    // Round a point, from a quarter of a turn to three (angles are kept as so much of half a turn, less one):
+    // from the first stop to the last of them.
+    let within = stops(1, &[(0.25, 0, 1.0), (0.75, 2, 1.0)]);
+    let (text, whole) = written(&through(around(8, &[100, 200, -8192, 8192], within)));
+    assert!(whole && text.contains("</sweepGradient>") && text.contains("spreadMethod='repeat'"));
+    assert_eq!(text.matches("<stop").count(), 2);
+    for (name, expected) in [(" cx", 100.0), (" cy", 200.0), (" x1", 0.375), (" x2", 0.625)] {
+        near(&numbers(&text, name), &[expected], name);
+    }
 }
 
 #[test]

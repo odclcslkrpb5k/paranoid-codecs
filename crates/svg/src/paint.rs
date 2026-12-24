@@ -68,7 +68,10 @@ impl<'s> Drawing<'s> {
                 let server = self.document.find(id);
                 let tag = server.and_then(|i| self.document.elements.get(i)).map(|e| e.tag);
                 match (server, tag) {
-                    (Some(i), Some(Tag::LinearGradient | Tag::RadialGradient)) => {
+                    (
+                        Some(i),
+                        Some(Tag::LinearGradient | Tag::RadialGradient | Tag::SweepGradient),
+                    ) => {
                         let made = self.gradient(i, opacity, path, place)?;
                         if made.is_some() {
                             return Ok(made);
@@ -108,7 +111,8 @@ impl<'s> Drawing<'s> {
         while let Some(i) = next {
             self.meter.spend(LINK_WORK)?;
             let tag = self.document.elements.get(i).map(|e| e.tag);
-            let gradient = matches!(tag, Some(Tag::LinearGradient | Tag::RadialGradient));
+            let gradient =
+                matches!(tag, Some(Tag::LinearGradient | Tag::RadialGradient | Tag::SweepGradient));
             // (A gradient links to gradients, a pattern to patterns.)
             let first = links.first().map_or(tag, |link| link.tag);
             let alike = if gradient { first != Some(Tag::Pattern) } else { first == tag };
@@ -160,6 +164,11 @@ impl<'s> Drawing<'s> {
             // The x of its own space goes along the line, the y across it.
             let (dx, dy) = (to.x - from.x, to.y - from.y);
             (Shape::Linear, Transform::new([dx, dy, -dy, dx, from.x, from.y]))
+        } else if tag == Some(Tag::SweepGradient) {
+            // (Not SVG's: paranoid-font writes it for the letters of coloured fonts.)
+            let (from, to) = (length(Key::X1, Of::Both, "0"), length(Key::X2, Of::Both, "1"));
+            let (x, y) = (length(Key::Cx, Of::Width, "0"), length(Key::Cy, Of::Height, "0"));
+            (Shape::Sweep { from, to }, Transform::translate(x, y))
         } else {
             let centre =
                 Point::new(length(Key::Cx, Of::Width, "50%"), length(Key::Cy, Of::Height, "50%"));

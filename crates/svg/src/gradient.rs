@@ -32,6 +32,8 @@ pub(crate) enum Shape {
     Linear,
     /// From a circle at `focus` of radius `radius` to the one at the origin of radius 1.
     Radial { focus: Point, radius: f64 },
+    /// Round the origin, from one angle to another, in whole turns from x to y.
+    Sweep { from: f64, to: f64 },
 }
 
 #[derive(Debug)]
@@ -125,6 +127,7 @@ impl Gradient {
         match self.shape {
             Shape::Linear => 8,
             Shape::Radial { .. } => 16,
+            Shape::Sweep { .. } => 32,
         }
     }
 
@@ -137,6 +140,7 @@ impl Gradient {
             let t = match self.shape {
                 Shape::Linear => Some(p.x),
                 Shape::Radial { focus, radius } => between(p, focus, radius),
+                Shape::Sweep { from, to } => Some(round(p, from, to)),
             };
             p = Point::new(p.x + step.0, p.y + step.1);
             let Some(t) = t else { return [0; 4] };
@@ -153,6 +157,17 @@ impl Gradient {
             self.colours.get(place(t)).copied().unwrap_or_default()
         }
     }
+}
+
+/// How far round `p` is, of the way from one angle to another; past it, or before it, where they are one.
+fn round(p: Point, from: f64, to: f64) -> f64 {
+    let turn = p.y.atan2(p.x) / std::f64::consts::TAU;
+    let turn = if turn < 0.0 { turn + 1.0 } else { turn };
+    let long = to - from;
+    if long.abs() < 1e-9 {
+        return if turn < from { -1.0 } else { 2.0 };
+    }
+    (turn - from) / long
 }
 
 /// How far `p` is from the circle at `focus` of `radius` (0) to the unit circle (1): the greatest t whose
