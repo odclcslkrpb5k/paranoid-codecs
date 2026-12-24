@@ -201,12 +201,8 @@ impl Film {
             && f.origin == (0, 0)
             && (f.width, f.height) == (image.width, image.height);
         // (Noise is of single pixels, and too small to be seen so.)
-        let plain = !f.modular
-            && !f.patches
-            && !f.splines
-            && f.upsampling == 1
-            && f.halved == [(0, 0); 3]
-            && image.extras.is_empty();
+        let plain =
+            !f.modular && !f.patches && !f.splines && f.upsampling == 1 && image.extras.is_empty();
         alone && plain && w >= wide && h >= high
     }
 }

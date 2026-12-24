@@ -196,6 +196,8 @@ pub struct Frames<D> {
     way: Way,
     limits: Limits,
     work: Work,
+    /// The most each picture may take of it.
+    most: u64,
 }
 
 impl<D> fmt::Debug for Frames<D> {
@@ -220,7 +222,14 @@ impl<D: AsRef<[u8]>> Frames<D> {
         };
         let own = joined.as_deref().or_else(|| whole.get(place.clone())).unwrap_or_default();
         let film = Film::new(own, limits, &mut work)?;
-        Ok(Self { data, joined, place, film, way, limits, work })
+        Ok(Self { data, joined, place, film, way, limits, work, most: u64::MAX })
+    }
+
+    /// With a limit of work for each picture too, and not only for all of them together: a long film may then be allowed much,
+    /// and no picture of it more than one by itself would be.
+    #[must_use]
+    pub fn each_within(self, most: u64) -> Self {
+        Self { most, ..self }
     }
 
     /// The work done so far.
@@ -246,11 +255,17 @@ impl<D: AsRef<[u8]>> Frames<D> {
     fn read(&mut self) -> Result<Frame, Error> {
         let file = || self.data.as_ref().get(self.place.clone());
         let data = self.joined.as_deref().or_else(file).unwrap_or_default();
-        let mut shown = self.film.next(data, None, self.limits, &mut self.work)?;
-        let image = &self.film.image;
-        let duration = image.clock.map_or(0, |clock| clock.time(shown.duration));
-        draw::spots(&mut shown.layers, image, &mut self.work)?;
-        Ok(Frame { image: made(image, shown, self.way, &mut self.work)?, duration })
+        let allowed = self.work.0.min(self.most);
+        let mut work = Work(allowed);
+        let own = (|| {
+            let mut shown = self.film.next(data, None, self.limits, &mut work)?;
+            let image = &self.film.image;
+            let duration = image.clock.map_or(0, |clock| clock.time(shown.duration));
+            draw::spots(&mut shown.layers, image, &mut work)?;
+            Ok(Frame { image: made(image, shown, self.way, &mut work)?, duration })
+        })();
+        self.work.0 = self.work.0.saturating_sub(allowed.saturating_sub(work.0));
+        own
     }
 }
 

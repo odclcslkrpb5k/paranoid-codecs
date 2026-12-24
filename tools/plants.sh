@@ -350,11 +350,11 @@ plant_avif_bands_one_row_off() {
 }
 plant_avif_threads_for_frames_without_end() {
   # Threads are begun for every frame a grid says it has, be they 65,536.
-  sed -i 's/^    if all > MOST_EARLY { 1 } else { threads\.max(1) }$/    if all > MOST_EARLY.max(usize::MAX) { 1 } else { threads.max(1) }/' crates/avif/src/make.rs
+  sed -i 's/^    if all > MOST_EARLY { 1 } else { threads\.max(1) }$/    if all \/ 99 > MOST_EARLY { 1 } else { threads.max(1) }/' crates/avif/src/make.rs
 }
 plant_avif_threads_never_begun() {
   # There is never room for a thread: all is as it was, and takes as long as with one.
-  sed -i 's/^    if !room(others\.len()) {$/    if !room(others.len().max(usize::MAX)) {/' crates/avif/src/parallel.rs
+  sed -i 's/^    if !room(others\.len()) {$/    if !room(others.len()) || others.len() < 99 {/' crates/avif/src/parallel.rs
 }
 plant_avif_layers_unsaid() {
   # The least sharp layer of a picture is shown as if it were all of it.

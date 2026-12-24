@@ -108,6 +108,20 @@ fn pictures_that_move_are_read_as_far_as_they_go() {
     let (last, sound) = found.split_last().unwrap();
     assert!(!sound.is_empty() && sound == &whole[..sound.len()]);
     assert_eq!(*last, Err(Error::WorkLimit));
+    // One for each picture as well: as much as the dearest takes is enough for all, and less is not.
+    let mut frames = Frames::new(data.as_slice(), Way::Stored, limits).unwrap();
+    let mut costs = vec![frames.spent()];
+    while frames.next_frame().unwrap().is_some() {
+        costs.push(frames.spent());
+    }
+    let most = costs.windows(2).map(|two| two[1] - two[0]).max().unwrap();
+    for (allowed, enough) in [(most, true), (most - 1, false)] {
+        let mut frames =
+            Frames::new(data.as_slice(), Way::Stored, limits).unwrap().each_within(allowed);
+        let found = (0..whole.len()).find_map(|_| frames.next_frame().err());
+        assert_eq!(found, if enough { None } else { Some(Error::WorkLimit) });
+        assert!(frames.spent() <= limits.max_work);
+    }
 }
 
 #[test]
@@ -162,28 +176,46 @@ fn damage_anywhere_is_survived() {
 
 #[test]
 fn a_smaller_picture_is_an_eighth_and_the_same() {
-    let data = enc::file(Kind::Rgb, (203, 117), "-d 1");
+    for (kind, more) in [
+        (Kind::Rgb, "-d 1"),
+        // Of a JPEG, colours may have a half or a quarter of the samples.
+        (Kind::Jpeg("-sample 1x1"), ""),
+        (Kind::Jpeg("-sample 2x1"), ""),
+        (Kind::Jpeg("-sample 2x2"), ""),
+        (Kind::Jpeg("-sample 1x2 -progressive"), ""),
+    ] {
+        an_eighth(kind, more);
+    }
+}
+
+fn an_eighth(kind: Kind, more: &str) {
+    let data = enc::file(kind, (203, 117), more);
     let limits = Limits::default();
     let mut work = [0; 2];
     let whole = decode_metered(&data, Way::Stored, None, limits, &mut work[0]).unwrap();
     let small = decode_metered(&data, Way::Stored, Some((26, 15)), limits, &mut work[1]).unwrap();
-    assert!(small.missing.is_nothing() && work[1] * 3 < work[0], "{work:?}");
+    assert!(small.missing.is_nothing() && work[1] * 3 < work[0], "{kind:?} {work:?}");
     let size = small.raster.size();
     assert_eq!((size.width(), size.height()), (26, 15));
     // Each pixel is about the mean of those it stands for. (Of light, not of what is stored: near by that is the same.)
-    let mut sum = 0u32;
+    let (mut colours, mut light) = (0.0, 0.0);
     for (y, row) in small.raster.samples().chunks(26 * 3).take(14).enumerate() {
         for (x, pixel) in row.chunks(3).take(25).enumerate() {
-            for (c, own) in pixel.iter().enumerate() {
+            let off = [0, 1, 2].map(|c| {
                 let all = (0..64).map(|i| {
                     let at = ((y * 8 + i / 8) * 203 + x * 8 + i % 8) * 3 + c;
-                    u32::from(whole.raster.samples()[at])
+                    f64::from(whole.raster.samples()[at])
                 });
-                sum += (all.sum::<u32>() / 64).abs_diff((*own).into());
-            }
+                all.sum::<f64>() / 64.0 - f64::from(pixel[c])
+            });
+            colours += off.iter().map(|v| v.abs()).sum::<f64>() / 3.0;
+            light += (0.299 * off[0] + 0.587 * off[1] + 0.114 * off[2]).abs();
         }
     }
-    assert!(sum < 2 * 14 * 25 * 3, "{sum}");
+    // (How bright it is, is stored whole always. A colour stored with fewer samples has a mean only of 128 or 256 pixels.)
+    let most = if matches!(kind, Kind::Jpeg(told) if told != "-sample 1x1") { 4.5 } else { 1.0 };
+    let (light, colours) = (light / 350.0, colours / 350.0);
+    assert!(light < 0.5 && colours < most, "{kind:?}: {light} and {colours} off");
     // Not where more is wanted, nor where there is none.
     for (data, wanted) in
         [(&data, (27, 15)), (&enc::file(Kind::Grey, (203, 117), "-d 0"), (10, 10))]

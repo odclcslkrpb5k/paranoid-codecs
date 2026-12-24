@@ -30,7 +30,7 @@ a picture as the file says, so an Exif orientation is not to be applied again.
 - **`decode` shows the first picture** of a file that moves; `Info::plays` says that it does.
 - **`Frames` gives whole pictures,** with what stays from those before: how a file builds one from another is its own affair, and there
   are more ways than in GIF or WebP. It holds what later ones need, reads each when asked, and starts anew only as a new one. The
-  limit of work is for all of them, as one that plays for ever would otherwise have none. A picture that cannot be read is an error,
+  limit of work is for all of them, as one that plays for ever would otherwise have none; `each_within` sets one for each as well. A picture that cannot be read is an error,
   and the next may be asked for. Times are to the nearest millisecond; time codes are left out.
 - **A picture cut short is shown:** a progressive one is blurred, others lack their lower part or their colours. The same goes for a
   part that is damaged. `missing.damaged` says so. What is over the limits is refused whole.
@@ -44,7 +44,7 @@ a picture as the file says, so an Exif orientation is not to be applied again.
   are no part of what is seen.
 - **Alpha that is mixed in is taken out again,** and a colour is no brighter for that than white.
 - **A smaller picture** is the means of eight by eight pixels, which lossy files hold apart: ten times faster and more. It is only given
-  where that is all there is to the picture: one lossy frame, without other channels, patches or splines. Noise is left out of it.
+  where that is all there is to the picture: one lossy frame, without other channels, patches or splines; also one made from a JPEG whose colours have fewer samples. Noise is left out of it.
 - **The JPEG file** that one was made from is not made again; `jbrd` boxes are not read, nor Exif and other notes.
 - **Large, but not without end:** the limits are of pixels, and at most five samples for each are held for a frame.
 - **Checked against** libjxl 0.11.1 (`tests/conformance.rs`): the conformance suite's 27 files, and what `cjxl` makes in 100 ways, within

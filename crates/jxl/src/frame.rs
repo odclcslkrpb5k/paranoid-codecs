@@ -110,7 +110,7 @@ pub(crate) fn decode_small(
     *work = parts.work;
     let mut layers = Layers { colours: own?, extras: Vec::new() };
     let (w, h) = f.grid().size;
-    layers.colours.iter_mut().for_each(|plane| plane.cut(w.div_ceil(8), h.div_ceil(8)));
+    whole_colours(&mut layers.colours, f, (w.div_ceil(8), h.div_ceil(8)), work)?;
     colour::from_stored(&mut layers.colours, f.ycbcr, image, work)?;
     Ok(layers)
 }
@@ -547,6 +547,27 @@ fn strength(lossy: Option<&Lossy>, f: &Frame) -> Result<Strength, Error> {
     Ok(Strength::Blocks(all, lossy.blocks.0))
 }
 
+/// Cuts colours to a size, and makes those as large that were stored with fewer samples.
+fn whole_colours(
+    colours: &mut [Plane; 3],
+    f: &Frame,
+    (w, h): (usize, usize),
+    work: &mut Work,
+) -> Result<(), Error> {
+    for (plane, (hs, vs)) in colours.iter_mut().zip(f.halved) {
+        plane.cut(render::part(w, hs), render::part(h, vs));
+        if hs > 0 {
+            *plane = render::double(plane, true, work)?;
+            plane.cut(w, plane.h);
+        }
+        if vs > 0 {
+            *plane = render::double(plane, false, work)?;
+            plane.cut(w, h);
+        }
+    }
+    Ok(())
+}
+
 /// Filters, making it larger, and colours, in the order the format has them. Nothing, if it is not to be seen and what
 /// there is of it has been kept.
 fn shape(
@@ -559,17 +580,7 @@ fn shape(
     let Raw { mut layers, lossy, drawn } = raw;
     let grid = f.grid();
     let (w, h) = grid.size;
-    for (plane, (hs, vs)) in layers.colours.iter_mut().zip(f.halved) {
-        plane.cut(render::part(w, hs), render::part(h, vs));
-        if hs > 0 {
-            *plane = render::double(plane, true, work)?;
-            plane.cut(w, plane.h);
-        }
-        if vs > 0 {
-            *plane = render::double(plane, false, work)?;
-            plane.cut(w, h);
-        }
-    }
+    whole_colours(&mut layers.colours, f, (w, h), work)?;
     if let Some(weights) = &f.filter.gaborish {
         render::soften(&mut layers.colours, weights, work)?;
     }
