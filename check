@@ -100,6 +100,9 @@ shell_scripts() {
   return "$bad"
 }
 
+# The crates with the `threads` feature.
+threaded=(paranoid-jpeg paranoid-avif)
+
 # -D warnings does not cover clippy's own configuration warnings, nor cargo's manifest warnings,
 # so any warning in the output fails the step.
 clippy() {
@@ -107,8 +110,11 @@ clippy() {
   {
     cargo clippy --workspace --exclude paranoid-codecs-lint-canary --all-targets --locked \
       -- -D warnings 2>&1
-    # And with threads, the one optional feature (docs/plan.md §3).
-    cargo clippy -p paranoid-jpeg --features threads --all-targets --locked -- -D warnings 2>&1
+    # And with threads, the one optional feature (docs/plan.md §3): each crate by itself, as one's would turn on another's.
+    local name
+    for name in "${threaded[@]}"; do
+      cargo clippy -p "$name" --features threads --all-targets --locked -- -D warnings 2>&1
+    done
   } | tee "$log"
   if grep -q '^warning' "$log"; then
     printf 'clippy printed warnings (see above)\n'
@@ -138,9 +144,11 @@ tests() {
   rust-checks test-floor
   # Threads: decoding on them must change nothing but time (the threads test, which needs the
   # feature), and everything else must pass with it on too.
-  if in_scope paranoid-jpeg; then
-    cargo nextest run --locked --no-fail-fast -p paranoid-jpeg --features threads
-  fi
+  for name in "${threaded[@]}"; do
+    if in_scope "$name"; then
+      cargo nextest run --locked --no-fail-fast -p "$name" --features threads
+    fi
+  done
 }
 
 # The work meters against the clock (docs/plan.md §3): every class of input, ordinary and hostile,

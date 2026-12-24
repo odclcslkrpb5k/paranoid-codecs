@@ -332,9 +332,29 @@ plant_avif_turned_the_other_way() {
   # A quarter of a turn is with the clock.
   sed -i 's/^            b"irot" => self\.turns = u8::try_from(from\.small(1)? \& 3)\.ok()?,$/            b"irot" => self.turns = u8::try_from(from.small(1)?.wrapping_neg() \& 3).ok()?,/' crates/avif/src/file.rs
 }
+plant_threads_nobody_tests() {
+  # A crate has the feature, and the gate builds and tests it without.
+  sed -i 's/^threaded=(paranoid-jpeg paranoid-avif)$/threaded=(paranoid-jpeg)/' check
+}
 plant_avif_missing_cell_unsaid() {
   # A frame of a grid that cannot be read is left out, and nothing says so.
-  sed -i 's/^                    missing\.unread(error);$/                    missing.damage(width == 0);/' crates/avif/src/make.rs
+  sed -i 's/^\( *\)missing\.unread(error);$/\1missing.damage(width == 0);/' crates/avif/src/make.rs
+}
+plant_avif_early_whatever_it_cost() {
+  # A frame read on a thread is taken though there is less work left than it was.
+  sed -i 's/^        \*work <= limits\.max_work \&\& !why/        *work < u64::MAX \&\& !why/' crates/avif/src/make.rs
+}
+plant_avif_bands_one_row_off() {
+  # Each band of rows but the first begins with the row after its own.
+  sed -i 's/^            bands\.push((i\.saturating_mul(rows), out, false));$/            bands.push((i.saturating_mul(rows).saturating_add(i.min(1)), out, false));/' crates/avif/src/lib.rs
+}
+plant_avif_threads_for_frames_without_end() {
+  # Threads are begun for every frame a grid says it has, be they 65,536.
+  sed -i 's/^    if all > MOST_EARLY { 1 } else { threads\.max(1) }$/    if all > MOST_EARLY.max(usize::MAX) { 1 } else { threads.max(1) }/' crates/avif/src/make.rs
+}
+plant_avif_threads_never_begun() {
+  # There is never room for a thread: all is as it was, and takes as long as with one.
+  sed -i 's/^    if !room(others\.len()) {$/    if !room(others.len().max(usize::MAX)) {/' crates/avif/src/parallel.rs
 }
 plant_avif_layers_unsaid() {
   # The least sharp layer of a picture is shown as if it were all of it.

@@ -79,7 +79,7 @@ inflate_distance_unchecked|tests|a_reference_before_the_start_is_refused
 inflate_limit_ignored|tests|the_limit_stops_output_exactly_there|a_bomb_is_stopped_at_the_limit
 lzw_early_change_flipped|tests|early_change_decides_when_codes_widen
 lzw_bit_order_flipped|tests|gif_decodes_a_tutorials_frame
-threads_outside_their_module|clippy|threads only in crates/jpeg/src/parallel.rs
+threads_outside_their_module|clippy|threads only in src/parallel.rs of jpeg and avif
 alpha_bleeds|tests|a_transparent_pixels_colour_never_bleeds
 png_paeth_tie|tests|Paeth differs at row
 png_key_ignored|tests|samples differ
@@ -113,6 +113,10 @@ avif_unknown_unsaid|tests|FAIL .* what_is_not_known_is_said
 avif_turned_the_other_way|tests|FAIL .* pictures_are_cut_turned_and_mirrored
 avif_layers_unsaid|tests|FAIL .* a_picture_of_which_only_the_first_layer
 avif_missing_cell_unsaid|tests|FAIL .* a_grid_shows_the_frames_it_has
+avif_early_whatever_it_cost|tests|FAIL .* paranoid-avif::threads
+avif_bands_one_row_off|tests|FAIL .* paranoid-avif::threads
+avif_threads_never_begun|tests|FAIL .* each_job_is_done_on_a_thread_of_its_own
+avif_threads_for_frames_without_end|tests|FAIL .* no_thread_is_begun_for_each_of_many
 av1_two_colours_wide|tests|FAIL .* copied_blocks_and_palettes
 av1_damage_unsaid|tests|FAIL .* a_frame_cut_short_is_shown_as_far_as_it_goes
 av1_end_not_seen|tests|FAIL .* paranoid-av1::decode
@@ -175,6 +179,7 @@ tiff_bytes_read_for_nothing|tests|work_is_charged_for_every_strip
 tiff_missing_strip_unnoticed|tests|a_file_cut_short_shows_what_is_there
 bytes_pushed_unreserved|panic sites (reviewed inventory)|new: .*paranoid_tiff::planted -> alloc::raw_vec::handle_error
 crate_without_panic_list|structure|paranoid-tiff is not listed
+threads_nobody_tests|structure|check: paranoid-avif is not among the crates with threads
 lzw_table_cleared_whole|work meters (release timing)|20 000 one-pixel images: .* an ordinary image
 tiff_palette_in_planes|tests|FAIL .* every_depth_and_arrangement_of_samples
 scope_forgets_dependents|scope rules|scope: lzw affects

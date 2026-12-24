@@ -74,6 +74,18 @@ for dir in crates/*/; do
   grep -qxF "$name" tools/panic-crates.txt || bad "tools/panic-crates.txt: $name is not listed"
 done
 
+# 1f. Every product crate that can run threads is linted, tested and listed with them too: a build without the feature
+#     has none of that code, so nothing would say that it was never looked at.
+for dir in crates/*/; do
+  dir=${dir%/}
+  is_fixture "$dir" && continue
+  grep -qE '^threads = ' "$dir/Cargo.toml" || continue
+  name=$(sed -nE 's/^name = "([^"]+)"$/\1/p' "$dir/Cargo.toml" | head -n1)
+  grep -qE "^threaded=\((.* )?$name( .*)?\)$" check || bad "check: $name is not among the crates with threads"
+  grep -qxF "$name features=threads" tools/panic-crates.txt ||
+    bad "tools/panic-crates.txt: $name features=threads is not listed"
+done
+
 # 2. Every external requirement is an exact `=` pin (TC-3).
 awk '
   /^\[workspace\.dependencies\]$/ { deps = 1; next }

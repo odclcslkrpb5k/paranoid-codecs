@@ -119,16 +119,78 @@ impl Made {
         meter: &mut Meter<'_>,
     ) -> Result<(Picture, Missing), Error> {
         match self {
-            Self::Frame(id) => frame(file, *id, meter),
+            Self::Frame(id) => frame(file, *id, None, meter),
             Self::Grid(cells) => cells.picture(file, meter),
         }
     }
 }
 
-fn frame(file: &File<'_>, id: u32, meter: &mut Meter<'_>) -> Result<(Picture, Missing), Error> {
+/// The most frames of a grid that threads are begun for. To begin one takes some 30 microseconds, which no limit counts, and a
+/// file of 500 bytes may have a grid of 65,536 frames that are not there: 1.2 seconds on three threads, and 1 millisecond on
+/// one (found by fuzzing, 2026-12-24). As many as this take 30 milliseconds at most; with frames of 512 by 512 they are 268
+/// megapixels, more than the limits allow unless they are raised.
+const MOST_EARLY: usize = 1024;
+
+/// How many frames of so many to read at once.
+fn at_once(all: usize, threads: usize) -> usize {
+    if all > MOST_EARLY { 1 } else { threads.max(1) }
+}
+
+/// A frame read before its turn: what came of it, and the work it was.
+type Early = (Result<Picture, paranoid_av1::Error>, u64);
+
+/// Reads frames at once, each on a thread. What cannot be read so, for want of room or whatever it is, is left to be read in
+/// its turn, which then says why.
+fn early(file: &File<'_>, ids: &[Option<u32>], meter: &Meter<'_>) -> Vec<Option<Early>> {
+    let (mut found, mut jobs) = (Vec::new(), Vec::new());
+    let count = ids.len();
+    if count < 2
+        || found.try_reserve_exact(count).is_err()
+        || jobs.try_reserve_exact(count).is_err()
+    {
+        return found;
+    }
+    found.resize_with(count, || None);
+    let mut limits = meter.frame_limits();
+    // (All that are held at once are no more than one may be.)
+    let threads = u64::try_from(count).unwrap_or(u64::MAX);
+    limits.max_pixels = limits.max_pixels.checked_div(threads).unwrap_or(0);
+    for (id, slot) in ids.iter().zip(&mut found) {
+        // (Its data is asked for again in its turn, and paid for then.)
+        let mut spent = *meter.spent;
+        let mut trial = Meter { spent: &mut spent, limits: meter.limits, threads: 1 };
+        let data = id.and_then(|id| file.data(id, &mut trial).ok());
+        jobs.push((data, slot));
+    }
+    crate::parallel::run(&mut jobs, |(data, slot)| {
+        if let Some((data, _)) = data {
+            let mut work = 0;
+            let own = paranoid_av1::decode_metered(data, limits, &mut work);
+            **slot = Some((own, work));
+        }
+    });
+    drop(jobs);
+    found
+}
+
+fn frame(
+    file: &File<'_>,
+    id: u32,
+    early: Option<Early>,
+    meter: &mut Meter<'_>,
+) -> Result<(Picture, Missing), Error> {
     let (data, whole) = file.data(id, meter)?;
-    let mut work = 0;
-    let found = paranoid_av1::decode_metered(&data, meter.frame_limits(), &mut work);
+    let limits = meter.frame_limits();
+    // (Read early, it had more work left to it, and less of all else. Work is paid for before it is done: if no limit was
+    // met, and there is still as much left as it was, it would be the same now.)
+    let early = early.filter(|(own, work)| {
+        let why = own.as_ref().map_or_else(|why| Some(*why), |own| own.more);
+        *work <= limits.max_work && !why.is_some_and(|why| Error::from(why).is_limit())
+    });
+    let (found, work) = early.unwrap_or_else(|| {
+        let mut work = 0;
+        (paranoid_av1::decode_metered(&data, limits, &mut work), work)
+    });
     meter.spend(work)?;
     let picture = found?;
     let mut missing = Missing::default();
@@ -148,45 +210,50 @@ impl Cells {
         let mut all: Option<(Picture, (u32, u32))> = None;
         let mut missing = Missing::default();
         let mut why = Error::Corrupt("a grid of nothing");
-        for (which, id) in (0..u32::MAX).zip(&self.items) {
-            let own = id.map(|id| {
-                // (The same frame may be in many places.)
-                frame(file, id, meter)
-            });
-            let own = match own.unwrap_or(Err(Error::Corrupt("a frame that is not there"))) {
-                Ok((own, less)) => {
-                    missing.join(less);
-                    own
-                }
-                Err(error) if error.is_limit() => return Err(error),
-                Err(error) => {
-                    missing.unread(error);
-                    why = error;
+        let mut places = 0..u32::MAX;
+        for ids in self.items.chunks(at_once(self.items.len(), meter.threads)) {
+            let mut early = early(file, ids, meter).into_iter();
+            for (id, which) in ids.iter().zip(&mut places) {
+                let early = early.next().flatten();
+                let own = id.map(|id| {
+                    // (The same frame may be in many places.)
+                    frame(file, id, early, meter)
+                });
+                let own = match own.unwrap_or(Err(Error::Corrupt("a frame that is not there"))) {
+                    Ok((own, less)) => {
+                        missing.join(less);
+                        own
+                    }
+                    Err(error) if error.is_limit() => return Err(error),
+                    Err(error) => {
+                        missing.unread(error);
+                        why = error;
+                        continue;
+                    }
+                };
+                let (all, size) = match &mut all {
+                    Some(all) => all,
+                    none => {
+                        let size = (own.width, own.height);
+                        none.insert((blank(&own, self.grid.filled(size))?, size))
+                    }
+                };
+                if own.format != all.format || (own.width, own.height) != *size {
+                    // (Each by itself may be sound.)
+                    missing.leave_out(true);
                     continue;
                 }
-            };
-            let (all, size) = match &mut all {
-                Some(all) => all,
-                none => {
-                    let size = (own.width, own.height);
-                    none.insert((blank(&own, self.grid.filled(size))?, size))
+                let place = (
+                    which.checked_rem(self.grid.across).unwrap_or(0),
+                    which.checked_div(self.grid.across).unwrap_or(0),
+                );
+                for (number, (to, from)) in (0..3u8).zip(all.planes.iter_mut().zip(&own.planes)) {
+                    let halved = if number > 0 { all.format.halved } else { (false, false) };
+                    let at = |place: u32, side: u32, halved: bool| {
+                        long(place.saturating_mul(side)).wrapping_shr(halved.into())
+                    };
+                    copy(to, from, (at(place.0, size.0, halved.0), at(place.1, size.1, halved.1)));
                 }
-            };
-            if own.format != all.format || (own.width, own.height) != *size {
-                // (Each by itself may be sound.)
-                missing.leave_out(true);
-                continue;
-            }
-            let place = (
-                which.checked_rem(self.grid.across).unwrap_or(0),
-                which.checked_div(self.grid.across).unwrap_or(0),
-            );
-            for (number, (to, from)) in (0..3u8).zip(all.planes.iter_mut().zip(&own.planes)) {
-                let halved = if number > 0 { all.format.halved } else { (false, false) };
-                let at = |place: u32, side: u32, halved: bool| {
-                    long(place.saturating_mul(side)).wrapping_shr(halved.into())
-                };
-                copy(to, from, (at(place.0, size.0, halved.0), at(place.1, size.1, halved.1)));
             }
         }
         let (all, _) = all.ok_or(why)?;
@@ -222,6 +289,17 @@ fn copy(to: &mut Layer, from: &Layer, (x, y): (usize, usize)) {
     for (row, own) in rows.zip(from.samples.chunks_exact(from.width.max(1))) {
         for (slot, &v) in row.iter_mut().skip(x).zip(own) {
             *slot = v;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn no_thread_is_begun_for_each_of_many_frames() {
+        // (It shows in no picture, only in how long a file of nothing takes.)
+        for (all, threads, wanted) in [(1024, 4, 4), (1025, 4, 1), (65_536, 4, 1), (12, 0, 1)] {
+            assert_eq!(super::at_once(all, threads), wanted, "{all} frames");
         }
     }
 }

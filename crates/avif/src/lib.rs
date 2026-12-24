@@ -21,6 +21,7 @@ mod colour;
 mod file;
 mod make;
 mod missing;
+mod parallel;
 mod put;
 
 pub use colour::Colours;
@@ -155,6 +156,8 @@ impl Default for Way {
 pub(crate) struct Meter<'w> {
     spent: &'w mut u64,
     limits: Limits,
+    /// How many frames may be read at once.
+    threads: usize,
 }
 
 impl Meter<'_> {
@@ -205,7 +208,7 @@ fn colours(said: &Said<'_>, format: paranoid_av1::Format) -> Colours {
 /// As [`Error`] says; the limits are applied as for [`decode`].
 pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
     let mut spent = 0;
-    let mut meter = Meter { spent: &mut spent, limits };
+    let mut meter = Meter { spent: &mut spent, limits, threads: 1 };
     let file = File::read(data, &mut meter)?;
     let made = Made::find(&file, file.main, &mut meter)?;
     let said = file.said(file.main, &mut meter)?;
@@ -224,7 +227,7 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
 /// As [`decode`], for what comes before the picture.
 pub fn profile(data: &[u8], limits: Limits) -> Result<Option<&[u8]>, Error> {
     let mut spent = 0;
-    let mut meter = Meter { spent: &mut spent, limits };
+    let mut meter = Meter { spent: &mut spent, limits, threads: 1 };
     let file = File::read(data, &mut meter)?;
     Ok(file.said(file.main, &mut meter)?.profile)
 }
@@ -247,8 +250,39 @@ pub fn decode_metered(
     limits: Limits,
     work: &mut u64,
 ) -> Result<Image, Error> {
+    metered(data, way, limits, work, 1)
+}
+
+/// [`decode_metered`] on up to `threads` threads (the `threads` feature): so many frames of a grid are read at once, and of any
+/// picture so many bands of rows are made the colours to show, each on a scoped thread. What it gives and the work it
+/// reports are exactly those of [`decode_metered`]. A frame by itself is read on the caller's thread, and where there is no
+/// room for threads so is all else.
+///
+/// It holds as many frames at once, which are together no larger than the limits allow for one. A file whose work goes over
+/// the limit may have cost up to `threads` times as much before that is known.
+///
+/// # Errors
+/// As [`decode`].
+#[cfg(feature = "threads")]
+pub fn decode_metered_threads(
+    data: &[u8],
+    way: Way,
+    limits: Limits,
+    work: &mut u64,
+    threads: std::num::NonZeroUsize,
+) -> Result<Image, Error> {
+    metered(data, way, limits, work, threads.get())
+}
+
+fn metered(
+    data: &[u8],
+    way: Way,
+    limits: Limits,
+    work: &mut u64,
+    threads: usize,
+) -> Result<Image, Error> {
     *work = 0;
-    let mut meter = Meter { spent: work, limits };
+    let mut meter = Meter { spent: work, limits, threads };
     let found = Found::read(data, &mut meter)?;
     let look = match way {
         Way::Shown(_) if found.profile || found.colours.is_srgb() => None,
@@ -279,7 +313,7 @@ pub fn decode_metered(
 /// As [`decode`].
 pub fn decode_light(data: &[u8], limits: Limits) -> Result<(Light, Missing), Error> {
     let mut spent = 0;
-    let mut meter = Meter { spent: &mut spent, limits };
+    let mut meter = Meter { spent: &mut spent, limits, threads: 1 };
     let found = Found::read(data, &mut meter)?;
     let lamp = Lamp::new(found.colours)?;
     let channels = found.channels()?;
@@ -371,21 +405,49 @@ impl Found {
     }
 
     /// Each pixel's samples, as `give` makes them of its colours and its alpha; and then put where they are to be.
-    fn samples<T: Copy + Default>(
+    fn samples<T: Copy + Default + Send>(
         &self,
         channels: Channels,
         meter: &mut Meter<'_>,
         pixel_work: u64,
-        give: impl Fn([i32; 3], i32, &mut [T]),
+        give: impl Fn([i32; 3], i32, &mut [T]) + Sync,
     ) -> Result<Vec<T>, Error> {
         let pixels = u64::from(self.picture.width).saturating_mul(self.picture.height.into());
         let put_work = if self.put.is_nothing() { 0 } else { PUT_WORK };
         meter.spend(pixels.saturating_mul(pixel_work.saturating_add(put_work)))?;
-        let mut rows = Rows::new(&self.picture, self.colours)?;
-        let (width, height) = rows.size();
+        let (width, height) = Rows::new(&self.picture, self.colours)?.size();
         let each = channels.count();
         let count = width.checked_mul(height).and_then(|count| count.checked_mul(each));
         let mut out = many(count.ok_or(Error::OutOfMemory)?, T::default())?;
+        // As many rows for each thread; and whether they are done.
+        let rows = height.div_ceil(meter.threads.max(1)).max(1);
+        let band = width.saturating_mul(each).saturating_mul(rows).max(1);
+        let mut bands = Vec::new();
+        let count = out.len().div_ceil(band);
+        bands.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+        for (i, out) in (0..count).zip(out.chunks_mut(band)) {
+            bands.push((i.saturating_mul(rows), out, false));
+        }
+        parallel::run(&mut bands, |(first, out, done)| {
+            *done = self.rows(*first, out, each, &give).is_ok();
+        });
+        // (There was no room for a thread, or for its rows: there may be now.)
+        for (first, out, _) in bands.into_iter().filter(|(_, _, done)| !done) {
+            self.rows(first, out, each, &give)?;
+        }
+        if self.put.is_nothing() { Ok(out) } else { self.put.put(&out, each) }
+    }
+
+    /// The rows from one on, as many as there is room for.
+    fn rows<T>(
+        &self,
+        first: usize,
+        out: &mut [T],
+        each: usize,
+        give: impl Fn([i32; 3], i32, &mut [T]),
+    ) -> Result<(), Error> {
+        let mut rows = Rows::new(&self.picture, self.colours)?;
+        let (width, height) = rows.size();
         // How much is to be seen of each pixel: all, if nothing says how much.
         let mut seen = many(width, ONE)?;
         let mut alpha = match &self.alpha {
@@ -393,7 +455,7 @@ impl Found {
             None => None,
         };
         let stride = width.saturating_mul(each).max(1);
-        for (y, out) in (0..height).zip(out.chunks_exact_mut(stride)) {
+        for (y, out) in (first..height).zip(out.chunks_exact_mut(stride)) {
             if let Some(alpha) = &mut alpha {
                 let (wide, high) = alpha.size();
                 let near = |v: usize, all: usize, own: usize| {
@@ -411,7 +473,7 @@ impl Found {
                 give(stored, alpha, out);
             }
         }
-        if self.put.is_nothing() { Ok(out) } else { self.put.put(&out, each) }
+        Ok(())
     }
 }
 

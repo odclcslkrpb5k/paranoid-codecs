@@ -43,7 +43,8 @@ given; its consumers run it in sandboxes where those calls are refused.
 
 **Threads, only when the caller asks (owner, 2026-12-20).** A codec creates no thread unless its
 caller enables the `threads` cargo feature (off by default) and calls a `_threads` entry point.
-Then only `std::thread::scope`, only in `crates/jpeg/src/parallel.rs` (clippy refuses it
+Then only `std::thread::scope`, only in `src/parallel.rs` of `crates/jpeg` and, since 2026-12-24,
+`crates/avif` (frames of a grid, and bands of rows; its README says how) (clippy refuses it
 anywhere else), splitting work that is independent by construction: bands of output rows
 (upsampling, colour conversion) and of a progressive image's blocks (inverse DCTs). And a
 sequential image's output buffer is cleared on one while its scans are read. Entropy
