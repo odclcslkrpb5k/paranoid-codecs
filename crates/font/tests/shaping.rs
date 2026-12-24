@@ -1218,6 +1218,60 @@ fn letters_of(first: u32) -> [String; 2] {
     [all + joiners + "\u{25CC} ", some.chain(joiners.chars()).collect()]
 }
 
+/// Syllables as they are built, by chance, of a script whose letters begin at `first`: consonants, each with a
+/// virama to the next, `r` among them more often than others; then signs; and here and there what is not letters.
+fn syllables_of(first: u32, all: &str, count: usize) -> Vec<String> {
+    let of = |places: &[u32]| -> Vec<char> {
+        let known = |c: &char| all.contains(*c);
+        places.iter().filter_map(|v| char::from_u32(first + v)).filter(known).collect()
+    };
+    let letters = of(&[
+        0x15, 0x17, 0x1F, 0x24, 0x26, 0x28, 0x2C, 0x2E, 0x2F, 0x30, 0x30, 0x30, 0x32, 0x33, 0x35,
+        0x37,
+    ]);
+    let signs =
+        of(&[0x3E, 0x3F, 0x40, 0x41, 0x42, 0x43, 0x46, 0x47, 0x48, 0x4A, 0x4B, 0x4C, 0x57, 0x62]);
+    let (last, virama) = (of(&[1, 2, 3]), of(&[0x4D]));
+    // Accents of the Vedas, signs like letters, places for letters, numbers small and raised.
+    let others: Vec<char> = "\u{1CD0}\u{1CD2}\u{1CD4}\u{1CE1}\u{1CE2}\u{1CE9}\u{1CED}\u{1CEE}\u{1CF2}\u{1CF4}\u{1CF5}\u{A8E0}\u{A8E8}\u{A8F2}\u{A8FB}\u{951}\u{952}\u{953}\u{964}\u{A0}\u{D7}\u{2010}\u{2013}\u{2022}\u{25CC}\u{25FB}\u{B2}\u{2074}\u{2082} -("
+        .chars()
+        .collect();
+    let mut state = 0x2545_F491_4F6C_DD1D_u64 ^ u64::from(first);
+    let mut next = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 20) as usize % below
+    };
+    let nukta = of(&[0x3C]);
+    (0..count)
+        .map(|_| {
+            let mut out = String::new();
+            for _ in 0..=next(2) {
+                for i in 0..=next(4) {
+                    if i > 0 {
+                        out.extend(virama.iter());
+                        out.push_str(["", "", "", "", "\u{200D}", "\u{200C}"][next(6)]);
+                    }
+                    out.push(letters[next(letters.len())]);
+                    out.extend(nukta.iter().filter(|_| next(8) == 0));
+                }
+                for _ in 0..next(3) {
+                    out.push(signs[next(signs.len())]);
+                }
+                out.extend(virama.iter().filter(|_| next(6) == 0));
+                if next(4) == 0 {
+                    out.push(last[next(last.len())]);
+                }
+                if next(5) == 0 {
+                    out.push(others[next(others.len())]);
+                }
+            }
+            out
+        })
+        .collect()
+}
+
 /// (`COUNT` times as many strings, begun from `SEED`: for a longer look.)
 #[test]
 fn indian_scripts_are_written_as_harfbuzz_writes_them() {
@@ -1235,6 +1289,7 @@ fn indian_scripts_are_written_as_harfbuzz_writes_them() {
                     let pairs = each.iter().flat_map(|a| each.iter().map(move |b| [*a, *b]));
                     let mut lines: Vec<String> = pairs.map(|pair| pair.iter().collect()).collect();
                     lines.extend(words_of(&all, 1000 * count, 7));
+                    lines.extend(syllables_of(first, &all, 3000 * count));
                     lines.extend(words_of(&some, 1500 * count, 12));
                     lines.extend(words_of(&(some + &all), 1000 * count, 12));
                     compare_indic(font.to_str().unwrap(), &lines, *script);

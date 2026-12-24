@@ -276,7 +276,17 @@ impl<'a> Face<'a> {
     /// [`Error::Exhausted`]; a table that is wrong changes nothing.
     pub fn shape(&self, text: &[Char], how: Shaping, fuel: &mut Fuel) -> Result<Vec<Glyph>, Error> {
         let layout = Layout { place: &self.place, ..self.layout };
-        layout.shape(text, how, &|c| self.glyph(c), &|glyph| self.advance(glyph), fuel)
+        layout.shape(text, how, &|c| self.nearest(c), &|glyph| self.advance(glyph), fuel)
+    }
+
+    /// A character's glyph; for a space or a hyphen that keeps a line together, that of the plain one if the font
+    /// has no other.
+    fn nearest(&self, c: char) -> Option<u16> {
+        self.glyph(c).or_else(|| match c {
+            '\u{A0}' => self.glyph(' '),
+            '\u{2011}' => self.glyph('\u{2010}'),
+            _ => None,
+        })
     }
 }
 

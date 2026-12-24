@@ -36,6 +36,8 @@ pub(crate) const RA: u8 = 15;
 const MEDIAL: u8 = 16;
 pub(crate) const SYMBOL: u8 = 17;
 pub(crate) const STACKER: u8 = 18;
+/// A small number, for a tone; by itself it wants nothing to stand on.
+const SMALL_NUMBER: u8 = 19;
 
 /// A set of kinds.
 pub(crate) const fn of<const N: usize>(kinds: &[u8; N]) -> Kinds {
@@ -193,7 +195,8 @@ impl Script {
             0x25CC => CIRCLE,
             0x1CE1..=0x1CE8 | 0x1CED | 0xA8E0..=0xA8F1 => ACCENT,
             0x1CE9..=0x1CEC | 0x1CEE..=0x1CF1 | 0xA8F2..=0xA8F7 => SYMBOL,
-            0x953 | 0x954 | 0xB2 | 0xB3 | 0x2074 | 0x2082..=0x2084 => MODIFIER,
+            0x953 | 0x954 => MODIFIER,
+            0xB2 | 0xB3 | 0x2074 | 0x2082..=0x2084 => SMALL_NUMBER,
             _ => match syllabic(c) {
                 Syllabic::Avagraha => SYMBOL,
                 Syllabic::Bindu
@@ -231,7 +234,7 @@ impl Script {
         let [after, above, below] = self.signs;
         let place = match kind {
             _ if CONSONANTS & of(&[kind]) != 0 => BASE,
-            MODIFIER | ACCENT | SYMBOL => OF_ALL,
+            MODIFIER | SMALL_NUMBER | ACCENT | SYMBOL => OF_ALL,
             SIGN | SIGN_AFTER => match side(c) {
                 _ if code == 0xA51 => BELOW,
                 Side::Left => SIGN_BEFORE,
@@ -260,9 +263,9 @@ impl Script {
         (kind, if code == 0xB01 { BEFORE_BELOW } else { place })
     }
 
-    fn grammar() -> [Rule; 5] {
+    fn grammar() -> [Rule; 6] {
         let joiner = of(&[JOINER]);
-        let modifiers = of(&[MODIFIER]);
+        let modifiers = of(&[MODIFIER, SMALL_NUMBER]);
         let nukta = |r: &mut Rule| {
             let parts = [
                 r.maybe(of(&[DIVIDER])),
@@ -343,6 +346,7 @@ impl Script {
                 let parts = [r.one(of(&[SYMBOL])), r.maybe(of(&[NUKTA])), end(r)];
                 r.then(&parts)
             }),
+            Rule::new(|r| r.one(of(&[SMALL_NUMBER]))),
             Rule::new(|r| {
                 let parts = [opt(reph(r)), nukta(r), tail(r)];
                 r.then(&parts)
@@ -353,7 +357,8 @@ impl Script {
 
 /// The rules of [`Script::grammar`] by their numbers.
 const SYMBOLS: usize = 3;
-const BROKEN: usize = 4;
+const NUMBERS: usize = 4;
+const BROKEN: usize = 5;
 
 /// A vowel's letter that looks like another with a sign, before that sign: a circle goes between, so that the
 /// one is not taken for the other.
@@ -665,7 +670,7 @@ pub(crate) fn substitute<'a>(
     plan.look_at_consonants(&mut buffer, fuel)?;
     add_circles(&mut buffer, (&kinds, BROKEN), (glyph('\u{25CC}'), CIRCLE, REPHA), fuel)?;
     each(&mut buffer, &kinds, fuel, &mut |buffer, from, to, kind, fuel| {
-        if kind.is_some_and(|kind| kind != SYMBOLS) {
+        if kind.is_some_and(|kind| !matches!(kind, SYMBOLS | NUMBERS)) {
             plan.order(buffer, from, to, fuel)?;
         }
         Ok(())

@@ -572,7 +572,7 @@ plant_font_sign_behind_its_consonant() {
   sed -i 's/^                Side::Left => SIGN_BEFORE,$/                Side::Left => AFTER_POST,/' crates/font/src/indic.rs
 }
 plant_font_lone_sign_without_circle() {
-  sed -i 's/^const BROKEN: usize = 4;$/const BROKEN: usize = 9;/' crates/font/src/indic.rs
+  sed -i 's/^const BROKEN: usize = 5;$/const BROKEN: usize = 9;/' crates/font/src/indic.rs
 }
 plant_font_grammar_looks_for_nothing() {
   # What a syllable's rules look at in vain is not paid for.
