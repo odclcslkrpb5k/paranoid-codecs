@@ -22,7 +22,8 @@ they are is for who reads the container.
 - **The first picture.** Those after it are not looked at.
 - **A tile that is damaged is shown as far as it goes,** and so are all others: each is read by itself. What is not there is
   grey, and `complete` is false. A tile that does not end as it has to is damaged somewhere, though nothing else tells.
-- **Not read yet:** frames that need others, which are films, and the sharper pictures of a layered one: of that the first.
+- **Not read yet:** frames that need others, which are films, and the sharper pictures of a layered one: of that the
+  first, and `more` says why the next was not read.
 - **Checked against** dav1d 1.5.3 to the last bit: on frames of `aomenc` and `avifenc` with each tool they have
   (`tests/conformance.rs`); and on 2026-12-24 on 392 sample files of libavif, Netflix, Microsoft and others, 414 made ones, with
   the filters and without. One differs, which has a tile missing on purpose.

@@ -20,12 +20,14 @@ mod boxes;
 mod colour;
 mod file;
 mod make;
+mod missing;
 mod put;
 
 pub use colour::Colours;
 use colour::{BITS, Lamp, ONE, Rows};
 use file::{File, Said};
 use make::Made;
+pub use missing::Missing;
 use paranoid_av1::Picture;
 use paranoid_pixels::Shade;
 pub use paranoid_pixels::{Channels, Light, Look, Raster, Size};
@@ -128,8 +130,8 @@ pub struct Info {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
     pub raster: Raster,
-    /// Whether all of it was there and right, and nothing was said of it that is not known here.
-    pub complete: bool,
+    /// Why it is not whole, if it is not.
+    pub missing: Missing,
 }
 
 /// How colours are given.
@@ -230,7 +232,7 @@ pub fn profile(data: &[u8], limits: Limits) -> Result<Option<&[u8]>, Error> {
 /// The picture to show: grey or RGB, with straight alpha last where there is some.
 ///
 /// # Errors
-/// As [`Error`] says. What of a picture is damaged or missing is grey, and [`Image::complete`] says so.
+/// As [`Error`] says. What of a picture is damaged or missing is grey, and [`Image::missing`] says so.
 pub fn decode(data: &[u8], limits: Limits) -> Result<Image, Error> {
     decode_metered(data, Way::default(), limits, &mut 0)
 }
@@ -267,15 +269,15 @@ pub fn decode_metered(
         }
     };
     let raster = Raster::new(found.size()?, channels, samples).map_err(|_e| Error::OutOfMemory)?;
-    Ok(Image { raster, complete: found.complete })
+    Ok(Image { raster, missing: found.missing })
 }
 
 /// The picture as light, for sRGB's red, green and blue: 1 is the white of a page (203 candelas a square metre, where the
-/// file says how bright it is). And whether all of it was there, as [`Image::complete`].
+/// file says how bright it is). And why it is not whole, as [`Image::missing`].
 ///
 /// # Errors
 /// As [`decode`].
-pub fn decode_light(data: &[u8], limits: Limits) -> Result<(Light, bool), Error> {
+pub fn decode_light(data: &[u8], limits: Limits) -> Result<(Light, Missing), Error> {
     let mut spent = 0;
     let mut meter = Meter { spent: &mut spent, limits };
     let found = Found::read(data, &mut meter)?;
@@ -285,7 +287,7 @@ pub fn decode_light(data: &[u8], limits: Limits) -> Result<(Light, bool), Error>
         put_pixel(out, lamp.light(stored), share(alpha));
     })?;
     let light = Light::new(found.size()?, channels, samples).map_err(|_e| Error::OutOfMemory)?;
-    Ok((light, found.complete))
+    Ok((light, found.missing))
 }
 
 fn put_pixel<T: Copy>(out: &mut [T], colours: [T; 3], alpha: T) {
@@ -325,7 +327,7 @@ struct Found {
     /// Whether colours are mixed with alpha already.
     mixed: bool,
     put: Put,
-    complete: bool,
+    missing: Missing,
 }
 
 impl Found {
@@ -333,14 +335,15 @@ impl Found {
         let file = File::read(data, meter)?;
         let made = Made::find(&file, file.main, meter)?;
         let said = file.said(file.main, meter)?;
-        let picture = made.picture(&file, meter)?;
+        let (picture, mut missing) = made.picture(&file, meter)?;
         let (put, fits) = Put::new((picture.width, picture.height), &said);
-        let mut complete = picture.complete && !said.unknown && fits;
+        missing.leave_out(said.unknown);
+        missing.damage(!fits);
         let (mut alpha, mut mixed) = (None, false);
         if let Some((made, id)) = made.alpha(&file, file.main, meter)? {
             match made.picture(&file, meter) {
-                Ok(own) => {
-                    complete &= own.complete;
+                Ok((own, less)) => {
+                    missing.join(less);
                     let said = file.said(id, meter)?;
                     let colours = colours(&said, own.format);
                     alpha = Some((own, colours));
@@ -348,11 +351,11 @@ impl Found {
                 }
                 Err(why) if why.is_limit() => return Err(why),
                 // (It is shown all the same, and all of it is seen.)
-                Err(_) => complete = false,
+                Err(why) => missing.unread(why),
             }
         }
         let colours = colours(&said, picture.format);
-        Ok(Self { colours, profile: said.profile.is_some(), picture, alpha, mixed, put, complete })
+        Ok(Self { colours, profile: said.profile.is_some(), picture, alpha, mixed, put, missing })
     }
 
     fn channels(&self) -> Result<Channels, Error> {

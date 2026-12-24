@@ -103,6 +103,7 @@ png_refused_work_counted|tests|FAIL .* (work_is_charged_before_the_decode|a_png_
 avif_first_owners_only|tests|FAIL .* paranoid-avif::decode
 avif_unknown_unsaid|tests|FAIL .* what_is_not_known_is_said
 avif_turned_the_other_way|tests|FAIL .* pictures_are_cut_turned_and_mirrored
+avif_layers_unsaid|tests|FAIL .* a_picture_of_which_only_the_first_layer
 avif_missing_cell_unsaid|tests|FAIL .* a_grid_shows_the_frames_it_has
 av1_two_colours_wide|tests|FAIL .* copied_blocks_and_palettes
 av1_damage_unsaid|tests|FAIL .* a_frame_cut_short_is_shown_as_far_as_it_goes

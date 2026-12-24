@@ -302,7 +302,11 @@ plant_avif_turned_the_other_way() {
 }
 plant_avif_missing_cell_unsaid() {
   # A frame of a grid that cannot be read is left out, and nothing says so.
-  sed -i 's/^                    complete = false;$/                    complete \&= width > 0;/' crates/avif/src/make.rs
+  sed -i 's/^                    missing\.unread(error);$/                    missing.damage(width == 0);/' crates/avif/src/make.rs
+}
+plant_avif_layers_unsaid() {
+  # The least sharp layer of a picture is shown as if it were all of it.
+  sed -i 's/^        \&\& !file\.said(id, meter)?\.first_layer$/        \&\& file.said(id, meter)?.first_layer/' crates/avif/src/make.rs
 }
 plant_av1_two_colours_wide() {
   # Two columns or rows of colours of a palette are kept as two, not four: what comes after them is read wrong.

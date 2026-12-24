@@ -82,7 +82,7 @@ fn check(name: &str, data: &[u8]) {
     let (size, theirs) = put(&head, &samples);
     let info = probe(data, Limits::default()).unwrap();
     let ours = decode_metered(data, Way::Stored, Limits::default(), &mut 0).unwrap();
-    assert!(ours.complete, "{name}");
+    assert!(ours.missing.is_nothing(), "{name}");
     let raster = ours.raster;
     let long = |v: u32| usize::try_from(v).unwrap();
     assert_eq!((long(raster.size().width()), long(raster.size().height())), size, "{name}");

@@ -40,6 +40,8 @@ pub(crate) struct Said<'a> {
     pub(crate) role: Option<&'a [u8]>,
     /// Whether something is said that has to be known to show it, and is not.
     pub(crate) unknown: bool,
+    /// Whether it is the first of its layers that is meant.
+    pub(crate) first_layer: bool,
 }
 
 impl<'a> File<'a> {
@@ -314,7 +316,11 @@ impl<'a> Said<'a> {
             b"av1C" | b"ispe" | b"pixi" | b"pasp" | b"a1lx" | b"clli" | b"mdcv" => {}
             // Which of its layers is meant: where that is the first, that is what is shown.
             b"a1op" if from.small(1)? == 0 => {}
-            b"lsel" if matches!(from.small(2)?, 0 | 0xFFFF) => {}
+            b"lsel" => match from.small(2)? {
+                0 => self.first_layer = true,
+                0xFFFF => {}
+                _ => return None,
+            },
             _ => return None,
         }
         Some(())

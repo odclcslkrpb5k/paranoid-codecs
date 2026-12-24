@@ -13,6 +13,8 @@ pub(crate) struct Stored<'a> {
     pub(crate) tiles: Vec<&'a [u8]>,
     /// Whether all were there.
     pub(crate) whole: bool,
+    /// Why the frame after it was not read.
+    pub(crate) more: Option<Error>,
 }
 
 /// `leb128()`: seven bits a byte, the lowest first; and what is after it.
@@ -84,11 +86,21 @@ impl<'a> Stored<'a> {
                     let mut bits = Bits::new(own);
                     let frame = match Frame::read(&mut bits, sequence, layer, limits) {
                         Ok(frame) => frame,
-                        Err(_) if found.is_some() => break,
-                        Err(why) => return Err(why),
+                        Err(why) => match &mut found {
+                            Some(found) => {
+                                found.more = Some(why);
+                                break;
+                            }
+                            None => return Err(why),
+                        },
                     };
-                    let mut stored =
-                        Self { sequence: *sequence, frame, tiles: Vec::new(), whole: false };
+                    let mut stored = Self {
+                        sequence: *sequence,
+                        frame,
+                        tiles: Vec::new(),
+                        whole: false,
+                        more: None,
+                    };
                     if kind == 6 {
                         stored.group(bits.rest())?;
                     }

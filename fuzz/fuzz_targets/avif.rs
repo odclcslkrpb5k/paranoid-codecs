@@ -17,12 +17,12 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(image.raster.channels().count() < 3, info.grey);
     profile(data, limits).unwrap();
     if let Ok(shown) = decode_metered(data, Way::default(), limits, &mut work) {
-        assert_eq!((shown.raster.size(), shown.complete), (size, image.complete));
+        assert_eq!((shown.raster.size(), shown.missing), (size, image.missing));
     }
-    if let Ok((light, complete)) = decode_light(data, limits) {
+    if let Ok((light, missing)) = decode_light(data, limits) {
         assert_eq!(
-            (light.size(), light.channels(), complete),
-            (size, image.raster.channels(), image.complete)
+            (light.size(), light.channels(), missing),
+            (size, image.raster.channels(), image.missing)
         );
         assert!(light.samples().iter().all(|v| v.is_finite()));
     }

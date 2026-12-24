@@ -125,6 +125,9 @@ pub struct Picture {
     pub planes: Vec<Layer>,
     /// Whether all of it was there.
     pub complete: bool,
+    /// Why the frame that comes after it, of the same time, was not read, if there is one: it is the same picture,
+    /// sharper or larger.
+    pub more: Option<Error>,
 }
 
 fn many<T: Clone>(len: usize, one: T) -> Result<Vec<T>, Error> {
@@ -205,7 +208,7 @@ pub fn decode_metered(data: &[u8], limits: Limits, work: &mut u64) -> Result<Pic
         let (wide, high) = shown((width, height), format, number);
         layers.push(Layer { width: wide, height: high, samples: plane.cut(wide, high) });
     }
-    Ok(Picture { width, height, format, planes: layers, complete })
+    Ok(Picture { width, height, format, planes: layers, complete, more: stored.more })
 }
 
 /// How large a plane is.

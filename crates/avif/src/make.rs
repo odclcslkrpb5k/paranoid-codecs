@@ -1,7 +1,7 @@
 //! Pictures from items: a frame, or a grid of them.
 
 use crate::file::{FRAME, File, GRID};
-use crate::{Error, Meter, many};
+use crate::{Error, Meter, Missing, many};
 use paranoid_av1::{Layer, Picture};
 
 /// A grid: so many frames in rows, the first ones of all of the same size.
@@ -10,6 +10,14 @@ struct Grid {
     across: u32,
     down: u32,
     size: (u32, u32),
+}
+
+impl Grid {
+    /// How large it is with frames of a size: no larger than they fill.
+    fn filled(self, (width, height): (u32, u32)) -> (u32, u32) {
+        let side = |all: u32, own: u32, count: u32| all.min(own.saturating_mul(count));
+        (side(self.size.0, width, self.across), side(self.size.1, height, self.down))
+    }
 }
 
 fn grid(data: &[u8]) -> Option<Grid> {
@@ -91,6 +99,8 @@ impl Made {
                     match one(*id) {
                         Ok(info) => {
                             let (width, height) = cells.grid.size;
+                            meter.allow(width, height)?;
+                            let (width, height) = cells.grid.filled((info.width, info.height));
                             return Ok(paranoid_av1::Info { width, height, ..info });
                         }
                         Err(why) if why.is_limit() => return Err(why),
@@ -102,7 +112,12 @@ impl Made {
         }
     }
 
-    pub(crate) fn picture(&self, file: &File<'_>, meter: &mut Meter<'_>) -> Result<Picture, Error> {
+    /// The picture, and what of it is missing.
+    pub(crate) fn picture(
+        &self,
+        file: &File<'_>,
+        meter: &mut Meter<'_>,
+    ) -> Result<(Picture, Missing), Error> {
         match self {
             Self::Frame(id) => frame(file, *id, meter),
             Self::Grid(cells) => cells.picture(file, meter),
@@ -110,46 +125,56 @@ impl Made {
     }
 }
 
-fn frame(file: &File<'_>, id: u32, meter: &mut Meter<'_>) -> Result<Picture, Error> {
+fn frame(file: &File<'_>, id: u32, meter: &mut Meter<'_>) -> Result<(Picture, Missing), Error> {
     let (data, whole) = file.data(id, meter)?;
     let mut work = 0;
     let found = paranoid_av1::decode_metered(&data, meter.frame_limits(), &mut work);
     meter.spend(work)?;
-    let mut picture = found?;
-    picture.complete &= whole;
-    Ok(picture)
+    let picture = found?;
+    let mut missing = Missing::default();
+    missing.damage(!picture.complete || !whole);
+    if let Some(why) = picture.more
+        && !file.said(id, meter)?.first_layer
+    {
+        missing.unread(why.into());
+    }
+    Ok((picture, missing))
 }
 
 impl Cells {
-    fn picture(&self, file: &File<'_>, meter: &mut Meter<'_>) -> Result<Picture, Error> {
+    fn picture(&self, file: &File<'_>, meter: &mut Meter<'_>) -> Result<(Picture, Missing), Error> {
         let (width, height) = self.grid.size;
         meter.allow(width, height)?;
         let mut all: Option<(Picture, (u32, u32))> = None;
-        let mut complete = true;
+        let mut missing = Missing::default();
         let mut why = Error::Corrupt("a grid of nothing");
         for (which, id) in (0..u32::MAX).zip(&self.items) {
             let own = id.map(|id| {
                 // (The same frame may be in many places.)
                 frame(file, id, meter)
             });
-            let own = match own {
-                Some(Ok(own)) => own,
-                Some(Err(error)) if error.is_limit() => return Err(error),
-                other => {
-                    complete = false;
-                    if let Some(Err(error)) = other {
-                        why = error;
-                    }
+            let own = match own.unwrap_or(Err(Error::Corrupt("a frame that is not there"))) {
+                Ok((own, less)) => {
+                    missing.join(less);
+                    own
+                }
+                Err(error) if error.is_limit() => return Err(error),
+                Err(error) => {
+                    missing.unread(error);
+                    why = error;
                     continue;
                 }
             };
-            complete &= own.complete;
             let (all, size) = match &mut all {
                 Some(all) => all,
-                none => none.insert((blank(&own, self.grid.size)?, (own.width, own.height))),
+                none => {
+                    let size = (own.width, own.height);
+                    none.insert((blank(&own, self.grid.filled(size))?, size))
+                }
             };
             if own.format != all.format || (own.width, own.height) != *size {
-                complete = false;
+                // (Each by itself may be sound.)
+                missing.leave_out(true);
                 continue;
             }
             let place = (
@@ -164,12 +189,10 @@ impl Cells {
                 copy(to, from, (at(place.0, size.0, halved.0), at(place.1, size.1, halved.1)));
             }
         }
-        let (mut all, size) = all.ok_or(why)?;
-        let covers = |side: u32, count: u32, all: u32| side.saturating_mul(count) >= all;
-        complete &=
-            covers(size.0, self.grid.across, width) && covers(size.1, self.grid.down, height);
-        all.complete = complete;
-        Ok(all)
+        let (all, _) = all.ok_or(why)?;
+        // (First layers are often smaller than those that are to fill it.)
+        missing.damage((all.width, all.height) != self.grid.size && !missing.left_out);
+        Ok((all, missing))
     }
 }
 
@@ -190,7 +213,7 @@ fn blank(like: &Picture, (width, height): (u32, u32)) -> Result<Picture, Error> 
         let count = width.checked_mul(height).ok_or(Error::OutOfMemory)?;
         planes.push(Layer { width, height, samples: many(count, middle)? });
     }
-    Ok(Picture { width, height, format, planes, complete: true })
+    Ok(Picture { width, height, format, planes, complete: true, more: None })
 }
 
 /// Puts a plane on another, as much of it as is inside.

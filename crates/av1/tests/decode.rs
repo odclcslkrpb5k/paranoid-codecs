@@ -145,14 +145,13 @@ fn what_comes_after_a_frame_does_not_change_it() {
     }
 }
 
-#[test]
-fn what_is_no_frame_is_refused() {
-    let refused = |data: &[u8]| decode(data, Limits::default()).unwrap_err();
-    assert_eq!(refused(&[]), Error::Truncated);
-    assert_eq!(refused(&[0x12, 0]), Error::Truncated);
-    // A frame with nothing said before it; a profile there is none of; a frame that needs another.
-    assert!(matches!(refused(&[0x32, 1, 0]), Error::Corrupt(_)));
-    assert!(matches!(refused(&[0x0A, 1, 0xE0]), Error::Unsupported(_)));
+/// A frame that says it is made of others.
+#[expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "a test: a failure is a test failure"
+)]
+fn needs_another() -> Vec<u8> {
     let mut data = frame(Asked { more: "--full-still-picture-hdr", ..PLAIN });
     // Units of a head, how long they are, and what is in them; the last is the frame.
     let mut at = 0;
@@ -163,6 +162,39 @@ fn what_is_no_frame_is_refused() {
     // (It begins with a bit for one shown before, and two for its kind, of which 0 needs no other.)
     assert_eq!(data[start] & 0xE0, 0);
     data[start] |= 0x20;
+    data
+}
+
+#[test]
+fn a_sharper_frame_that_is_not_read_is_told() {
+    let data = frame(PLAIN);
+    let whole = decode(&data, Limits::default()).unwrap();
+    assert_eq!(whole.more, None);
+    // Without what begins another time, a frame is one more of the same picture: here one that needs another...
+    let next = needs_another().split_off(2);
+    let found = decode(&[&data[..], &next].concat(), Limits::default()).unwrap();
+    assert!(found.complete && matches!(found.more, Some(Error::Unsupported(_))));
+    assert_eq!(found.planes, whole.planes);
+    // ... one that is larger than is allowed, and one that can be read, which is taken.
+    let next = frame(Asked { size: (300, 200), ..PLAIN }).split_off(2);
+    let both = [&data[..], &next].concat();
+    let limits = Limits { max_pixels: 15_000, ..Limits::default() };
+    let found = decode(&both, limits).unwrap();
+    assert_eq!(found.more, Some(Error::TooLarge { width: 300, height: 200 }));
+    assert_eq!(found.planes, whole.planes);
+    let found = decode(&both, Limits::default()).unwrap();
+    assert_eq!((found.width, found.height, found.more), (300, 200, None));
+}
+
+#[test]
+fn what_is_no_frame_is_refused() {
+    let refused = |data: &[u8]| decode(data, Limits::default()).unwrap_err();
+    assert_eq!(refused(&[]), Error::Truncated);
+    assert_eq!(refused(&[0x12, 0]), Error::Truncated);
+    // A frame with nothing said before it; a profile there is none of; a frame that needs another.
+    assert!(matches!(refused(&[0x32, 1, 0]), Error::Corrupt(_)));
+    assert!(matches!(refused(&[0x0A, 1, 0xE0]), Error::Unsupported(_)));
+    let data = needs_another();
     assert!(matches!(refused(&data), Error::Unsupported(_)));
 }
 

@@ -5,10 +5,14 @@ mod enc;
 
 use build::{Item, boxed, file, frame};
 use paranoid_avif::{
-    Colours, Error, Limits, Look, Way, decode, decode_light, decode_metered, probe, profile,
+    Colours, Error, Limits, Look, Missing, Way, decode, decode_light, decode_metered, probe,
+    profile,
 };
 
 const ALPHA: &[u8] = b"\0\0\0\0urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\0";
+
+const DAMAGED: Missing = Missing { damaged: true, limited: false, left_out: false };
+const LEFT_OUT: Missing = Missing { damaged: false, limited: false, left_out: true };
 
 fn av1(data: &[u8]) -> Item {
     Item { kind: "av01", data: data.to_vec(), ..Item::default() }
@@ -28,7 +32,7 @@ fn data_may_be_in_parts_and_boxes_in_any_order() {
     let own = enc::file("420jpeg", (40, 30), 8, "--cicp 1/13/6");
     let data = frame(&own);
     let whole = stored(&own);
-    assert!(whole.complete);
+    assert!(whole.missing.is_nothing());
     assert_eq!(stored(&file(&[av1(&data)], 1)), whole);
     assert_eq!(stored(&file(&[av1(&data)], 7)), whole);
     // Boxes that mean nothing here, before all others and between them.
@@ -54,17 +58,20 @@ fn alpha_is_found_however_it_is_linked() {
         file(&all, 1)
     };
     let found = stored(&with(&grey, ALPHA, &[]));
-    assert!(found.complete && probe(&with(&grey, ALPHA, &[]), Limits::default()).unwrap().alpha);
+    assert!(
+        found.missing.is_nothing()
+            && probe(&with(&grey, ALPHA, &[]), Limits::default()).unwrap().alpha
+    );
     let own: Vec<u8> = found.raster.samples().chunks(4).map(|own| own[3]).collect();
     assert_eq!(own, level.samples());
     // One that is smaller is seen as large.
     let found = stored(&with(&small, ALPHA, &[]));
-    assert!(found.complete && found.raster.channels().alpha());
+    assert!(found.missing.is_nothing() && found.raster.channels().alpha());
     // What is no alpha is left out; and one that cannot be read, which is said.
     let found = stored(&with(&grey, b"\0\0\0\0urn:mpeg:mpegB:cicp:systems:auxiliary:depth\0", &[]));
-    assert!(found.complete && !found.raster.channels().alpha());
+    assert!(found.missing.is_nothing() && !found.raster.channels().alpha());
     let found = stored(&with(b"nothing", ALPHA, &[]));
-    assert!(!found.complete && !found.raster.channels().alpha());
+    assert!(found.missing == DAMAGED && !found.raster.channels().alpha());
     // Colours that are mixed with it already are made brighter again.
     let (plain, mixed) =
         (stored(&with(&grey, ALPHA, &[])), stored(&with(&grey, ALPHA, &[("prem", vec![2])])));
@@ -106,14 +113,19 @@ fn a_grid_shows_the_frames_it_has() {
         .collect();
     // The same frame in all places.
     let found = stored(&with(vec![2, 2, 2, 2], (120, 125), &[]));
-    assert!(found.complete);
+    assert!(found.missing.is_nothing());
     assert_eq!((found.raster.size().width(), found.raster.size().height()), (120, 125));
     assert_eq!((corner(&found, 0, 0), corner(&found, 0, 64)), (own.clone(), own.clone()));
     // One that is not there, one that cannot be read, and one unlike the first: grey, and it is said.
     let more = [av1(b"nothing"), av1(&other)];
-    for cells in [vec![9, 2, 2, 2], vec![3, 2, 2, 2], vec![2, 2, 4, 2], vec![2, 2, 2]] {
+    for (cells, why) in [
+        (vec![9, 2, 2, 2], DAMAGED),
+        (vec![3, 2, 2, 2], DAMAGED),
+        (vec![2, 2, 4, 2], LEFT_OUT),
+        (vec![2, 2, 2], DAMAGED),
+    ] {
         let found = stored(&with(cells.clone(), (128, 128), &more));
-        assert!(!found.complete, "{cells:?}");
+        assert_eq!(found.missing, why, "{cells:?}");
         assert_eq!(corner(&found, if cells[0] == 2 { 0 } else { 64 }, 0), own);
         assert!(
             found
@@ -123,8 +135,11 @@ fn a_grid_shows_the_frames_it_has() {
                 .any(|own| own == [128; 3] || own == [130; 3] || own == [126; 3])
         );
     }
-    // More than its frames have.
-    assert!(!stored(&with(vec![2, 2, 2, 2], (200, 128), &[])).complete);
+    // More than its frames have: it is as large as they are, and the first is as it was.
+    let data = with(vec![2, 2, 2, 2], (200, 128), &[]);
+    let (found, info) = (stored(&data), probe(&data, Limits::default()).unwrap());
+    assert_eq!((found.missing, found.raster.size().width(), info.width), (DAMAGED, 128, 128));
+    assert_eq!(corner(&found, 0, 0), own);
     assert!(decode(&with(vec![3, 9], (128, 128), &more[..1]), Limits::default()).is_err());
 }
 
@@ -134,21 +149,51 @@ fn what_is_not_known_is_said() {
     let with = |kind: &'static str, own: &[u8]| {
         let mut item = av1(&data);
         item.said = vec![(kind, own.to_vec())];
-        stored(&file(&[item], 1)).complete
+        stored(&file(&[item], 1)).missing
     };
-    assert!(with("pasp", &[0; 8]) && with("lsel", &[0, 0]) && with("a1op", &[0]));
-    assert!(!with("clop", &[1]) && !with("lsel", &[0, 1]) && !with("a1op", &[2]));
+    for (kind, own) in [("pasp", &[0; 8][..]), ("lsel", &[0, 0]), ("a1op", &[0])] {
+        assert!(with(kind, own).is_nothing(), "{kind}");
+    }
+    for (kind, own) in [("clop", &[1][..]), ("lsel", &[0, 1]), ("a1op", &[2])] {
+        assert_eq!(with(kind, own), LEFT_OUT, "{kind}");
+    }
     // A part that is not inside the picture, or is none: all of it is shown.
     let part = |all: [u32; 8]| all.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>();
-    assert!(with("clap", &part([40, 1, 30, 1, 0, 1, 0, 1])));
+    assert!(with("clap", &part([40, 1, 30, 1, 0, 1, 0, 1])).is_nothing());
     for bad in [
         [41, 1, 30, 1, 0, 1, 0, 1],
         [40, 1, 30, 1, 9, 1, 0, 1],
         [40, 0, 30, 1, 0, 1, 0, 1],
         [0, 1, 30, 1, 0, 1, 0, 1],
     ] {
-        assert!(!with("clap", &part(bad)), "{bad:?}");
+        assert_eq!(with("clap", &part(bad)), DAMAGED, "{bad:?}");
     }
+}
+
+#[test]
+fn a_picture_of_which_only_the_first_layer_is_shown_says_so() {
+    let own = enc::file("420jpeg", (128, 64), 8, "--progressive");
+    assert_eq!(stored(&own).missing, LEFT_OUT);
+    assert_eq!(decode_light(&own, Limits::default()).unwrap().1, LEFT_OUT);
+    // So does a grid of such.
+    let grid = Item {
+        kind: "grid",
+        data: vec![0, 0, 0, 1, 1, 0, 0, 64],
+        links: vec![("dimg", vec![2, 2])],
+        ..Item::default()
+    };
+    assert_eq!(stored(&file(&[grid.clone(), av1(&frame(&own))], 1)).missing, LEFT_OUT);
+    // And one whose first layers are smaller than what is to fill it: that is no damage.
+    let grid = Item { data: vec![0, 0, 0, 1, 2, 0, 0, 128], ..grid };
+    let found = stored(&file(&[grid, av1(&frame(&own))], 1));
+    assert_eq!((found.missing, found.raster.size().width()), (LEFT_OUT, 256));
+    // Unless that is the one that is meant.
+    let mut item = av1(&frame(&own));
+    assert_eq!(stored(&file(std::slice::from_ref(&item), 1)).missing, LEFT_OUT);
+    item.said = vec![("lsel", vec![0, 0])];
+    assert!(stored(&file(&[item.clone()], 1)).missing.is_nothing());
+    item.said = vec![("lsel", vec![255, 255])];
+    assert_eq!(stored(&file(&[item], 1)).missing, LEFT_OUT);
 }
 
 #[test]
@@ -173,9 +218,9 @@ fn colours_are_made_srgb() {
     assert_eq!(profile(&own, Limits::default()).unwrap(), Some(&b"THE PROFILE"[..]));
     assert_eq!(profile(&plain, Limits::default()), Ok(None));
     // Light, and what is shown of it: the same bytes for what is sRGB.
-    let (light, complete) = decode_light(&plain, Limits::default()).unwrap();
+    let (light, missing) = decode_light(&plain, Limits::default()).unwrap();
     let again = light.raster(Look::default()).unwrap();
-    assert!(complete);
+    assert!(missing.is_nothing());
     assert!(
         again.samples().iter().zip(as_stored.raster.samples()).all(|(a, b)| a.abs_diff(*b) <= 1)
     );
@@ -217,7 +262,7 @@ fn a_file_cut_short_is_shown_as_far_as_it_goes() {
     for len in (0..data.len()).step_by(data.len() / 60 + 1) {
         match decode_metered(&data[..len], Way::Stored, Limits::default(), &mut 0) {
             Ok(found) => {
-                assert!(!found.complete, "{len}");
+                assert_eq!(found.missing, DAMAGED, "{len}");
                 assert_eq!(found.raster.size(), whole.raster.size());
                 let pairs = found.raster.samples().iter().zip(whole.raster.samples());
                 shown = shown.max(pairs.filter(|(a, b)| a == b).count());

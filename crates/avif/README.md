@@ -8,10 +8,10 @@ workspace.
 use paranoid_avif::{Limits, Look, Way, decode, decode_light, decode_metered, probe, profile};
 
 let info = probe(&bytes, Limits::default())?;          // size as shown, depth, grey, alpha, colours, whether it is HDR
-let image = decode(&bytes, Limits::default())?;        // image.raster: grey or RGB, straight alpha last; image.complete
+let image = decode(&bytes, Limits::default())?;        // image.raster: grey or RGB, straight alpha last; image.missing
 let icc = profile(&bytes, Limits::default())?;         // if there is one, decode gives colours as they are stored
 let image = decode_metered(&bytes, Way::Stored, Limits::default(), &mut work)?;   // never made sRGB
-let (light, complete) = decode_light(&bytes, Limits::default())?;                 // as floats: 1 is the white of a page
+let (light, missing) =  decode_light(&bytes, Limits::default())?;                 // as floats: 1 is the white of a page
 ```
 
 It reads frames and grids of them, with alpha for all or for each; 8, 10 and 12 bits; every layout of colours; data in one part
@@ -25,8 +25,11 @@ or many. It cuts, turns and mirrors a picture as the file says, so an Exif orien
 - **HDR (PQ and HLG):** the white of a page is 203 candelas a square metre (BT.2408), HLG is as on a screen of 1000. What is brighter
   is made darker by degrees; `Way::Shown` takes another look, `decode_light` gives all.
 - **Colours stored for fewer places than pixels** are between the nearest, as in libavif's own way (its faster one is less exact).
-- **What is damaged or missing is grey,** in a frame or a grid, and `complete` is false; so it is where something has to be known
-  to show the picture as it is meant, and is not known here. Alpha that cannot be read is left out: all is seen.
+- **What is damaged or missing is grey,** in a frame or a grid. Alpha that cannot be read is left out: all is seen.
+- **A grid is no larger than its frames fill,** whatever it says; of a layered one the first layers may be smaller than the rest.
+- **`missing` says why a picture is not whole:** `damaged`; `limited`, where a sharper picture is over the limits; or `left_out`, where
+  the file may be sound but has something that is not known here, or is in layers of which only the first is shown (unless the
+  file says that is the one that is meant).
 - **A file with no picture named, or none that can be read,** shows the first item that is one.
 - **Not read yet:** the sharper layers of a layered picture (the first is shown), and films, of which the picture with them is.
   Not used: gain maps, depth, thumbnails.
