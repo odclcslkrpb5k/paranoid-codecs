@@ -331,7 +331,7 @@ plant_webp_frames_past_the_end() {
 }
 plant_webp_level_nought_smoothed() {
   # A lossy frame that says its edges are not smoothed is smoothed by what its parts say.
-  sed -i 's/^\( *\)if level == 0 {$/\1if level < 0 {/' crates/webp/src/lossy.rs
+  sed -i 's/^                if level == 0 {$/                if level < 0 {/' crates/webp/src/lossy.rs
 }
 plant_webp_corners_smoothed_wide() {
   # An edge that is a corner of the picture's own is smoothed as widely as any.

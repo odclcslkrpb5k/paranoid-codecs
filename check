@@ -205,8 +205,9 @@ step "format" format
 step "clippy" clippy
 step "lint canary" tools/lint-canary
 step "dependencies (cargo-deny, whole graph)" tools/deny
-step "panic sites (reviewed inventory)" panic-sites --check
 step "tests" tests
+# (After the tests: nearly any edit moves a line of it, and a plant is to reach the test it is for.)
+step "panic sites (reviewed inventory)" panic-sites --check
 step "release build" release_build
 step "work meters (release timing)" work_meters
 step "speed (instructions, against docs/speed.txt)" speed

@@ -4,6 +4,18 @@ The tools this gate takes from the standard (paranoid-typescript, tools/rust), a
 Dockerfile pins, each reviewed before adoption (AD-7). `rust-checks tool-reviews` refuses a pin with
 no review here. What each replaced, and any verdict that differs, is explained.
 
+## 465162c272e82bea3792550a0972091193eecafc
+
+From: ffae2faebb04f066c1b4bc926e34b473a8d748bf
+Ran: the whole difference read, its tests too; `prove-checks --applies-only` on this tree with 167 plants,
+2026-12-23. Its count of places named twelve that change more than one: eleven are meant to, and
+webp_level_nought_smoothed had come to change a second function, now narrowed. None fails the formatter.
+Found: nothing. A quick step's command runs without a shell and without a ceiling, as its README says.
+
+What changed here: `format` is a quick step, the tests that reasons name are looked for in crates/, and the panic
+inventory runs after the tests, so that a plant that moves a line of it still reaches the test it is for. (On
+2026-12-23 one stopped at the inventory and three at the formatter or clippy.)
+
 ## ffae2faebb04f066c1b4bc926e34b473a8d748bf
 
 From: 6281f36de5e8b85dabcc1c329f80ade6b20b0e44

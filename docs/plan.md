@@ -235,7 +235,7 @@ character maps, widths; and, written here, collections, metrics, names, kerning 
 HarfBuzz's output for every pair of letters in nine fonts. Decisions: crates/font/README.md. Fonts are handed in by the caller of
 paranoid-svg as bytes; a drawing cannot name a file. Mainsheet may take this one in place of its own.
 
-### 4.1k paranoid-unicode (for C9's text, 2026-12-22)
+### 4.1m paranoid-unicode (for C9's text, 2026-12-22)
 
 What setting text needs to know of characters: the bidirectional algorithm, joining, combining classes, scripts,
 composition. Tables made by tools/unicode-tables; Unicode's own test. Decisions: crates/unicode/README.md.
@@ -439,6 +439,9 @@ photo: 50 → 47 (50).
 | C6 | PNG and GIF speed against the png and gif crates Cartouche uses (§7a) | done (2026-12-21): PNG and GIF adopted by Cartouche |
 | C7 | CCITT fax, for Mainsheet's `CCITTFaxDecode` first; fax TIFFs later | done (2026-12-21): §4.1e; adopted by Mainsheet |
 | C8 | TIFF, in place of the `tiff` crate in Cartouche | done (2026-12-21): §4.1f; adoption is Cartouche's |
-| C9 | SVG, with an XML parser for the whole family (owner, 2026-12-21); where it lives is open | next |
-| C10 | WebP, in place of `image-webp` in Cartouche | decoder done (2026-12-22): §4.1k; Cartouche to take it |
-| C11 | Cartouche's small formats: QOI, PNM, TGA, BMP, ICO | done (2026-12-23): §4.1l; Cartouche to take them |
+| C9 | SVG, with an XML parser for the whole family (owner, 2026-12-21), in this repository | done (2026-12-22): §4.1g–4.1j, 4.1m; adopted by Cartouche. Its gaps are C12 |
+| C10 | WebP, in place of `image-webp` in Cartouche | done (2026-12-22): §4.1k; adopted by Cartouche |
+| C11 | Cartouche's small formats: QOI, PNM, TGA, BMP, ICO | done (2026-12-23): §4.1l; Cartouche is taking them |
+| C12 | What SVG text and paint still lack: Indic scripts, then sweep gradients in fonts (COLR), CFF2, feature variations, CMYK JPEG | next (owner's order for C12 to C14, 2026-12-23) |
+| C13 | Smaller formats: the preview in camera raw files, PSD's merged picture, XCF, Radiance HDR, OpenEXR, DDS | after C12 |
+| C14 | AVIF, then JPEG XL, then HEIC, each a crate of its own that an app can leave out | after C13. HEVC, inside HEIC, is patented: a crate apart, and last |

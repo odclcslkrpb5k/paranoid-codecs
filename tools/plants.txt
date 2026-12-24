@@ -2,6 +2,22 @@
 # each: name|gate step|reason, an extended regular expression that a line of that step must match.
 # Lines of tests that passed are not read.
 
+quick-step: format > *.rs rustfmt.toml > cargo fmt --all --check
+named-in: tests > crates/*.rs
+uncounted: Cargo.lock
+# Those that need more than one edit: the same line for each way through the code, or a check and its second.
+places: crate_without_workspace_lints > 2
+places: disallowed_license_in_dev_dependency > 2
+places: jpeg_fill_read_again > 2
+places: png_failing_data_dropped > 2
+places: late_failure_unreported > 2
+places: inflate_limit_ignored > 2
+places: png_sequence_unchecked > 2
+places: inflate_fast_room_short > 2
+places: webp_pixels_unpaid > 2
+places: tiff_missing_strip_unnoticed > 2
+places: font_components_free > 3
+
 # With the first in place, the second's pattern is gone.
 strand: misspelled_lint > lint_without_canary
 
