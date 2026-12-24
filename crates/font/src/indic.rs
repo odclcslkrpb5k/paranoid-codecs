@@ -758,7 +758,8 @@ pub(crate) fn each<'a>(
         let len = rest.iter().take_while(|item| item.syllable == own).count();
         fuel.spend_usize(len.saturating_mul(16))?;
         let to = from.saturating_add(len);
-        let kind = own.checked_sub(1).and_then(|i| kinds.get(i)).copied().flatten();
+        // (What is before the first is as one of the first rule.)
+        let kind = own.checked_sub(1).map_or(Some(0), |i| kinds.get(i).copied().flatten());
         act(buffer, from, to, kind, fuel)?;
         from = to;
     }
@@ -807,7 +808,7 @@ impl Item {
     fn circle(&self, id: u16, kind: u8) -> Self {
         // (Rules that pass over letters or marks do not pass over it: it is of no class.)
         let own = Self::new(id, self.cluster, 0);
-        Self { kind, place: BASE, syllable: self.syllable, ..own }
+        Self { kind, place: LAST, syllable: self.syllable, mask: self.mask, ..own }
     }
 }
 

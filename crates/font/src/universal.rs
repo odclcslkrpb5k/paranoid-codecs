@@ -73,8 +73,8 @@ fn what_of(c: char) -> Syllabic {
     match u32::from(c) {
         0x1CE2..=0x1CE8 => Syllabic::CantillationMark,
         0xF18 | 0xF19 | 0xF3E | 0xF3F => Syllabic::VowelDependent,
-        // (Of Limbu and of Cham: said after the vowel; and two of Tibetan.)
-        0x1CED | 0x193A | 0xAA29 | 0xF86 | 0xF87 => Syllabic::ToneMark,
+        // (Of Limbu, Tai Tham and Cham: said after the vowel; and two of Tibetan.)
+        0x1CED | 0x193A | 0x1A7F | 0xAA29 | 0xF86 | 0xF87 => Syllabic::ToneMark,
         // Chakma's and Tibetan's, which vowels may follow.
         0x11134 | 0xF71 => Syllabic::Nukta,
         // Tibetan's, which stands by itself; and a sign of Sharada's that is a letter.
@@ -122,6 +122,7 @@ fn sort_of(c: char) -> (u8, u8) {
     use Syllabic as S;
     let (what, at) = (what_of(c), side_of(c));
     let own = match u32::from(c) {
+        0x25CC => Some(LETTER),
         0x1A60 => Some(SAKOT),
         0xDCA => Some(VIRAMA_OR_SIGN),
         0x1BF2 | 0x1BF3 => Some(KILLER),

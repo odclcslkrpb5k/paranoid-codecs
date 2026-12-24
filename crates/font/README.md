@@ -38,6 +38,9 @@ let glyphs = face.shape(&text, how, &mut fuel)?;        // each in its place, as
   chance; in seven million of those one differed, two joiners around vowels without a letter. What a character is comes
   from Unicode; where HarfBuzz has it otherwise was found by asking it which signs may follow which. Not done:
   Phags-pa, and fonts of India's scripts made for the universal rules (tags in `3`), which are set by their older tag.
+- **So are fonts made up for these scripts,** with rules by chance for every feature they are asked for. Of 24 000 such fonts
+  and 80 strings in each, one string in 19 000 differs: where a rule takes a glyph out in the midst of what another rule
+  has matched, across syllables. Left so: no real font does it.
 - **A syllable is found by its grammar in one pass** (`src/syllable.rs`): rules as places and what may follow
   each. All that is looked at is paid for, also what leads nowhere.
 - **Every asking for a lookup is paid for, and each is done once.** *Why:* a font may name 65 535 features of

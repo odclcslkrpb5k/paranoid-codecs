@@ -1391,3 +1391,193 @@ fn scripts_of_south_east_asia_are_written_as_harfbuzz_writes_them() {
         }
     });
 }
+
+/// Letters and signs of scripts that are set by syllables, the most telling first; each is a glyph of a font made
+/// here, 23 of them. By the tag the font has, and the script's.
+const OF_SYLLABLES: [(&[u8; 4], &[u8; 4], &str); 14] = [
+    (
+        b"dev2",
+        b"deva",
+        "\u{915}\u{930}\u{94D}\u{93F}\u{937}\u{93E}\u{902}\u{93C}\u{924}\u{92F}\u{941}\u{947}\u{905}\u{951}\u{93D}\u{25CC}\u{903}\u{967}\u{94B}\u{926}\u{939}\u{91C}\u{945}",
+    ),
+    (
+        b"deva",
+        b"deva",
+        "\u{915}\u{930}\u{94D}\u{93F}\u{937}\u{93E}\u{902}\u{93C}\u{924}\u{92F}\u{941}\u{947}\u{905}\u{951}\u{93D}\u{25CC}\u{903}\u{967}\u{94B}\u{926}\u{939}\u{91C}\u{945}",
+    ),
+    (
+        b"bng2",
+        b"beng",
+        "\u{995}\u{9B0}\u{9CD}\u{9BF}\u{9AF}\u{9BE}\u{9C7}\u{9BC}\u{9A4}\u{9B7}\u{9C1}\u{9CB}\u{985}\u{981}\u{9BD}\u{25CC}\u{983}\u{9E7}\u{9D7}\u{9A6}\u{9A8}\u{9C0}\u{9CE}",
+    ),
+    (
+        b"tel2",
+        b"telu",
+        "\u{C15}\u{C30}\u{C4D}\u{C3F}\u{C37}\u{C3E}\u{C02}\u{C46}\u{C24}\u{C2F}\u{C41}\u{C47}\u{C05}\u{C55}\u{C3D}\u{25CC}\u{C03}\u{C67}\u{C4A}\u{C26}\u{C28}\u{C40}\u{C56}",
+    ),
+    (
+        b"knda",
+        b"knda",
+        "\u{C95}\u{CB0}\u{CCD}\u{CBF}\u{CB7}\u{CBE}\u{C82}\u{CC6}\u{CA4}\u{CAF}\u{CC1}\u{CD5}\u{C85}\u{CBC}\u{CBD}\u{25CC}\u{C83}\u{CE7}\u{CC2}\u{CA6}\u{CA8}\u{CC0}\u{CD6}",
+    ),
+    (
+        b"mlm2",
+        b"mlym",
+        "\u{D15}\u{D30}\u{D4D}\u{D46}\u{D2F}\u{D3E}\u{D02}\u{D4E}\u{D35}\u{D32}\u{D41}\u{D47}\u{D05}\u{D3F}\u{D3D}\u{25CC}\u{D03}\u{D67}\u{D4A}\u{D24}\u{D28}\u{D57}\u{D7A}",
+    ),
+    (
+        b"mlym",
+        b"mlym",
+        "\u{D15}\u{D30}\u{D4D}\u{D46}\u{D2F}\u{D3E}\u{D02}\u{D4E}\u{D35}\u{D32}\u{D41}\u{D47}\u{D05}\u{D3F}\u{D3D}\u{25CC}\u{D03}\u{D67}\u{D4A}\u{D24}\u{D28}\u{D57}\u{D7A}",
+    ),
+    (
+        b"khmr",
+        b"khmr",
+        "\u{1780}\u{179A}\u{17D2}\u{17C1}\u{17BE}\u{17B7}\u{17BB}\u{17B6}\u{17C9}\u{17C6}\u{17C7}\u{17CB}\u{178F}\u{179F}\u{17CA}\u{25CC}\u{1784}\u{17B9}\u{17C4}\u{17D0}\u{17E1}\u{17A2}\u{17C0}",
+    ),
+    (
+        b"mym2",
+        b"mymr",
+        "\u{1000}\u{1004}\u{103A}\u{1039}\u{1031}\u{103C}\u{103B}\u{102F}\u{1036}\u{103D}\u{103E}\u{102D}\u{1037}\u{1038}\u{101B}\u{25CC}\u{102C}\u{FE00}\u{1032}\u{1063}\u{1021}\u{1041}\u{1060}",
+    ),
+    (
+        b"java",
+        b"java",
+        "\u{A98F}\u{A9AB}\u{A9C0}\u{A9BA}\u{A9B6}\u{A9B8}\u{A9B4}\u{A982}\u{A9BF}\u{A9BE}\u{A9B3}\u{A983}\u{A981}\u{A9BD}\u{A9BC}\u{25CC}\u{A9A4}\u{A9D1}\u{A9B1}\u{A984}\u{A9AE}\u{A9BB}\u{A9AD}",
+    ),
+    (
+        b"sinh",
+        b"sinh",
+        "\u{D9A}\u{DBB}\u{DCA}\u{DD9}\u{DCF}\u{DD2}\u{D82}\u{DBA}\u{DD4}\u{DDC}\u{D83}\u{DDA}\u{D85}\u{DD0}\u{DDF}\u{25CC}\u{DC2}\u{DE7}\u{DDE}\u{DB1}\u{DB8}\u{DD6}\u{DC3}",
+    ),
+    (
+        b"lana",
+        b"lana",
+        "\u{1A20}\u{1A41}\u{1A60}\u{1A6E}\u{1A65}\u{1A69}\u{1A63}\u{1A55}\u{1A56}\u{1A75}\u{1A74}\u{1A58}\u{1A6F}\u{1A7A}\u{1A61}\u{25CC}\u{1A36}\u{1A81}\u{1A5B}\u{1A4B}\u{1A3E}\u{1A7F}\u{1A57}",
+    ),
+    (
+        b"tibt",
+        b"tibt",
+        "\u{F40}\u{F62}\u{F92}\u{F72}\u{F71}\u{F74}\u{F7A}\u{FB2}\u{F90}\u{F7E}\u{F39}\u{F84}\u{F0B}\u{F7C}\u{F83}\u{25CC}\u{F66}\u{F21}\u{F35}\u{FAD}\u{F68}\u{F3E}\u{F3F}",
+    ),
+    (
+        b"brah",
+        b"brah",
+        "\u{11013}\u{1102D}\u{11046}\u{11042}\u{11038}\u{1103A}\u{1103C}\u{11001}\u{11002}\u{1107F}\u{11052}\u{11053}\u{11003}\u{11004}\u{11005}\u{25CC}\u{11020}\u{11066}\u{1105B}\u{11047}\u{11022}\u{11044}\u{11030}",
+    ),
+];
+
+/// All that these scripts are asked to have, and some all have.
+const ASKED: [&[u8; 4]; 27] = [
+    b"locl", b"ccmp", b"nukt", b"akhn", b"rphf", b"rkrf", b"pref", b"blwf", b"abvf", b"half",
+    b"pstf", b"vatu", b"cjct", b"cfar", b"init", b"pres", b"abvs", b"blws", b"psts", b"haln",
+    b"isol", b"medi", b"fina", b"rlig", b"calt", b"clig", b"rclt",
+];
+
+impl Chance {
+    /// `GSUB` of one script: features by chance, each of a lookup of its own, and some lookups that others call.
+    fn syllables(&mut self, script: [u8; 4]) -> Vec<u8> {
+        let mut asked: Vec<&[u8; 4]> = Vec::new();
+        for _ in 0..9 {
+            let one = ASKED[usize::from(self.below(27))];
+            if !asked.contains(&one) {
+                asked.push(one);
+            }
+        }
+        asked.sort_unstable();
+        let count = asked.len() as u16;
+        let all = count + 2;
+        let lookups = (0..all).map(|own| {
+            let kind = [1, 1, 1, 2, 4, 4, 4, 5, 6, 6][usize::from(self.below(10))];
+            let part = self.forms(kind, (own, all));
+            let flags = [0, 0, 0, 0, 8, 2][usize::from(self.below(6))];
+            Tree::of(&[kind, flags, 1]).to(part)
+        });
+        let list = Tree::of(&[all]).all(lookups.collect::<Vec<_>>());
+        let two = |tag: &[u8; 4]| [[tag[0], tag[1]], [tag[2], tag[3]]].map(u16::from_be_bytes);
+        let features = (0..).zip(&asked).fold(Tree::of(&[count]), |tree, (i, tag)| {
+            tree.and(&two(tag)).to(Tree::of(&[0, 1, i]))
+        });
+        let numbers: Vec<u16> = (0..count).collect();
+        let language = Tree::of(&[0, 0xFFFF, count]).and(&numbers);
+        let own = Tree { words: vec![0, 0], under: vec![(0, language)] };
+        let scripts = Tree::of(&[1]).and(&two(&script)).to(own);
+        Tree::of(&[1, 0]).to(scripts).to(features).to(list).bytes()
+    }
+}
+
+/// Fonts made up for scripts that are set by syllables: every feature those have, with rules by chance, on strings
+/// by chance. (Real fonts have few of them each, and some none has that is at hand.)
+#[test]
+fn made_up_fonts_of_syllables_are_shaped_as_harfbuzz_shapes_them() {
+    let fonts: u64 = std::env::var("FONTS").map_or(280, |v| v.parse().unwrap());
+    let first: u64 = std::env::var("FIRST").map_or(1, |v| v.parse().unwrap());
+    let folder = std::env::temp_dir().join(format!("paranoid-syllables-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut wrong: Vec<(usize, String)> = Vec::new();
+    for seed in first..first + fonts {
+        let mut chance = Chance(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let (tag, script, letters) = OF_SYLLABLES[(seed % 14) as usize];
+        let letters: Vec<char> = letters.chars().collect();
+        assert_eq!(letters.len(), 23);
+        // Each letter its own group: from, to, and its glyph.
+        let mut groups: Vec<[u32; 3]> =
+            (1..).zip(&letters).map(|(id, &c)| [c.into(), c.into(), id]).collect();
+        groups.sort_unstable();
+        let long = |v: u32| v.to_be_bytes().to_vec();
+        let head = [words(&[0, 1, 3, 10, 0, 12, 12, 0]), long(16 + 12 * 23), long(0), long(23)];
+        let cmap = [head.concat(), groups.concat().into_iter().flat_map(long).collect()].concat();
+        let widths: Vec<u16> = (0..64).flat_map(|i| [500 + 10 * i, 0]).collect();
+        let font = with(&[
+            (b"cmap", cmap),
+            (b"hhea", table(36, &[(0, 1), (34, 64)])),
+            (b"hmtx", words(&widths)),
+            (b"GDEF", chance.kinds()),
+            (b"GSUB", chance.syllables(*tag)),
+        ]);
+        let path = folder.join(format!("{seed}.ttf"));
+        std::fs::write(&path, &font).unwrap();
+        let line = |chance: &mut Chance| -> String {
+            let one = |chance: &mut Chance| match chance.below(24) {
+                0 => '\u{200C}',
+                1 => '\u{200D}',
+                2 => ' ',
+                // (The virama, often.)
+                3..=5 => letters[2],
+                6..=9 => letters[usize::from(chance.below(23))],
+                _ => letters[usize::from(chance.below(9))],
+            };
+            (0..=chance.below(9)).map(|_| one(chance)).collect()
+        };
+        let lines: Vec<String> = (0..80).map(|_| line(&mut chance)).collect();
+        let face = Face::parse(&font, 0).unwrap();
+        let how = Shaping { script: *script, ..PLAIN };
+        let theirs = harfbuzz_with(path.to_str().unwrap(), &lines, how, "");
+        let plain = |all: Vec<Seen>| all.into_iter().map(|g| (g.0, g.2, g.3)).collect::<Vec<_>>();
+        for (line, theirs) in lines.iter().zip(theirs) {
+            let (ours, theirs) = (plain(ours(&face, line, how)), plain(theirs));
+            if ours != theirs && ours.len() <= 64 {
+                let codes: Vec<String> =
+                    line.chars().map(|c| format!("{:X}", u32::from(c))).collect();
+                let ids =
+                    |all: &[(u16, i32, (i32, i32))]| all.iter().map(|g| g.0).collect::<Vec<_>>();
+                let tag = str::from_utf8(tag).unwrap();
+                wrong.push((
+                    line.len(),
+                    format!(
+                        "{seed} {tag}: {}\n  ours   {:?}\n  theirs {:?}",
+                        codes.join(" "),
+                        ids(&ours),
+                        ids(&theirs)
+                    ),
+                ));
+            }
+        }
+    }
+    if std::env::var("KEEP").is_err() {
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+    wrong.sort();
+    let shown: Vec<String> = wrong.iter().take(20).map(|one| one.1.clone()).collect();
+    assert!(wrong.is_empty(), "{} differ\n{}", wrong.len(), shown.join("\n"));
+}

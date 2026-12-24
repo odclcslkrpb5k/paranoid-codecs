@@ -556,8 +556,13 @@ impl<'a> Layout<'a> {
             };
             let marks_are_wide = matches!(rules, Rules::Indic(_) | Rules::Khmer);
             for item in &mut buffer.items {
-                let wide = marks_are_wide || self.class_of(item.id) != Some(3);
-                item.advance = if wide { i32::from(advance(item.id)) } else { 0 };
+                let wide = marks_are_wide || item.class != 3;
+                let own = i32::from(advance(item.id));
+                item.advance = if wide { own } else { 0 };
+                // (In a font that says of no place marks are drawn as letters are, after what they are on.)
+                if !wide && self.gpos.is_empty() {
+                    item.offset.0 = item.offset.0.saturating_sub(own);
+                }
             }
             self.place(&mut buffer, how, false, fuel)?;
             return Self::finish_syllables(buffer, how, fuel);
