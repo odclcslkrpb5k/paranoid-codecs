@@ -546,10 +546,10 @@ fn text_from_top_to_bottom_lies_or_stands() {
 
 #[test]
 fn what_text_cannot_do_yet_it_says() {
-    let file = font("Box", false, "ABC\u{D15}\u{D4D}");
+    let file = font("Box", false, "ABC\u{D9A}\u{DCA}");
     let mut fonts = Library::new();
     fonts.add(&file).unwrap();
-    let inside = "<text x='20' y='20'>\u{D15}\u{D4D}</text>";
+    let inside = "<text x='20' y='20'>\u{D9A}\u{DCA}</text>";
     assert!(!try_with(&fonts, inside, Limits::default()).unwrap().complete);
     // Without a font there is no text, and the picture is not whole.
     let image = try_with(&NoFonts, "<text x='20' y='20'>A</text>", Limits::default()).unwrap();

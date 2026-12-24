@@ -170,8 +170,9 @@ plant_png_nothing_decoded_shown() {
   sed -i 's/if rows == 0 {/if rows == usize::MAX {/' crates/png/src/lib.rs
 }
 plant_infallible_allocation() {
-  # The output buffer as it was: vec! aborts where a reservation fails.
-  sed -i 's/^        None => repeated(len, 0u8)?,$/        None => vec![0u8; len],/' crates/jpeg/src/output.rs
+  # The output buffer as it was: vec! aborts where a reservation fails. (In the release build alone, which the
+  # inventory reads: a test finds it in the other.)
+  sed -i 's/^        None => repeated(len, 0u8)?,$/        None if cfg!(debug_assertions) => repeated(len, 0u8)?,\n        None => vec![0u8; len],/' crates/jpeg/src/output.rs
 }
 plant_limits_ignored() {
   sed -i 's/^    if width > limits.max_side$/    if width > limits.max_side.saturating_mul(2)/' crates/jpeg/src/lib.rs
@@ -555,6 +556,17 @@ plant_font_grows_without_end() {
   sed -i 's/^        if len\.saturating_add(more) > self\.most {$/        if len.saturating_add(more) > self.most.saturating_mul(9999) {/' crates/font/src/apply.rs
 }
 # Fonts (docs/plan.md §4.1j).
+plant_font_sign_behind_its_consonant() {
+  # A sign that is said after a consonant and written before it stays behind.
+  sed -i 's/^                Side::Left => SIGN_BEFORE,$/                Side::Left => AFTER_POST,/' crates/font/src/indic.rs
+}
+plant_font_lone_sign_without_circle() {
+  sed -i 's/^const BROKEN: usize = 4;$/const BROKEN: usize = 9;/' crates/font/src/indic.rs
+}
+plant_font_grammar_looks_for_nothing() {
+  # What a syllable's rules look at in vain is not paid for.
+  sed -i 's/^        fuel\.spend_usize(looked\.saturating_add(4))?;$/        fuel.spend_usize(looked.min(4))?;/' crates/font/src/indic.rs
+}
 plant_font_components_free() {
   # A glyph within a glyph costs nothing, so that eight deep multiply without end.
   sed -i 's/^        making\.fuel\.spend(1)?;$/        making.fuel.spend(u64::from(depth == 0))?;/;s/^\( *\)    making\.fuel\.spend(1)?;$/\1    making.fuel.spend(0)?;/' crates/font/src/truetype.rs
@@ -617,7 +629,7 @@ plant_svg_row_inside_lost() {
 }
 plant_font_features_free() {
   # A font that names the same lookups over and over is gone through for nothing.
-  sed -i '/^fn lookups($/,/^}$/s/^            fuel\.spend(4)?;$/            fuel.spend(0)?;/' crates/font/src/layout.rs
+  sed -i '/^pub(crate) fn lookups($/,/^}$/s/^            fuel\.spend(4)?;$/            fuel.spend(0)?;/' crates/font/src/layout.rs
 }
 plant_font_accent_by_the_wrong_number() {
   sed -i 's/^        (193, 200, 124),$/        (193, 200, 125),/' crates/font/src/cff.rs

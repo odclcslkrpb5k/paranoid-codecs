@@ -146,6 +146,16 @@ RUN : paranoid-codecs-dev \
  && cargo fuzz --version
 ENV FUZZ_NIGHTLY=${FUZZ_NIGHTLY}
 
+# Fonts of the scripts of India (Open Font Licence; Gargi: GPL 2 or later), which
+# paranoid-font's tests set text in, as HarfBuzz does. Here at the end: no other layer needs them.
+RUN : paranoid-codecs-dev \
+ && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
+ && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" \
+      fonts-noto-core fonts-gargi fonts-lohit-deva fonts-lohit-beng-bengali fonts-lohit-guru \
+      fonts-lohit-gujr fonts-lohit-orya fonts-lohit-taml fonts-lohit-telu fonts-lohit-knda \
+      fonts-lohit-mlym \
+ && rm -rf /var/lib/apt/lists/*
+
 # Per-run caches live in the bind-mounted tree (gitignored), so the container runs as the host
 # user and nothing is shared between copies of the tree (TS-8).
 ENV CODECS_DEV_CONTAINER=1 CARGO_HOME=/work/.cache/cargo

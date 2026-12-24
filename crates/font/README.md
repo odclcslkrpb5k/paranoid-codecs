@@ -25,8 +25,15 @@ let glyphs = face.shape(&text, how, &mut fuel)?;        // each in its place, as
   finds its glyphs by character. An accented CFF glyph names its parts by the Standard encoding, which
   is 14 runs of numbers here.
 - **All of `GSUB` and `GPOS`,** with `GDEF`; Arabic's joining; marks in Unicode's order, composed where the font
-  has the whole letter. Indic scripts, which need rules of their own, are not known. A table that is
+  has the whole letter. A table that is
   wrong changes nothing. *Why:* a letter a little out of place is better than none.
+- **The nine scripts of India that have rules of their own are set by them** (`src/indic.rs`): Devanagari, Bengali,
+  Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam, in fonts of the rules of 2005 and of those before. Equal to
+  HarfBuzz's for every pair of letters and any strings by chance, in 21 fonts (`COUNT=12 SEED=1` for more). *Why
+  its ways, where the specification has others:* fonts are tried in what browsers do. Which characters a glyph
+  that changed places stands for is the first of those it passed.
+- **A syllable is found by its grammar in one pass** (`src/syllable.rs`): rules as places and what may follow
+  each. All that is looked at is paid for, also what leads nowhere.
 - **Every asking for a lookup is paid for, and each is done once.** *Why:* a font may name 65 535 features of
   65 535 lookups each, all in the same bytes. Lookups call others six deep at most, and a run grows to
   no more than 16 glyphs a character, and 256.

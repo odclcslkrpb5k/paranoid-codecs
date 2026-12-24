@@ -190,10 +190,11 @@ committable_tree() {
 tree=$(committable_tree || true)
 
 printf 'tests, meters and speed: %s\n' "$(tr '\n' ' ' <<<"${scope:-nothing affected}")"
-step "scope rules" tools/scope --test
 step "tool reviews" rust-checks tool-reviews Dockerfile 'PARANOID_TOOLS_REV='
 step "workspace lints" rust-checks workspace-lints
 step "structure" tools/check-structure
+# (After the two above, which say better what is wrong with a crate that Cargo cannot place.)
+step "scope rules" tools/scope --test
 step "explained constants" rust-checks constants --strict ':!crates/lint-canary'
 step "hidden characters" hidden_characters
 step "secrets" secrets

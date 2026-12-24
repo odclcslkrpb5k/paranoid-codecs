@@ -179,15 +179,14 @@ fn no_class_of_glyph_costs_more_than_its_fuel() {
 }
 
 /// The best of five: nanoseconds a unit, and the units, for setting text.
-fn per_unit_set(font: &[u8], text: &str, backward: bool) -> (f64, u64) {
+fn per_unit_set(font: &[u8], text: &str, script: [u8; 4]) -> (f64, u64) {
     const ALL: u64 = 1 << 22;
     let face = Face::parse(font, 0).unwrap();
     let text: Vec<Char> =
         text.chars().enumerate().map(|(cluster, c)| Char { c, cluster, apart: false }).collect();
-    let script = if backward { *b"arab" } else { *b"latn" };
     let how = Shaping {
         script,
-        backward,
+        backward: script == *b"arab",
         ligatures: true,
         kerning: true,
         small_capitals: false,
@@ -212,20 +211,41 @@ fn no_class_of_text_costs_more_than_its_fuel() {
     }
     let file = |name: &str| std::fs::read(format!("/opt/resvg-fonts/{name}")).unwrap();
     let (amiri, sans) = (file("Amiri-Regular.ttf"), file("NotoSans-Regular.ttf"));
+    let deva = file("NotoSansDevanagari-Regular.ttf");
+    let old = std::fs::read("/usr/share/fonts/truetype/Gargi/Gargi.ttf").unwrap();
+    let telugu = "/usr/share/fonts/truetype/noto/NotoSansTelugu-Regular.ttf";
+    let telugu = std::fs::read(telugu).unwrap();
+    let (arab, latn, hindi, telu) = (b"arab", b"latn", b"deva", b"telu");
     let classes = [
-        ("Arabic", &amiri, "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ".repeat(200), true),
-        ("Arabic letters", &amiri, "سسسبببلللا".repeat(500), true),
-        ("one letter in Arabic", &amiri, "ا".to_owned(), true),
-        ("Arabic marks", &amiri, "\u{64E}\u{651}".repeat(3000), true),
-        ("Latin", &sans, "Office fjord AVATAR ".repeat(500), false),
-        ("Latin marks", &sans, "e\u{301}\u{323}\u{308}".repeat(1000), false),
-        ("marks on one letter", &sans, format!("e{}", "\u{301}".repeat(5000)), false),
-        ("one letter", &sans, "a".to_owned(), false),
-        ("what shows nothing", &sans, "\u{200D}\u{200C}".repeat(5000), false),
+        ("Arabic", &amiri, "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ".repeat(200), arab),
+        ("Arabic letters", &amiri, "سسسبببلللا".repeat(500), arab),
+        ("one letter in Arabic", &amiri, "ا".to_owned(), arab),
+        ("Arabic marks", &amiri, "\u{64E}\u{651}".repeat(3000), arab),
+        ("Latin", &sans, "Office fjord AVATAR ".repeat(500), latn),
+        ("Latin marks", &sans, "e\u{301}\u{323}\u{308}".repeat(1000), latn),
+        ("marks on one letter", &sans, format!("e{}", "\u{301}".repeat(5000)), latn),
+        ("one letter", &sans, "a".to_owned(), latn),
+        ("what shows nothing", &sans, "\u{200D}\u{200C}".repeat(5000), latn),
+        ("Hindi", &deva, "क्षत्रिय हिन्दी स्त्री कर्म ".repeat(200), hindi),
+        ("Hindi in an old font", &old, "क्षत्रिय हिन्दी स्त्री कर्म ".repeat(200), hindi),
+        ("Telugu", &telugu, "స్త్రీ క్ష్మి రాజ్యం ".repeat(300), telu),
+        ("one syllable without end", &deva, "क्".repeat(5000), hindi),
+        ("signs without end", &deva, format!("क{}", "\u{93F}\u{94D}".repeat(5000)), hindi),
+        ("signs behind half letters", &deva, "क्".repeat(1000) + &"क\u{93F}".repeat(1000), hindi),
+        ("joiners that lead nowhere", &deva, "\u{200D}\u{200C}".repeat(5000), hindi),
+        ("half letters divided", &deva, "क्\u{200C}".repeat(3000), hindi),
+        ("syllables of nothing", &deva, "\u{93E}\u{902}\u{94D}".repeat(2000), hindi),
+        (
+            "all letters there are",
+            &telugu,
+            ('\u{C05}'..='\u{C39}').collect::<String>().repeat(100),
+            telu,
+        ),
+        ("one letter of Hindi", &deva, "क".to_owned(), hindi),
     ];
     let mut dearest = (0.0, "");
-    for (name, font, text, backward) in &classes {
-        let (ns, units) = per_unit_set(font, text, *backward);
+    for (name, font, text, script) in &classes {
+        let (ns, units) = per_unit_set(font, text, **script);
         eprintln!("{name:32} {units:>12} units {ns:>8.3} ns/unit");
         if ns > dearest.0 {
             dearest = (ns, *name);

@@ -2,6 +2,7 @@
 //! one script and direction becomes, and where each stands. What each lookup does is in apply.rs.
 
 use crate::apply::{Buffer, Item, STOPS_AT_JOINERS, Which};
+use crate::indic::Script;
 use crate::reader::Reader;
 use crate::{Error, Fuel, push};
 use paranoid_unicode::{
@@ -142,27 +143,27 @@ pub(crate) fn class(table: &[u8], glyph: u16) -> usize {
 }
 
 /// Which glyphs a lookup is for: all, or those whose character stands so among those it joins.
-const ALL: u8 = 1;
-const ALONE: u8 = 2;
-const LAST: u8 = 4;
-const BETWEEN: u8 = 8;
-const FIRST: u8 = 16;
+pub(crate) const ALL: u16 = 1;
+pub(crate) const ALONE: u16 = 2;
+pub(crate) const LAST: u16 = 4;
+pub(crate) const BETWEEN: u16 = 8;
+pub(crate) const FIRST: u16 = 16;
 
 /// Features, each with the glyphs it is for.
-type Features = [([u8; 4], u8)];
+pub(crate) type Features = [([u8; 4], u16)];
 
 /// The lookups `features` ask for in a table, in the font's order, each once, with the glyphs it is for.
-fn lookups(
+pub(crate) fn lookups(
     table: &[u8],
     script: [u8; 4],
     features: &Features,
     fuel: &mut Fuel,
-) -> Result<Vec<(u16, u8)>, Error> {
-    let mut all: Vec<(u16, u8)> = Vec::new();
+) -> Result<Vec<(u16, u16)>, Error> {
+    let mut all: Vec<(u16, u16)> = Vec::new();
     let (Some(language), Some(list)) = (language(table, script, fuel)?, follow(table, 6)) else {
         return Ok(all);
     };
-    let mut add = |number: u16, only: Option<u8>, fuel: &mut Fuel| -> Result<(), Error> {
+    let mut add = |number: u16, only: Option<u16>, fuel: &mut Fuel| -> Result<(), Error> {
         let at = nth(2, usize::from(number), 6);
         let tag = list.get(at..).and_then(|one| one.first_chunk::<4>());
         let found =
@@ -214,7 +215,8 @@ fn language<'t>(
         let at = all.find(|&at| scripts.get(at..).is_some_and(|one| one.starts_with(&tag)))?;
         follow(scripts, at.saturating_add(4))
     };
-    let mut tags = [script, *b"DFLT", *b"dflt", *b"latn"].into_iter();
+    let newer = Script::of(script).map_or(script, |script| script.new_tag);
+    let mut tags = [newer, script, *b"DFLT", *b"dflt", *b"latn"].into_iter();
     Ok(tags.find_map(named).and_then(|script| follow(script, 0)))
 }
 
@@ -272,6 +274,21 @@ fn small_ones(marks: &mut [Mark]) -> bool {
 }
 
 impl<'a> Layout<'a> {
+    /// Whether the table of forms has rules for a script by this tag.
+    pub(crate) fn has_script(&self, tag: [u8; 4]) -> bool {
+        let scripts = follow(self.gsub, 4).unwrap_or_default();
+        let count = usize::from(word(scripts, 0).unwrap_or(0));
+        let mut all = (0..count).map(|i| scripts.get(nth(2, i, 6)..).unwrap_or_default());
+        all.any(|one| one.starts_with(&tag))
+    }
+
+    /// The rules of its own a script is set by, unless the font has only such as are for any.
+    fn rules_of(&self, script: [u8; 4]) -> Option<&'static Script> {
+        let own = Script::of(script)?;
+        let any = [b"DFLT", b"latn"].iter().any(|&&tag| self.has_script(tag));
+        (self.has_script(own.new_tag) || self.has_script(own.tag) || !any).then_some(own)
+    }
+
     /// The class `GDEF` gives a glyph: 1 is a letter, 2 a ligature, 3 a mark, 4 a part.
     pub(crate) fn class_of(&self, id: u16) -> Option<usize> {
         follow(self.gdef, 4).map(|table| class(table, id))
@@ -386,8 +403,17 @@ impl<'a> Layout<'a> {
         advance: &impl Fn(u16) -> u16,
         fuel: &mut Fuel,
     ) -> Result<Vec<Glyph>, Error> {
-        let characters = Self::characters(text, how, glyph, fuel)?;
         let most = text.len().saturating_mul(GROWTH).saturating_add(256);
+        if let Some(script) = self.rules_of(how.script).filter(|_| !how.backward) {
+            let given = (text, how, most);
+            let mut buffer = crate::indic::substitute(*self, script, given, glyph, fuel)?;
+            for item in &mut buffer.items {
+                item.advance = i32::from(advance(item.id));
+            }
+            self.place(&mut buffer, how, false, fuel)?;
+            return Self::finish_syllables(buffer, how, fuel);
+        }
+        let characters = Self::characters(text, how, glyph, fuel)?;
         let mut buffer = Buffer::new(*self, most);
         for &(char, id) in &characters {
             let known = self.class_of(id);
@@ -510,10 +536,12 @@ impl<'a> Layout<'a> {
         buffer.backward = how.backward;
         let kerns = how.kerning && !how.vertical;
         let kerning = if kerns { ALL } else { 0 };
-        let features: [([u8; 4], u8); 5] = [
+        let features: [([u8; 4], u16); 7] = [
             (*b"kern", kerning),
             (*b"mark", ALL | STOPS_AT_JOINERS),
             (*b"mkmk", ALL | STOPS_AT_JOINERS),
+            (*b"abvm", ALL),
+            (*b"blwm", ALL),
             (*b"curs", ALL),
             (*b"dist", ALL),
         ];
@@ -549,6 +577,20 @@ impl<'a> Layout<'a> {
                 item.advance = 0;
             }
         }
+        Self::seen(items, how, fuel)
+    }
+
+    /// The same where a mark is as wide as the font has it.
+    fn finish_syllables(
+        buffer: Buffer<'a>,
+        how: Shaping,
+        fuel: &mut Fuel,
+    ) -> Result<Vec<Glyph>, Error> {
+        fuel.spend_usize(buffer.items.len())?;
+        Self::seen(buffer.items, how, fuel)
+    }
+
+    fn seen(mut items: Vec<Item>, how: Shaping, fuel: &mut Fuel) -> Result<Vec<Glyph>, Error> {
         crate::apply::attach(&mut items, how.backward, fuel)?;
         let mut out: Vec<Glyph> = Vec::new();
         out.try_reserve_exact(items.len()).map_err(|_e| Error::OutOfMemory)?;

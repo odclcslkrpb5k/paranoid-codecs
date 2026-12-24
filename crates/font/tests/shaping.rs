@@ -33,6 +33,10 @@ fn harfbuzz(font: &str, lines: &[String], how: Shaping) -> Vec<Vec<Seen>> {
         on("kern", how.kerning),
         on("smcp", how.small_capitals),
     ];
+    harfbuzz_with(font, lines, how, &features.join(","))
+}
+
+fn harfbuzz_with(font: &str, lines: &[String], how: Shaping, features: &str) -> Vec<Vec<Seen>> {
     let mut child = Command::new("hb-shape")
         .arg(Path::new("/opt/resvg-fonts").join(font))
         .args([
@@ -43,7 +47,7 @@ fn harfbuzz(font: &str, lines: &[String], how: Shaping) -> Vec<Vec<Seen>> {
         ])
         .arg(format!("--script={}", str::from_utf8(&how.script).unwrap()))
         .arg(format!("--direction={}", if how.backward { "rtl" } else { "ltr" }))
-        .arg(format!("--features={}", features.join(",")))
+        .arg(format!("--features={features}"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -161,7 +165,8 @@ fn every_pair_of_letters_is_shaped_as_harfbuzz_shapes_it() {
 /// Words of some characters, by chance, but the same ones each time.
 fn words_of(characters: &str, count: usize, longest: usize) -> Vec<String> {
     let characters: Vec<char> = characters.chars().collect();
-    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let seed = std::env::var("SEED").map_or(0, |v| v.parse::<u64>().unwrap() << 7);
+    let mut state = 0x9E37_79B9_7F4A_7C15u64 ^ seed;
     let mut next = |below: usize| {
         state ^= state << 13;
         state ^= state >> 7;
@@ -1085,4 +1090,100 @@ fn marks_on_two_parts_of_a_ligature_stay_two() {
     assert_eq!(ids(&[1, 2, 4, 5]), [3, 6]);
     assert_eq!(ids(&[1, 4, 5, 2]), [3, 6]);
     assert_eq!(ids(&[1, 4, 2, 5]), [3, 4, 5]);
+}
+
+/// A run of Indic text compared: glyphs and places. (Which characters they stand for `HarfBuzz` says for the
+/// ones that changed places only; ours for the whole syllable as far as it did.)
+fn compare_indic(font: &str, lines: &[String], script: [u8; 4]) {
+    let how = Shaping { script, ..PLAIN };
+    let data = data(font);
+    let face = Face::parse(&data, 0).unwrap();
+    // (Ligatures of Latin's kind are not asked for: asked for by name they would be made.)
+    let theirs = harfbuzz_with(font, lines, how, "");
+    assert_eq!(theirs.len(), lines.len());
+    let mut wrong = Vec::new();
+    for (line, theirs) in lines.iter().zip(theirs) {
+        let ours = ours(&face, line, how);
+        assert!(ours.is_sorted_by_key(|glyph| glyph.1), "{line}: {ours:?}");
+        let plain = |all: &[Seen]| all.iter().map(|g| (g.0, g.2, g.3)).collect::<Vec<_>>();
+        let (ours, theirs) = (plain(&ours), plain(&theirs));
+        if ours != theirs {
+            let codes: Vec<String> = line.chars().map(|c| format!("{:X}", u32::from(c))).collect();
+            wrong.push(format!("{}\n   ours {ours:?}\n theirs {theirs:?}", codes.join(" ")));
+        }
+    }
+    wrong.sort_by_key(String::len);
+    let few = wrong.iter().take(8).cloned().collect::<Vec<_>>().join("\n");
+    assert!(wrong.is_empty(), "{font}: {} of {} differ:\n{few}", wrong.len(), lines.len());
+}
+
+/// Fonts for each script, some made for the rules of 2005 and some for those before.
+const INDIAN: [(&[u8; 4], u32, &[&str]); 9] = [
+    (
+        b"deva",
+        0x900,
+        &[
+            "/opt/resvg-fonts/NotoSansDevanagari-Regular.ttf",
+            "noto/NotoSerifDevanagari-Regular.ttf",
+            "lohit-devanagari/Lohit-Devanagari.ttf",
+            "Gargi/Gargi.ttf",
+        ],
+    ),
+    (b"beng", 0x980, &["noto/NotoSansBengali-Regular.ttf", "lohit-bengali/Lohit-Bengali.ttf"]),
+    (b"guru", 0xA00, &["noto/NotoSansGurmukhi-Regular.ttf", "lohit-punjabi/Lohit-Gurmukhi.ttf"]),
+    (b"gujr", 0xA80, &["noto/NotoSerifGujarati-Regular.ttf", "lohit-gujarati/Lohit-Gujarati.ttf"]),
+    (b"orya", 0xB00, &["noto/NotoSansOriya-Regular.ttf", "lohit-oriya/Lohit-Odia.ttf"]),
+    (b"taml", 0xB80, &["noto/NotoSerifTamil-Regular.ttf", "lohit-tamil/Lohit-Tamil.ttf"]),
+    (b"telu", 0xC00, &["noto/NotoSansTelugu-Regular.ttf", "lohit-telugu/Lohit-Telugu.ttf"]),
+    (b"knda", 0xC80, &["noto/NotoSansKannada-Regular.ttf", "lohit-kannada/Lohit-Kannada.ttf"]),
+    (
+        b"mlym",
+        0xD00,
+        &[
+            "/opt/resvg-fonts/NotoSansMalayalam-Regular.ttf",
+            "noto/NotoSerifMalayalam-Regular.ttf",
+            "lohit-malayalam/Lohit-Malayalam.ttf",
+        ],
+    ),
+];
+
+/// All characters of a script from `first` on, and what joins and divides them; and mostly those that
+/// syllables are made of.
+fn letters_of(first: u32) -> [String; 2] {
+    let known = |c: &char| paranoid_unicode::script(*c) != *b"zzzz";
+    let all: String = (first..first + 0x80).filter_map(char::from_u32).filter(known).collect();
+    let some = [
+        0x15, 0x24, 0x28, 0x2F, 0x30, 0x32, 0x37, 0x3E, 0x3F, 0x40, 0x41, 0x46, 0x47, 0x4A, 0x4D,
+        0x4D, 0x4D, 0x4D, 0x02,
+    ];
+    let some = some.iter().filter_map(|v| char::from_u32(first + v)).filter(known);
+    let joiners = "\u{200C}\u{200D}";
+    [all + joiners + "\u{25CC} ", some.chain(joiners.chars()).collect()]
+}
+
+/// (`COUNT` times as many strings, begun from `SEED`: for a longer look.)
+#[test]
+fn indian_scripts_are_written_as_harfbuzz_writes_them() {
+    let count: usize = std::env::var("COUNT").map_or(1, |v| v.parse().unwrap());
+    let mut done = 0;
+    std::thread::scope(|scope| {
+        for (script, first, fonts) in INDIAN {
+            for font in fonts {
+                done += 1;
+                scope.spawn(move || {
+                    let font = Path::new("/usr/share/fonts/truetype").join(font);
+                    let [all, some] = letters_of(first);
+                    let each: Vec<char> = all.chars().collect();
+                    // Each letter before every other.
+                    let pairs = each.iter().flat_map(|a| each.iter().map(move |b| [*a, *b]));
+                    let mut lines: Vec<String> = pairs.map(|pair| pair.iter().collect()).collect();
+                    lines.extend(words_of(&all, 1000 * count, 7));
+                    lines.extend(words_of(&some, 1500 * count, 12));
+                    lines.extend(words_of(&(some + &all), 1000 * count, 12));
+                    compare_indic(font.to_str().unwrap(), &lines, *script);
+                });
+            }
+        }
+    });
+    assert_eq!(done, 21);
 }

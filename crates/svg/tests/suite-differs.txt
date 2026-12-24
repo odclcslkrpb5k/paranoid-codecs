@@ -114,3 +114,4 @@ text/color-font/compound-emojis-and-coordinates-list: (up to 5) a letter that is
 text/color-font/compound-emojis: (up to 6) a letter that is a picture is made in its own pixels and then put in its place, so its edges are softened by less than one
 text/color-font/mixed-text-rtl: (up to 20) as text/direction/rtl: it starts at the right
 text/color-font/sbix: (up to 8) a letter that is a picture is made in its own pixels and then put in its place, so its edges are softened by less than one
+text/text/glyph-splitting: (up to 9) a word of Hindi in a font found for it is joined as it is written; resvg leaves the virama loose

@@ -3,7 +3,7 @@
 //! A lookup may call on others where it finds what it looks for, six deep at most; each step is paid
 //! for, and a row grows to no more than its text allows.
 
-use crate::layout::{Layout, class, coverage, follow, nth, word};
+use crate::layout::{Features, Layout, Shaping, class, coverage, follow, lookups, nth, word};
 use crate::reader::Reader;
 use crate::{Error, Fuel, push, vary};
 
@@ -13,7 +13,11 @@ const MAX_DEPTH: u8 = 6;
 const MAX_MATCH: usize = 64;
 
 /// With a lookup's glyphs: it does not pass over a joiner.
-pub(crate) const STOPS_AT_JOINERS: u8 = 128;
+pub(crate) const STOPS_AT_JOINERS: u16 = 1 << 15;
+/// Nor over what divides, wherever it looks.
+pub(crate) const STOPS_AT_DIVIDERS: u16 = 1 << 14;
+/// Nor does it see past the end of the syllable it is in.
+pub(crate) const IN_SYLLABLE: u16 = 1 << 13;
 
 /// Which table lookups are of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,7 +37,7 @@ pub(crate) struct Item {
     /// As `GDEF` has it: 1 a letter, 2 a ligature, 3 a mark.
     pub(crate) class: usize,
     /// The features it is for.
-    pub(crate) mask: u8,
+    pub(crate) mask: u16,
     pub(crate) advance: i32,
     pub(crate) offset: (i32, i32),
     /// It shows nothing, and rules pass over it.
@@ -53,6 +57,29 @@ pub(crate) struct Item {
     pub(crate) linked: bool,
     /// Which of several made of one glyph it is, from 1; 0 for any other.
     pub(crate) piece: usize,
+    /// What it is in its syllable, where that is one of a script that needs it, and where it stands there.
+    pub(crate) kind: u8,
+    pub(crate) place: u8,
+    pub(crate) syllable: usize,
+    /// It is made of several, or several are made of it: what was done last.
+    pub(crate) made: Made,
+    /// Something was put in its place.
+    pub(crate) changed: bool,
+    /// Its number among those it is sorted with, which decides between equals.
+    pub(crate) turn: usize,
+    /// A word goes on after it.
+    pub(crate) in_word: bool,
+}
+
+/// How a glyph came to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Made {
+    Given,
+    OfSeveral,
+    /// One of several made of one; and whether that was made of several itself.
+    Several {
+        joined: bool,
+    },
 }
 
 impl Item {
@@ -74,7 +101,28 @@ impl Item {
             on: 0,
             linked: false,
             piece: 0,
+            kind: 0,
+            place: 0,
+            syllable: 0,
+            made: Made::Given,
+            changed: false,
+            in_word: false,
+            turn: 0,
         }
+    }
+
+    /// Whether it was ever made of several.
+    pub(crate) fn is_joined(&self) -> bool {
+        matches!(self.made, Made::OfSeveral | Made::Several { joined: true })
+    }
+
+    /// Whether that is the last that was done to it.
+    pub(crate) fn is_one_of_several(&self) -> bool {
+        self.made == Made::OfSeveral
+    }
+
+    pub(crate) fn came_apart_again(&self) -> bool {
+        self.made == (Made::Several { joined: true })
     }
 
     /// Which part of a ligature, or of what was one glyph, it is on; 0 for none, and the first piece.
@@ -101,7 +149,7 @@ struct Lookup<'a> {
     flags: u16,
     /// Which marks it sees, when not all.
     marks: Option<u16>,
-    mask: u8,
+    mask: u16,
 }
 
 /// What a rule wants of a glyph.
@@ -167,7 +215,7 @@ impl<'a> Buffer<'a> {
         self.items.get(i)
     }
 
-    fn lookup(&self, which: Which, number: u16, mask: u8) -> Option<Lookup<'a>> {
+    fn lookup(&self, which: Which, number: u16, mask: u16) -> Option<Lookup<'a>> {
         let table = match which {
             Which::Forms => self.layout.gsub,
             Which::Places => self.layout.gpos,
@@ -186,12 +234,27 @@ impl<'a> Buffer<'a> {
         Some(Lookup { which, table, kind, flags, marks, mask })
     }
 
+    /// Does the lookups of some features.
+    pub(crate) fn stage(
+        &mut self,
+        how: Shaping,
+        features: &Features,
+        fuel: &mut Fuel,
+    ) -> Result<(), Error> {
+        for (lookup, mask) in lookups(self.layout.gsub, how.script, features, fuel)? {
+            if mask != 0 {
+                self.run(Which::Forms, lookup, mask, fuel)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Does a lookup all along the row.
     pub(crate) fn run(
         &mut self,
         which: Which,
         number: u16,
-        mask: u8,
+        mask: u16,
         fuel: &mut Fuel,
     ) -> Result<(), Error> {
         let Some(lookup) = self.lookup(which, number, mask) else { return Ok(()) };
@@ -264,12 +327,19 @@ impl<'a> Buffer<'a> {
             };
             fuel.spend(1)?;
             at = next;
+            if lookup.mask & IN_SYLLABLE != 0
+                && self.item(i).is_some_and(|own| own.syllable != item.syllable)
+            {
+                return Ok(None);
+            }
             if self.passes(lookup, item) {
                 continue;
             }
             // What shows nothing is passed, unless it is asked for; but what divides, not by glyphs that
             // are to become one.
-            let divides = item.divides && !around && lookup.which == Which::Forms;
+            let divides = item.divides
+                && ((!around && lookup.which == Which::Forms)
+                    || lookup.mask & STOPS_AT_DIVIDERS != 0);
             // (Nor what joins, by lookups that say so.)
             let joins = item.joins && !around && lookup.mask & STOPS_AT_JOINERS != 0;
             if item.ignorable && !divides && !joins && !fits(item.id) {
@@ -424,6 +494,94 @@ impl<'a> Buffer<'a> {
         Ok(None)
     }
 
+    /// Whether a lookup would do something to exactly these glyphs, one after the other; one that asks what is
+    /// around them does not, if they are to be `alone`.
+    pub(crate) fn would(
+        &self,
+        number: u16,
+        glyphs: &[u16],
+        alone: bool,
+        fuel: &mut Fuel,
+    ) -> Result<bool, Error> {
+        let Some(lookup) = self.lookup(Which::Forms, number, 0) else { return Ok(false) };
+        let Some((&first, more)) = glyphs.split_first() else { return Ok(false) };
+        for k in 0..usize::from(word(lookup.table, 4).unwrap_or(0)) {
+            fuel.spend(4)?;
+            let Some((table, kind)) = part(lookup.table, lookup.kind, k, 7) else { continue };
+            let covered = || coverage(follow(table, 2)?, first);
+            let done = match kind {
+                1 | 2 | 3 | 8 => more.is_empty() && covered().is_some(),
+                4 => {
+                    let row = covered().and_then(|i| {
+                        (i < usize::from(word(table, 4)?)).then(|| follow(table, nth(6, i, 2)))?
+                    });
+                    let row = row.unwrap_or_default();
+                    let count = usize::from(word(row, 0).unwrap_or(0));
+                    fuel.spend_usize(count)?;
+                    (0..count).any(|k| {
+                        let one = follow(row, nth(2, k, 2)).unwrap_or_default();
+                        word(one, 2).map(usize::from) == Some(glyphs.len())
+                            && (0..).zip(more).all(|(j, &id)| word(one, nth(4, j, 2)) == Some(id))
+                    })
+                }
+                5 | 6 => Self::would_match(table, kind == 6, glyphs, alone, fuel)?,
+                _ => false,
+            };
+            if done {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn would_match(
+        table: &[u8],
+        chained: bool,
+        glyphs: &[u16],
+        alone: bool,
+        fuel: &mut Fuel,
+    ) -> Result<bool, Error> {
+        let Some((&first, more)) = glyphs.split_first() else { return Ok(false) };
+        let fits = |table: &[u8], rule: &Rule, from: usize, want: Want<'_>, ids: &[u16]| {
+            let known = |(k, &id): (usize, &u16)| {
+                word(table, nth(from, k, 2)).is_some_and(|wanted| want.fits(id, wanted))
+            };
+            rule.input.1 == more.len()
+                && !(alone && (rule.before.1 > 0 || rule.after.1 > 0))
+                && (0..).zip(ids).all(known)
+        };
+        let format = word(table, 0).unwrap_or(0);
+        if format == 3 {
+            let rule = Rule::read(&mut Words { table, at: 2 }, chained, true);
+            return Ok(
+                rule.is_some_and(|rule| fits(table, &rule, rule.input.0, Want::Of(table), glyphs))
+            );
+        }
+        let Some(covered) = follow(table, 2).and_then(|table| coverage(table, first)) else {
+            return Ok(false);
+        };
+        let classes = |at: usize| follow(table, at).unwrap_or_default();
+        let (want, row, list) = match (format, chained) {
+            (1, _) => (Want::Glyph, covered, 4),
+            (2, false) => (Want::Class(classes(4)), class(classes(4), first), 6),
+            (2, true) => (Want::Class(classes(6)), class(classes(6), first), 10),
+            _ => return Ok(false),
+        };
+        if word(table, list).is_none_or(|count| row >= usize::from(count)) {
+            return Ok(false);
+        }
+        let rules = follow(table, nth(list.saturating_add(2), row, 2)).unwrap_or_default();
+        for k in 0..usize::from(word(rules, 0).unwrap_or(0)) {
+            fuel.spend(4)?;
+            let Some(one) = follow(rules, nth(2, k, 2)) else { continue };
+            let rule = Rule::read(&mut Words { table: one, at: 0 }, chained, false);
+            if rule.is_some_and(|rule| fits(one, &rule, rule.input.0, want, more)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     // Forms.
 
     /// Puts another glyph in a place.
@@ -431,6 +589,7 @@ impl<'a> Buffer<'a> {
         let class = self.layout.class_of(id);
         if let Some(item) = self.items.get_mut(i) {
             item.id = id;
+            item.changed = true;
             item.ignorable = false;
             item.divides = false;
             item.joins = false;
@@ -511,6 +670,11 @@ impl<'a> Buffer<'a> {
             {
                 item.piece = k.saturating_add(1);
             }
+            if count > 1
+                && let Some(item) = self.items.get_mut(i.saturating_add(k))
+            {
+                item.made = Made::Several { joined: own.is_joined() };
+            }
         }
         Ok(Some(i.saturating_add(count)))
     }
@@ -546,6 +710,11 @@ impl<'a> Buffer<'a> {
             }
             let whole = count > 1 && self.join(i, all, fuel)?;
             self.put(i, id);
+            if count > 1
+                && let Some(item) = self.items.get_mut(i)
+            {
+                item.made = Made::OfSeveral;
+            }
             if whole
                 && self.layout.class_of(id).is_none()
                 && let Some(item) = self.items.get_mut(i)

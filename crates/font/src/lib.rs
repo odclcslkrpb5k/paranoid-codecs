@@ -26,9 +26,11 @@
 mod apply;
 pub mod cff;
 mod face;
+mod indic;
 mod layout;
 mod picture;
 mod reader;
+mod syllable;
 pub mod truetype;
 mod vary;
 

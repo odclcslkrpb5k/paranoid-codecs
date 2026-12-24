@@ -38,7 +38,9 @@ fuzz_target!(|data: &[u8]| {
         // Letters, marks and joiners, and whatever else the bytes come to.
         let some = [
             'A', 'B', 'x', 'f', 'i', '\u{301}', '\u{323}', 'ا', 'ب', 'ل', '\u{64E}', '\u{200D}',
-            '\u{200C}', '(',
+            '\u{200C}', '(', // Of Devanagari: what syllables are made of.
+            'क', 'र', 'ष', '\u{93F}', '\u{93E}', '\u{94D}', '\u{94D}', '\u{93C}', '\u{902}',
+            '\u{951}', 'अ', '\u{25CC}',
         ];
         let chars = data.iter().take(24).zip(0..).map(|(&byte, cluster)| Char {
             c: some.get(usize::from(byte)).copied().unwrap_or(char::from(byte)),
@@ -47,7 +49,7 @@ fuzz_target!(|data: &[u8]| {
         });
         let text: Vec<Char> = chars.collect();
         let how = Shaping {
-            script: if a & 32 == 0 { *b"arab" } else { *b"latn" },
+            script: [*b"arab", *b"latn", *b"deva", *b"mlym"][usize::from(c & 3)],
             backward: a & 4 == 0,
             ligatures: a & 8 == 0,
             kerning: a & 16 == 0,

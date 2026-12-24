@@ -8,7 +8,7 @@ use Unicode::UCD qw(charinfo prop_invmap);
 
 binmode STDOUT, ':utf8';
 printf "//! Made by tools/unicode-tables from Unicode %s. Not to be written by hand.\n\n", Unicode::UCD::UnicodeVersion();
-print "use crate::{Bidi, Joining};\n";
+print "use crate::{Bidi, Joining, Side, Syllabic};\n";
 
 # Where each run of characters begins that have one value, and the value.
 sub ranges {
@@ -54,6 +54,13 @@ ranges('Script', 'SCRIPTS', 'The script from each character on, as the tag fonts
   my $short = (Unicode::UCD::prop_value_aliases('Script', $_[0]))[0];
   return "*b\"" . ($tag{$long} // lc $short) . "\"";
 });
+
+# What letters of Indic scripts, and those like them, are in a syllable, and where signs stand.
+sub camel { my $v = join '', map { ucfirst lc } split /_/, $_[0]; return $v eq 'Na' ? 'Nowhere' : $v }
+ranges('Indic_Syllabic_Category', 'SYLLABIC', 'What characters are in a syllable, from each on.', 'Syllabic',
+  sub { 'Syllabic::' . camel($_[0]) });
+ranges('Indic_Positional_Category', 'SIDES', 'On which side of their letter signs stand, from each on.', 'Side',
+  sub { 'Side::' . camel($_[0]) });
 
 # Characters that show nothing by themselves.
 ranges('Default_Ignorable_Code_Point', 'IGNORABLE', 'Whether characters show nothing, from each on.', 'bool',

@@ -9,7 +9,7 @@
     clippy::todo,
     clippy::unimplemented
 )]
-//! What Unicode says of characters, as far as setting text needs it (docs/plan.md §4.1k).
+//! What Unicode says of characters, as far as setting text needs it (docs/plan.md §4.1m).
 //!
 //! The order characters of both directions are shown in ([`Levels`]), how letters join, marks, and
 //! characters that are two others. The tables are Unicode 15.0's, made by tools/unicode-tables.
@@ -78,6 +78,68 @@ pub enum Joining {
     Transparent,
 }
 
+/// What a character is in a syllable of an Indic script or one like them (UAX 44, `Indic_Syllabic_Category`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syllabic {
+    Avagraha,
+    Bindu,
+    BrahmiJoiningNumber,
+    CantillationMark,
+    Consonant,
+    ConsonantDead,
+    ConsonantFinal,
+    ConsonantHeadLetter,
+    ConsonantInitialPostfixed,
+    ConsonantKiller,
+    ConsonantMedial,
+    ConsonantPlaceholder,
+    ConsonantPrecedingRepha,
+    ConsonantPrefixed,
+    ConsonantSubjoined,
+    ConsonantSucceedingRepha,
+    ConsonantWithStacker,
+    GeminationMark,
+    InvisibleStacker,
+    Joiner,
+    ModifyingLetter,
+    NonJoiner,
+    Nukta,
+    Number,
+    NumberJoiner,
+    Other,
+    PureKiller,
+    RegisterShifter,
+    SyllableModifier,
+    ToneLetter,
+    ToneMark,
+    Virama,
+    Visarga,
+    Vowel,
+    VowelDependent,
+    VowelIndependent,
+}
+
+/// On which side of its letter a sign stands (UAX 44, `Indic_Positional_Category`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Bottom,
+    BottomAndLeft,
+    BottomAndRight,
+    Left,
+    LeftAndRight,
+    Nowhere,
+    Overstruck,
+    Right,
+    Top,
+    TopAndBottom,
+    TopAndBottomAndLeft,
+    TopAndBottomAndRight,
+    TopAndLeft,
+    TopAndLeftAndRight,
+    TopAndRight,
+    VisualOrderLeft,
+}
+
 /// The value of the run a character is in; the first run begins at 0.
 fn look<T: Copy>(table: &[(u32, T)], c: char) -> Option<T> {
     let after = table.partition_point(|run| run.0 <= u32::from(c));
@@ -117,6 +179,16 @@ pub fn script(c: char) -> [u8; 4] {
 #[must_use]
 pub fn is_upright(c: char) -> bool {
     look(tables::UPRIGHT, c).unwrap_or(false)
+}
+
+#[must_use]
+pub fn syllabic(c: char) -> Syllabic {
+    look(tables::SYLLABIC, c).unwrap_or(Syllabic::Other)
+}
+
+#[must_use]
+pub fn side(c: char) -> Side {
+    look(tables::SIDES, c).unwrap_or(Side::Nowhere)
 }
 
 /// Whether a character shows nothing by itself: a joiner, or what chooses a variant.
