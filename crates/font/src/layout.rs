@@ -154,7 +154,7 @@ pub(crate) type Features = [([u8; 4], u16)];
 
 /// The lookups `features` ask for in a table, in the font's order, each once, with the glyphs it is for.
 pub(crate) fn lookups(
-    table: &[u8],
+    (table, place): (&[u8], &[f64]),
     script: [u8; 4],
     features: &Features,
     fuel: &mut Fuel,
@@ -163,13 +163,17 @@ pub(crate) fn lookups(
     let (Some(language), Some(list)) = (language(table, script, fuel)?, follow(table, 6)) else {
         return Ok(all);
     };
+    let others = others(table, place, fuel)?;
     let mut add = |number: u16, only: Option<u16>, fuel: &mut Fuel| -> Result<(), Error> {
         let at = nth(2, usize::from(number), 6);
         let tag = list.get(at..).and_then(|one| one.first_chunk::<4>());
         let found =
             features.iter().find(|feature| Some(&feature.0) == tag).map(|feature| feature.1);
         let Some(mask) = only.or(found) else { return Ok(()) };
-        let Some(feature) = follow(list, at.saturating_add(4)) else { return Ok(()) };
+        let other = other(others, number, fuel)?;
+        let Some(feature) = other.or_else(|| follow(list, at.saturating_add(4))) else {
+            return Ok(());
+        };
         for j in 0..usize::from(word(feature, 2).unwrap_or(0)) {
             fuel.spend(4)?;
             let Some(lookup) = word(feature, nth(4, j, 2)) else { break };
@@ -199,6 +203,70 @@ pub(crate) fn lookups(
         same
     });
     Ok(all)
+}
+
+/// What an offset of 32 bits at `at` leads to.
+fn far(table: &[u8], at: usize) -> Option<&[u8]> {
+    let offset = Reader::at(table, at).ok()?.offset().ok()?;
+    if offset == 0 { None } else { table.get(offset..) }
+}
+
+/// The features that stand in for others where a font of many forms is on its axes: the first list whose
+/// conditions all hold.
+fn others<'t>(table: &'t [u8], place: &[f64], fuel: &mut Fuel) -> Result<Option<&'t [u8]>, Error> {
+    // (Of version 1.1 and on.)
+    if word(table, 2).is_none_or(|minor| minor == 0) {
+        return Ok(None);
+    }
+    let Some(all) = far(table, 10) else { return Ok(None) };
+    let count = Reader::at(all, 4).and_then(|mut r| r.offset()).unwrap_or(0);
+    for i in 0..count {
+        fuel.spend(4)?;
+        let at = nth(8, i, 8);
+        if at >= all.len() {
+            break;
+        }
+        // (Without conditions it holds everywhere.)
+        let conditions = far(all, at).unwrap_or_default();
+        let mut holds = true;
+        for k in 0..usize::from(word(conditions, 0).unwrap_or(0)) {
+            fuel.spend(4)?;
+            holds = far(conditions, nth(2, k, 4)).is_some_and(|one| is_there(one, place));
+            if !holds {
+                break;
+            }
+        }
+        if holds {
+            return Ok(far(all, at.saturating_add(4)));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether the font stands on an axis from one place to another.
+fn is_there(condition: &[u8], place: &[f64]) -> bool {
+    let number = |at| word(condition, at).map(|v| f64::from(v.cast_signed()) / 16384.0);
+    let (Some(1), Some(axis), Some(least), Some(most)) =
+        (word(condition, 0), word(condition, 2), number(4), number(6))
+    else {
+        return false;
+    };
+    // (Where the font is as it is by itself, that is 0 on each axis.)
+    let at = place.get(usize::from(axis)).copied().unwrap_or(0.0);
+    least <= at && at <= most
+}
+
+/// The feature that stands in for one, by its number.
+fn other<'t>(
+    others: Option<&'t [u8]>,
+    number: u16,
+    fuel: &mut Fuel,
+) -> Result<Option<&'t [u8]>, Error> {
+    let Some(others) = others else { return Ok(None) };
+    let count = usize::from(word(others, 4).unwrap_or(0));
+    fuel.spend_usize(count / 4)?;
+    let found = (0..count).map(|i| nth(6, i, 6)).find(|&at| word(others, at) == Some(number));
+    Ok(found.and_then(|at| far(others, at.saturating_add(2))))
 }
 
 /// The table's list of features for text of a script in no language of note.
@@ -599,7 +667,7 @@ impl<'a> Layout<'a> {
             ],
         ];
         for features in if joins { &joined[..] } else { &plain[..] } {
-            for (lookup, mask) in lookups(self.gsub, how.script, features, fuel)? {
+            for (lookup, mask) in lookups((self.gsub, self.place), how.script, features, fuel)? {
                 if mask != 0 {
                     // (Joined scripts say by joiners which form a letter has, not which are one.)
                     let mask = if joins { mask | STOPS_AT_JOINERS } else { mask };
@@ -629,13 +697,13 @@ impl<'a> Layout<'a> {
             (*b"curs", ALL),
             (*b"dist", ALL),
         ];
-        let all = lookups(self.gpos, how.script, &features, fuel)?;
+        let all = lookups((self.gpos, self.place), how.script, &features, fuel)?;
         for &(lookup, mask) in &all {
             if mask != 0 {
                 buffer.run(Which::Places, lookup, mask, fuel)?;
             }
         }
-        let own = lookups(self.gpos, how.script, &[(*b"kern", ALL)], fuel)?;
+        let own = lookups((self.gpos, self.place), how.script, &[(*b"kern", ALL)], fuel)?;
         if kerns && own.is_empty() && !joins {
             self.old_kerning(&mut buffer.items, how.backward, fuel)?;
         }

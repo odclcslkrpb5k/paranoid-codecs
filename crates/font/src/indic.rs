@@ -643,8 +643,9 @@ pub(crate) fn substitute<'a>(
 ) -> Result<Buffer<'a>, Error> {
     let mut buffer = Buffer::new(layout, most);
     fill(&mut buffer, &characters(text, &split, glyph, fuel)?, &|c| script.sorts(c))?;
-    let find =
-        |tag: [u8; 4], fuel: &mut Fuel| lookups(layout.gsub, how.script, &[(tag, ALL)], fuel);
+    let find = |tag: [u8; 4], fuel: &mut Fuel| {
+        lookups((layout.gsub, layout.place), how.script, &[(tag, ALL)], fuel)
+    };
     let plan = Plan {
         script,
         old: !layout.has_script(script.new_tag),

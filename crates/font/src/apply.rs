@@ -254,7 +254,9 @@ impl<'a> Buffer<'a> {
         features: &Features,
         fuel: &mut Fuel,
     ) -> Result<(), Error> {
-        for (lookup, mask) in lookups(self.layout.gsub, how.script, features, fuel)? {
+        for (lookup, mask) in
+            lookups((self.layout.gsub, self.layout.place), how.script, features, fuel)?
+        {
             if mask != 0 {
                 self.run(Which::Forms, lookup, mask, fuel)?;
             }

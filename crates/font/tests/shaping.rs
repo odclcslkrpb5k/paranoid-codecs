@@ -381,6 +381,61 @@ fn heights_are_those_the_font_means() {
     assert_eq!(heights((0, 0), (0, 0), 0), (800, -200), "of 1000 units");
 }
 
+/// A heavy font may have other forms for some letters: here 1 becomes 2, but from half of the way on 3, and at the
+/// light end 4.
+#[test]
+fn forms_change_along_an_axis() {
+    let long = |v: u32| v.to_be_bytes().to_vec();
+    let script = words(&[1, 0x4446, 0x4C54, 8, 4, 0, 0, 0xFFFF, 1, 0]);
+    let feature = |lookup: u16| words(&[0, 1, lookup]);
+    let list = [words(&[1, 0x7276, 0x726E, 8]), feature(0)].concat(); // `rvrn`
+    // Three lookups, each of one part: 1 to 2, to 3, to 4.
+    let to = |by: u16| [words(&[1, 0, 1, 8, 1, 6, by]), words(&[1, 1, 1])].concat();
+    let lookups = [words(&[3, 8, 28, 48]), to(1), to(2), to(3)].concat();
+    // Conditions: from .5 to 1; from -1 to -.25. And a list of others for each, of feature 0.
+    let condition =
+        |least: u16, most: u16| [words(&[1]), long(6), words(&[1, 0, least, most])].concat();
+    let others = |lookup: u16| [words(&[1, 0, 1, 0]), long(12), feature(lookup)].concat();
+    let (heavy, light) = (condition(0x2000, 0x4000), condition(0xC000, 0xF000));
+    let (three, four) = (others(1), others(2));
+    let mut at = 24;
+    let mut place = |len: usize| {
+        at += len;
+        long(u32::try_from(at - len).unwrap())
+    };
+    let places = [&heavy, &three, &light, &four].map(|part| place(part.len())).concat();
+    let all = [words(&[1, 0]), long(2), places, heavy, three, light, four].concat();
+    let (a, b) = (14 + script.len(), 14 + script.len() + list.len());
+    let short = |v: usize| u16::try_from(v).unwrap();
+    let end = long(u32::try_from(b + lookups.len()).unwrap());
+    let head = [words(&[1, 1, 14, short(a), short(b)]), end].concat();
+    let gsub = [head, script, list, lookups, all].concat();
+    // One axis, from 0 by way of 400 to 1000.
+    let fixed = |v: u32| long(v << 16);
+    let axis = [b"wght".to_vec(), fixed(0), fixed(400), fixed(1000), words(&[0, 256])].concat();
+    let fvar = [words(&[1, 0, 16, 2, 1, 20, 0, 8]), axis].concat();
+    let font = with(&[(b"GSUB", gsub), (b"fvar", fvar)]);
+    let path = std::env::temp_dir().join(format!("paranoid-forms-{}.ttf", std::process::id()));
+    std::fs::write(&path, &font).unwrap();
+    for (weight, expected) in
+        [(0, 4), (299, 4), (300, 4), (301, 2), (400, 2), (699, 2), (700, 3), (1000, 3)]
+    {
+        let mut face = Face::parse(&font, 0).unwrap();
+        face.set(&[(*b"wght", f64::from(weight))]).unwrap();
+        let ours = face.shape(&glyphs(&[1]), PLAIN, &mut Fuel::new(1000)).unwrap();
+        assert_eq!(ours[0].id, expected, "at {weight}");
+        let output = Command::new("hb-shape")
+            .args(["--no-glyph-names", "--no-positions", "--no-clusters", "--unicodes=E001"])
+            .arg(format!("--variations=wght={weight}"))
+            .arg(&path)
+            .output()
+            .unwrap();
+        let theirs = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(theirs.trim(), format!("[{expected}]"), "HarfBuzz at {weight}");
+    }
+    std::fs::remove_file(&path).unwrap();
+}
+
 #[test]
 fn a_font_tells_what_is_not_read_of_it() {
     let of = |tag: &[u8; 4]| {
