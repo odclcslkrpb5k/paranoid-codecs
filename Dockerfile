@@ -190,7 +190,7 @@ RUN : paranoid-codecs-dev \
 # reference of paranoid-avif's.
 RUN : paranoid-codecs-dev \
  && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
- && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" libdav1d-dev libavif-bin aom-tools \
+ && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" libdav1d-dev libavif-bin libavif-dev aom-tools \
  && rm -rf /var/lib/apt/lists/*
 
 # Per-run caches live in the bind-mounted tree (gitignored), so the container runs as the host

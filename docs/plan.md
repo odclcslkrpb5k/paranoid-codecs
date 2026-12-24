@@ -201,6 +201,12 @@ AV1 frames that need no other, for AVIF: to planes as they are stored. Held to d
 `tools/reference/dav1d.c`) to the last bit, on frames made by `aomenc` and `avifenc` as the tests run. Its tables are made
 from the specification's text by `tools/reference/av1-tables.py`. Decisions: crates/av1/README.md.
 
+### 4.1u paranoid-avif (C14, 2026-12-24)
+
+AVIF for Cartouche: items, grids, alpha, cuts and turns, colours to sRGB or as light. Held to libavif 1.3.0 (in the image, `libavif-dev`,
+through `tools/reference/avif.c`) on files `avifenc` makes as the tests run. Decisions: crates/avif/README.md. To come: frames that
+need others, for layered pictures and films.
+
 ### 4.1e paranoid-ccitt (C7, 2026-12-21)
 
 Group 3, one- and two-dimensional, and Group 4 fax data to packed rows, 1 for black, for Mainsheet's

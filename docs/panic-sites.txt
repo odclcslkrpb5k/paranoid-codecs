@@ -32,6 +32,8 @@ paranoid-av1: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles:
 paranoid-av1: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#7}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-av1: paranoid_av1::grain::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-av1: paranoid_av1::lines::filter -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-avif: <paranoid_avif::file::File>::data -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-avif: paranoid_avif::make::blank -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::begin_row -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::finish -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-exr: <alloc::raw_vec::RawVec<(paranoid_exr::unpack::Plane, usize)>>::grow_one -> alloc::raw_vec::handle_error

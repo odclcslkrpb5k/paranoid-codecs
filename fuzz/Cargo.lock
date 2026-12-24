@@ -92,6 +92,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-avif"
+version = "0.1.0"
+dependencies = [
+ "paranoid-av1",
+ "paranoid-pixels",
+]
+
+[[package]]
 name = "paranoid-bmp"
 version = "0.1.0"
 dependencies = [
@@ -109,6 +117,7 @@ dependencies = [
  "libfuzzer-sys",
  "miniz_oxide",
  "paranoid-av1",
+ "paranoid-avif",
  "paranoid-bmp",
  "paranoid-ccitt",
  "paranoid-dds",

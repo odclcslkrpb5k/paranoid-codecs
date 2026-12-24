@@ -288,6 +288,22 @@ plant_png_refused_work_counted() {
   # What the PNG in an icon asked for and did not get counts as done, so nothing is left for a smaller one.
   sed -i 's/^            self\.max = self\.spent;$/            self.spent = spent;/' crates/png/src/lib.rs
 }
+plant_avif_first_owners_only() {
+  # Of the boxes that say what is said of items only the first is read, though some files have one for each.
+  sed -i 's/^        all\.into_iter()\.find_map(|(_, data)| {$/        all.into_iter().take(1).find_map(|(_, data)| {/' crates/avif/src/file.rs
+}
+plant_avif_unknown_unsaid() {
+  # What has to be known to show a picture, and is not, is not told.
+  sed -i 's/^                said\.unknown |= which \& top > 0;$/                said.unknown |= which \& top > u32::from(u16::MAX);/' crates/avif/src/file.rs
+}
+plant_avif_turned_the_other_way() {
+  # A quarter of a turn is with the clock.
+  sed -i 's/^            b"irot" => self\.turns = u8::try_from(from\.small(1)? \& 3)\.ok()?,$/            b"irot" => self.turns = u8::try_from(from.small(1)?.wrapping_neg() \& 3).ok()?,/' crates/avif/src/file.rs
+}
+plant_avif_missing_cell_unsaid() {
+  # A frame of a grid that cannot be read is left out, and nothing says so.
+  sed -i 's/^                    complete = false;$/                    complete \&= width > 0;/' crates/avif/src/make.rs
+}
 plant_av1_two_colours_wide() {
   # Two columns or rows of colours of a palette are kept as two, not four: what comes after them is read wrong.
   sed -i 's/^                let more = if side < 4 { 2 } else { 0 };$/                let more = if side < 2 { 2 } else { 0 };/' crates/av1/src/tile.rs

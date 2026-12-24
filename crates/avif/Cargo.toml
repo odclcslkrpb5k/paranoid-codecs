@@ -1,0 +1,20 @@
+[package]
+name = "paranoid-avif"
+description = "An AVIF decoder held to the Paranoid standard; metered work, no panics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+
+[dependencies]
+paranoid-av1.workspace = true
+paranoid-pixels.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

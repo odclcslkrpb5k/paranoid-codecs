@@ -1,0 +1,349 @@
+//! What is in a file: items, what is said of them, and which belong together (ISO/IEC 14496-12 and 23008-12).
+//!
+//! Nothing is kept of the boxes: each question goes through the box that has the answer, and is paid for by how long
+//! that is.
+
+use crate::boxes::{Boxes, Bytes, first};
+use crate::{Error, Meter};
+use std::borrow::Cow;
+
+/// The kinds of items that are pictures here.
+pub(crate) const FRAME: [u8; 4] = *b"av01";
+pub(crate) const GRID: [u8; 4] = *b"grid";
+
+pub(crate) struct File<'a> {
+    whole: &'a [u8],
+    places: &'a [u8],
+    items: &'a [u8],
+    links: &'a [u8],
+    properties: &'a [u8],
+    /// Boxes, some of which say what items have which of these.
+    owners: &'a [u8],
+    /// Data that is with what is said of it.
+    near: &'a [u8],
+    /// The picture to show.
+    pub(crate) main: u32,
+}
+
+/// What is said of an item that is a picture.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Said<'a> {
+    /// Colours by number: primaries, how light is stored, how colours are, and whether samples are of all levels.
+    pub(crate) colours: Option<(u8, u8, u8, bool)>,
+    pub(crate) profile: Option<&'a [u8]>,
+    pub(crate) crop: Option<[u32; 8]>,
+    /// Quarters of a turn against the clock.
+    pub(crate) turns: u8,
+    /// Whether left and right change places, or else top and bottom.
+    pub(crate) mirror: Option<bool>,
+    /// What another picture is to this.
+    pub(crate) role: Option<&'a [u8]>,
+    /// Whether something is said that has to be known to show it, and is not.
+    pub(crate) unknown: bool,
+}
+
+impl<'a> File<'a> {
+    pub(crate) fn read(whole: &'a [u8], meter: &mut Meter<'_>) -> Result<Self, Error> {
+        if !matches!(whole.get(4..8), Some(b"ftyp" | b"meta" | b"free" | b"skip")) {
+            let short =
+                whole.len() < 8 && b"\0\0\0\0ftyp".iter().zip(whole).skip(4).all(|(a, b)| a == b);
+            return Err(if short {
+                Error::Truncated
+            } else {
+                Error::Corrupt("no box a file begins with")
+            });
+        }
+        // (Each box is at least 8 bytes.)
+        meter.spend(length(whole))?;
+        let meta = first(whole, *b"meta").ok_or(Error::Truncated)?;
+        meter.spend(length(meta))?;
+        let mut own = Self {
+            whole,
+            places: &[],
+            items: &[],
+            links: &[],
+            properties: &[],
+            owners: &[],
+            near: &[],
+            main: 0,
+        };
+        let mut main = None;
+        for (kind, data) in Boxes(meta.get(4..).unwrap_or_default()) {
+            match &kind {
+                b"iloc" => own.places = data,
+                b"iinf" => own.items = data,
+                b"iref" => own.links = data,
+                b"idat" => own.near = data,
+                b"pitm" => {
+                    let mut from = Bytes(data);
+                    main = from
+                        .version()
+                        .and_then(|(version, _)| from.small(if version == 0 { 2 } else { 4 }));
+                }
+                b"iprp" => {
+                    own.properties = first(data, *b"ipco").unwrap_or_default();
+                    own.owners = data;
+                }
+                _ => {}
+            }
+        }
+        // The one that is said to be the picture; or, if there is none, the first that is a picture at all.
+        own.main = match main {
+            Some(id) if own.kind(id, meter)?.is_some_and(is_picture) => id,
+            _ => {
+                let found = own.all_items().find(|own| is_picture(own.1));
+                found.ok_or(Error::Unsupported("no picture of AV1 frames"))?.0
+            }
+        };
+        Ok(own)
+    }
+
+    /// Each item and what kind it is.
+    fn all_items(&self) -> impl Iterator<Item = (u32, [u8; 4])> + 'a {
+        let mut from = Bytes(self.items);
+        let version = from.version().unwrap_or_default().0;
+        let _count = from.take(if version == 0 { 2 } else { 4 });
+        Boxes(from.0).filter(|(kind, _)| kind == b"infe").filter_map(|(_, data)| {
+            let mut from = Bytes(data);
+            let id = match from.version()?.0 {
+                2 => from.small(2)?,
+                3 => from.small(4)?,
+                _ => return None,
+            };
+            let _locked = from.take(2)?;
+            Some((id, *from.take(4)?.first_chunk()?))
+        })
+    }
+
+    pub(crate) fn kind(&self, id: u32, meter: &mut Meter<'_>) -> Result<Option<[u8; 4]>, Error> {
+        meter.spend(length(self.items))?;
+        Ok(self.all_items().find(|own| own.0 == id).map(|own| own.1))
+    }
+
+    /// An item's data, as much of it as there is; and whether it is all.
+    pub(crate) fn data(
+        &self,
+        id: u32,
+        meter: &mut Meter<'_>,
+    ) -> Result<(Cow<'a, [u8]>, bool), Error> {
+        meter.spend(length(self.places))?;
+        let Some((mut parts, from, near)) = self.place(id) else {
+            return Ok((Cow::Borrowed(&[]), false));
+        };
+        let whole = if near { self.near } else { self.whole };
+        let (count, sizes) = from;
+        let mut all = Cow::Borrowed(&[][..]);
+        let mut complete = true;
+        for which in 0..count {
+            let Some((at, len)) = sizes.part(&mut parts) else { return Ok((all, false)) };
+            let rest = usize::try_from(at).ok().and_then(|at| whole.get(at..)).unwrap_or_default();
+            // (Of no length is as much as there is.)
+            let len =
+                if len == 0 { rest.len() } else { usize::try_from(len).unwrap_or(usize::MAX) };
+            complete &= len <= rest.len();
+            let own = rest.get(..len).unwrap_or(rest);
+            if which == 0 {
+                all = Cow::Borrowed(own);
+                continue;
+            }
+            // (Parts may be the same bytes again and again.)
+            meter.spend(length(own))?;
+            let mut more = match all {
+                Cow::Owned(all) => all,
+                Cow::Borrowed(first) => {
+                    let mut more = Vec::new();
+                    more.try_reserve(first.len()).map_err(|_e| Error::OutOfMemory)?;
+                    more.extend_from_slice(first);
+                    more
+                }
+            };
+            more.try_reserve(own.len()).map_err(|_e| Error::OutOfMemory)?;
+            more.extend_from_slice(own);
+            all = Cow::Owned(more);
+        }
+        Ok((all, complete))
+    }
+
+    /// Where the parts of an item are said to be, how many there are, and whether they are in the near data.
+    fn place(&self, id: u32) -> Option<(Bytes<'a>, (u32, Sizes), bool)> {
+        let mut from = Bytes(self.places);
+        let version = from.version()?.0;
+        let sizes = from.small(2)?;
+        let bytes =
+            |shift: u32| usize::try_from(sizes.wrapping_shr(shift) & 15).unwrap_or(0).min(8);
+        let long = if version == 2 { 4 } else { 2 };
+        let numbers = if version == 0 { 0 } else { bytes(0) };
+        let base_len = bytes(4);
+        let count = from.small(long)?;
+        for _ in 0..count {
+            let own = from.small(long)?;
+            let way = if version == 0 { 0 } else { from.small(2)? & 15 };
+            let file = from.small(2)?;
+            let base = from.number(base_len)?;
+            let parts = from.small(2)?;
+            let sizes = Sizes { base, number: numbers, at: bytes(12), len: bytes(8) };
+            if own == id {
+                // (Neither in another file nor in another item.)
+                return (way < 2 && file == 0).then_some((from, (parts, sizes), way == 1));
+            }
+            let each = sizes.number.saturating_add(sizes.at).saturating_add(sizes.len);
+            from.take(each.saturating_mul(usize::try_from(parts).ok()?))?;
+        }
+        None
+    }
+
+    /// The items an item is linked to in a way, in order.
+    pub(crate) fn linked(
+        &self,
+        id: u32,
+        way: [u8; 4],
+        meter: &mut Meter<'_>,
+    ) -> Result<impl Iterator<Item = u32> + 'a, Error> {
+        meter.spend(length(self.links))?;
+        let (long, rest) = self.long_links();
+        let found = Boxes(rest).filter(|(kind, _)| *kind == way).find_map(|(_, data)| {
+            let mut from = Bytes(data);
+            (from.small(long)? == id).then_some(from)
+        });
+        let mut from = found.unwrap_or(Bytes(&[]));
+        let _count = from.take(2);
+        Ok(std::iter::from_fn(move || from.small(long)))
+    }
+
+    /// How many bytes the numbers of items have in links, and these.
+    fn long_links(&self) -> (usize, &'a [u8]) {
+        let mut from = Bytes(self.links);
+        let version = from.version().unwrap_or_default().0;
+        (if version == 0 { 2 } else { 4 }, from.0)
+    }
+
+    /// The picture of how much of another is to be seen.
+    pub(crate) fn alpha_of(&self, id: u32, meter: &mut Meter<'_>) -> Result<Option<u32>, Error> {
+        meter.spend(length(self.links))?;
+        let (long, rest) = self.long_links();
+        for (_, data) in Boxes(rest).filter(|(kind, _)| kind == b"auxl") {
+            let mut from = Bytes(data);
+            let Some(own) = from.small(long) else { continue };
+            let _count = from.take(2);
+            if std::iter::from_fn(|| from.small(long)).all(|to| to != id) {
+                continue;
+            }
+            let role = self.said(own, meter)?.role.unwrap_or_default();
+            if matches!(
+                role,
+                b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha" | b"urn:mpeg:hevc:2015:auxid:1"
+            ) {
+                return Ok(Some(own));
+            }
+        }
+        Ok(None)
+    }
+
+    /// All that is said of an item.
+    pub(crate) fn said(&self, id: u32, meter: &mut Meter<'_>) -> Result<Said<'a>, Error> {
+        meter.spend(length(self.owners))?;
+        let mut said = Said::default();
+        let Some((mut from, count, long)) = self.owned(id) else { return Ok(said) };
+        for _ in 0..count {
+            let Some(which) = from.small(if long { 2 } else { 1 }) else { break };
+            let top = if long { 0x8000 } else { 0x80 };
+            let Some(number) =
+                usize::try_from(which & !top).ok().and_then(|own| own.checked_sub(1))
+            else {
+                continue;
+            };
+            meter.spend(length(self.properties))?;
+            let Some((kind, data)) = Boxes(self.properties).nth(number) else { continue };
+            if said.take(kind, data).is_none() {
+                said.unknown |= which & top > 0;
+            }
+        }
+        Ok(said)
+    }
+
+    /// Which properties an item has: a list, how many are in it, and whether each has two bytes.
+    fn owned(&self, id: u32) -> Option<(Bytes<'a>, u32, bool)> {
+        // (Some files have a box for each item.)
+        let all = Boxes(self.owners).filter(|(kind, _)| kind == b"ipma");
+        all.into_iter().find_map(|(_, data)| {
+            let mut from = Bytes(data);
+            let (version, flags) = from.version()?;
+            let long = flags & 1 == 1;
+            for _ in 0..from.small(4)? {
+                let own = from.small(if version == 0 { 2 } else { 4 })?;
+                let count = from.small(1)?;
+                if own == id {
+                    return Some((from, count, long));
+                }
+                from.take(usize::try_from(count).ok()?.saturating_mul(if long { 2 } else { 1 }))?;
+            }
+            None
+        })
+    }
+}
+
+impl<'a> Said<'a> {
+    /// Takes one thing that is said; `None` if it is not known.
+    fn take(&mut self, kind: [u8; 4], data: &'a [u8]) -> Option<()> {
+        let mut from = Bytes(data);
+        match &kind {
+            b"colr" => match from.take(4)? {
+                b"nclx" => {
+                    // (There are none after 255.)
+                    let mut number = || Some(u8::try_from(from.small(2)?).unwrap_or(2));
+                    let (primaries, light, colours) = (number()?, number()?, number()?);
+                    self.colours = Some((primaries, light, colours, from.small(1)? & 0x80 > 0));
+                }
+                b"prof" | b"rICC" => self.profile = Some(from.0),
+                _ => return None,
+            },
+            b"clap" => {
+                let mut all = [0u32; 8];
+                for slot in &mut all {
+                    *slot = from.small(4)?;
+                }
+                self.crop = Some(all);
+            }
+            b"irot" => self.turns = u8::try_from(from.small(1)? & 3).ok()?,
+            b"imir" => self.mirror = Some(from.small(1)? & 1 == 1),
+            b"auxC" => {
+                let _version = from.version()?;
+                self.role = from.0.split(|&v| v == 0).next();
+            }
+            // How large it is and what it is made of: a frame says so too.
+            b"av1C" | b"ispe" | b"pixi" | b"pasp" | b"a1lx" | b"clli" | b"mdcv" => {}
+            // Which of its layers is meant: where that is the first, that is what is shown.
+            b"a1op" if from.small(1)? == 0 => {}
+            b"lsel" if matches!(from.small(2)?, 0 | 0xFFFF) => {}
+            _ => return None,
+        }
+        Some(())
+    }
+}
+
+/// How many bytes the numbers have that say where an item's part is.
+#[derive(Clone, Copy)]
+struct Sizes {
+    /// What is added to all of an item.
+    base: u64,
+    number: usize,
+    at: usize,
+    len: usize,
+}
+
+impl Sizes {
+    /// Where the next part is, and how long.
+    fn part(self, from: &mut Bytes<'_>) -> Option<(u64, u64)> {
+        let _number = from.take(self.number)?;
+        let at = self.base.saturating_add(from.number(self.at)?);
+        Some((at, from.number(self.len)?))
+    }
+}
+
+fn is_picture(kind: [u8; 4]) -> bool {
+    kind == FRAME || kind == GRID
+}
+
+pub(crate) fn length(data: &[u8]) -> u64 {
+    u64::try_from(data.len()).unwrap_or(u64::MAX)
+}
