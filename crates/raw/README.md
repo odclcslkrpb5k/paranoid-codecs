@@ -33,4 +33,4 @@ Samsung SRW, Fujifilm RAF, and DNG.
 - **The picture is given as it is stored,** with `orientation` for the caller to turn it by: what the file says, or
   else what the preview's EXIF says.
 - **Checked against** seven cameras' files (public domain, raw.pixls.us) for where their previews are and `djpeg`'s pixels
-  of them; 25 more were looked at by hand on 2026-12-24.
+  of them. Of 32 looked at on 2026-12-24, 25 have a preview, and the one given is the largest JPEG there is in each.

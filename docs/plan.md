@@ -160,7 +160,7 @@ README has its decisions.
 
 The pictures cameras put into their raw files beside what the sensor saw, which are JPEGs: by the files' own structure
 (TIFF's directories, Fujifilm's header, the boxes of Canon's CR3), or by a search where that gives nothing large. The
-sensor's data is not developed. Seven cameras' files are in the build image; 32 of 17 makers were looked at by hand.
+sensor's data is not developed. Seven cameras' files are in the build image; 32 were looked at by hand, of which 25 have one.
 Decisions: crates/raw/README.md.
 
 ### 4.1e paranoid-ccitt (C7, 2026-12-21)
