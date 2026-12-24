@@ -129,6 +129,8 @@ paranoid-png: paranoid_png::pixels::in_place -> alloc::raw_vec::handle_error (th
 paranoid-png: paranoid_png::pixels::strip_in_place -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-png: paranoid_png::push::<core::ops::range::Range<usize>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-png: paranoid_png::push::<paranoid_png::FoundFrame> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-psd: paranoid_psd::parts::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-psd: paranoid_psd::parts::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-raw: <paranoid_raw::Search>::preview -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: <alloc::raw_vec::RawVec<(f64, paranoid_vector::geometry::Point)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<(paranoid_svg::keys::Key, &str)>>::grow_one -> alloc::raw_vec::handle_error

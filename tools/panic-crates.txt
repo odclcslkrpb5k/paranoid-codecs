@@ -15,6 +15,7 @@ paranoid-tga
 paranoid-bmp
 paranoid-ico
 paranoid-raw
+paranoid-psd
 paranoid-ccitt
 paranoid-tiff
 paranoid-xml

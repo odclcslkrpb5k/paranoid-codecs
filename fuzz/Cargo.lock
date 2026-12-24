@@ -112,6 +112,7 @@ dependencies = [
  "paranoid-pixels",
  "paranoid-png",
  "paranoid-pnm",
+ "paranoid-psd",
  "paranoid-qoi",
  "paranoid-raw",
  "paranoid-svg",
@@ -175,6 +176,13 @@ dependencies = [
 
 [[package]]
 name = "paranoid-pnm"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-psd"
 version = "0.1.0"
 dependencies = [
  "paranoid-pixels",

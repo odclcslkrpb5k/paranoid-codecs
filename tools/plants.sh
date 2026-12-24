@@ -285,6 +285,17 @@ plant_png_refused_work_counted() {
   # What the PNG in an icon asked for and did not get counts as done, so nothing is left for a smaller one.
   sed -i 's/^            self\.max = self\.spent;$/            self.spent = spent;/' crates/png/src/lib.rs
 }
+plant_psd_selection_taken_for_alpha() {
+  # A selection someone kept beside the colours is taken for what the picture lets through.
+  sed -i 's/^            return Some(count\.cast_signed() < 0);$/            return Some(count.cast_signed() != 0);/' crates/psd/src/parts.rs
+}
+plant_psd_white_left_in() {
+  sed -i 's/^                    \*v = unmixed(\*v, alpha);$/                    *v = unmixed(*v, alpha | 255);/' crates/psd/src/colour.rs
+}
+plant_psd_blank_picture_shown() {
+  # A file saved without its picture is shown as the blank one that is there instead.
+  sed -i 's/^                0x421 => self\.picture = /                0x422 => self.picture = /' crates/psd/src/parts.rs
+}
 plant_raw_sensor_taken_for_picture() {
   # What a sensor saw, packed as a lossless JPEG, is taken for the picture.
   sed -i 's/^                0xC0\.\.=0xC2 => {$/                0xC0..=0xC3 => {/' crates/raw/src/lib.rs

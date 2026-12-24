@@ -98,6 +98,9 @@ png_in_place_stale_rows|tests|damaged_image_data_decodes_to_where_it_breaks_and_
 png_strip_first_row_clobbered|tests|samples differ
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
 png_refused_work_counted|tests|FAIL .* (work_is_charged_before_the_decode|a_png_that_costs_too_much)
+psd_selection_taken_for_alpha|tests|FAIL .* paranoid-psd::
+psd_white_left_in|tests|FAIL .* paranoid-psd::
+psd_blank_picture_shown|tests|FAIL .* what_else_a_file_says_is_given
 raw_sensor_taken_for_picture|tests|FAIL .* paranoid-raw::
 raw_small_preview_enough|tests|FAIL .* paranoid-raw::
 raw_plain_tiff_claimed|tests|FAIL .* a_tiff_is_raw_when_it_says_so

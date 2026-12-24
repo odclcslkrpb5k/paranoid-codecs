@@ -7,6 +7,9 @@ paranoid-ccitt::meter 1
 paranoid-gif::conformance 2
 paranoid-gif::decode 15
 paranoid-gif::meter 1
+paranoid-psd::conformance 1
+paranoid-psd::decode 9
+paranoid-psd::meter 1
 paranoid-raw::conformance 1
 paranoid-raw::decode 7
 paranoid-raw::meter 1

@@ -270,6 +270,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-psd"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-qoi"
 version = "0.1.0"
 dependencies = [
