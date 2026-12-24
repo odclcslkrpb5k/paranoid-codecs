@@ -3,7 +3,7 @@
 use crate::blend::{How, Noise, is_known, part_way, put};
 use crate::file::{Document, Keep, Layer, Space};
 use crate::tiles::{Band, Part, Pixel, Room, SIDE, part_of};
-use crate::{Error, Meter, many};
+use crate::{Error, Meter, Missing, many};
 use paranoid_pixels::{Look, Shade};
 use std::ops::Range;
 
@@ -35,14 +35,14 @@ struct Painter<'a, 'm> {
     room: Room,
     noise: Option<Noise>,
     band: Band,
-    complete: bool,
+    missing: Missing,
 }
 
-/// All layers put together, RGBA; and whether all was there and is as GIMP has it.
+/// All layers put together, RGBA; and what of it is not as GIMP has it.
 pub(crate) fn picture(
     document: &Document<'_>,
     meter: &mut Meter,
-) -> Result<(Vec<u8>, bool), Error> {
+) -> Result<(Vec<u8>, Missing), Error> {
     let size = |v: u32| usize::try_from(v).map_err(|_e| Error::OutOfMemory);
     let (width, height) = (size(document.size.0)?, size(document.size.1)?);
     let row = width.checked_mul(4).ok_or(Error::OutOfMemory)?;
@@ -50,15 +50,16 @@ pub(crate) fn picture(
     let mut canvas = many(width.saturating_mul(SIDE.min(height)), [0.0; 4])?;
     let shade = Shade::new(Look::default());
     let band = Band { top: 0, rows: 0, width };
-    let complete = document.whole;
-    let mut painter = Painter { document, meter, room: Room::new()?, noise: None, band, complete };
+    let mut missing = Missing::default();
+    missing.damage(!document.whole);
+    let mut painter = Painter { document, meter, room: Room::new()?, noise: None, band, missing };
     for (rows, top) in out.chunks_mut(row.saturating_mul(SIDE)).zip((0..height).step_by(SIDE)) {
         painter.band = Band { top, rows: SIDE.min(height.saturating_sub(top)), width };
         canvas.fill([0.0; 4]);
         match painter.stack(0..document.layers.len(), &mut canvas, &mut true, 0) {
             // What is done is shown.
             Err(Error::WorkLimit) if top > 0 => {
-                painter.complete = false;
+                painter.missing.limit(true);
                 break;
             }
             other => other?,
@@ -73,7 +74,7 @@ pub(crate) fn picture(
             };
         }
     }
-    Ok((out, painter.complete))
+    Ok((out, painter.missing))
 }
 
 impl Painter<'_, '_> {
@@ -111,11 +112,11 @@ impl Painter<'_, '_> {
             at = layer.end.max(at.saturating_add(1));
         }
         for (at, layer) in own.into_iter().rev() {
-            self.complete &= !layer.effects && is_known(layer.mode);
+            self.missing.leave_out(layer.effects || !is_known(layer.mode));
             let first = std::mem::replace(bare, false);
             let inside = at.saturating_add(1)..layer.end;
             if layer.group && depth >= self.deepest() {
-                self.complete = false;
+                self.missing.limit(true);
             } else if layer.group && layer.mode == PASS {
                 self.pass(layer, inside, canvas, (first, depth))?;
             } else {
@@ -160,7 +161,8 @@ impl Painter<'_, '_> {
     fn mask(&mut self, layer: &Layer, part: Part, out: &mut [Pixel]) -> Result<(), Error> {
         let Some(at) = layer.mask else { return Ok(()) };
         let tools = (&mut self.room, &mut *self.meter);
-        self.complete &= self.document.mask((layer, at), (self.band, part), out, tools)?;
+        let there = self.document.mask((layer, at), (self.band, part), out, tools)?;
+        self.missing.damage(!there);
         Ok(())
     }
 
@@ -196,7 +198,8 @@ impl Painter<'_, '_> {
             self.stack(inside, &mut own, &mut true, depth.saturating_add(1))?;
         } else {
             let tools = (&mut self.room, &mut *self.meter);
-            self.complete &= self.document.pixels(layer, (band, part), &mut own, tools)?;
+            let there = self.document.pixels(layer, (band, part), &mut own, tools)?;
+            self.missing.damage(!there);
         }
         self.mask(layer, part, &mut own)?;
         if how.mode == DISSOLVE {

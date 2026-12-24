@@ -7,7 +7,7 @@
 mod common;
 
 use common::{File, Layer, PLAIN, layer, noise};
-use paranoid_xcf::{Error, Image, Limits, decode, decode_metered, probe};
+use paranoid_xcf::{Error, Image, Limits, Missing, decode, decode_metered, probe};
 
 fn read(file: &File) -> Image {
     decode(&file.bytes(), Limits::default()).unwrap()
@@ -15,7 +15,7 @@ fn read(file: &File) -> Image {
 
 fn samples(file: &File) -> Vec<u8> {
     let image = read(file);
-    assert!(image.complete);
+    assert!(image.missing.is_nothing());
     image.raster.samples().to_vec()
 }
 
@@ -128,7 +128,7 @@ fn what_else_a_layer_says_is_done() {
     // A mask, used or not; one that is to be used, and is not there; and one that is not as it is to be.
     assert_eq!(first(&of(vec![with(vec![(11, long(1))]), red.clone()])), [0, 255, 0, 255]);
     let odd = Layer { mask: Some(vec![0; 16]), ..with(vec![(11, long(1))]) };
-    assert!(!read(&of(vec![odd, red.clone()])).complete);
+    assert!(!read(&of(vec![odd, red.clone()])).missing.is_nothing());
     for (used, expected) in [(1, 255), (0, 0)] {
         let own = Layer { mask: Some(vec![0; 4]), ..with(vec![(11, long(used))]) };
         assert_eq!(first(&of(vec![own, red.clone()]))[0], expected);
@@ -137,23 +137,34 @@ fn what_else_a_layer_says_is_done() {
 
 #[test]
 fn what_is_not_done_is_said() {
+    let nothing = Missing::default();
+    let left_out = Missing { left_out: true, ..nothing };
+    let damaged = Missing { damaged: true, ..nothing };
     let own = flat([1, 2, 3, 255]);
     let effect = Layer { effect: true, ..own.clone() };
     let version = 20;
     let image = read(&File { version, ..of(vec![effect.clone()]) });
-    assert!(!image.complete && image.raster.samples()[..3] == [1, 2, 3]);
+    assert_eq!((image.missing, &image.raster.samples()[..3]), (left_out, &[1, 2, 3][..]));
     // (One that is hidden changes nothing.)
     let hidden = Layer { properties: vec![(8, long(0))], ..effect };
-    assert!(read(&File { version, ..of(vec![hidden, own.clone()]) }).complete);
+    assert!(read(&File { version, ..of(vec![hidden, own.clone()]) }).missing.is_nothing());
     // A mode there is none of is as if it were none.
     let odd = Layer { properties: vec![(7, long(99))], ..own.clone() };
     let image = read(&of(vec![odd, flat([9, 9, 9, 255])]));
-    assert!(!image.complete && image.raster.samples()[..3] == [1, 2, 3]);
+    assert_eq!((image.missing, &image.raster.samples()[..3]), (left_out, &[1, 2, 3][..]));
     // A layer of a kind there is none of is left out, and so is one whose pixels are not what it says.
     for kind in [6, 0] {
         let image = read(&of(vec![Layer { kind, ..own.clone() }, flat([9, 9, 9, 255])]));
-        assert!(!image.complete && image.raster.samples()[..3] == [9, 9, 9], "{kind}");
+        assert_eq!(
+            (image.missing, &image.raster.samples()[..3]),
+            (damaged, &[9, 9, 9][..]),
+            "{kind}"
+        );
     }
+    // Both, each by itself.
+    let layers = vec![Layer { effect: true, ..own.clone() }, Layer { kind: 6, ..own }];
+    let both = read(&File { version, ..of(layers) }).missing;
+    assert_eq!(both, Missing { damaged: true, left_out: true, ..nothing });
 }
 
 #[test]
@@ -172,7 +183,7 @@ fn groups_in_groups_have_an_end() {
         layers.push(Layer { properties: vec![(30, path)], ..flat([7, 8, 9, 255]) });
         layers.push(flat([1, 2, 3, 255]));
         let image = read(&File { size: (width, 64), ..of(layers) });
-        assert_eq!(image.complete, there, "{depth}");
+        assert_eq!(image.missing, Missing { limited: !there, ..Missing::default() }, "{depth}");
         assert_eq!(image.raster.samples()[0], if there { 7 } else { 1 }, "{depth}");
     }
 }
@@ -186,7 +197,7 @@ fn a_damaged_file_is_shown_as_far_as_it_goes() {
         let whole = decode(&file, Limits::default()).unwrap();
         for len in (0..file.len()).step_by(997).chain(0..140) {
             match decode(&file[..len], Limits::default()) {
-                Ok(image) => assert!(!image.complete, "{packing} {len}"),
+                Ok(image) => assert!(image.missing.damaged, "{packing} {len}"),
                 Err(why) => assert!(len < 80 && matches!(why, Error::Truncated), "{len} {why}"),
             }
         }
@@ -196,7 +207,7 @@ fn a_damaged_file_is_shown_as_far_as_it_goes() {
         let mut bad = file.clone();
         bad[at + 16..at + 24].fill(0);
         let image = decode(&bad, Limits::default()).unwrap();
-        assert!(!image.complete);
+        assert!(!image.missing.is_nothing());
         let pairs = image.raster.samples().chunks(4).zip(whole.raster.samples().chunks(4));
         for (i, (a, b)) in pairs.enumerate() {
             let lost = i % 100 >= 64 && i / 100 < 64;
@@ -205,7 +216,7 @@ fn a_damaged_file_is_shown_as_far_as_it_goes() {
         assert_ne!(image.raster, whole.raster);
         // Without any, nobody drew on it.
         bad[at + 8..at + 8 + 7 * 8].fill(0);
-        assert!(decode(&bad, Limits::default()).unwrap().complete);
+        assert!(decode(&bad, Limits::default()).unwrap().missing.is_nothing());
     }
     for bad in [&b"gimp xcf vabc\0"[..], b"gimp xcf w011\0", b"\x89PNG\r\n\x1a\n000000000"] {
         assert!(matches!(decode(bad, Limits::default()), Err(Error::Corrupt(_))));
@@ -253,5 +264,5 @@ fn limits_are_kept() {
     let mut work = 0;
     decode_metered(&tall.bytes(), Limits::default(), &mut work).unwrap();
     let image = decode(&tall.bytes(), with(work - 1)).unwrap();
-    assert!(!image.complete && image.raster.samples()[0] == 5);
+    assert!(image.missing.limited && !image.missing.damaged && image.raster.samples()[0] == 5);
 }

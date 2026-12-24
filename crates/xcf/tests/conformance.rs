@@ -47,7 +47,7 @@ fn cases() -> Vec<Case> {
 /// How far the picture is from GIMP's, at most (where that is to be seen).
 fn far(case: &Case, file: &[u8]) -> u8 {
     let image = decode(file, Limits::default()).unwrap();
-    assert!(image.complete, "{}", case.name);
+    assert!(image.missing.is_nothing(), "{}", case.name);
     assert_eq!(image.raster.samples().len(), case.picture.len(), "{}", case.name);
     let pairs = image.raster.samples().chunks(4).zip(case.picture.chunks(4));
     let one = |(a, b): (&[u8], &[u8])| {

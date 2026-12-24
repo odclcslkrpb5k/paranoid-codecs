@@ -15,14 +15,16 @@
 //! Such a file has no picture of its layers together, so they are put together here as GIMP does it: groups,
 //! masks, opacity, and its modes, the old ones too, each in the space it is meant for. [`probe`] says what a file
 //! is, [`decode`] gives the picture, RGBA, 8 bits. What of it cannot be read is left out, and
-//! [`Image::complete`] says so; as it does when a layer has an effect on it, which is not done here.
+//! [`Image::missing`] says so; as it does, by another name, when a layer has an effect on it, which is not done here.
 
 mod blend;
 mod file;
+mod missing;
 mod paint;
 mod tiles;
 
 use file::Document;
+pub use missing::Missing;
 pub use paranoid_pixels::{Channels, Raster, Size};
 use std::fmt;
 
@@ -95,8 +97,8 @@ pub struct Info {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
     pub raster: Raster,
-    /// Whether all of it was there and is as GIMP shows it.
-    pub complete: bool,
+    /// What of it is not as GIMP shows it, and why; nothing if all is.
+    pub missing: Missing,
 }
 
 /// Work done, and the most there may be.
@@ -185,7 +187,7 @@ fn picture(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Image, Erro
     let document = Document::read(data, meter)?;
     let size = allow(limits, document.size)?;
     meter.spend(size.pixels().saturating_mul(PIXEL_WORK))?;
-    let (samples, complete) = paint::picture(&document, meter)?;
+    let (samples, missing) = paint::picture(&document, meter)?;
     let raster = Raster::new(size, Channels::RGBA, samples).map_err(|_e| Error::OutOfMemory)?;
-    Ok(Image { raster, complete })
+    Ok(Image { raster, missing })
 }
