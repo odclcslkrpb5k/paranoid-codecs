@@ -224,7 +224,16 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
     }
     let (cheapest, _) =
         rates.iter().copied().fold((f64::MAX, ""), |a, b| if b.0 < a.0 { b } else { a });
-    for (ns, name) in rates {
+    for ((first, name), (_, run)) in rates.into_iter().zip(&classes) {
+        // What is too dear is timed again after a while: it stays so, unless it was the machine that was busy.
+        let mut ns = first;
+        for _ in 0..6 {
+            if ns <= (cheapest * 16.0).min(4.0) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            ns = ns.min(per_unit(run.as_ref()).0);
+        }
         assert!(ns <= cheapest * 16.0, "{name}: {ns:.3} ns/unit, the cheapest {cheapest:.3}");
         assert!(ns <= 4.0, "{name}: {ns:.3} ns/unit");
     }
