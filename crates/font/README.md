@@ -32,6 +32,12 @@ let glyphs = face.shape(&text, how, &mut fuel)?;        // each in its place, as
   HarfBuzz's for every pair of letters and any strings by chance, in 21 fonts (`COUNT=12 SEED=1` for more). *Why
   its ways, where the specification has others:* fonts are tried in what browsers do. Which characters a glyph
   that changed places stands for is the first of those it passed.
+- **Khmer and Burmese have rules of their own too** (`src/khmer.rs`, `src/myanmar.rs`); some 50 other scripts of South and
+  South-East Asia have one set for all, OpenType's Universal Shaping Engine (`src/universal.rs`): Sinhala, Tibetan,
+  Javanese, Balinese and so on. Thai's and Lao's `am` is parted. Equal to HarfBuzz's in 38 fonts of 31 scripts, for pairs and strings by
+  chance; in seven million of those one differed, two joiners around vowels without a letter. What a character is comes
+  from Unicode; where HarfBuzz has it otherwise was found by asking it which signs may follow which. Not done:
+  Phags-pa, and fonts of India's scripts made for the universal rules (tags in `3`), which are set by their older tag.
 - **A syllable is found by its grammar in one pass** (`src/syllable.rs`): rules as places and what may follow
   each. All that is looked at is paid for, also what leads nowhere.
 - **Every asking for a lookup is paid for, and each is done once.** *Why:* a font may name 65 535 features of

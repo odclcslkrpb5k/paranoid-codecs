@@ -216,6 +216,13 @@ fn no_class_of_text_costs_more_than_its_fuel() {
     let telugu = "/usr/share/fonts/truetype/noto/NotoSansTelugu-Regular.ttf";
     let telugu = std::fs::read(telugu).unwrap();
     let (arab, latn, hindi, telu) = (b"arab", b"latn", b"deva", b"telu");
+    let noto = |name: &str| {
+        std::fs::read(format!("/usr/share/fonts/truetype/noto/{name}-Regular.ttf")).unwrap()
+    };
+    let (khmer, burmese) = (noto("NotoSansKhmer"), noto("NotoSansMyanmar"));
+    let (sinhala, tibetan) = (noto("NotoSansSinhala"), noto("NotoSerifTibetan"));
+    let (thai, cambodian, mymr) = (noto("NotoSansThai"), b"khmr", b"mymr");
+    let (sinh, tibt) = (b"sinh", b"tibt");
     let classes = [
         ("Arabic", &amiri, "بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ".repeat(200), arab),
         ("Arabic letters", &amiri, "سسسبببلللا".repeat(500), arab),
@@ -240,6 +247,32 @@ fn no_class_of_text_costs_more_than_its_fuel() {
             &telugu,
             ('\u{C05}'..='\u{C39}').collect::<String>().repeat(100),
             telu,
+        ),
+        ("Khmer", &khmer, "ភាសាខ្មែរ ស្ត្រី ".repeat(300), cambodian),
+        ("Khmer letters under one", &khmer, "ក".to_owned() + &"្រ".repeat(5000), cambodian),
+        ("vowels before one letter", &khmer, "ក".to_owned() + &"្កេ".repeat(5000), cambodian),
+        ("Khmer joiners", &khmer, "\u{200D}".repeat(10_000), cambodian),
+        ("Burmese", &burmese, "မြန်မာဘာသာ င်္ဂ ".repeat(300), mymr),
+        ("Burmese letters under one", &burmese, "က".to_owned() + &"္က".repeat(5000), mymr),
+        ("Burmese vowels", &burmese, "က".to_owned() + &"ေ".repeat(5000), mymr),
+        ("Sinhala", &sinhala, "ශ්\u{200D}රී ලංකාව සිංහල ".repeat(300), sinh),
+        ("Sinhala letters in one", &sinhala, "ක්\u{200D}".repeat(4000) + "කෙ", sinh),
+        ("Sinhala vowels", &sinhala, "ක".to_owned() + &"ෙ".repeat(5000), sinh),
+        ("dividers before a joiner", &sinhala, "\u{200C}\u{200D}".repeat(5000), sinh),
+        (
+            "dividers and many joiners",
+            &sinhala,
+            "\u{200C}".repeat(5000) + &"\u{200D}".repeat(5000),
+            sinh,
+        ),
+        ("Tibetan", &tibetan, "བོད་ཡིག བསྒྲུབས ".repeat(300), tibt),
+        ("Tibetan letters under one", &tibetan, "ཀ".to_owned() + &"ྐ".repeat(5000), tibt),
+        ("Thai", &thai, "ภาษาไทย น้ำ ".repeat(300), b"thai"),
+        (
+            "Thai `am` after many tones",
+            &thai,
+            "\u{E48}".repeat(3000) + &"\u{E33}".repeat(3000),
+            b"thai",
         ),
         ("one letter of Hindi", &deva, "क".to_owned(), hindi),
     ];

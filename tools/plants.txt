@@ -115,7 +115,7 @@ webp_corners_smoothed_wide|tests|FAIL .* paranoid-webp::conformance
 webp_guess_off_by_one|tests|FAIL .* paranoid-webp::conformance
 webp_end_not_seen|tests|FAIL .* a_picture_whose_data_stops
 webp_tables_without_end|tests|FAIL .*codes_take_no_more_memory
-webp_pixels_unpaid|work meters (release timing)|noise, lossless: [0-9.]+ ns.unit
+webp_pixels_unpaid|tests|FAIL .* paranoid-webp::decode
 gif_interlace_misordered|tests|indices differ
 gif_surplus_data_damages|tests|damaged_data_decodes_to_where_it_breaks_and_says_so
 gif_pixels_unpaid|tests|work_is_charged_before_each_image
@@ -185,6 +185,9 @@ svg_light_flatter_when_larger|tests|FAIL .* a_surface_is_lit_the_same
 font_bitmap_sizes_mixed_up|tests|FAIL .* pictures_are_found_in
 svg_row_inside_lost|tests|FAIL .* paranoid-svg::
 font_features_free|tests|FAIL .* a_lookup_asked_for_often_is_done_once
+font_khmer_vowel_stays|tests|FAIL .* scripts_of_south_east_asia
+font_burmese_kinzi_ignored|tests|FAIL .* scripts_of_south_east_asia
+font_universal_order_kept|tests|FAIL .* scripts_of_south_east_asia
 font_sign_behind_its_consonant|tests|FAIL .* indian_scripts_are_written
 font_lone_sign_without_circle|tests|FAIL .* indian_scripts_are_written
 font_grammar_looks_for_nothing|work meters (release timing)|joiners that lead nowhere: [0-9.]+ ns.unit

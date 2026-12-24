@@ -556,6 +556,17 @@ plant_font_grows_without_end() {
   sed -i 's/^        if len\.saturating_add(more) > self\.most {$/        if len.saturating_add(more) > self.most.saturating_mul(9999) {/' crates/font/src/apply.rs
 }
 # Fonts (docs/plan.md §4.1j).
+plant_font_khmer_vowel_stays() {
+  sed -i 's/^        } else if kind(items, i) == BEFORE {$/        } else if kind(items, i) == BEFORE \&\& below > 9 {/' crates/font/src/khmer.rs
+}
+plant_font_burmese_kinzi_ignored() {
+  # `ng` over the next letter is taken for one before it.
+  sed -i 's/^    let over = end >= 3 /    let over = end >= 99 /' crates/font/src/myanmar.rs
+}
+plant_font_universal_order_kept() {
+  # Signs that are drawn before their letter stay where they are written.
+  sed -i 's/^const DRAWN_BEFORE: Kinds = of(&\[24, 28\]);$/const DRAWN_BEFORE: Kinds = of(\&[28, 28]);/' crates/font/src/universal.rs
+}
 plant_font_sign_behind_its_consonant() {
   # A sign that is said after a consonant and written before it stays behind.
   sed -i 's/^                Side::Left => SIGN_BEFORE,$/                Side::Left => AFTER_POST,/' crates/font/src/indic.rs

@@ -5,41 +5,40 @@
 //! What is done here is what `HarfBuzz` does, which does what Uniscribe did, which fonts are made for.
 
 use crate::apply::{Buffer, IN_SYLLABLE, Item, STOPS_AT_DIVIDERS, STOPS_AT_JOINERS};
-use crate::layout::{ALL, Char, Layout, Shaping, lookups};
+use crate::layout::{ALL, Char, Layout, Shaping, lookups, order_of};
 use crate::syllable::{Kinds, Part, Rule, first, opt, or};
 use crate::{Error, Fuel, push};
 use paranoid_unicode::{
-    Side, Syllabic, combining_class, compose, decompose, is_ignorable, is_mark, side, sort,
-    syllabic,
+    Side, Syllabic, compose, decompose, is_ignorable, is_mark, side, sort, syllabic,
 };
 
 /// What a character is in a syllable.
-const OTHER: u8 = 0;
-const CONSONANT: u8 = 1;
-const VOWEL: u8 = 2;
-const NUKTA: u8 = 3;
+pub(crate) const OTHER: u8 = 0;
+pub(crate) const CONSONANT: u8 = 1;
+pub(crate) const VOWEL: u8 = 2;
+pub(crate) const NUKTA: u8 = 3;
 /// The sign that takes a consonant's own vowel away, and joins it to the next.
-const VIRAMA: u8 = 4;
-const DIVIDER: u8 = 5;
-const JOINER: u8 = 6;
+pub(crate) const VIRAMA: u8 = 4;
+pub(crate) const DIVIDER: u8 = 5;
+pub(crate) const JOINER: u8 = 6;
 /// A sign for a vowel; and one that comes after signs of syllables.
-const SIGN: u8 = 7;
+pub(crate) const SIGN: u8 = 7;
 const SIGN_AFTER: u8 = 13;
 /// Of a syllable as a whole.
-const MODIFIER: u8 = 8;
-const ACCENT: u8 = 9;
-const PLACEHOLDER: u8 = 10;
-const CIRCLE: u8 = 11;
+pub(crate) const MODIFIER: u8 = 8;
+pub(crate) const ACCENT: u8 = 9;
+pub(crate) const PLACEHOLDER: u8 = 10;
+pub(crate) const CIRCLE: u8 = 11;
 const REGISTER: u8 = 12;
 /// `r` that is written over the next consonant: a character of its own, or the letter before a virama.
-const REPHA: u8 = 14;
-const RA: u8 = 15;
+pub(crate) const REPHA: u8 = 14;
+pub(crate) const RA: u8 = 15;
 const MEDIAL: u8 = 16;
-const SYMBOL: u8 = 17;
-const STACKER: u8 = 18;
+pub(crate) const SYMBOL: u8 = 17;
+pub(crate) const STACKER: u8 = 18;
 
 /// A set of kinds.
-const fn of<const N: usize>(kinds: &[u8; N]) -> Kinds {
+pub(crate) const fn of<const N: usize>(kinds: &[u8; N]) -> Kinds {
     let mut set = 0;
     let mut rest: &[u8] = kinds;
     while let [kind, after @ ..] = rest {
@@ -58,13 +57,13 @@ const SIGNS: Kinds = of(&[SIGN, SIGN_AFTER]);
 /// Where a character stands in its syllable, in the order they are drawn.
 const FIRST: u8 = 0;
 const TO_BE_REPH: u8 = 1;
-const SIGN_BEFORE: u8 = 2;
-const BEFORE: u8 = 3;
-const BASE: u8 = 4;
-const AFTER_MAIN: u8 = 5;
-const BEFORE_BELOW: u8 = 7;
-const BELOW: u8 = 8;
-const AFTER_BELOW: u8 = 9;
+pub(crate) const SIGN_BEFORE: u8 = 2;
+pub(crate) const BEFORE: u8 = 3;
+pub(crate) const BASE: u8 = 4;
+pub(crate) const AFTER_MAIN: u8 = 5;
+pub(crate) const BEFORE_BELOW: u8 = 7;
+pub(crate) const BELOW: u8 = 8;
+pub(crate) const AFTER_BELOW: u8 = 9;
 const BEFORE_POST: u8 = 10;
 const POST: u8 = 11;
 const AFTER_POST: u8 = 12;
@@ -91,7 +90,7 @@ enum Reph {
     Own,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Script {
     pub(crate) tag: [u8; 4],
     /// The tag of fonts made for the rules of 2005 and after.
@@ -383,12 +382,21 @@ fn is_taken_for_another(c: char, next: char) -> bool {
             | (0xD07 | 0xD09, 0xD57)
             | (0xD0E, 0xD46)
             | (0xD12, 0xD3E | 0xD57)
+            | (0xD85, 0xDCF..=0xDD1)
+            // Brahmi's.
+            | (0x11005, 0x11038)
+            | (0x1100B, 0x1103E)
+            | (0x1100F, 0x11042)
+            | (0xD8B | 0xD8F | 0xD94, 0xDDF)
+            | (0xD8D, 0xDD8)
+            | (0xD91, 0xDCA | 0xDD9..=0xDDE)
     )
 }
 
 /// Characters as glyphs: those that are several as those, but what is one letter as one, where the font has it.
-fn characters(
+pub(crate) fn characters(
     text: &[Char],
+    split: &dyn Fn(char) -> Option<(char, Option<char>)>,
     glyph: &impl Fn(char) -> Option<u16>,
     fuel: &mut Fuel,
 ) -> Result<Vec<(Char, u16)>, Error> {
@@ -404,22 +412,17 @@ fn characters(
                 push(&mut apart, Char { c: '\u{25CC}', ..char })?;
             }
             if long {
-                take_apart(char, glyph, &mut apart, 0)?;
+                take_apart(char, split, glyph, &mut apart, 0)?;
                 push(&mut apart, Char { c: '\u{25CC}', ..char })?;
                 before = None;
                 continue;
             }
         }
         before = Some(char.c);
-        take_apart(char, glyph, &mut apart, 0)?;
+        take_apart(char, split, glyph, &mut apart, 0)?;
     }
     // Marks in their order.
-    let class = |c: char| match combining_class(c) {
-        // (Telugu's marks of length go before all others.)
-        84 => 4,
-        91 => 5,
-        class => class,
-    };
+    let class = order_of;
     let mut from = 0usize;
     let mut marks: Vec<(u8, usize, Char)> = Vec::new();
     while from < apart.len() {
@@ -466,21 +469,25 @@ fn characters(
     Ok(out)
 }
 
+/// A character as two, but for four letters that are written as one.
+fn split(c: char) -> Option<(char, Option<char>)> {
+    if matches!(c, '\u{931}' | '\u{9DC}' | '\u{9DD}' | '\u{B94}') { None } else { decompose(c) }
+}
+
 /// Adds the characters that one is made of, if the font has them.
 fn take_apart(
     char: Char,
+    split: &dyn Fn(char) -> Option<(char, Option<char>)>,
     glyph: &impl Fn(char) -> Option<u16>,
     out: &mut Vec<Char>,
     depth: u8,
 ) -> Result<(), Error> {
-    let one = matches!(char.c, '\u{931}' | '\u{9DC}' | '\u{9DD}' | '\u{B94}');
-    if !one
-        && depth < 4
-        && let Some((first, last)) = decompose(char.c)
+    if depth < 4
+        && let Some((first, last)) = split(char.c)
         && last.is_none_or(|last| glyph(last).is_some())
     {
         let from = out.len();
-        take_apart(Char { c: first, ..char }, glyph, out, depth.saturating_add(1))?;
+        take_apart(Char { c: first, ..char }, split, glyph, out, depth.saturating_add(1))?;
         if out.get(from..).unwrap_or_default().iter().all(|char| glyph(char.c).is_some()) {
             if let Some(c) = last {
                 push(out, Char { c, ..char })?;
@@ -492,36 +499,44 @@ fn take_apart(
     push(out, char)
 }
 
-fn is(items: &[Item], i: usize, kinds: Kinds) -> bool {
+/// A character's kind by Unicode's word for it; `vowel` for the sign of one.
+pub(crate) fn look(kinds: &[(Syllabic, u8)], own: Syllabic, vowel: u8) -> u8 {
+    if own == Syllabic::VowelDependent {
+        return vowel;
+    }
+    kinds.iter().find(|one| one.0 == own).map_or(OTHER, |one| one.1)
+}
+
+pub(crate) fn is(items: &[Item], i: usize, kinds: Kinds) -> bool {
     items.get(i).is_some_and(|item| !item.is_joined() && has(kinds, item.kind))
 }
 
-fn has(kinds: Kinds, kind: u8) -> bool {
+pub(crate) fn has(kinds: Kinds, kind: u8) -> bool {
     kinds.checked_shr(kind.into()).unwrap_or(0) & 1 != 0
 }
 
-fn kind(items: &[Item], i: usize) -> u8 {
+pub(crate) fn kind(items: &[Item], i: usize) -> u8 {
     items.get(i).map_or(OTHER, |item| item.kind)
 }
 
-fn place(items: &[Item], i: usize) -> u8 {
+pub(crate) fn place(items: &[Item], i: usize) -> u8 {
     items.get(i).map_or(LAST, |item| item.place)
 }
 
-fn set_place(items: &mut [Item], i: usize, place: u8) {
+pub(crate) fn set_place(items: &mut [Item], i: usize, place: u8) {
     if let Some(item) = items.get_mut(i) {
         item.place = place;
     }
 }
 
-fn mark(items: &mut [Item], from: usize, to: usize, mask: u16) {
+pub(crate) fn mark(items: &mut [Item], from: usize, to: usize, mask: u16) {
     for item in items.get_mut(from..to).unwrap_or_default() {
         item.mask |= mask;
     }
 }
 
 /// Takes a glyph from one place to another; those between move up.
-fn carry(items: &mut [Item], from: usize, to: usize) {
+pub(crate) fn carry(items: &mut [Item], from: usize, to: usize) {
     let Some(own) = items.get(from).copied() else { return };
     let mut at = from;
     while at != to {
@@ -538,7 +553,7 @@ fn carry(items: &mut [Item], from: usize, to: usize) {
 }
 
 /// Puts those from one place to another in the opposite order.
-fn turn_around(items: &mut [Item], mut from: usize, mut to: usize) {
+pub(crate) fn turn_around(items: &mut [Item], mut from: usize, mut to: usize) {
     while from < to {
         let (a, b) = (items.get(from).copied(), items.get(to).copied());
         if let (Some(a), Some(b)) = (a, b) {
@@ -582,6 +597,42 @@ fn would(
     Ok(false)
 }
 
+/// Puts characters in a row, each with what it is in a syllable and where it stands.
+pub(crate) fn fill(
+    buffer: &mut Buffer<'_>,
+    characters: &[(Char, u16)],
+    sorts: &dyn Fn(char) -> (u8, u8),
+) -> Result<(), Error> {
+    for &(char, id) in characters {
+        let class = buffer.class_of(id).unwrap_or(if is_mark(char.c) { 3 } else { 1 });
+        let (kind, place) = sorts(char.c);
+        push(
+            &mut buffer.items,
+            Item {
+                ignorable: is_ignorable(char.c),
+                divides: char.c == '\u{200C}',
+                joins: char.c == '\u{200D}',
+                apart: char.apart,
+                in_word: char.c.is_alphabetic() || is_mark(char.c) || is_ignorable(char.c),
+                is_sign: is_mark(char.c),
+                kind,
+                place,
+                ..Item::new(id, char.cluster, class)
+            },
+        )?;
+    }
+    Ok(())
+}
+
+/// Glyphs that have changed places stand for the first of the characters they were among.
+pub(crate) fn number_again(buffer: &mut Buffer<'_>) {
+    let mut least = usize::MAX;
+    for item in buffer.items.iter_mut().rev() {
+        least = least.min(item.cluster);
+        item.cluster = least;
+    }
+}
+
 /// Sets a run of one of these scripts, up to where its glyphs stand.
 pub(crate) fn substitute<'a>(
     layout: Layout<'a>,
@@ -591,23 +642,7 @@ pub(crate) fn substitute<'a>(
     fuel: &mut Fuel,
 ) -> Result<Buffer<'a>, Error> {
     let mut buffer = Buffer::new(layout, most);
-    for (char, id) in characters(text, glyph, fuel)? {
-        let class = layout.class_of(id).unwrap_or(if is_mark(char.c) { 3 } else { 1 });
-        let (kind, place) = script.sorts(char.c);
-        push(
-            &mut buffer.items,
-            Item {
-                ignorable: is_ignorable(char.c),
-                divides: char.c == '\u{200C}',
-                joins: char.c == '\u{200D}',
-                apart: char.apart,
-                in_word: char.c.is_alphabetic() || is_mark(char.c) || is_ignorable(char.c),
-                kind,
-                place,
-                ..Item::new(id, char.cluster, class)
-            },
-        )?;
-    }
+    fill(&mut buffer, &characters(text, &split, glyph, fuel)?, &|c| script.sorts(c))?;
     let find =
         |tag: [u8; 4], fuel: &mut Fuel| lookups(layout.gsub, how.script, &[(tag, ALL)], fuel);
     let plan = Plan {
@@ -623,11 +658,11 @@ pub(crate) fn substitute<'a>(
 
     buffer.stage(how, &[(*b"rvrn", ALL)], fuel)?;
     buffer.stage(how, &[(*b"ltra", ALL), (*b"ltrm", ALL)], fuel)?;
-    let kinds = syllables(&mut buffer, fuel)?;
+    let kinds = syllables(&mut buffer, &Script::grammar(), fuel)?;
     buffer.stage(how, &[(*b"locl", ALL | IN_SYLLABLE), (*b"ccmp", ALL | IN_SYLLABLE)], fuel)?;
 
     plan.look_at_consonants(&mut buffer, fuel)?;
-    add_circles(&mut buffer, &kinds, glyph('\u{25CC}'), fuel)?;
+    add_circles(&mut buffer, (&kinds, BROKEN), (glyph('\u{25CC}'), CIRCLE, REPHA), fuel)?;
     each(&mut buffer, &kinds, fuel, &mut |buffer, from, to, kind, fuel| {
         if kind.is_some_and(|kind| kind != SYMBOLS) {
             plan.order(buffer, from, to, fuel)?;
@@ -676,23 +711,21 @@ pub(crate) fn substitute<'a>(
         ],
         fuel,
     )?;
-    // Glyphs that have changed places stand for the first of the characters they were among.
-    let mut least = usize::MAX;
-    for item in buffer.items.iter_mut().rev() {
-        least = least.min(item.cluster);
-        item.cluster = least;
-    }
+    number_again(&mut buffer);
     Ok(buffer)
 }
 
 /// Numbers the syllables, from 1, and says of each by which rule it is one.
-fn syllables(buffer: &mut Buffer<'_>, fuel: &mut Fuel) -> Result<Vec<Option<usize>>, Error> {
-    let rules = Script::grammar();
+pub(crate) fn syllables(
+    buffer: &mut Buffer<'_>,
+    rules: &[Rule],
+    fuel: &mut Fuel,
+) -> Result<Vec<Option<usize>>, Error> {
     let mut kinds: Vec<Option<usize>> = Vec::new();
     let mut from = 0usize;
     while from < buffer.items.len() {
         let rest = buffer.items.get(from..).unwrap_or_default();
-        let (len, kind, looked) = first(&rules, &rest.iter().map(|item| item.kind));
+        let (len, kind, looked) = first(rules, &rest.iter().map(|item| item.kind));
         fuel.spend_usize(looked.saturating_add(4))?;
         push(&mut kinds, kind)?;
         for item in buffer.items.iter_mut().skip(from).take(len) {
@@ -704,10 +737,10 @@ fn syllables(buffer: &mut Buffer<'_>, fuel: &mut Fuel) -> Result<Vec<Option<usiz
 }
 
 /// What is done to a syllable: from where to where it is, and by which rule.
-type Do<'f, 'a> =
+pub(crate) type Do<'f, 'a> =
     dyn FnMut(&mut Buffer<'a>, usize, usize, Option<usize>, &mut Fuel) -> Result<(), Error> + 'f;
 
-fn each<'a>(
+pub(crate) fn each<'a>(
     buffer: &mut Buffer<'a>,
     kinds: &[Option<usize>],
     fuel: &mut Fuel,
@@ -727,13 +760,13 @@ fn each<'a>(
 }
 
 /// Puts a dotted circle where a syllable has nothing to stand on.
-fn add_circles(
+pub(crate) fn add_circles(
     buffer: &mut Buffer<'_>,
-    kinds: &[Option<usize>],
-    circle: Option<u16>,
+    (kinds, broken): (&[Option<usize>], usize),
+    (circle, own, over): (Option<u16>, u8, u8),
     fuel: &mut Fuel,
 ) -> Result<(), Error> {
-    let Some(circle) = circle.filter(|_| kinds.contains(&Some(BROKEN))) else { return Ok(()) };
+    let Some(circle) = circle.filter(|_| kinds.contains(&Some(broken))) else { return Ok(()) };
     let mut out: Vec<Item> = Vec::new();
     fuel.spend_usize(buffer.items.len().saturating_mul(2))?;
     // Whether one is still to be put in the syllable, and what it is put with.
@@ -742,22 +775,22 @@ fn add_circles(
     for &item in &buffer.items {
         if item.syllable != last {
             if let Some(one) = wanted.take() {
-                push(&mut out, one.circle(circle))?;
+                push(&mut out, one.circle(circle, own))?;
             }
             last = item.syllable;
             let kind = last.checked_sub(1).and_then(|i| kinds.get(i)).copied().flatten();
-            wanted = (kind == Some(BROKEN)).then_some(item);
+            wanted = (kind == Some(broken)).then_some(item);
         }
         // (After an `r` that is written over the next.)
-        if item.kind != REPHA
+        if item.kind != over
             && let Some(one) = wanted.take()
         {
-            push(&mut out, one.circle(circle))?;
+            push(&mut out, one.circle(circle, own))?;
         }
         push(&mut out, item)?;
     }
     if let Some(one) = wanted {
-        push(&mut out, one.circle(circle))?;
+        push(&mut out, one.circle(circle, own))?;
     }
     buffer.items = out;
     Ok(())
@@ -765,10 +798,10 @@ fn add_circles(
 
 impl Item {
     /// A dotted circle in the same syllable.
-    fn circle(&self, id: u16) -> Self {
+    fn circle(&self, id: u16, kind: u8) -> Self {
         // (Rules that pass over letters or marks do not pass over it: it is of no class.)
         let own = Self::new(id, self.cluster, 0);
-        Self { kind: CIRCLE, place: BASE, syllable: self.syllable, ..own }
+        Self { kind, place: BASE, syllable: self.syllable, ..own }
     }
 }
 
@@ -1163,7 +1196,7 @@ impl Plan {
                     if old < base && base <= to {
                         base = base.saturating_sub(1);
                     }
-                    fuel.spend_usize(to.saturating_sub(old) / 4)?;
+                    fuel.spend_usize(to.saturating_sub(old))?;
                     carry(items, old, to);
                     to = to.saturating_sub(1);
                 }

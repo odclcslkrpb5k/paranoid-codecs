@@ -240,10 +240,9 @@ impl Line {
 }
 
 /// Whether a character is of a script whose letters are put together in ways that are not known here
-/// (Sinhala, Tibetan, Khmer, Burmese and those near them; not the nine of India, which are).
+/// (Phags-pa, whose letters both join and stand under others).
 fn needs_more(c: char) -> bool {
-    matches!(u32::from(c),
-        0x0D80..=0x109F | 0x1780..=0x17FF | 0x1A20..=0x1AAF | 0xA800..=0xABFF)
+    matches!(u32::from(c), 0xA840..=0xA87F)
 }
 
 /// Letters of a script whose words are written in one go are not set apart.

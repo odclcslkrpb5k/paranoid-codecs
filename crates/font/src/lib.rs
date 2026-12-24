@@ -27,11 +27,14 @@ mod apply;
 pub mod cff;
 mod face;
 mod indic;
+mod khmer;
 mod layout;
+mod myanmar;
 mod picture;
 mod reader;
 mod syllable;
 pub mod truetype;
+mod universal;
 mod vary;
 
 pub use face::{Face, Metrics, Style};

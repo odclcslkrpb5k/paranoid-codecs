@@ -69,6 +69,8 @@ pub(crate) struct Item {
     pub(crate) turn: usize,
     /// A word goes on after it.
     pub(crate) in_word: bool,
+    /// Its character is a mark.
+    pub(crate) is_sign: bool,
 }
 
 /// How a glyph came to be.
@@ -107,6 +109,7 @@ impl Item {
             made: Made::Given,
             changed: false,
             in_word: false,
+            is_sign: false,
             turn: 0,
         }
     }
@@ -211,6 +214,11 @@ impl<'a> Buffer<'a> {
         Self { layout, items: Vec::new(), most, backward: false, ligatures: 0 }
     }
 
+    /// An empty row for the same font.
+    pub(crate) fn like(&self) -> Self {
+        Self::new(self.layout, self.most)
+    }
+
     fn item(&self, i: usize) -> Option<&Item> {
         self.items.get(i)
     }
@@ -232,6 +240,11 @@ impl<'a> Buffer<'a> {
             None
         };
         Some(Lookup { which, table, kind, flags, marks, mask })
+    }
+
+    /// The class the font gives a glyph.
+    pub(crate) fn class_of(&self, id: u16) -> Option<usize> {
+        self.layout.class_of(id)
     }
 
     /// Does the lookups of some features.
@@ -620,9 +633,9 @@ impl<'a> Buffer<'a> {
         (covered < usize::from(word(table, 4)?)).then(|| follow(table, nth(6, covered, 2)))?
     }
 
-    /// Charges for moving all from `i` on, which is a memory's work: sixteen for the price of a step.
+    /// Charges for moving all from `i` on, which is a memory's work: eight for the price of a step.
     fn pay_to_move(&self, i: usize, fuel: &mut Fuel) -> Result<(), Error> {
-        fuel.spend_usize(self.items.len().saturating_sub(i) / 16)
+        fuel.spend_usize(self.items.len().saturating_sub(i) / 8)
     }
 
     fn copy(&mut self, from: usize, to: usize) {
@@ -762,7 +775,15 @@ impl<'a> Buffer<'a> {
                     !plain
                 } else {
                     following &= own_number != 0 && item.ligature == own_number && part != 0;
-                    following
+                    if !following {
+                        // All the others only move up.
+                        for from in at..self.items.len() {
+                            self.copy(from, kept);
+                            kept = kept.saturating_add(1);
+                        }
+                        break;
+                    }
+                    true
                 };
                 if on_it {
                     let part = if part == 0 { own_parts } else { part.min(own_parts) };

@@ -31,7 +31,7 @@ which characters each font has, or stop after so many questions a drawing.
 | | |
 |---|---|
 | Now | paths and basic shapes, fill, stroke, dashes; gradients; patterns; markers; clip paths, masks, blending; filters; PNG, JPEG, GIF and SVG images in `data:` addresses; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; text in both directions and from top to bottom, along paths too, in variable and coloured fonts; style sheets, `style`, `important`; colours of CSS 3 and 4 |
-| Next | Sinhala, Khmer, Burmese, Tibetan and others whose letters change places; Thai and Lao are drawn plainly |
+| Next | Phags-pa; gradients round a point in coloured fonts |
 
 The scoreboard is resvg's own test suite: 1820 small drawings, each with its picture
 (`tests/suite.rs`). `tests/suite-not-yet.txt` lists those that wait for a later stage;
@@ -77,7 +77,7 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
   them out (`Given::of`). *Why:* a `use` may bring one element in thousands of times. Found by the clock:
   a gradient of long values took 60 ns a unit, for 4 allowed.
 - **Text that needs more than is done here is drawn as well as it can be,** and the picture says it is not
-  whole: scripts whose letters change places, other than Arabic's and the nine of India.
+  whole: Phags-pa.
 - **Letters are shaped by runs of one font and size.** *Why:* as browsers do; resvg also kerns across them.
 - **A place along a path is exact.** resvg finds it to within half a unit, so its letters stand a little
   otherwise there; `tests/suite-differs.txt` says by how much at most.

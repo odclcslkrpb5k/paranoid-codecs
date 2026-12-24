@@ -45,7 +45,7 @@ fn harfbuzz_with(font: &str, lines: &[String], how: Shaping, features: &str) -> 
             "--cluster-level=1",
             "--remove-default-ignorables",
         ])
-        .arg(format!("--script={}", str::from_utf8(&how.script).unwrap()))
+        .arg(format!("--script={}", str::from_utf8(&how.script).unwrap().replace("lao ", "laoo")))
         .arg(format!("--direction={}", if how.backward { "rtl" } else { "ltr" }))
         .arg(format!("--features={features}"))
         .stdin(Stdio::piped())
@@ -1104,9 +1104,11 @@ fn compare_indic(font: &str, lines: &[String], script: [u8; 4]) {
     let mut wrong = Vec::new();
     for (line, theirs) in lines.iter().zip(theirs) {
         let ours = ours(&face, line, how);
-        assert!(ours.is_sorted_by_key(|glyph| glyph.1), "{line}: {ours:?}");
-        let plain = |all: &[Seen]| all.iter().map(|g| (g.0, g.2, g.3)).collect::<Vec<_>>();
-        let (ours, theirs) = (plain(&ours), plain(&theirs));
+        // (Marks that change places keep their numbers where a script has no rules of its own.)
+        let plain = matches!(&script, b"thai" | b"lao " | b"lana");
+        assert!(plain || ours.is_sorted_by_key(|glyph| glyph.1), "{line}: {ours:?}");
+        let glyphs = |all: &[Seen]| all.iter().map(|g| (g.0, g.2, g.3)).collect::<Vec<_>>();
+        let (ours, theirs) = (glyphs(&ours), glyphs(&theirs));
         if ours != theirs {
             let codes: Vec<String> = line.chars().map(|c| format!("{:X}", u32::from(c))).collect();
             wrong.push(format!("{}\n   ours {ours:?}\n theirs {theirs:?}", codes.join(" ")));
@@ -1186,4 +1188,65 @@ fn indian_scripts_are_written_as_harfbuzz_writes_them() {
         }
     });
     assert_eq!(done, 21);
+}
+
+/// Other scripts whose letters change places, by the tag fonts have, with their fonts.
+const OTHERS: [(&[u8; 4], &[&str]); 31] = [
+    (b"sinh", &["SansSinhala", "SerifSinhala"]),
+    (b"khmr", &["SansKhmer", "SerifKhmer"]),
+    (b"mymr", &["SansMyanmar", "SerifMyanmar"]),
+    (b"thai", &["SansThai", "SerifThai"]),
+    (b"lao ", &["SansLao", "SerifLao"]),
+    (b"tibt", &["SerifTibetan"]),
+    (b"java", &["SansJavanese"]),
+    (b"bali", &["SansBalinese", "SerifBalinese"]),
+    (b"lana", &["SansTaiTham"]),
+    (b"cham", &["SansCham"]),
+    (b"bugi", &["SansBuginese"]),
+    (b"limb", &["SansLimbu"]),
+    (b"lepc", &["SansLepcha"]),
+    (b"sund", &["SansSundanese"]),
+    (b"tale", &["SansTaiLe"]),
+    (b"tavt", &["SansTaiViet"]),
+    (b"mtei", &["SansMeeteiMayek"]),
+    (b"cakm", &["SansChakma"]),
+    (b"batk", &["SansBatak"]),
+    (b"rjng", &["SansRejang"]),
+    (b"kali", &["SansKayahLi"]),
+    (b"saur", &["SansSaurashtra"]),
+    (b"brah", &["SansBrahmi"]),
+    (b"gran", &["SansGrantha", "SerifGrantha"]),
+    (b"sylo", &["SansSylotiNagri"]),
+    (b"tglg", &["SansTagalog"]),
+    (b"newa", &["SansNewa"]),
+    (b"shrd", &["SansSharada"]),
+    (b"kthi", &["SansKaithi"]),
+    (b"marc", &["SansMarchen"]),
+    (b"bhks", &["SansBhaiksuki"]),
+];
+
+#[test]
+fn scripts_of_south_east_asia_are_written_as_harfbuzz_writes_them() {
+    let count: usize = std::env::var("COUNT").map_or(1, |v| v.parse().unwrap());
+    let only = std::env::var("ONLY").unwrap_or_default();
+    std::thread::scope(|scope| {
+        for (script, fonts) in OTHERS {
+            for font in fonts.iter().filter(|font| font.contains(&only)) {
+                scope.spawn(move || {
+                    let known = |c: &char| paranoid_unicode::script(*c) == *script;
+                    let own = ('\u{E00}'..='\u{11FFF}').filter(known).collect::<String>();
+                    let signs: String = own.chars().filter(|&c| is_mark(c)).collect();
+                    let all = own.clone() + "\u{200C}\u{200D}\u{25CC} ";
+                    let each: Vec<char> = all.chars().collect();
+                    let pairs = each.iter().flat_map(|a| each.iter().map(move |b| [*a, *b]));
+                    let mut lines: Vec<String> = pairs.map(|pair| pair.iter().collect()).collect();
+                    lines.truncate(12_000);
+                    lines.extend(words_of(&all, 2000 * count, 7));
+                    lines.extend(words_of(&(own.repeat(2) + &signs.repeat(5)), 2000 * count, 9));
+                    let name = format!("/usr/share/fonts/truetype/noto/Noto{font}-Regular.ttf");
+                    compare_indic(&name, &lines, *script);
+                });
+            }
+        }
+    });
 }

@@ -215,23 +215,28 @@ fn language<'t>(
         let at = all.find(|&at| scripts.get(at..).is_some_and(|one| one.starts_with(&tag)))?;
         follow(scripts, at.saturating_add(4))
     };
-    let newer = Script::of(script).map_or(script, |script| script.new_tag);
+    let newer = Rules::newer(script);
     let mut tags = [newer, script, *b"DFLT", *b"dflt", *b"latn"].into_iter();
     Ok(tags.find_map(named).and_then(|script| follow(script, 0)))
 }
 
-/// Where Arabic marks stand among each other in fonts, which is not quite by Unicode's classes: the
-/// one for a doubled letter goes before vowels.
-fn order_of(c: char) -> u8 {
-    match combining_class(c) {
-        27 => 28,
-        28 => 29,
-        29 => 30,
-        30 => 31,
-        31 => 32,
-        32 => 33,
-        33 => 27,
-        class => class,
+/// The order of marks on a letter, which in fonts is not quite that of Unicode's classes.
+pub(crate) fn order_of(c: char) -> u8 {
+    match (c, combining_class(c)) {
+        // Tai Tham's sign for a letter below goes after tones, and so does a Tibetan sign; another before all.
+        ('\u{1A60}' | '\u{FC6}', _) => 254,
+        ('\u{F39}', _) => 127,
+        // Arabic's for a doubled letter goes before vowels.
+        (_, class @ 27..=32) => class.saturating_add(1),
+        (_, 33) => 27,
+        // Telugu's marks of length go before all others, and so do Thai's vowels below.
+        (_, 84) => 4,
+        (_, 91) => 5,
+        (_, 103) => 3,
+        // Tibetan's signs below go before those above.
+        (_, 130) => 132,
+        (_, 132) => 131,
+        (_, class) => class,
     }
 }
 
@@ -273,6 +278,68 @@ fn small_ones(marks: &mut [Mark]) -> bool {
     any
 }
 
+/// Rules of its own that a script has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Rules {
+    Indic(&'static Script),
+    Khmer,
+    Myanmar,
+    Universal,
+}
+
+impl Rules {
+    fn of(script: [u8; 4]) -> Option<Self> {
+        match &script {
+            b"khmr" => Some(Self::Khmer),
+            b"mymr" => Some(Self::Myanmar),
+            _ if crate::universal::is_for(script) => Some(Self::Universal),
+            _ => Script::of(script).map(Self::Indic),
+        }
+    }
+
+    /// The tag of a script in fonts of the rules it has now.
+    fn newer(script: [u8; 4]) -> [u8; 4] {
+        if &script == b"mymr" {
+            return *b"mym2";
+        }
+        Script::of(script).map_or(script, |script| script.new_tag)
+    }
+}
+
+/// Thai's and Lao's `am` is two: a ring that goes under the tones before it, and a vowel after them.
+fn thai_parted(text: &[Char], fuel: &mut Fuel) -> Result<Vec<Char>, Error> {
+    let mut out: Vec<Char> = Vec::new();
+    fuel.spend_usize(text.len())?;
+    for &char in text {
+        let (ring, vowel) = match char.c {
+            '\u{E33}' => ('\u{E4D}', '\u{E32}'),
+            '\u{EB3}' => ('\u{ECD}', '\u{EB2}'),
+            _ => {
+                push(&mut out, char)?;
+                continue;
+            }
+        };
+        let above =
+            |c: char| matches!(u32::from(c) & !0x80, 0xE31 | 0xE34..=0xE37 | 0xE3B | 0xE47..=0xE4E);
+        push(&mut out, Char { c: ring, ..char })?;
+        // (Each it passes is one more on the same letter.)
+        let mut at = out.len().saturating_sub(1);
+        while let Some(before) = at.checked_sub(1)
+            && let Some(&other) = out.get(before).filter(|other| above(other.c))
+        {
+            fuel.spend(1)?;
+            for (i, own) in [(before, Char { c: ring, ..other }), (at, other)] {
+                if let Some(slot) = out.get_mut(i) {
+                    *slot = own;
+                }
+            }
+            at = before;
+        }
+        push(&mut out, Char { c: vowel, ..char })?;
+    }
+    Ok(out)
+}
+
 impl<'a> Layout<'a> {
     /// Whether the table of forms has rules for a script by this tag.
     pub(crate) fn has_script(&self, tag: [u8; 4]) -> bool {
@@ -283,10 +350,15 @@ impl<'a> Layout<'a> {
     }
 
     /// The rules of its own a script is set by, unless the font has only such as are for any.
-    fn rules_of(&self, script: [u8; 4]) -> Option<&'static Script> {
-        let own = Script::of(script)?;
+    fn rules_of(&self, script: [u8; 4]) -> Option<Rules> {
+        let rules = Rules::of(script)?;
         let any = [b"DFLT", b"latn"].iter().any(|&&tag| self.has_script(tag));
-        (self.has_script(own.new_tag) || self.has_script(own.tag) || !any).then_some(own)
+        if self.has_script(Rules::newer(script)) {
+            return Some(rules);
+        }
+        let old = self.has_script(script);
+        // (Fonts of the first rules for Burmese do all by themselves.)
+        (if old { rules != Rules::Myanmar } else { !any }).then_some(rules)
     }
 
     /// The class `GDEF` gives a glyph: 1 is a letter, 2 a ligature, 3 a mark, 4 a part.
@@ -347,9 +419,9 @@ impl<'a> Layout<'a> {
             Self::letter(first, glyph, &mut out, 0)?;
             for &(_, _, mark) in &marks {
                 // Put together with the letter, if it stands right on it, or past marks of a lower class.
-                let last = out.last().map_or(0, |(char, _)| combining_class(char.c));
-                let near = out.len() == from.saturating_add(1)
-                    || (last != 0 && last < combining_class(mark.c));
+                let last = out.last().map_or(0, |(char, _)| order_of(char.c));
+                let near =
+                    out.len() == from.saturating_add(1) || (last != 0 && last < order_of(mark.c));
                 let whole = out
                     .get(from)
                     .filter(|_| near && !mark.apart)
@@ -404,15 +476,27 @@ impl<'a> Layout<'a> {
         fuel: &mut Fuel,
     ) -> Result<Vec<Glyph>, Error> {
         let most = text.len().saturating_mul(GROWTH).saturating_add(256);
-        if let Some(script) = self.rules_of(how.script).filter(|_| !how.backward) {
+        if let Some(rules) = self.rules_of(how.script).filter(|_| !how.backward) {
             let given = (text, how, most);
-            let mut buffer = crate::indic::substitute(*self, script, given, glyph, fuel)?;
+            let mut buffer = match rules {
+                Rules::Indic(script) => {
+                    crate::indic::substitute(*self, script, given, glyph, fuel)?
+                }
+                Rules::Khmer => crate::khmer::substitute(*self, given, glyph, fuel)?,
+                Rules::Myanmar => crate::myanmar::substitute(*self, given, glyph, fuel)?,
+                Rules::Universal => crate::universal::substitute(*self, given, glyph, fuel)?,
+            };
+            let marks_are_wide = matches!(rules, Rules::Indic(_) | Rules::Khmer);
             for item in &mut buffer.items {
-                item.advance = i32::from(advance(item.id));
+                let wide = marks_are_wide || self.class_of(item.id) != Some(3);
+                item.advance = if wide { i32::from(advance(item.id)) } else { 0 };
             }
             self.place(&mut buffer, how, false, fuel)?;
             return Self::finish_syllables(buffer, how, fuel);
         }
+        let thai = matches!(&how.script, b"thai" | b"lao ");
+        let parted = if thai { Some(thai_parted(text, fuel)?) } else { None };
+        let text = parted.as_deref().unwrap_or(text);
         let characters = Self::characters(text, how, glyph, fuel)?;
         let mut buffer = Buffer::new(*self, most);
         for &(char, id) in &characters {
