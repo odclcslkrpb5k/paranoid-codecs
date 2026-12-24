@@ -7,6 +7,9 @@
 # step proves nothing (./dev tools/plant-try NAME says so in seconds). Definitions only: this file is sourced.
 
 # --- structure -----------------------------------------------------------------------------
+plant_unit_tests_never_run() {
+  printf '\n[lib]\ntest = false\n' >> crates/qoi/Cargo.toml
+}
 plant_unsafe_call() {
   printf '\n/// # Safety\n/// None.\npub unsafe fn raw() {}\npub fn planted() {\n    // SAFETY: none needed.\n    unsafe { raw() }\n}\n' \
     >> crates/pixels/src/lib.rs
@@ -338,6 +341,10 @@ plant_light_white_moves() {
 plant_xcf_lowest_layer_in_its_mode() {
   # Every layer is taken for the lowest, which is shown as it is, and no mode is used.
   sed -i 's/^            let first = std::mem::replace(bare, false);$/            let first = std::mem::replace(bare, true);/' crates/xcf/src/paint.rs
+}
+plant_xcf_effects_are_damage() {
+  # A sound file with an effect on a layer is called damaged.
+  sed -i 's/^    const LEFT_OUT: Self = Self { left_out: true, \.\.Self::NOTHING };$/    const LEFT_OUT: Self = Self { left_out: false, ..Self::DAMAGED };/' crates/xcf/src/missing.rs
 }
 plant_xcf_mask_not_used() {
   sed -i 's/^                11 => masked = value != Some(0),$/                11 => masked = value == Some(2),/' crates/xcf/src/file.rs

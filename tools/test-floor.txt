@@ -1,6 +1,33 @@
 # Tests per test binary, at least (rust-checks test-floor). Raise when tests are added; lowering
 # one is a decision recorded in the commit message. The meter binaries' one test returns at once in
 # a debug build; the gate's "work meters" step runs them in release.
+# Of each library's own code: 0, so that the first unit test there runs and must be counted here. (tools/check-structure
+# refuses `test = false`, with which it would be compiled and never run.)
+paranoid-bmp 0
+paranoid-ccitt 0
+paranoid-dds 0
+paranoid-exr 0
+paranoid-font 0
+paranoid-gif 0
+paranoid-hdr 0
+paranoid-ico 0
+paranoid-inflate 0
+paranoid-jpeg 0
+paranoid-lzw 0
+paranoid-pixels 0
+paranoid-png 0
+paranoid-pnm 0
+paranoid-psd 0
+paranoid-qoi 0
+paranoid-raw 0
+paranoid-svg 0
+paranoid-tga 0
+paranoid-tiff 0
+paranoid-unicode 0
+paranoid-vector 0
+paranoid-webp 0
+paranoid-xcf 0
+paranoid-xml 0
 paranoid-ccitt::conformance 5
 paranoid-ccitt::decode 13
 paranoid-ccitt::meter 1

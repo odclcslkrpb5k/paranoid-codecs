@@ -56,6 +56,15 @@ for dir in crates/*/; do
   grep -qx '## Decisions' "$readme" || bad "$readme: no \"## Decisions\" section"
 done
 
+# 1e. No library keeps its own unit tests from running: with `test = false` they are compiled, never run, and
+#     no floor misses them. (The bench has no tests to run; found by paranoid-typescript.)
+for manifest in crates/*/Cargo.toml; do
+  [[ "$manifest" == crates/bench/Cargo.toml ]] && continue
+  if grep -qE '^[[:space:]]*test[[:space:]]*=[[:space:]]*false' "$manifest"; then
+    bad "$manifest: test = false: its unit tests would never run"
+  fi
+done
+
 # 1d. Every product crate is in the panic inventory's list: the inventory cannot tell that one is
 #     missing, and its panics would go unreviewed.
 for dir in crates/*/; do
