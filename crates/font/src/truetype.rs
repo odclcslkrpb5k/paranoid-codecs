@@ -527,6 +527,10 @@ fn contour_ops(points: &[(Point, bool)], out: &mut Outline) -> Result<(), Error>
     } else {
         (midpoint(first, last), points)
     };
+    // (One step a point at most, and three to begin and end: room for all at once. To grow by doubling took 43 of
+    // the 60 nanoseconds a point, in a glyph of 60,000: 2026-12-24.)
+    let most = points.len().saturating_add(3);
+    out.ops.try_reserve(most).map_err(|_e| Error::OutOfMemory)?;
     out.push(Op::MoveTo(start))?;
     let mut control: Option<Point> = None;
     for &(p, on) in rest {
