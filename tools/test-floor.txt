@@ -36,6 +36,11 @@ paranoid-gif::decode 15
 paranoid-gif::meter 1
 paranoid-av1 0
 paranoid-avif 0
+paranoid-jxl 6
+paranoid-jxl::conformance 4
+paranoid-jxl::decode 8
+paranoid-jxl::memory 1
+paranoid-jxl::meter 1
 paranoid-avif::conformance 3
 paranoid-avif::decode 10
 paranoid-avif::meter 1

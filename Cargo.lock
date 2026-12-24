@@ -281,6 +281,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-jxl"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-lzw"
 version = "0.1.0"
 dependencies = [

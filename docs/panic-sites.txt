@@ -21,6 +21,8 @@
 #   error, whose slicing is slice_index_fail), a reference count that overflowed (llvm.trap), and
 #   the scope passing on a band's panic, which no band has. A thread the system refuses is no panic:
 #   Builder::spawn_scoped returns it, and the bands run on the caller's thread.
+# - jxl (2026-12-24): all through push, insert and extend_from_slice, each after a try_reserve in the same function
+#   (crates/jxl/tests/memory.rs).
 paranoid-av1: <paranoid_av1::frame::Grain>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-av1: <paranoid_av1::frame::Grain>::read::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-av1: <paranoid_av1::obu::Stored>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -133,6 +135,26 @@ paranoid-jpeg: paranoid_jpeg::decoder::mcu_blocks -> alloc::raw_vec::handle_erro
 paranoid-jpeg: paranoid_jpeg::idct::put_row -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <[u8]>::copy_from_slice)
 paranoid-jpeg: paranoid_jpeg::output::h2v2 -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-jpeg: paranoid_jpeg::push::<paranoid_jpeg::Component> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jxl: <alloc::raw_vec::RawVec<&paranoid_jxl::modular::Channel>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::draw::How>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::draw::Patch>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::header::Extra>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::modular::Leaf>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::modular::Node>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::modular::Squeeze>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::quant::Recipe>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::vardct::Pass>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-jxl: paranoid_jxl::header::codestream -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-jxl: paranoid_jxl::modular::insert -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::insert)
+paranoid-jxl: paranoid_jxl::push::<((f32, f32), f32)> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jxl: paranoid_jxl::push::<(f32, f32)> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jxl: paranoid_jxl::push::<alloc::vec::Vec<f32>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jxl: paranoid_jxl::push::<paranoid_jxl::draw::Spline> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jxl: paranoid_jxl::push::<paranoid_jxl::entropy::Alias> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jxl: paranoid_jxl::push::<paranoid_jxl::entropy::Prefix> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jxl: paranoid_jxl::push::<paranoid_jxl::modular::Channel> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jxl: paranoid_jxl::push::<paranoid_jxl::modular::Transform> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-jxl: paranoid_jxl::push::<paranoid_jxl::render::Plane> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-lzw: <paranoid_lzw::Output>::long -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-lzw: paranoid_lzw::run::<false> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-lzw: paranoid_lzw::run::<true> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)

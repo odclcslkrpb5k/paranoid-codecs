@@ -288,6 +288,26 @@ plant_png_refused_work_counted() {
   # What the PNG in an icon asked for and did not get counts as done, so nothing is left for a smaller one.
   sed -i 's/^            self\.max = self\.spent;$/            self.spent = spent;/' crates/png/src/lib.rs
 }
+plant_jxl_bands_counted_each() {
+  # How many bands a table of steps has is read for each colour, though it is said once for all three: what comes after is wrong.
+  sed -i 's/^    Ok(\[Bands::read(bits, count)?, Bands::read(bits, count)?, Bands::read(bits, count)?\])$/    let first = Bands::read(bits, count)?;\n    let again = crate::num::size(bits.read(4)?).wrapping_add(1);\n    Ok([first, Bands::read(bits, again)?, Bands::read(bits, again)?])/' crates/jxl/src/quant.rs
+}
+plant_jxl_part_numbers_kept() {
+  # The last byte of the number of each part of a file in boxes is taken for data.
+  sed -i 's/^            b"jxlp" => body\.get(4\.\.)\.unwrap_or_default(),$/            b"jxlp" => body.get(3..).unwrap_or_default(),/' crates/jxl/src/header.rs
+}
+plant_jxl_damage_unsaid() {
+  # A part that cannot be read leaves a hole, and nothing says so.
+  sed -i 's/^    missing\.damage(own\.is_err());$/    missing.damage(own.is_err() \&\& f.width == 0);/' crates/jxl/src/frame.rs
+}
+plant_jxl_small_whatever_is_wanted() {
+  # An eighth of a picture is given where it is as high as is wanted, but not as wide.
+  sed -i 's/^        alone \&\& plain \&\& w >= wide \&\& h >= high$/        alone \&\& plain \&\& w.saturating_add(1) >= wide \&\& h >= high/' crates/jxl/src/film.rs
+}
+plant_jxl_table_one_off() {
+  # Where one property says how a number is foretold, the leaf next to the right one is taken.
+  sed -i 's/^                let place = property\.clamp(-REACH, REACH - 1)\.wrapping_add(REACH);$/                let place = property.wrapping_add(1).clamp(-REACH, REACH - 1).wrapping_add(REACH);/' crates/jxl/src/modular.rs
+}
 plant_avif_first_owners_only() {
   # Of the boxes that say what is said of items only the first is read, though some files have one for each.
   sed -i 's/^        all\.into_iter()\.find_map(|(_, data)| {$/        all.into_iter().take(1).find_map(|(_, data)| {/' crates/avif/src/file.rs

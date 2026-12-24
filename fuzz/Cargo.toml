@@ -20,6 +20,7 @@ paranoid-pixels = { path = "../crates/pixels" }
 paranoid-inflate = { path = "../crates/inflate" }
 paranoid-lzw = { path = "../crates/lzw" }
 paranoid-png = { path = "../crates/png" }
+paranoid-jxl = { path = "../crates/jxl" }
 paranoid-avif = { path = "../crates/avif" }
 paranoid-av1 = { path = "../crates/av1" }
 paranoid-dds = { path = "../crates/dds" }
@@ -66,6 +67,13 @@ doc = false
 [[bin]]
 name = "png"
 path = "fuzz_targets/png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jxl"
+path = "fuzz_targets/jxl.rs"
 test = false
 doc = false
 bench = false

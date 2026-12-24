@@ -34,6 +34,8 @@ Each crate's folder has a README describing the crate and justifying the decisio
   on request.
 - **[`paranoid-webp`](crates/webp/README.md)**: WebP images, lossy and lossless, with alpha and animation, equal to
   libwebp's output.
+- **[`paranoid-jxl`](crates/jxl/README.md)**: JPEG XL pictures: lossy, lossless and in layers, with colours, alpha and
+  light brighter than white; cut-short files are shown as far as they go.
 - **[`paranoid-avif`](crates/avif/README.md)**: AVIF: pictures of AV1 frames, with their colours, alpha, grids and turns.
 - **[`paranoid-av1`](crates/av1/README.md)**: AV1 frames that need no other: the pictures of AVIF.
 - **[`paranoid-dds`](crates/dds/README.md)**: DirectDraw surfaces (DDS): BC1 to BC7 and all plain kinds, in any of the sizes a file has.

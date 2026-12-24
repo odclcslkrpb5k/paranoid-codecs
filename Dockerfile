@@ -195,6 +195,25 @@ RUN : paranoid-codecs-dev \
  && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" libdav1d-dev libavif-bin libavif-dev aom-tools \
  && rm -rf /var/lib/apt/lists/*
 
+# libjxl (BSD), the reference of paranoid-jxl's tests, and its cjxl, which makes most of their files.
+RUN : paranoid-codecs-dev \
+ && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
+ && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" libjxl-dev libjxl-tools \
+ && rm -rf /var/lib/apt/lists/*
+
+# JPEG XL's conformance files, which paranoid-jxl's tests read, for what cjxl does not make: fetched by commit, which git checks
+# them against, and not kept in this repository (their pictures come under several licences).
+ARG JXL_CONFORMANCE_COMMIT=b1d0f990b03e57bf6d137c365cd5dc8b470b9191
+RUN : paranoid-codecs-dev \
+ && git init --quiet /tmp/jxl \
+ && git -C /tmp/jxl fetch --quiet --depth 1 --filter=blob:none \
+      https://github.com/libjxl/conformance "${JXL_CONFORMANCE_COMMIT}" \
+ && git -C /tmp/jxl sparse-checkout set --no-cone '/testcases/*/input.jxl' \
+ && git -C /tmp/jxl checkout --quiet FETCH_HEAD \
+ && mv /tmp/jxl/testcases /opt/jxl-tests \
+ && chmod -R a+rX /opt/jxl-tests \
+ && rm -rf /tmp/jxl
+
 # Per-run caches live in the bind-mounted tree (gitignored), so the container runs as the host
 # user and nothing is shared between copies of the tree (TS-8).
 ENV CODECS_DEV_CONTAINER=1 CARGO_HOME=/work/.cache/cargo

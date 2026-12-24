@@ -207,6 +207,13 @@ AVIF for Cartouche: items, grids, alpha, cuts and turns, colours to sRGB or as l
 through `tools/reference/avif.c`) on files `avifenc` makes as the tests run. Decisions: crates/avif/README.md. To come: frames that
 need others, for layered pictures and films.
 
+### 4.1v paranoid-jxl (C14, 2026-12-24)
+
+JPEG XL for Cartouche: all of the format but films, of which the first picture is shown. Held to libjxl 0.11.1 (in the image,
+`libjxl-dev`, through `tools/reference/jxl.c`) on the conformance suite's files (in the image at /opt/jxl-tests) and on files `cjxl`
+makes as the tests run. Its tables are compared with libjxl's source by `tools/reference/jxl-tables.py`, by hand when they change: the
+source is not in the image. Decisions: crates/jxl/README.md. To come: films, one picture at a time.
+
 ### 4.1e paranoid-ccitt (C7, 2026-12-21)
 
 Group 3, one- and two-dimensional, and Group 4 fax data to packed rows, 1 for black, for Mainsheet's
@@ -499,4 +506,4 @@ photo: 50 → 47 (50).
 | C11 | Cartouche's small formats: QOI, PNM, TGA, BMP, ICO | done (2026-12-23): §4.1l; Cartouche is taking them |
 | C12 | What SVG text and paint still lack: the scripts of India and South-East Asia (done 2026-12-23: §4.1j); then gradients round a point in fonts, feature variations, JPEGs in four inks (done 2026-12-23). CFF2 waits: none of 630 fonts looked at has it | done but for CFF2 (owner's order for C12 to C14, 2026-12-23) |
 | C13 | Smaller formats: the preview in camera raw files (done 2026-12-24: §4.1n), PSD's merged picture (done: §4.1o), XCF (done: §4.1p), Radiance HDR (done: §4.1q), OpenEXR (done: §4.1r), DDS (done: §4.1s) | done |
-| C14 | AVIF, then JPEG XL, then HEIC, each a crate of its own that an app can leave out | after C13. HEVC, inside HEIC, is patented: a crate apart, and last |
+| C14 | AVIF (done 2026-12-24: §4.1u), then JPEG XL (done 2026-12-24: §4.1v), then HEIC, each a crate of its own that an app can leave out | after C13. HEVC, inside HEIC, is patented: a crate apart, and last |

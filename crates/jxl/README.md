@@ -1,0 +1,47 @@
+# paranoid-jxl
+
+JPEG XL pictures, for untrusted files, held to the Paranoid standard. The crate has no `unsafe` code and no panic sites of its own.
+It charges all work before doing it. It depends only on `paranoid-pixels`, of this workspace.
+
+```rust
+use paranoid_jxl::{Limits, Look, Way, decode, decode_light, decode_metered, probe, profile};
+
+let info = probe(&bytes, Limits::default())?;          // size as shown, depth, grey, alpha, whether it is HDR, whether it moves
+let image = decode(&bytes, None, Limits::default())?;  // image.raster: grey or RGB, straight alpha last; image.missing
+let small = decode(&bytes, Some((200, 100)), Limits::default())?;   // no smaller than that; an eighth of the size, if that will do
+let icc = profile(&bytes, Limits::default())?;         // if there is one, decode gives colours as they are stored
+let image = decode_metered(&bytes, Way::Stored, None, Limits::default(), &mut work)?;   // never made sRGB
+let (light, missing) = decode_light(&bytes, Limits::default())?;   // as floats: 1 is the white of a page
+```
+
+It reads all of the format that libjxl's `cjxl` writes and its conformance suite has: lossy and lossless pictures, whole numbers up to
+31 bits and floats, JPEG files stored anew, progressive ones, layers, patches, splines, noise, spot colours and four inks. It turns
+a picture as the file says, so an Exif orientation is not to be applied again.
+
+## Decisions
+
+- **libjxl decides** where the format is in doubt. The standard (ISO/IEC 18181) is sold and was not bought: the crate was written from
+  libjxl's source, and from J40 and the draft where those are clearer. Its tables are libjxl's (`docs/provenance.md`), each number
+  compared with its source by `tools/reference/jxl-tables.py`.
+- **The first picture** of a file that moves is shown; `Info::plays` says that it does. The rest is to come.
+- **A picture cut short is shown:** a progressive one is blurred, others lack their lower part or their colours. The same goes for a
+  part that is damaged. `missing.damaged` says so. What is over the limits is refused whole.
+- **Colours are made sRGB** where the file says by numbers that they are others (Display P3, BT.2020...). Where it has an ICC profile
+  instead they are as stored, for who reads the profile; but lossy pictures are kept as the eye sees them, and those are made sRGB
+  whatever profile there is, as nothing but that profile's owner would need them otherwise.
+- **HDR (PQ and HLG)** is as in `paranoid-avif`: the white of a page is 203 candelas a square metre (BT.2408). What is brighter is made
+  darker by degrees; `Way::Shown` takes another look, `decode_light` gives all.
+- **Four inks are made red, green and blue** by multiplying with black, without the file's profile: near enough to see what it is.
+- **Spot colours are mixed in;** other channels than alpha and black (depth, heat...) are left out, and `missing` does not say so: they
+  are no part of what is seen.
+- **Alpha that is mixed in is taken out again,** and a colour is no brighter for that than white.
+- **A smaller picture** is the means of eight by eight pixels, which lossy files hold apart: ten times faster and more. It is only given
+  where that is all there is to the picture: one lossy frame, without other channels, patches or splines. Noise is left out of it.
+- **The JPEG file** that one was made from is not made again; `jbrd` boxes are not read, nor Exif and other notes.
+- **Large, but not without end:** the limits are of pixels, and at most five samples for each are held for a frame.
+- **Checked against** libjxl 0.11.1 (`tests/conformance.rs`): the conformance suite's 27 files, and what `cjxl` makes in 100 ways, within
+  a rounding of 8 bits. Before that, on 2026-12-24, its floats: of 346 comparisons, frames apart and put together, all are within
+  1/1024 but for one sample, where libjxl's curve jumps. No file was found with a preview, colours halved in another way than JPEG's
+  own four, weights of its own for making a frame larger, or custom steps for the odd blocks: those are written from the source and have only been fuzzed.
+- **Speed:** one thread, 25 to 200 nanoseconds a pixel for lossy pictures and 85 to 310 for lossless ones: from as fast as libjxl, which has
+  hand-written SIMD, to twice its time.

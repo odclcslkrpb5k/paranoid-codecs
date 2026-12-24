@@ -22,6 +22,7 @@ paranoid-exr
 paranoid-dds
 paranoid-av1
 paranoid-avif
+paranoid-jxl
 paranoid-ccitt
 paranoid-tiff
 paranoid-xml

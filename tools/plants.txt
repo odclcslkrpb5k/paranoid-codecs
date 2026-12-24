@@ -100,6 +100,11 @@ png_in_place_stale_rows|tests|damaged_image_data_decodes_to_where_it_breaks_and_
 png_strip_first_row_clobbered|tests|samples differ
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
 png_refused_work_counted|tests|FAIL .* (work_is_charged_before_the_decode|a_png_that_costs_too_much)
+jxl_bands_counted_each|tests|FAIL .* every_lossy_way
+jxl_part_numbers_kept|tests|FAIL .* boxes_may_be_in_parts
+jxl_damage_unsaid|tests|FAIL .* (files_cut_short|damage_anywhere)
+jxl_small_whatever_is_wanted|tests|FAIL .* a_smaller_picture_is_an_eighth
+jxl_table_one_off|tests|FAIL .* every_lossless_way
 avif_first_owners_only|tests|FAIL .* paranoid-avif::decode
 avif_unknown_unsaid|tests|FAIL .* what_is_not_known_is_said
 avif_turned_the_other_way|tests|FAIL .* pictures_are_cut_turned_and_mirrored
