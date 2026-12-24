@@ -105,6 +105,7 @@ dependencies = [
  "paranoid-ccitt",
  "paranoid-font",
  "paranoid-gif",
+ "paranoid-hdr",
  "paranoid-ico",
  "paranoid-inflate",
  "paranoid-jpeg",
@@ -120,6 +121,7 @@ dependencies = [
  "paranoid-tiff",
  "paranoid-vector",
  "paranoid-webp",
+ "paranoid-xcf",
  "paranoid-xml",
 ]
 
@@ -135,6 +137,13 @@ name = "paranoid-gif"
 version = "0.1.0"
 dependencies = [
  "paranoid-lzw",
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-hdr"
+version = "0.1.0"
+dependencies = [
  "paranoid-pixels",
 ]
 
@@ -252,6 +261,14 @@ dependencies = [
 name = "paranoid-webp"
 version = "0.1.0"
 dependencies = [
+ "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-xcf"
+version = "0.1.0"
+dependencies = [
+ "paranoid-inflate",
  "paranoid-pixels",
 ]
 

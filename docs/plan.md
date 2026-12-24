@@ -170,6 +170,20 @@ colour mode and depth. Held to `stb_image` where that reads the same (red, green
 psd-tools' tests were looked at: all but one damaged one and 20 saved without that picture are shown whole.
 Decisions: crates/psd/README.md.
 
+### 4.1p paranoid-xcf (C13, 2026-12-24)
+
+GIMP's XCF, versions 0 to 23. There is no picture of all layers in one, so they are put together: groups, masks, opacity, all
+modes, dissolve's noise too. Formulas were found by comparing with GIMP 3.2.2's own pictures: 243 made files, kept in
+`tests/gimp.bin` (made by tools/reference/xcf.py), and 30 real ones (KDE's tests, GIMP's own) looked at on 2026-12-24, all
+within 1 of 255. Decisions: crates/xcf/README.md.
+
+### 4.1q paranoid-hdr, and light in paranoid-pixels (C13, 2026-12-24)
+
+Radiance's RGBE and XYZE, all ways round and packings. Held to `stb_image` to the last bit. `paranoid_pixels::{Light, Look,
+Shade, Primaries}` are for all formats that hold light: floats, exposure, an optional softening of what is brighter than
+half of white (asked for by Cartouche, to compare with a cut at white), other colours brought to sRGB's. Decisions:
+crates/hdr/README.md, crates/pixels/README.md.
+
 ### 4.1e paranoid-ccitt (C7, 2026-12-21)
 
 Group 3, one- and two-dimensional, and Group 4 fax data to packed rows, 1 for black, for Mainsheet's
@@ -461,5 +475,5 @@ photo: 50 → 47 (50).
 | C10 | WebP, in place of `image-webp` in Cartouche | done (2026-12-22): §4.1k; adopted by Cartouche |
 | C11 | Cartouche's small formats: QOI, PNM, TGA, BMP, ICO | done (2026-12-23): §4.1l; Cartouche is taking them |
 | C12 | What SVG text and paint still lack: the scripts of India and South-East Asia (done 2026-12-23: §4.1j); then gradients round a point in fonts, feature variations, JPEGs in four inks (done 2026-12-23). CFF2 waits: none of 630 fonts looked at has it | done but for CFF2 (owner's order for C12 to C14, 2026-12-23) |
-| C13 | Smaller formats: the preview in camera raw files (done 2026-12-24: §4.1n), PSD's merged picture (done: §4.1o), XCF, Radiance HDR, OpenEXR, DDS | under way |
+| C13 | Smaller formats: the preview in camera raw files (done 2026-12-24: §4.1n), PSD's merged picture (done: §4.1o), XCF (done: §4.1p), Radiance HDR (done: §4.1q), OpenEXR, DDS | under way |
 | C14 | AVIF, then JPEG XL, then HEIC, each a crate of its own that an app can leave out | after C13. HEVC, inside HEIC, is patented: a crate apart, and last |

@@ -10,7 +10,16 @@ let raster = Raster::new(size, Channels::RGB, samples)?;   // refuses a wrong le
 let pyramid = Pyramid::new(raster);                        // halvings built when first asked for
 ```
 
+Pictures of light (HDR, EXR) are a `Light`: floats, where 1 is white and there may be more. `Light::raster` makes a picture to
+show, brighter or darker (`Look::exposure`), and with something to be seen in bright places if wanted (`Look::soft`).
+
 ## Decisions
+
+- **Light brighter than white is white, unless the caller asks otherwise.** *Why:* that is what others show, and what a file's
+  maker sees. `Look::soft` leaves all up to half of white as it is and never gets to white, by one number for all three
+  colours, so that a flame stays orange.
+- **Colours of other primaries are brought to sRGB's with white staying white** (Bradford). Numbers that are no colours
+  change nothing.
 
 - **A `Raster` always holds exactly `width × height × components` bytes.** `Raster::new` refuses
   anything else (`Error::WrongLength`, `Error::TooLarge`). *Why:* every reader of a raster can

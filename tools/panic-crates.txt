@@ -16,6 +16,8 @@ paranoid-bmp
 paranoid-ico
 paranoid-raw
 paranoid-psd
+paranoid-xcf
+paranoid-hdr
 paranoid-ccitt
 paranoid-tiff
 paranoid-xml

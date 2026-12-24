@@ -34,6 +34,8 @@ Each crate's folder has a README describing the crate and justifying the decisio
   on request.
 - **[`paranoid-webp`](crates/webp/README.md)**: WebP images, lossy and lossless, with alpha and animation, equal to
   libwebp's output.
+- **[`paranoid-hdr`](crates/hdr/README.md)**: Radiance pictures (HDR, RGBE), as light or as pictures to show.
+- **[`paranoid-xcf`](crates/xcf/README.md)**: GIMP's files (XCF): the layers put together as GIMP shows them, with every version, precision and mode.
 - **[`paranoid-psd`](crates/psd/README.md)**: Photoshop's PSD and PSB: the picture of all layers together, in every colour mode and depth.
 - **[`paranoid-raw`](crates/raw/README.md)**: Camera raw files' own previews: Canon, Nikon, Sony, Fujifilm, DNG and more.
 - **[`paranoid-ico`](crates/ico/README.md)**: Windows' icons and cursors: every picture in one, and the one for a size.

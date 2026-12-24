@@ -52,7 +52,7 @@ text_files() {
 
 # Fuzz seeds are arbitrary bytes, left out by pathspec; an image is passed over only if it is one.
 hidden_characters() {
-  rust-checks hidden-chars --binary '*.png' --binary '*.jpg' ':!fuzz/seeds'
+  rust-checks hidden-chars --binary '*.png' --binary '*.jpg' --binary '*.bin' ':!fuzz/seeds'
 }
 
 # SH-12: no shaped secrets in what would be pushed: cloud and GitHub tokens, Slack and OpenAI-style

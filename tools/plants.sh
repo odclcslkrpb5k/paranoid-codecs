@@ -285,6 +285,36 @@ plant_png_refused_work_counted() {
   # What the PNG in an icon asked for and did not get counts as done, so nothing is left for a smaller one.
   sed -i 's/^            self\.max = self\.spent;$/            self.spent = spent;/' crates/png/src/lib.rs
 }
+plant_hdr_run_digits_forgotten() {
+  # Each run is counted by itself, and long ones, which are said in several digits, come out short.
+  sed -i 's/^            shift = shift\.saturating_add(8);$/            shift = shift.saturating_add(0);/' crates/hdr/src/rows.rs
+}
+plant_hdr_cut_row_shown() {
+  # A row of which only some colours are there is shown in those.
+  sed -i 's/^    if which == 3 { usize::MAX } else { 0 }$/    if which > 0 { usize::MAX } else { 0 }/' crates/hdr/src/rows.rs
+}
+plant_light_no_number_is_white() {
+  sed -i 's/^        let much = |v: f32| if v > 0\.0 {/        let much = |v: f32| if !(v <= 0.0) {/' crates/pixels/src/light.rs
+}
+plant_light_white_moves() {
+  # Colours of another white are not brought to that of sRGB.
+  sed -i 's|^        let adapted = times(inverse(EYE)?, scaled(EYE, \[r2 / r, g2 / g, b2 / b\]));$|        let adapted = times(inverse(EYE)?, scaled(EYE, [r2 / r2, g2 / g, b2 / b]));|' crates/pixels/src/light.rs
+}
+plant_xcf_lowest_layer_in_its_mode() {
+  # The lowest layer is put on nothing in its own mode, and most modes then leave nothing of it.
+  sed -i 's/^            let first = std::mem::replace(bare, false);$/            let first = std::mem::take(\&mut false);/' crates/xcf/src/paint.rs
+}
+plant_xcf_mask_not_used() {
+  sed -i 's/^                11 => masked = value != Some(0),$/                11 => masked = value == Some(2),/' crates/xcf/src/file.rs
+}
+plant_xcf_effects_not_said() {
+  # A layer with an effect on it is shown without it, and nobody is told.
+  sed -i 's/^const EFFECTS: u32 = 20;$/const EFFECTS: u32 = 99;/' crates/xcf/src/file.rs
+}
+plant_xcf_groups_without_end() {
+  # A small file may ask for gigabytes to work in.
+  sed -i 's/^const MAX_ROOM: usize = 1 << 24;$/const MAX_ROOM: usize = 1 << 40;/' crates/xcf/src/paint.rs
+}
 plant_psd_selection_taken_for_alpha() {
   # A selection someone kept beside the colours is taken for what the picture lets through.
   sed -i 's/^            return Some(count\.cast_signed() < 0);$/            return Some(count.cast_signed() != 0);/' crates/psd/src/parts.rs

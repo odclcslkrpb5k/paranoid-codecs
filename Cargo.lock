@@ -212,6 +212,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-hdr"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-ico"
 version = "0.1.0"
 dependencies = [
@@ -350,6 +358,15 @@ dependencies = [
 name = "paranoid-webp"
 version = "0.1.0"
 dependencies = [
+ "paranoid-pixels",
+ "proptest",
+]
+
+[[package]]
+name = "paranoid-xcf"
+version = "0.1.0"
+dependencies = [
+ "paranoid-inflate",
  "paranoid-pixels",
  "proptest",
 ]

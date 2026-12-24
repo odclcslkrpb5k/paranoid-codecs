@@ -200,6 +200,8 @@ paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handl
 paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-webp: <paranoid_webp::lossy::Header>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-webp: paranoid_webp::lossless::decode -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-xcf: <alloc::raw_vec::RawVec<(usize, &paranoid_xcf::file::Layer)>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-xcf: paranoid_xcf::push::<paranoid_xcf::file::Layer> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::attribute -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::bind -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::declare -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
