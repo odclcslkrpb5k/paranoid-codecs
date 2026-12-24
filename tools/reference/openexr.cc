@@ -2,7 +2,8 @@
 // made itself and those the tests make.
 //   openexr read < FILE          "WIDTH HEIGHT\n" of the data window, then R, G, B and A of each pixel, floats
 //   openexr write SPEC > FILE    a made picture; SPEC is: packing width height left top tile kinds channels
-//                                (tile 0: none; kinds: h, f or u for each channel; channels: names, by commas)
+//                                (tile 0: none; kinds: h, f or u for each channel, or l, a half whose numbers
+//                                are in proportion to what is seen; channels: names, by commas)
 //   openexr sparse SPEC > FILE   the same as RGB, stored as how light it is, and colours at a quarter of places
 #include <ImfChannelList.h>
 #include <ImfFrameBuffer.h>
@@ -114,8 +115,8 @@ static int write(const char *text) {
   uint32_t v = 0x9E3779B9;
   for (size_t which = 0; std::getline(list, name, ','); which++) {
     const char kind = kinds[which % kinds.size()];
-    const PixelType type = kind == 'h' ? HALF : kind == 'f' ? FLOAT : UINT;
-    header.channels().insert(name, Channel(type));
+    const PixelType type = kind == 'h' || kind == 'l' ? HALF : kind == 'f' ? FLOAT : UINT;
+    header.channels().insert(name, Channel(type, 1, 1, kind == 'l'));
     std::vector<uint32_t> own(static_cast<size_t>(width) * height);
     for (int y = 0; y < height; y++)
       for (int x = 0; x < width; x++) {
@@ -126,7 +127,7 @@ static int write(const char *text) {
         if ((x / 16 + y / 16) % 5 == 0) light = 0.25f;
         if (v % 97 == 0) light *= 40;
         uint32_t &slot = own[static_cast<size_t>(y) * width + x];
-        if (kind == 'h') slot = half(light).bits();
+        if (kind == 'h' || kind == 'l') slot = half(light).bits();
         if (kind == 'f') memcpy(&slot, &light, 4);
         if (kind == 'u') slot = static_cast<uint32_t>(light * 1000);
       }

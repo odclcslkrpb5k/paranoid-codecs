@@ -301,6 +301,10 @@ plant_exr_lost_places_not_searched() {
   # A file whose list of places was never written is searched from the wrong place, and shown as nothing.
   sed -i 's/^        let mut at = self\.document\.pieces;$/        let mut at = self.document.pieces.saturating_mul(2);/' crates/exr/src/paint.rs
 }
+plant_exr_damaged_code_refuses_all() {
+  # One piece whose code is damaged is the end of the whole picture.
+  sed -i 's/^    let Some(code) = Code::read(&mut bits, least, most)? else { return Ok(false) };$/    let code = Code::read(\&mut bits, least, most)?.ok_or(Error::OutOfMemory)?;/' crates/exr/src/piz.rs
+}
 plant_exr_alpha_left_in() {
   # What is mixed with alpha is mixed once more, and not taken out.
   sed -i 's|a < 1\.0 { 1\.0 / a }|a < 1.0 { 1.0 * a }|' crates/exr/src/paint.rs

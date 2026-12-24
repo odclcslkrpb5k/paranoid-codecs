@@ -113,6 +113,18 @@ fn a_damaged_file_is_shown_as_far_as_it_goes() {
 }
 
 #[test]
+fn as_many_as_there_can_be_at_once() {
+    // 128 is so many as they are, and 129 one of the same.
+    let plane = [&[128][..], &[3; 128], &[129, 9]].concat();
+    let head = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 129\n\x02\x02\x00\x81";
+    let data = [&head[..], &plane.repeat(4)].concat();
+    let (light, complete) = decode_light(&data, Limits::default()).unwrap();
+    assert!(complete);
+    let [first, .., last] = light.samples() else { return };
+    assert!((last / first - 64.0 * 9.5 / 3.5).abs() < 0.01, "{first} {last}");
+}
+
+#[test]
 fn what_is_no_such_file_is_refused() {
     for bad in [
         "#!RADIANCE\n\n-Y 1 +X 1\n",

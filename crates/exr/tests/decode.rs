@@ -81,7 +81,9 @@ fn what_is_to_be_seen_is_shown() {
     assert_eq!(of([0, 0, 1, 0]), (2, 1, vec![5.0, 6.0]));
     assert_eq!(of([-2, 0, 0, 1]), (3, 2, vec![0.0, 4.0, 5.0, 0.0, 0.0, 0.0]));
     let all = (3, 2, vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
-    assert_eq!(of([5, 5, 9, 9]), all);
+    for none in [[5, 5, 9, 9], [5, 0, 9, 0], [-9, 0, -2, 0], [0, 1, 1, 9], [0, -9, 1, -2]] {
+        assert_eq!(of(none), all, "{none:?}");
+    }
     assert_eq!(of([3, 0, 1, 0]), all);
     assert_eq!(of([i32::MIN, i32::MIN, i32::MAX, i32::MAX]), all);
 }
@@ -101,6 +103,10 @@ fn light_is_shown_as_it_is_asked_for() {
     let found = read(std::slice::from_ref(&own));
     let near = found.samples().iter().zip([-0.588, 1.133, -0.101]);
     assert!(near.into_iter().all(|(a, b)| (a - b).abs() < 0.002), "{found:?}");
+    // Its white is white.
+    let white = ["B", "G", "R"].map(|name| (name, 1, vec![1.0]));
+    let white = read(&[Part { channels: white.to_vec(), ..own.clone() }]);
+    assert!(white.samples().iter().all(|v| (v - 1.0).abs() < 0.001), "{white:?}");
     let look = Look { exposure: -2.0, soft: false };
     let data = file(&[own], false);
     let shown = decode_metered(&data, look, Limits::default(), &mut 0).unwrap();
@@ -182,6 +188,16 @@ fn what_is_no_such_picture_is_refused() {
     let deep = |own: Part| Part { more: vec![("type", "string", b"deepscanline".to_vec())], ..own };
     assert!(matches!(refused(&file(&[deep(two(&["Y"]))], false)), Error::Unsupported(_)));
     assert!(matches!(refused(&file(&[two(&[])], false)), Error::Corrupt(_)));
+    let mut bad = good.clone();
+    bad[5] = 8;
+    assert!(matches!(refused(&bad), Error::Unsupported(_)));
+    for size in [(0, 1), (1, 0)] {
+        let none = Part { tile: Some((1, 1)), ..two(&["Y"]) };
+        let mut bad = file(&[none], false);
+        let at = bad.windows(15).position(|own| own == b"tiles\0tiledesc\0").unwrap() + 19;
+        [bad[at], bad[at + 4]] = [size.0, size.1];
+        assert!(matches!(refused(&bad), Error::Corrupt(_)));
+    }
     // (But another part of the same file may be shown.)
     assert_eq!(first(&[two(&["Z"]), two(&["Y"])]), [1.0; 3]);
     let find =

@@ -61,8 +61,8 @@ struct Code {
 
 impl Code {
     /// Reads the lengths, from the least value there is to the greatest. (Those not there have none.)
-    fn read(bits: &mut Bits<'_>, least: u32, most: u32) -> Result<Self, Error> {
-        let bad = Error::Corrupt("a code that is none");
+    /// `None` if it is no code.
+    fn read(bits: &mut Bits<'_>, least: u32, most: u32) -> Result<Option<Self>, Error> {
         let mut lengths = many(VALUES + 1, 0u8)?;
         let mut at = least;
         while at <= most {
@@ -77,7 +77,8 @@ impl Code {
                 at = at.saturating_add(none);
                 continue;
             }
-            let slot = usize::try_from(at).ok().and_then(|at| lengths.get_mut(at)).ok_or(bad)?;
+            let slot = usize::try_from(at).ok().and_then(|at| lengths.get_mut(at));
+            let Some(slot) = slot else { return Ok(None) };
             *slot = u8::try_from(len).unwrap_or(0);
             at = at.saturating_add(1);
         }
@@ -125,11 +126,11 @@ impl Code {
                 let own = first.wrapping_add(u64::try_from(number).unwrap_or(0));
                 let from = usize::try_from(own.wrapping_shl(spare)).unwrap_or(usize::MAX);
                 let to = from.saturating_add(1usize.wrapping_shl(spare));
-                let slots = code.quick.get_mut(from..to).ok_or(bad)?;
+                let Some(slots) = code.quick.get_mut(from..to) else { return Ok(None) };
                 slots.fill((u8::try_from(len).unwrap_or(0), value));
             }
         }
-        Ok(code)
+        Ok(Some(code))
     }
 
     /// The next value; `None` if there is no such code.
@@ -163,12 +164,12 @@ pub(crate) fn huffman(data: &[u8], out: &mut [u16], meter: &mut Meter) -> Result
         return Ok(out.is_empty());
     };
     if most > 1 << 16 || least > most {
-        return Err(Error::Corrupt("a code of no values"));
+        return Ok(false);
     }
     meter.each(VALUES, TABLE_WORK)?;
     meter.each(out.len(), VALUE_WORK)?;
     let mut bits = Bits { rest, held: 0, count: 0, used: 0 };
-    let code = Code::read(&mut bits, least, most)?;
+    let Some(code) = Code::read(&mut bits, least, most)? else { return Ok(false) };
     // The values begin with the next whole byte.
     let from = usize::try_from(bits.used.div_ceil(8)).unwrap_or(usize::MAX);
     let rest = rest.get(from..).unwrap_or_default();

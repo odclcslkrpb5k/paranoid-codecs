@@ -109,6 +109,16 @@ fn alpha_is_what_the_file_says_it_is() {
     assert_eq!(shown(Said::Numbered(28, 3), &pixel), [50, 100, 0]);
     let half = [0.25f32, 0.5, 0.0, 0.5].map(f32::to_le_bytes).concat();
     assert_eq!(shown(Said::Numbered(2, 2), &half), [188, 255, 0, 128]);
+    // (Where it is none or all, there is nothing to take out.)
+    for (a, red) in [(0.0f32, 137), (1.0, 137), (0.25, 255)] {
+        let own = [0.25, 0.0, 0.0, a].map(f32::to_le_bytes).concat();
+        assert_eq!(shown(Said::Numbered(2, 2), &own)[0], red, "{a}");
+    }
+    // What is stored to be seen is light, too, when that is asked for.
+    let data = file(number(28), (1, 1), 1, &[188, 255, 0, 51]);
+    let (light, _) = decode_light(&data, 0, Limits::default()).unwrap();
+    let near = light.samples().iter().zip([0.503, 1.0, 0.0, 0.2]);
+    assert!(near.into_iter().all(|(a, b)| (a - b).abs() < 0.001), "{light:?}");
     // DXT2 and DXT4 have it so, in all else the same as DXT3 and DXT5.
     let square = [[0x88; 8], [0x10, 0x84, 0, 0, 0, 0, 0, 0]].concat();
     for (name, red) in [(b"DXT3", 132), (b"DXT2", 248)] {
@@ -119,6 +129,56 @@ fn alpha_is_what_the_file_says_it_is() {
             [red, if red == 132 { 130 } else { 244 }, red, 136]
         );
     }
+}
+
+#[test]
+fn every_name_and_number_is_known() {
+    let of = |said, len: usize| {
+        let data = file(said, (4, 4), 1, &vec![0; len]);
+        let info = probe(&data, Limits::default()).unwrap();
+        assert!(decode(&data, Limits::default()).unwrap().complete, "{said:?}");
+        // One byte less is not all of it: each is as large as it is.
+        assert!(!decode(&data[..data.len() - 1], Limits::default()).unwrap().complete, "{said:?}");
+        (info.alpha, info.light)
+    };
+    let (plain, clear, light) = ((false, false), (true, false), (false, true));
+    for (number, len, expected) in [
+        (2, 256, (true, true)),
+        (13, 128, clear),
+        (16, 128, light),
+        (24, 64, clear),
+        (26, 64, light),
+        (35, 64, plain),
+        (54, 32, light),
+        (58, 32, plain),
+        (63, 16, plain),
+        (67, 64, light),
+        (72, 8, clear),
+        (83, 16, plain),
+        (85, 32, plain),
+        (86, 32, clear),
+        (95, 16, light),
+        (115, 32, clear),
+        (191, 32, clear),
+    ] {
+        assert_eq!(of(Said::Numbered(number, 0), len), expected, "{number}");
+    }
+    for (name, len, expected) in [
+        (b"DXT1", 8, clear),
+        (b"DXT4", 16, clear),
+        (b"DXT5", 16, clear),
+        (b"ATI1", 8, plain),
+        (b"BC4U", 8, plain),
+        (b"BC4S", 8, plain),
+        (b"BC5U", 16, plain),
+        (b"BC5S", 16, plain),
+    ] {
+        assert_eq!(of(Said::Named(*name), len), expected, "{name:?}");
+    }
+    // (A name is one only where the file says there is one.)
+    let mut data = file(Said::Bits(0x40, 32, [255, 255, 255, 0]), (1, 1), 1, &[7; 4]);
+    data[84..88].copy_from_slice(b"DX10");
+    assert_eq!(decode(&data, Limits::default()).unwrap().raster.samples(), [7; 3]);
 }
 
 #[test]

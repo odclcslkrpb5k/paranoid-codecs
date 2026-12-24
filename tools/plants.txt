@@ -102,6 +102,7 @@ dds_solid_squares_clear|tests|FAIL .* paranoid-dds::
 dds_ends_share_no_bit|tests|FAIL .* squares_to_be_seen
 dds_smaller_sizes_flat|tests|FAIL .* every_size_there_is
 exr_lost_places_not_searched|tests|FAIL .* pieces_are_found_wherever_they_are
+exr_damaged_code_refuses_all|tests|FAIL .* a_damaged_piece_is_all_that_is_lost
 exr_alpha_left_in|tests|FAIL .* the_picture_is_that_of_no_layer_or_else_of_the_first
 exr_wave_always_small|tests|FAIL .* paranoid-exr::conformance
 exr_runs_of_nothing_ignored|tests|FAIL .* paranoid-exr::conformance
