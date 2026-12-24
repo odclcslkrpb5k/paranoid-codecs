@@ -446,6 +446,6 @@ photo: 50 → 47 (50).
 | C9 | SVG, with an XML parser for the whole family (owner, 2026-12-21), in this repository | done (2026-12-22): §4.1g–4.1j, 4.1m; adopted by Cartouche. Its gaps are C12 |
 | C10 | WebP, in place of `image-webp` in Cartouche | done (2026-12-22): §4.1k; adopted by Cartouche |
 | C11 | Cartouche's small formats: QOI, PNM, TGA, BMP, ICO | done (2026-12-23): §4.1l; Cartouche is taking them |
-| C12 | What SVG text and paint still lack: the scripts of India and South-East Asia (done 2026-12-23: §4.1j); then gradients round a point in fonts, feature variations, JPEGs in four inks (done 2026-12-23); CFF2 | CFF2 next (owner's order for C12 to C14, 2026-12-23) |
+| C12 | What SVG text and paint still lack: the scripts of India and South-East Asia (done 2026-12-23: §4.1j); then gradients round a point in fonts, feature variations, JPEGs in four inks (done 2026-12-23). CFF2 waits: none of 630 fonts looked at has it | done but for CFF2 (owner's order for C12 to C14, 2026-12-23) |
 | C13 | Smaller formats: the preview in camera raw files, PSD's merged picture, XCF, Radiance HDR, OpenEXR, DDS | after C12 |
 | C14 | AVIF, then JPEG XL, then HEIC, each a crate of its own that an app can leave out | after C13. HEVC, inside HEIC, is patented: a crate apart, and last |
