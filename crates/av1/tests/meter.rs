@@ -1,0 +1,84 @@
+//! The work meter against the clock (docs/plan.md §3): every kind of data there is, timed in a release build
+//! (the gate runs this file with `--release`). None may take more than 4 nanoseconds a unit.
+#![expect(
+    clippy::as_conversions,
+    clippy::cast_precision_loss,
+    clippy::print_stderr,
+    clippy::disallowed_types,
+    reason = "a test timing the decoder: built inputs, a clock, and a printed table"
+)]
+
+mod aom;
+
+use aom::{Asked, Drawn, frame};
+use paranoid_av1::{Limits, decode_metered};
+use std::time::{Duration, Instant};
+
+fn cases() -> Vec<(String, Vec<u8>)> {
+    let mut all = Vec::new();
+    for (drawn, coarse) in [
+        (Drawn::Noise, 0),
+        (Drawn::Noise, 1),
+        (Drawn::Noise, 20),
+        (Drawn::Waves, 0),
+        (Drawn::Waves, 40),
+        (Drawn::Screen, 0),
+        (Drawn::Screen, 20),
+    ] {
+        for (layout, depth) in [(0, 8), (2, 12), (3, 10)] {
+            let more = if drawn == Drawn::Screen { "--tune-content=screen" } else { "" };
+            let asked = Asked { drawn, size: (400, 300), layout, depth, coarse, more };
+            all.push((format!("{drawn:?} {coarse} {layout} {depth}"), frame(asked)));
+        }
+    }
+    for more in [
+        "--film-grain-test=5",
+        "--superres-mode=1 --superres-denominator=9 --superres-kf-denominator=9 --enable-restoration=1",
+        "--max-partition-size=4",
+        "--max-partition-size=8 --cdf-update-mode=0",
+        "--enable-qm=1 --qm-min=0 --qm-max=4",
+    ] {
+        let asked =
+            Asked { drawn: Drawn::Noise, size: (400, 300), layout: 2, depth: 10, coarse: 3, more };
+        all.push((more.to_owned(), frame(asked)));
+    }
+    // Small ones, whose tables are most of the work; and units of nothing.
+    let small =
+        Asked { drawn: Drawn::Noise, size: (1, 1), layout: 2, depth: 8, coarse: 10, more: "" };
+    all.push(("one pixel".to_owned(), frame(small)));
+    all.push(("one column".to_owned(), frame(Asked { size: (8, 4000), ..small })));
+    all.push(("empty units".to_owned(), [0x7A, 0].repeat(200_000)));
+    // (Without the unit that begins each, after which they would not be looked at.)
+    let one = frame(small).split_off(2);
+    all.push(("many frames".to_owned(), one.repeat(2000)));
+    all
+}
+
+#[test]
+fn every_class_of_input_costs_about_the_same_per_unit() {
+    if cfg!(debug_assertions) {
+        // Timing means nothing unoptimised: the gate's "work meters" step runs this in release.
+        return;
+    }
+    for (name, data) in cases() {
+        let (mut best, mut units) = (f64::MAX, 0);
+        // What is too dear is timed again after a while: the machine may have been busy with something else.
+        for round in 0..6 {
+            if round > 0 {
+                if best / units as f64 <= 4.0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(400));
+            }
+            for _ in 0..3 {
+                let start = Instant::now();
+                let _image =
+                    std::hint::black_box(decode_metered(&data, Limits::default(), &mut units));
+                best = best.min(start.elapsed().as_nanos() as f64);
+            }
+        }
+        let ns = best / units as f64;
+        eprintln!("{name:36} {units:>12} units {ns:>8.3} ns/unit");
+        assert!(ns <= 4.0, "{name}: {ns:.3} ns/unit");
+    }
+}

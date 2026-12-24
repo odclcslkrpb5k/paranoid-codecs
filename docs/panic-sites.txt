@@ -21,6 +21,17 @@
 #   error, whose slicing is slice_index_fail), a reference count that overflowed (llvm.trap), and
 #   the scope passing on a band's panic, which no band has. A thread the system refuses is no panic:
 #   Builder::spawn_scoped returns it, and the bands run on the caller's thread.
+paranoid-av1: <paranoid_av1::frame::Grain>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1: <paranoid_av1::frame::Grain>::read::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1: <paranoid_av1::obu::Stored>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1: <paranoid_av1::obu::Stored>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-av1: paranoid_av1::decode_metered -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#4}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#5}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#6}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#7}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1: paranoid_av1::grain::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1: paranoid_av1::lines::filter -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::begin_row -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::finish -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-exr: <alloc::raw_vec::RawVec<(paranoid_exr::unpack::Plane, usize)>>::grow_one -> alloc::raw_vec::handle_error

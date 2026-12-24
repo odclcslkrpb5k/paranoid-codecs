@@ -20,6 +20,7 @@ paranoid-xcf
 paranoid-hdr
 paranoid-exr
 paranoid-dds
+paranoid-av1
 paranoid-ccitt
 paranoid-tiff
 paranoid-xml

@@ -186,6 +186,13 @@ RUN : paranoid-codecs-dev \
  && echo "134520764d96f70a27db814173616c89ad85db95fbd3328417c7a8c77e7ca189  bcdec.h" | sha256sum -c - \
  && chmod -R a+rX /opt/bcdec
 
+# dav1d (BSD), the reference of paranoid-av1's tests; and aomenc and libavif's tools (BSD), which make their files and are the
+# reference of paranoid-avif's.
+RUN : paranoid-codecs-dev \
+ && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
+ && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" libdav1d-dev libavif-bin aom-tools \
+ && rm -rf /var/lib/apt/lists/*
+
 # Per-run caches live in the bind-mounted tree (gitignored), so the container runs as the host
 # user and nothing is shared between copies of the tree (TS-8).
 ENV CODECS_DEV_CONTAINER=1 CARGO_HOME=/work/.cache/cargo

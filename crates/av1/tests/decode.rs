@@ -1,0 +1,184 @@
+//! What a frame says of itself, damage of every sort, and limits.
+
+mod aom;
+
+use aom::{Asked, Drawn, frame};
+use paranoid_av1::{Error, Limits, decode, decode_metered, probe};
+
+const PLAIN: Asked =
+    Asked { drawn: Drawn::Waves, size: (150, 100), layout: 0, depth: 8, coarse: 30, more: "" };
+
+/// Some of each kind.
+fn frames() -> Vec<Vec<u8>> {
+    [
+        PLAIN,
+        Asked { drawn: Drawn::Noise, size: (40, 30), coarse: 9, ..PLAIN },
+        Asked { layout: 2, depth: 10, coarse: 5, more: "--film-grain-test=5", ..PLAIN },
+        Asked { layout: 3, coarse: 0, ..PLAIN },
+        Asked {
+            drawn: Drawn::Screen,
+            size: (300, 200),
+            coarse: 20,
+            more: "--tune-content=screen --cpu-used=3",
+            ..PLAIN
+        },
+        Asked {
+            more: "--superres-mode=1 --superres-denominator=13 --superres-kf-denominator=13",
+            ..PLAIN
+        },
+        Asked { size: (200, 140), more: "--sb-size=64 --tile-columns=1 --tile-rows=1", ..PLAIN },
+    ]
+    .map(frame)
+    .to_vec()
+}
+
+#[test]
+fn a_frame_says_what_it_is() {
+    for (layout, halved, planes) in [
+        (0, (true, true), vec![(151, 99), (76, 50), (76, 50)]),
+        (1, (true, false), vec![(151, 99), (76, 99), (76, 99)]),
+        (2, (false, false), vec![(151, 99); 3]),
+        (3, (true, true), vec![(151, 99)]),
+    ] {
+        let data = frame(Asked { size: (151, 99), layout, depth: 10, ..PLAIN });
+        let info = probe(&data, Limits::default()).unwrap();
+        assert_eq!((info.width, info.height, info.format.depth), (151, 99, 10));
+        assert_eq!((info.format.halved, info.format.grey), (halved, layout == 3));
+        let picture = decode(&data, Limits::default()).unwrap();
+        assert_eq!((picture.format, picture.width, picture.height), (info.format, 151, 99));
+        let sizes: Vec<_> = picture.planes.iter().map(|own| (own.width, own.height)).collect();
+        assert_eq!(sizes, planes);
+        assert!(picture.planes.iter().all(|own| own.samples.len() == own.width * own.height));
+    }
+}
+
+#[test]
+fn a_frame_cut_short_is_shown_as_far_as_it_goes() {
+    for data in frames() {
+        let whole = decode(&data, Limits::default()).unwrap();
+        let mut shown = 0;
+        for len in (0..data.len()).step_by(data.len() / 60 + 1).chain(data.len() - 3..data.len()) {
+            let found = match decode(&data[..len], Limits::default()) {
+                Ok(found) => found,
+                Err(why) => {
+                    assert!(
+                        matches!(why, Error::Truncated) && shown == 0 && len < 200,
+                        "{len}: {why}"
+                    );
+                    continue;
+                }
+            };
+            // (The last byte may be only the end that all frames have.)
+            assert!(!found.complete || len + 1 == data.len(), "{len} of {}", data.len());
+            assert_eq!(
+                (found.width, found.height, found.format),
+                (whole.width, whole.height, whole.format)
+            );
+            let pairs = found.planes[0].samples.iter().zip(&whole.planes[0].samples);
+            let same = pairs.filter(|(a, b)| a == b).count();
+            shown = shown.max(same);
+        }
+        // Near the end nearly all of it is right.
+        assert!(shown * 10 > whole.planes[0].samples.len() * 8, "{shown}");
+    }
+}
+
+#[test]
+#[expect(clippy::disallowed_methods, reason = "a test: some files at once")]
+fn a_frame_changed_anywhere_is_still_one_or_none() {
+    std::thread::scope(|scope| {
+        for data in frames() {
+            scope.spawn(move || changed_anywhere(&data));
+        }
+    });
+}
+
+#[expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "a test: a failure is a test failure"
+)]
+fn changed_anywhere(data: &[u8]) {
+    let planes = decode(data, Limits::default()).unwrap().planes.len();
+    let limits = Limits { max_pixels: 1 << 17, ..Limits::default() };
+    for at in (0..data.len()).step_by(data.len() / 90 + 1).chain(0..40.min(data.len())) {
+        for with in [0x01, 0x80, 0xFF] {
+            let mut bad = data.to_vec();
+            bad[at] ^= with;
+            if let Ok(found) = decode(&bad, limits) {
+                assert!(found.planes.len() == planes || at < 40);
+                assert!(found.planes.iter().all(|own| own.samples.len() == own.width * own.height));
+                let most = (1u16 << found.format.depth) - 1;
+                assert!(found.planes.iter().flat_map(|own| &own.samples).all(|&v| v <= most));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_tile_that_is_not_there_is_grey_and_the_others_are_shown() {
+    let data = frame(Asked {
+        size: (256, 128),
+        more: "--sb-size=64 --tile-columns=1 --enable-cdef=0 --enable-restoration=0",
+        ..PLAIN
+    });
+    let whole = decode(&data, Limits::default()).unwrap();
+    // Most of the second tile is cut off.
+    let found = decode(&data[..data.len() * 5 / 9], Limits::default()).unwrap();
+    assert!(whole.complete && !found.complete);
+    let left = |own: &paranoid_av1::Picture| {
+        own.planes[0].samples.chunks(256).flat_map(|row| row[..112].to_vec()).collect::<Vec<_>>()
+    };
+    assert_eq!(left(&whole), left(&found));
+    assert_eq!(found.planes[0].samples.last(), Some(&128));
+}
+
+#[test]
+fn what_comes_after_a_frame_does_not_change_it() {
+    let data = frame(PLAIN);
+    let whole = decode(&data, Limits::default()).unwrap();
+    let other = frame(Asked { coarse: 60, ..PLAIN });
+    // What is said of all, with a profile there is none of; another picture, whole and cut short.
+    for more in [&[0x0A, 1, 0xE0][..], &other, &other[..other.len() / 2]] {
+        let found = decode(&[&data, more].concat(), Limits::default()).unwrap();
+        assert!(found == whole, "{} bytes more", more.len());
+    }
+}
+
+#[test]
+fn what_is_no_frame_is_refused() {
+    let refused = |data: &[u8]| decode(data, Limits::default()).unwrap_err();
+    assert_eq!(refused(&[]), Error::Truncated);
+    assert_eq!(refused(&[0x12, 0]), Error::Truncated);
+    // A frame with nothing said before it; a profile there is none of; a frame that needs another.
+    assert!(matches!(refused(&[0x32, 1, 0]), Error::Corrupt(_)));
+    assert!(matches!(refused(&[0x0A, 1, 0xE0]), Error::Unsupported(_)));
+    let mut data = frame(Asked { more: "--full-still-picture-hdr", ..PLAIN });
+    // Units of a head, how long they are, and what is in them; the last is the frame.
+    let mut at = 0;
+    while data[at] != 0x32 {
+        at += 2 + usize::from(data[at + 1]);
+    }
+    let start = at + 1 + data[at + 1..].iter().position(|v| v & 0x80 == 0).unwrap() + 1;
+    // (It begins with a bit for one shown before, and two for its kind, of which 0 needs no other.)
+    assert_eq!(data[start] & 0xE0, 0);
+    data[start] |= 0x20;
+    assert!(matches!(refused(&data), Error::Unsupported(_)));
+}
+
+#[test]
+fn limits_are_kept() {
+    let data = frame(PLAIN);
+    let limits = |max_side, max_pixels| Limits { max_side, max_pixels, ..Limits::default() };
+    assert!(decode(&data, limits(150, 15_000)).is_ok());
+    for limits in [limits(149, 15_000), limits(150, 14_999)] {
+        assert_eq!(decode(&data, limits), Err(Error::TooLarge { width: 150, height: 100 }));
+        assert_eq!(probe(&data, limits), Err(Error::TooLarge { width: 150, height: 100 }));
+    }
+    let mut work = 0;
+    decode_metered(&data, Limits::default(), &mut work).unwrap();
+    assert!(work > 15_000 * 75);
+    let with = |max_work| decode(&data, Limits { max_work, ..Limits::default() });
+    assert!(with(work).is_ok());
+    assert_eq!(with(work - 1), Err(Error::WorkLimit));
+}

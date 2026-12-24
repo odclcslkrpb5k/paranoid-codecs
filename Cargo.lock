@@ -161,6 +161,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-av1"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-bmp"
 version = "0.1.0"
 dependencies = [

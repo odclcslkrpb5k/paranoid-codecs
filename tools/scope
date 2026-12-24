@@ -114,7 +114,7 @@ self_test() {
       printf 'scope: %s reads %s, and a change there does not affect it\n' "$file" "$path"
       bad=1
     fi
-  done < <(grep -rnoE '"(\.\./)+[a-z][^"]*"' crates --include='*.rs' | grep -v '^crates/[a-z-]*/target/' |
+  done < <(grep -rnoE '"(\.\./)+[a-z][^"]*"' crates --include='*.rs' | grep -v '^crates/[a-z0-9-]*/target/' |
     sed -E 's/^([^:]+):[0-9]+:"(.*)"$/\1:\2/' | grep -E ':(\.\./)+(tools|fixtures|fuzz|docs)/' | sort -u)
   ((bad == 0)) || return 1
   printf 'scope: the rules hold\n'

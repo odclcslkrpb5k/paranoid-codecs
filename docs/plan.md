@@ -195,6 +195,12 @@ KDE's were gone through: all but the deep ones are as OpenEXR has them. Decision
 DDS: BC1 to BC7, masks, palettes, whole numbers and floats, in any of the sizes a file has (asked for by Cartouche). Held to
 bcdec (in the image at /opt/bcdec) on squares without order. Decisions: crates/dds/README.md.
 
+### 4.1t paranoid-av1 (C14, 2026-12-24)
+
+AV1 frames that need no other, for AVIF: to planes as they are stored. Held to dav1d (in the image, `libdav1d-dev`, through
+`tools/reference/dav1d.c`) to the last bit, on frames made by `aomenc` and `avifenc` as the tests run. Its tables are made
+from the specification's text by `tools/reference/av1-tables.py`. Decisions: crates/av1/README.md.
+
 ### 4.1e paranoid-ccitt (C7, 2026-12-21)
 
 Group 3, one- and two-dimensional, and Group 4 fax data to packed rows, 1 for black, for Mainsheet's

@@ -17,6 +17,7 @@ default-members = [
     "crates/tiff",
     "crates/unicode",
     "crates/vector",
+    "crates/av1",
     "crates/dds",
     "crates/exr",
     "crates/hdr",
@@ -62,6 +63,7 @@ paranoid-xcf = { path = "crates/xcf" }
 paranoid-hdr = { path = "crates/hdr" }
 paranoid-exr = { path = "crates/exr" }
 paranoid-dds = { path = "crates/dds" }
+paranoid-av1 = { path = "crates/av1" }
 paranoid-ccitt = { path = "crates/ccitt" }
 paranoid-tiff = { path = "crates/tiff" }
 paranoid-xml = { path = "crates/xml" }

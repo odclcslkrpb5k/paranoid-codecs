@@ -22,7 +22,12 @@ cd fuzz
 # cargo fuzz resolves the lockfile again unless the dependencies are already fetched (Rust
 # appendix): fetch them from the lockfile first.
 cargo fetch --locked --quiet
-mapfile -t targets < <(sed -nE 's/^name = "([a-z_-]+)"$/\1/p' Cargo.toml | grep -vx paranoid-codecs-fuzz)
+mapfile -t targets < <(sed -nE 's/^name = "([a-z0-9_-]+)"$/\1/p' Cargo.toml | grep -vx paranoid-codecs-fuzz)
+# A target whose name were not understood would never be run, and nothing would say so.
+if [[ "$(printf '%s\n' "${targets[@]}" | sort)" != "$(cd fuzz_targets && printf '%s\n' *.rs | sed 's/\.rs$//' | sort)" ]]; then
+  printf 'tools/fuzz: the targets of fuzz/Cargo.toml are not those of fuzz/fuzz_targets\n' >&2
+  exit 1
+fi
 if ((${#wanted[@]} > 0)); then
   for target in "${wanted[@]}"; do
     printf '%s\n' "${targets[@]}" | grep -qx -- "$target" ||

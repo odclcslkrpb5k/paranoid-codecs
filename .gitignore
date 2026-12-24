@@ -5,3 +5,4 @@ mutants.out*/
 /fuzz/*.log
 **/fuzz/artifacts/
 **/fuzz/corpus/
+fuzz/target/

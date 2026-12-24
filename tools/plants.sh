@@ -288,6 +288,22 @@ plant_png_refused_work_counted() {
   # What the PNG in an icon asked for and did not get counts as done, so nothing is left for a smaller one.
   sed -i 's/^            self\.max = self\.spent;$/            self.spent = spent;/' crates/png/src/lib.rs
 }
+plant_av1_two_colours_wide() {
+  # Two columns or rows of colours of a palette are kept as two, not four: what comes after them is read wrong.
+  sed -i 's/^                let more = if side < 4 { 2 } else { 0 };$/                let more = if side < 2 { 2 } else { 0 };/' crates/av1/src/tile.rs
+}
+plant_av1_damage_unsaid() {
+  # One whole tile is enough to call a picture whole.
+  sed -i 's/^        complete &= tile\.decode();$/        complete |= tile.decode();/' crates/av1/src/lib.rs
+}
+plant_av1_end_not_seen() {
+  # Blocks go on after the end of what there is, out of nothing.
+  sed -i 's/^                if self\.broken || self\.symbols\.is_over() {$/                if self.broken || self.symbols.is_over() \&\& row == u32::MAX {/' crates/av1/src/tile.rs
+}
+plant_av1_next_picture_instead() {
+  # A picture that comes after the first takes its place, however damaged.
+  sed -i 's/^                2 if found\.is_some() => break,$/                2 if found.is_none() => {}/' crates/av1/src/obu.rs
+}
 plant_dds_solid_squares_clear() {
   # The colours of BC2 and BC3 may be nothing, as BC1's may.
   sed -i 's/^    let between = if first > second || solid {$/    let between = if first > second || !solid {/' crates/dds/src/blocks.rs
