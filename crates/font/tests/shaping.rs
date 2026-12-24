@@ -1280,6 +1280,36 @@ const OTHERS: [(&[u8; 4], &[&str]); 31] = [
     (b"bhks", &["SansBhaiksuki"]),
 ];
 
+/// Words as they are written, with what strings by chance have hardly ever: letters over others, and under them.
+fn real_words(script: [u8; 4]) -> &'static [&'static str] {
+    match &script {
+        b"mymr" => &[
+            "မြန်မာဘာသာ",
+            "အင်္ဂလိပ်",
+            "သင်္ဘော",
+            "င်္က",
+            "င်္ကြွေ",
+            "င်္ဂျီ",
+            "င်္",
+            "ရ်္က",
+            "ၚ်္ဂ",
+            "ကျွန်ုပ်",
+            "ဗုဒ္ဓ",
+            "မင်္ဂလာပါ",
+        ],
+        b"khmr" => &["ភាសាខ្មែរ", "ស្ត្រី", "ក្រុមហ៊ុន", "ព្រះ", "សង្គ្រាម", "ខ្ញុំ", "ក្រោយ", "អង្គរ"],
+        b"sinh" => {
+            &["ශ්\u{200D}රී ලංකාව", "සිංහල", "ක්\u{200D}ෂේත්\u{200D}ර", "ර්\u{200D}ක", "ප්\u{200D}රෝ", "කෞ"]
+        }
+        b"tibt" => &["བོད་ཡིག", "བསྒྲུབས", "རྫོང་ཁ", "ཨོཾ་མ་ཎི་པདྨེ་ཧཱུྃ"],
+        b"java" => &["ꦧꦱꦗꦮ", "ꦏꦿꦺꦴ", "ꦱꦿꦶ", "ꦤ꧀ꦢꦺ"],
+        b"bali" => &["ᬩᬮᬶ", "ᬓ᭄ᬭᭀ", "ᬰ᭄ᬭᬷ"],
+        b"thai" => &["ภาษาไทย", "น้ำ", "ทั้งหมด", "กตัญญู"],
+        b"lao " => &["ພາສາລາວ", "ນ້ຳ"],
+        _ => &[],
+    }
+}
+
 #[test]
 fn scripts_of_south_east_asia_are_written_as_harfbuzz_writes_them() {
     let count: usize = std::env::var("COUNT").map_or(1, |v| v.parse().unwrap());
@@ -1296,6 +1326,7 @@ fn scripts_of_south_east_asia_are_written_as_harfbuzz_writes_them() {
                     let pairs = each.iter().flat_map(|a| each.iter().map(move |b| [*a, *b]));
                     let mut lines: Vec<String> = pairs.map(|pair| pair.iter().collect()).collect();
                     lines.truncate(12_000);
+                    lines.extend(real_words(*script).iter().map(|&word| word.to_owned()));
                     lines.extend(words_of(&all, 2000 * count, 7));
                     lines.extend(words_of(&(own.repeat(2) + &signs.repeat(5)), 2000 * count, 9));
                     let name = format!("/usr/share/fonts/truetype/noto/Noto{font}-Regular.ttf");
