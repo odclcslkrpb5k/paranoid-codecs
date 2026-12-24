@@ -105,6 +105,9 @@ jxl_part_numbers_kept|tests|FAIL .* boxes_may_be_in_parts
 jxl_damage_unsaid|tests|FAIL .* (files_cut_short|damage_anywhere)
 jxl_small_whatever_is_wanted|tests|FAIL .* a_smaller_picture_is_an_eighth
 jxl_table_one_off|tests|FAIL .* every_lossless_way
+jxl_time_in_ticks|tests|FAIL .* every_picture_of_files_that_move
+jxl_ghost_of_the_one_before|tests|FAIL .* what_is_missing_of_a_film
+jxl_alpha_whole_among_eighths|tests|FAIL .* every_lossy_way
 avif_first_owners_only|tests|FAIL .* paranoid-avif::decode
 avif_unknown_unsaid|tests|FAIL .* what_is_not_known_is_said
 avif_turned_the_other_way|tests|FAIL .* pictures_are_cut_turned_and_mirrored

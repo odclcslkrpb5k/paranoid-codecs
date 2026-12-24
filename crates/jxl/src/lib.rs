@@ -148,7 +148,7 @@ pub struct Info {
     pub alpha: bool,
     /// Whether there may be light brighter than white in it.
     pub bright: bool,
-    /// Whether it moves, and how often it plays then: 0 is for ever. (Only its first picture is read so far.)
+    /// Whether it moves ([`Frames`]), and how often it plays then: 0 is for ever.
     pub plays: Option<u32>,
 }
 
@@ -174,6 +174,96 @@ impl Default for Way {
     fn default() -> Self {
         Self::Shown(Look { exposure: 0.0, soft: true })
     }
+}
+
+/// One picture of those that move.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    /// All of it, with what was there before where that is still to be seen.
+    pub image: Image,
+    /// For how long it is shown, in milliseconds. (`u32::MAX` is for ever: a page, not a picture that moves.)
+    pub duration: u32,
+}
+
+/// The pictures of a file one after the other, from the first; a still one has one. Each is whole, and needs nothing of those
+/// before it. To begin again, make another.
+pub struct Frames<D> {
+    data: D,
+    /// The data without the boxes it was in, if it was in more than one.
+    joined: Option<Vec<u8>>,
+    place: std::ops::Range<usize>,
+    film: Film,
+    way: Way,
+    limits: Limits,
+    work: Work,
+}
+
+impl<D> fmt::Debug for Frames<D> {
+    /// The data is left out: it may be megabytes.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Frames").field("work", &self.work).finish_non_exhaustive()
+    }
+}
+
+impl<D: AsRef<[u8]>> Frames<D> {
+    /// The limit of work is for all of them together.
+    ///
+    /// # Errors
+    /// As [`probe`].
+    pub fn new(data: D, way: Way, limits: Limits) -> Result<Self, Error> {
+        let mut work = Work(limits.max_work);
+        let whole = data.as_ref();
+        begin(whole, &mut work)?;
+        let (place, joined) = match header::stream(whole)? {
+            header::Stream::At(place) => (place, None),
+            header::Stream::Joined(all) => (0..0, Some(all)),
+        };
+        let own = joined.as_deref().or_else(|| whole.get(place.clone())).unwrap_or_default();
+        let film = Film::new(own, limits, &mut work)?;
+        Ok(Self { data, joined, place, film, way, limits, work })
+    }
+
+    /// The work done so far.
+    #[must_use]
+    pub fn spent(&self) -> u64 {
+        self.limits.max_work.saturating_sub(self.work.0)
+    }
+
+    /// The next, or none after the last.
+    ///
+    /// # Errors
+    /// Why there is nothing to see of the next. Those after it may be sound: ask again, until there is none. After an error
+    /// that is of the limits there are no more.
+    pub fn next_frame(&mut self) -> Result<Option<Frame>, Error> {
+        if self.film.ended {
+            return Ok(None);
+        }
+        let own = self.read();
+        self.film.ended |= own.as_ref().is_err_and(|why| why.is_limit());
+        own.map(Some)
+    }
+
+    fn read(&mut self) -> Result<Frame, Error> {
+        let file = || self.data.as_ref().get(self.place.clone());
+        let data = self.joined.as_deref().or_else(file).unwrap_or_default();
+        let mut shown = self.film.next(data, None, self.limits, &mut self.work)?;
+        let image = &self.film.image;
+        let duration = image.clock.map_or(0, |clock| clock.time(shown.duration));
+        draw::spots(&mut shown.layers, image, &mut self.work)?;
+        Ok(Frame { image: made(image, shown, self.way, &mut self.work)?, duration })
+    }
+}
+
+/// How many pictures [`Frames`] would give, by what is said of each: far less work than to read them. Of a file cut short, how
+/// many there are up to there.
+///
+/// # Errors
+/// As [`probe`], and if there is not one.
+pub fn count(data: &[u8], limits: Limits) -> Result<u32, Error> {
+    let mut work = Work(limits.max_work);
+    begin(data, &mut work)?;
+    let data = header::codestream(data)?;
+    Film::new(&data, limits, &mut work)?.count(&data, &mut work)
 }
 
 /// What the file says of its picture.
@@ -233,6 +323,13 @@ pub fn decode_metered(
     own
 }
 
+/// Pays for what comes before any frame.
+fn begin(file: &[u8], work: &mut Work) -> Result<(), Error> {
+    // (In boxes there may be a few bytes of the picture in each, all to be put together.)
+    let boxed = if header::is_boxed(file) { num::long(file.len()) } else { 0 };
+    work.spend(boxed.saturating_add(FILE_WORK))
+}
+
 /// What there is to see, with inks of their own mixed in.
 fn found(
     data: &[u8],
@@ -240,9 +337,7 @@ fn found(
     limits: Limits,
     work: &mut Work,
 ) -> Result<(header::Image, Shown), Error> {
-    // (In boxes there may be a few bytes of the picture in each, all to be put together.)
-    let boxed = if header::is_boxed(data) { num::long(data.len()) } else { 0 };
-    work.spend(boxed.saturating_add(FILE_WORK))?;
+    begin(data, work)?;
     let data = header::codestream(data)?;
     let mut film = Film::new(&data, limits, work)?;
     let mut shown = film.next(&data, wanted, limits, work)?;
@@ -257,22 +352,28 @@ fn picture(
     limits: Limits,
     work: &mut Work,
 ) -> Result<Image, Error> {
-    let (image, Shown { layers, missing, .. }) = found(data, wanted, limits, work)?;
+    let (image, shown) = found(data, wanted, limits, work)?;
+    made(&image, shown, way, work)
+}
+
+/// What there is to see, as colours are asked for.
+fn made(image: &header::Image, shown: Shown, way: Way, work: &mut Work) -> Result<Image, Error> {
+    let Shown { layers, missing, .. } = shown;
     let look = match way {
         Way::Stored => None,
-        Way::Shown(_) if colour::has_profile(&image) => None,
-        Way::Shown(look) if colour::is_bright(&image) => Some(look),
+        Way::Shown(_) if colour::has_profile(image) => None,
+        Way::Shown(look) if colour::is_bright(image) => Some(look),
         Way::Shown(_) => Some(Look::default()),
     };
-    let lamp = if look.is_some() { Lamp::new(&image)? } else { None };
+    let lamp = if look.is_some() { Lamp::new(image)? } else { None };
     let own = match (look, lamp) {
         (Some(look), Some(lamp)) => {
             let shade = Shade::new(look);
-            pixels(&layers, &image, work, LIGHT_WORK, |stored, alpha| {
+            pixels(&layers, image, work, LIGHT_WORK, |stored, alpha| {
                 (shade.colour(lamp.light(stored)), byte(alpha))
             })?
         }
-        _ => pixels(&layers, &image, work, PIXEL_WORK, |own, alpha| (own.map(byte), byte(alpha)))?,
+        _ => pixels(&layers, image, work, PIXEL_WORK, |own, alpha| (own.map(byte), byte(alpha)))?,
     };
     let Pixels { size, channels, samples } = own;
     let raster = Raster::new(size, channels, samples).map_err(|_e| Error::OutOfMemory)?;

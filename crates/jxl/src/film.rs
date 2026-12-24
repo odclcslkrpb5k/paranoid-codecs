@@ -18,6 +18,8 @@ const CHANNELS: u64 = 5;
 pub(crate) struct Shown {
     pub(crate) layers: Layers,
     pub(crate) missing: Missing,
+    /// For how long, in ticks.
+    pub(crate) duration: u32,
 }
 
 /// Where in the data the reading is, and what was left by frames before. It has none of the data itself.
@@ -29,6 +31,8 @@ pub(crate) struct Film {
     kept: Kept,
     /// The next frame is not of the image.
     preview: bool,
+    /// There is nothing after what was read.
+    pub(crate) ended: bool,
 }
 
 /// What a frame says before its samples.
@@ -46,15 +50,60 @@ impl Film {
         let image = image?;
         allow(&image, (image.width, image.height), limits)?;
         let at = data.len().saturating_sub(bits.rest().len());
-        Ok(Self { preview: image.preview.is_some(), image, at, kept: Kept::default() })
+        Ok(Self {
+            preview: image.preview.is_some(),
+            image,
+            at,
+            kept: Kept::default(),
+            ended: false,
+        })
     }
 
-    fn head<'d>(&mut self, data: &'d [u8], work: &mut Work) -> Result<Head<'d>, Error> {
+    /// How many pictures there are from here on, by what frames say before their samples. One that begins and has no end
+    /// counts: there may be something to see of it.
+    pub(crate) fn count(&mut self, data: &[u8], work: &mut Work) -> Result<u32, Error> {
+        let (mut count, mut begun, mut why) = (0u32, false, Error::Truncated);
+        while !self.ended {
+            let preview = std::mem::take(&mut self.preview);
+            match self.head(data, preview, work) {
+                Ok(_) if preview => {}
+                Ok(head) => {
+                    begun = !head.frame.is_end();
+                    count = count.saturating_add((!begun).into());
+                }
+                Err(own) if own.is_limit() => return Err(own),
+                Err(own) => why = own,
+            }
+        }
+        let all = count.saturating_add(begun.into());
+        if all == 0 { Err(why) } else { Ok(all) }
+    }
+
+    /// Goes on to the next frame; if it cannot be told where one is, there are no more.
+    fn head<'d>(
+        &mut self,
+        data: &'d [u8],
+        preview: bool,
+        work: &mut Work,
+    ) -> Result<Head<'d>, Error> {
+        let own = self.read_head(data, preview, work);
+        // (What is cut short is the last, too: its own picture says so.)
+        let cut = self.at > data.len();
+        self.ended = cut || own.as_ref().map_or(true, |head| !preview && head.frame.last);
+        own
+    }
+
+    fn read_head<'d>(
+        &mut self,
+        data: &'d [u8],
+        preview: bool,
+        work: &mut Work,
+    ) -> Result<Head<'d>, Error> {
         work.spend(FRAME_WORK)?;
         let rest = data.get(self.at..).unwrap_or_default();
         let mut bits = Bits::new(rest, *work);
         let own = (|| {
-            let frame = Frame::read(&mut bits, &self.image, self.preview)?;
+            let frame = Frame::read(&mut bits, &self.image, preview)?;
             let sections = Sections::read(&mut bits, &frame)?;
             Ok((frame, sections))
         })();
@@ -77,14 +126,15 @@ impl Film {
     ) -> Result<Shown, Error> {
         let mut missing = Missing::default();
         let mut seen = None;
+        self.kept.fresh = None;
         let why = loop {
-            let head = match self.head(data, work) {
+            let preview = std::mem::take(&mut self.preview);
+            let head = match self.head(data, preview, work) {
                 Ok(head) => head,
                 Err(why) => break why,
             };
             let f = &head.frame;
-            if self.preview {
-                self.preview = false;
+            if preview {
                 continue;
             }
             allow(&self.image, (f.width, f.height), limits)?;
@@ -99,7 +149,7 @@ impl Film {
                     &mut missing,
                 );
                 match small {
-                    Ok(layers) => return Ok(Shown { layers, missing }),
+                    Ok(layers) => return Ok(Shown { layers, missing, duration: f.duration }),
                     Err(why) => break why,
                 }
             }
@@ -113,7 +163,7 @@ impl Film {
             }
             if f.is_end() {
                 if let Some(layers) = seen {
-                    return Ok(Shown { layers, missing });
+                    return Ok(Shown { layers, missing, duration: f.duration });
                 }
                 break Error::Corrupt("a frame of nothing");
             }
@@ -125,7 +175,7 @@ impl Film {
         if seen.is_none() {
             seen = frame::from_lows(&mut self.kept, &self.image, work)?;
         }
-        Ok(Shown { layers: seen.ok_or(why)?, missing })
+        Ok(Shown { layers: seen.ok_or(why)?, missing, duration: 0 })
     }
 
     fn one(

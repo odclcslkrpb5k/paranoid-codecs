@@ -294,7 +294,7 @@ plant_jxl_bands_counted_each() {
 }
 plant_jxl_part_numbers_kept() {
   # The last byte of the number of each part of a file in boxes is taken for data.
-  sed -i 's/^            b"jxlp" => body\.get(4\.\.)\.unwrap_or_default(),$/            b"jxlp" => body.get(3..).unwrap_or_default(),/' crates/jxl/src/header.rs
+  sed -i 's/^            b"jxlp" => start\.saturating_add(4)\.min(end)\.\.end,$/            b"jxlp" => start.saturating_add(3).min(end)..end,/' crates/jxl/src/header.rs
 }
 plant_jxl_damage_unsaid() {
   # A part that cannot be read leaves a hole, and nothing says so.
@@ -307,6 +307,18 @@ plant_jxl_small_whatever_is_wanted() {
 plant_jxl_table_one_off() {
   # Where one property says how a number is foretold, the leaf next to the right one is taken.
   sed -i 's/^                let place = property\.clamp(-REACH, REACH - 1)\.wrapping_add(REACH);$/                let place = property.wrapping_add(1).clamp(-REACH, REACH - 1).wrapping_add(REACH);/' crates/jxl/src/modular.rs
+}
+plant_jxl_time_in_ticks() {
+  # A picture of a film is shown for as many milliseconds as there are ticks, however long a tick is.
+  sed -i 's/^        let own = all\.saturating_add(ticks \/ 2)\.checked_div(ticks)\.unwrap_or(0);$/        let own = if all == 0 { ticks \/ u64::MAX } else { u64::from(count) };/' crates/jxl/src/header.rs
+}
+plant_jxl_ghost_of_the_one_before() {
+  # The small picture that came before one picture of a film is taken for a part of the next.
+  sed -i '/^        self\.kept\.fresh = None;$/d' crates/jxl/src/film.rs
+}
+plant_jxl_alpha_whole_among_eighths() {
+  # Alpha is taken to be as large as the picture in the small one that comes before it.
+  sed -i 's/^        let side = |v: u32| f\.side(v)\.div_ceil(size(up)\.max(1));$/        let side = |v: u32| size(v).div_ceil(size(up).max(1));/' crates/jxl/src/frame.rs
 }
 plant_avif_first_owners_only() {
   # Of the boxes that say what is said of items only the first is read, though some files have one for each.

@@ -4,7 +4,7 @@ JPEG XL pictures, for untrusted files, held to the Paranoid standard. The crate 
 It charges all work before doing it. It depends only on `paranoid-pixels`, of this workspace.
 
 ```rust
-use paranoid_jxl::{Limits, Look, Way, decode, decode_light, decode_metered, probe, profile};
+use paranoid_jxl::{Frames, Limits, Look, Way, count, decode, decode_light, decode_metered, probe, profile};
 
 let info = probe(&bytes, Limits::default())?;          // size as shown, depth, grey, alpha, whether it is HDR, whether it moves
 let image = decode(&bytes, None, Limits::default())?;  // image.raster: grey or RGB, straight alpha last; image.missing
@@ -12,6 +12,10 @@ let small = decode(&bytes, Some((200, 100)), Limits::default())?;   // no smalle
 let icc = profile(&bytes, Limits::default())?;         // if there is one, decode gives colours as they are stored
 let image = decode_metered(&bytes, Way::Stored, None, Limits::default(), &mut work)?;   // never made sRGB
 let (light, missing) = decode_light(&bytes, Limits::default())?;   // as floats: 1 is the white of a page
+
+let many = count(&bytes, Limits::default())?;          // pictures of a film, without reading them
+let mut frames = Frames::new(bytes, Way::default(), Limits::default())?;   // owns the data, or an Arc of it
+while let Some(frame) = frames.next_frame()? {}        // frame.image, all of it; frame.duration in milliseconds
 ```
 
 It reads all of the format that libjxl's `cjxl` writes and its conformance suite has: lossy and lossless pictures, whole numbers up to
@@ -23,7 +27,11 @@ a picture as the file says, so an Exif orientation is not to be applied again.
 - **libjxl decides** where the format is in doubt. The standard (ISO/IEC 18181) is sold and was not bought: the crate was written from
   libjxl's source, and from J40 and the draft where those are clearer. Its tables are libjxl's (`docs/provenance.md`), each number
   compared with its source by `tools/reference/jxl-tables.py`.
-- **The first picture** of a file that moves is shown; `Info::plays` says that it does. The rest is to come.
+- **`decode` shows the first picture** of a file that moves; `Info::plays` says that it does.
+- **`Frames` gives whole pictures,** with what stays from those before: how a file builds one from another is its own affair, and there
+  are more ways than in GIF or WebP. It holds what later ones need, reads each when asked, and starts anew only as a new one. The
+  limit of work is for all of them, as one that plays for ever would otherwise have none. A picture that cannot be read is an error,
+  and the next may be asked for. Times are to the nearest millisecond; time codes are left out.
 - **A picture cut short is shown:** a progressive one is blurred, others lack their lower part or their colours. The same goes for a
   part that is damaged. `missing.damaged` says so. What is over the limits is refused whole.
 - **Colours are made sRGB** where the file says by numbers that they are others (Display P3, BT.2020...). Where it has an ICC profile

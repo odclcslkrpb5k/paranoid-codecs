@@ -209,10 +209,10 @@ need others, for layered pictures and films.
 
 ### 4.1v paranoid-jxl (C14, 2026-12-24)
 
-JPEG XL for Cartouche: all of the format but films, of which the first picture is shown. Held to libjxl 0.11.1 (in the image,
+JPEG XL for Cartouche: all of the format, films one picture at a time. Held to libjxl 0.11.1 (in the image,
 `libjxl-dev`, through `tools/reference/jxl.c`) on the conformance suite's files (in the image at /opt/jxl-tests) and on files `cjxl`
 makes as the tests run. Its tables are compared with libjxl's source by `tools/reference/jxl-tables.py`, by hand when they change: the
-source is not in the image. Decisions: crates/jxl/README.md. To come: films, one picture at a time.
+source is not in the image. Decisions: crates/jxl/README.md.
 
 ### 4.1e paranoid-ccitt (C7, 2026-12-21)
 

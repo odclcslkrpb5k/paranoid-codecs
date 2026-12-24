@@ -21,6 +21,8 @@ const fn bad(what: &'static str) -> Error {
 pub(crate) struct Kept {
     /// Smaller pictures, that are the means of blocks: 8 times smaller, 64 times...
     pub(crate) lows: [Option<[Plane; 3]>; 4],
+    /// Which of them came last, if any did since the picture before was whole: it is of the next.
+    pub(crate) fresh: Option<usize>,
     frames: References,
     /// Frames shown so far, and those not shown since: noise begins from them.
     seen: (u32, u32),
@@ -135,32 +137,30 @@ pub(crate) fn from_lows(
     work: &mut Work,
 ) -> Result<Option<Layers>, Error> {
     let whole = (size(image.width), size(image.height));
-    for (level, slot) in (1u32..u32::MAX).zip(&mut kept.lows) {
-        let Some(mut planes) = slot.take() else { continue };
-        for plane in &mut planes {
-            for _ in 0..level {
-                if plane.w < whole.0 || plane.h < whole.1 {
-                    *plane = render::enlarge(plane, 8, &image.larger, work)?;
-                }
-            }
+    let Some(level) = kept.fresh.take() else { return Ok(None) };
+    let Some(mut planes) = kept.lows.get_mut(level).and_then(Option::take) else { return Ok(None) };
+    for plane in &mut planes {
+        for _ in 0..=level {
             if plane.w < whole.0 || plane.h < whole.1 {
-                return Ok(None);
+                *plane = render::enlarge(plane, 8, &image.larger, work)?;
             }
-            plane.cut(whole.0, whole.1);
         }
-        colour::from_stored(&mut planes, false, image, work)?;
-        // (What is not there of an extra channel hides nothing, and is no ink.)
-        let mut layers = Layers { colours: planes, extras: Vec::new() };
-        for extra in &image.extras {
-            let much = if matches!(extra.ink, Ink::Spot(_)) { 0.0 } else { 1.0 };
-            let count = whole.0.saturating_mul(whole.1);
-            work.spend(render::passing(count))?;
-            let plane = Plane { w: whole.0, h: whole.1, data: many(count, much)? };
-            push(&mut layers.extras, plane)?;
+        if plane.w < whole.0 || plane.h < whole.1 {
+            return Ok(None);
         }
-        return Ok(Some(layers));
+        plane.cut(whole.0, whole.1);
     }
-    Ok(None)
+    colour::from_stored(&mut planes, false, image, work)?;
+    // (What is not there of an extra channel hides nothing, and is no ink.)
+    let mut layers = Layers { colours: planes, extras: Vec::new() };
+    for extra in &image.extras {
+        let much = if matches!(extra.ink, Ink::Spot(_)) { 0.0 } else { 1.0 };
+        let count = whole.0.saturating_mul(whole.1);
+        work.spend(render::passing(count))?;
+        let plane = Plane { w: whole.0, h: whole.1, data: many(count, much)? };
+        push(&mut layers.extras, plane)?;
+    }
+    Ok(Some(layers))
 }
 
 /// Puts a frame over those it says: what is to be seen then, if anything is.
@@ -270,7 +270,7 @@ fn global(
     }
     for &up in &f.extra_upsampling {
         let shift = up.max(1).ilog2().saturating_sub(f.upsampling.max(1).ilog2());
-        let side = |v: u32| size(v.div_ceil(up.max(1)));
+        let side = |v: u32| f.side(v).div_ceil(size(up).max(1));
         push(&mut channels, Channel::new(side(f.width), side(f.height), (shift, shift)))?;
     }
     let mut whole = Image::new(channels, image.depth.bits);
@@ -615,6 +615,7 @@ fn shape(
     if f.kind == Kind::Low {
         let level = size(f.level).saturating_sub(1);
         set(&mut kept.lows, level, Some(layers.colours));
+        kept.fresh = Some(level);
         return Ok(None);
     }
     if f.is_kept() && f.before_colours {

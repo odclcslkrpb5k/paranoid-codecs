@@ -6,6 +6,7 @@
     reason = "a test: made pictures and a program known to be good, where a failure is a test failure"
 )]
 
+use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -81,6 +82,11 @@ fn picture(kind: Kind, size: (u32, u32)) -> Vec<u8> {
     out
 }
 
+fn run(command: &mut Command) {
+    let out = command.output().unwrap();
+    assert!(out.status.success(), "{command:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
 /// A file made with what the encoder is told.
 pub(crate) fn file(kind: Kind, size: (u32, u32), more: &str) -> Vec<u8> {
     static NUMBER: AtomicUsize = AtomicUsize::new(0);
@@ -88,10 +94,6 @@ pub(crate) fn file(kind: Kind, size: (u32, u32), more: &str) -> Vec<u8> {
     let at = |end: &str| {
         let name = format!("jxl-{}-{number}.{end}", std::process::id());
         std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name)
-    };
-    let run = |command: &mut Command| {
-        let out = command.output().unwrap();
-        assert!(out.status.success(), "{more}: {}", String::from_utf8_lossy(&out.stderr));
     };
     let mut from = at(if kind == Kind::Float { "pfm" } else { "pam" });
     std::fs::write(&from, picture(kind, size)).unwrap();
@@ -102,11 +104,20 @@ pub(crate) fn file(kind: Kind, size: (u32, u32), more: &str) -> Vec<u8> {
         std::fs::remove_file(drawn).unwrap();
         from = jpeg;
     }
-    let made = at("jxl");
-    let told = ["--quiet", "--num_threads=0", "--allow_expert_options"];
-    run(Command::new("cjxl").arg(&from).arg(&made).args(told).args(more.split_whitespace()));
-    let data = std::fs::read(&made).unwrap();
+    let data = made(&from, more);
     std::fs::remove_file(from).unwrap();
+    data
+}
+
+/// What `cjxl` makes of a file.
+pub(crate) fn made(from: &Path, more: &str) -> Vec<u8> {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    let made = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("jxl-made-{}-{count}.jxl", std::process::id()));
+    let told = ["--quiet", "--num_threads=0", "--allow_expert_options"];
+    run(Command::new("cjxl").arg(from).arg(&made).args(told).args(more.split_whitespace()));
+    let data = std::fs::read(&made).unwrap();
     std::fs::remove_file(made).unwrap();
     data
 }

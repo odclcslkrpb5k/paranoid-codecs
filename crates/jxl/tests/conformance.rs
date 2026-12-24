@@ -11,7 +11,9 @@
 mod enc;
 
 use enc::Kind;
-use paranoid_jxl::{Limits, Way, decode_light, decode_metered, probe, profile};
+use paranoid_jxl::{
+    Frames, Image, Limits, Way, count, decode_light, decode_metered, probe, profile,
+};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -39,8 +41,21 @@ struct Theirs {
 }
 
 fn libjxl(name: &str, data: &[u8], light: bool) -> Theirs {
+    let (said, profile, samples) = run(name, data, light.then_some("light"));
+    let pixels = pixels(&samples);
+    Theirs { said, profile, pixels }
+}
+
+/// Of each, red, green, blue, alpha and black.
+fn pixels(samples: &[u8]) -> Vec<[f32; 5]> {
+    let floats: Vec<f32> = samples.as_chunks().0.iter().map(|v| f32::from_ne_bytes(*v)).collect();
+    floats.as_chunks().0.to_vec()
+}
+
+/// The numbers it says, the profile and all that comes after.
+fn run(name: &str, data: &[u8], how: Option<&str>) -> (Vec<i64>, Vec<u8>, Vec<u8>) {
     let mut command = Command::new(program());
-    command.args(light.then_some("light")).stdin(Stdio::piped()).stdout(Stdio::piped());
+    command.args(how).stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = command.spawn().unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let input = data.to_vec();
@@ -53,8 +68,7 @@ fn libjxl(name: &str, data: &[u8], light: bool) -> Theirs {
     let said: Vec<i64> =
         str::from_utf8(head).unwrap().split_whitespace().map(|v| v.parse().unwrap()).collect();
     let (profile, samples) = rest[1..].split_at(said[7].try_into().unwrap());
-    let floats: Vec<f32> = samples.as_chunks().0.iter().map(|v| f32::from_ne_bytes(*v)).collect();
-    Theirs { said, profile: profile.to_vec(), pixels: floats.as_chunks().0.to_vec() }
+    (said, profile.to_vec(), samples.to_vec())
 }
 
 /// Compares what is stored, as bytes, and all that is said of it.
@@ -67,7 +81,6 @@ fn check(name: &str, data: &[u8]) {
     let (size, channels) = (ours.raster.size(), ours.raster.channels());
     assert_eq!((size.width(), size.height()), (info.width, info.height), "{name}");
     assert_eq!((channels.count() < 3, channels.alpha()), (info.grey, info.alpha), "{name}");
-    let colours = if info.grey { 1 } else { 3 };
     let own: [i64; 6] = [
         info.width.into(),
         info.height.into(),
@@ -80,9 +93,16 @@ fn check(name: &str, data: &[u8]) {
     if let Some(own) = profile(data, limits).unwrap() {
         assert!(own == icc, "{name}: another profile");
     }
+    alike(name, &ours, &pixels);
+}
+
+/// Whether the bytes of a picture are what libjxl has.
+fn alike(name: &str, ours: &Image, pixels: &[[f32; 5]]) {
+    let channels = ours.raster.channels();
+    let colours = if channels.count() < 3 { 1 } else { 3 };
     let byte = |v: f32| v.clamp(0.0, 1.0) * 255.0;
     let (mut most, mut off) = (0f32, 0u32);
-    for (own, theirs) in ours.raster.samples().chunks(channels.count()).zip(&pixels) {
+    for (own, theirs) in ours.raster.samples().chunks(channels.count()).zip(pixels) {
         let [.., alpha, black] = *theirs;
         // (Where nothing is seen the colour does not matter.)
         let seen = alpha > 0.0;
@@ -90,7 +110,7 @@ fn check(name: &str, data: &[u8]) {
         for (a, b) in own[..colours].iter().zip(theirs).filter(|_| seen) {
             apart = apart.max((f32::from(*a) - byte(b * black)).abs());
         }
-        if info.alpha {
+        if channels.alpha() {
             apart = apart.max((f32::from(own[colours]) - byte(alpha)).abs());
         }
         most = most.max(apart);
@@ -137,6 +157,40 @@ fn files_of_the_conformance_suite() {
     each(&all, |path| check(&path.to_string_lossy(), &std::fs::read(path).unwrap()));
 }
 
+/// Compares every picture of a file that moves, and for how long each is shown; and says how many there are.
+fn moves(name: &str, data: &[u8]) -> usize {
+    let (said, _icc, theirs) = run(name, data, Some("all"));
+    let limits = Limits::default();
+    let one = 4 + usize::try_from(said[0] * said[1] * 20).unwrap();
+    let mut frames = Frames::new(data, Way::Stored, limits).unwrap();
+    for (i, their) in theirs.chunks(one).enumerate() {
+        let name = format!("{name}, picture {i}");
+        let own = frames.next_frame().unwrap().unwrap();
+        assert!(own.image.missing.is_nothing(), "{name}: {:?}", own.image.missing);
+        let (time, samples) = their.split_first_chunk().unwrap();
+        let time = f64::from(f32::from_ne_bytes(*time));
+        assert!((f64::from(own.duration) - time).abs() < 0.51, "{name}: {} {time}", own.duration);
+        alike(&name, &own.image, &pixels(samples));
+    }
+    assert!(frames.next_frame().unwrap().is_none(), "{name}: more than libjxl has");
+    let all = theirs.len() / one;
+    assert_eq!(usize::try_from(count(data, limits).unwrap()).unwrap(), all, "{name}");
+    all
+}
+
+#[test]
+fn every_picture_of_files_that_move() {
+    let suite = |name: &str| std::fs::read(format!("/opt/jxl-tests/{name}/input.jxl")).unwrap();
+    let mut all: Vec<(String, Vec<u8>)> = ["icos4d", "newtons_cradle", "spline"]
+        .map(|name| (name.to_owned(), suite(&format!("animation_{name}"))))
+        .into();
+    let gif = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/seeds/gif/animated.gif");
+    for more in ["-d 0", "-d 1", "-d 2 --container=1", "-d 1 --progressive_dc=1"] {
+        all.push((format!("a gif {more}"), enc::made(Path::new(gif), more)));
+    }
+    each(&all, |(name, data)| assert!(moves(name, data) > 1, "{name} is still"));
+}
+
 #[test]
 fn every_lossy_way() {
     let mut all = Vec::new();
@@ -180,6 +234,8 @@ fn every_lossy_way() {
         "-d 3 --ec_resampling=2",
         "-d 3 --ec_resampling=8",
         "-d 1 --premultiply=1",
+        "-d 1 --progressive_dc=1",
+        "-d 1 --progressive_dc=2",
     ] {
         all.push((Kind::Rgba, more));
     }

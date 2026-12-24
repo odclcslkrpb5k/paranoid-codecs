@@ -144,7 +144,7 @@ paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::modular::Node>>::grow_one ->
 paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::modular::Squeeze>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::quant::Recipe>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-jxl: <alloc::raw_vec::RawVec<paranoid_jxl::vardct::Pass>>::grow_one -> alloc::raw_vec::handle_error
-paranoid-jxl: paranoid_jxl::header::codestream -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-jxl: paranoid_jxl::header::stream -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-jxl: paranoid_jxl::modular::insert -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::insert)
 paranoid-jxl: paranoid_jxl::push::<((f32, f32), f32)> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-jxl: paranoid_jxl::push::<(f32, f32)> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

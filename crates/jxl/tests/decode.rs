@@ -11,8 +11,8 @@ mod enc;
 
 use enc::Kind;
 use paranoid_jxl::{
-    Error, Image, Limits, Look, Missing, Raster, Way, decode, decode_light, decode_metered, probe,
-    profile,
+    Error, Frames, Image, Limits, Look, Missing, Raster, Way, count, decode, decode_light,
+    decode_metered, probe, profile,
 };
 use proptest::prelude::*;
 
@@ -64,6 +64,69 @@ fn files_cut_short_show_what_they_have() {
     // Nothing of any picture.
     assert_eq!(decode(first(&data, 0), None, Limits::default()), Err(Error::Truncated));
     assert_eq!(decode(&data[..20], None, Limits::default()), Err(Error::Truncated));
+}
+
+/// What a reader gives until it is at the end.
+fn all(data: &[u8], limits: Limits) -> Vec<Result<Image, Error>> {
+    let mut frames = Frames::new(data, Way::Stored, limits).unwrap();
+    let mut out = Vec::new();
+    while let Some(frame) = frames.next_frame().transpose() {
+        out.push(frame.map(|frame| frame.image));
+    }
+    assert_eq!(frames.next_frame(), Ok(None));
+    assert!(frames.spent() <= limits.max_work);
+    out
+}
+
+#[test]
+fn pictures_that_move_are_read_as_far_as_they_go() {
+    let limits = Limits::default();
+    // A still one is a film of one picture, shown for no time.
+    let still = enc::file(Kind::Rgba, (90, 70), "-d 1");
+    let mut frames = Frames::new(still.as_slice(), Way::Stored, limits).unwrap();
+    let only = frames.next_frame().unwrap().unwrap();
+    assert_eq!((only.duration, only.image), (0, stored(&still)));
+    assert_eq!((frames.next_frame(), count(&still, limits)), (Ok(None), Ok(1)));
+
+    let data = std::fs::read("/opt/jxl-tests/animation_newtons_cradle/input.jxl").unwrap();
+    let whole = all(&data, limits);
+    assert_eq!(whole.first(), Some(&Ok(stored(&data))));
+    // Cut short, those that are all there are as they were, and one more is there in part or not at all.
+    let cut = first(&data, 50);
+    let found = all(cut, limits);
+    let (last, sound) = found.split_last().unwrap();
+    assert!(sound.len() > 1 && sound == &whole[..sound.len()], "{} are whole", sound.len());
+    assert!(
+        last.as_ref().map_or_else(|why| *why == Error::Truncated, |own| own.missing == DAMAGED)
+    );
+    let told = usize::try_from(count(cut, limits).unwrap()).unwrap();
+    assert!(told == found.len() || told == sound.len(), "{told} of {}", found.len());
+    // The limit of work is for all together, and there is nothing after it.
+    let mut work = 0;
+    decode_metered(&data, Way::Stored, None, limits, &mut work).unwrap();
+    let found = all(&data, Limits { max_work: work * 3, ..limits });
+    let (last, sound) = found.split_last().unwrap();
+    assert!(!sound.is_empty() && sound == &whole[..sound.len()]);
+    assert_eq!(*last, Err(Error::WorkLimit));
+}
+
+#[test]
+fn what_is_missing_of_a_film_is_not_the_picture_before() {
+    // The smaller picture that comes before each is kept, but is of that one alone.
+    let gif = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/seeds/gif/animated.gif");
+    let data = enc::made(std::path::Path::new(gif), "-d 1 --progressive_dc=1 --container=0");
+    let limits = Limits::default();
+    let one = |end: &usize| stored(&data[..*end]).missing.is_nothing();
+    let ends = (40..data.len()).find(|end| decode(&data[..*end], None, limits).is_ok() && one(end));
+    let found = all(&data[..=ends.unwrap()], limits);
+    assert_eq!(found, [Ok(stored(&data)), Err(Error::Truncated)]);
+    // However it is cut, as many are told of as there are, but for an error where one should begin.
+    for end in 0..data.len() {
+        let Ok(told) = count(&data[..end], limits) else { continue };
+        let (told, found) = (usize::try_from(told).unwrap(), all(&data[..end], limits));
+        let sound = if found.last().unwrap().is_err() { found.len() - 1 } else { found.len() };
+        assert!(told > 0 && (told == sound || told == found.len()), "{end}: {told} {found:?}");
+    }
 }
 
 #[test]

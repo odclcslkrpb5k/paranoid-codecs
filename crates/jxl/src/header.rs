@@ -6,6 +6,7 @@ use crate::entropy::{Coding, Numbers, order};
 use crate::num::{at, byte, long, low, real_size, signed, size};
 use crate::{Error, many, push, tables};
 use std::borrow::Cow;
+use std::ops::Range;
 
 const fn bad(what: &'static str) -> Error {
     Error::Corrupt(what)
@@ -26,10 +27,23 @@ pub(crate) fn is_boxed(file: &[u8]) -> bool {
     file.starts_with(BOXES)
 }
 
-/// The picture itself: the file, or what is in its boxes; and whether all boxes were there.
+/// Where the picture itself is in a file; or it, put together, if it is in parts.
+pub(crate) enum Stream {
+    At(Range<usize>),
+    Joined(Vec<u8>),
+}
+
+/// The picture itself: the file, or what is in its boxes.
 pub(crate) fn codestream(file: &[u8]) -> Result<Cow<'_, [u8]>, Error> {
+    Ok(match stream(file)? {
+        Stream::At(place) => Cow::Borrowed(file.get(place).unwrap_or_default()),
+        Stream::Joined(all) => Cow::Owned(all),
+    })
+}
+
+pub(crate) fn stream(file: &[u8]) -> Result<Stream, Error> {
     if file.starts_with(BARE) {
-        return Ok(Cow::Borrowed(file));
+        return Ok(Stream::At(0..file.len()));
     }
     let Some(mut rest) = file.strip_prefix(BOXES) else {
         let begun = |whole: &[u8]| whole.starts_with(file);
@@ -40,7 +54,7 @@ pub(crate) fn codestream(file: &[u8]) -> Result<Cow<'_, [u8]>, Error> {
         });
     };
     // The first part, and all of them if there are more.
-    let (mut first, mut out) = (&[][..], Vec::new());
+    let (mut first, mut out) = (0..0, Vec::new());
     while let Some((head, after)) = rest.split_first_chunk::<8>() {
         let [a, b, c, d, kind @ ..] = *head;
         let (own, after) = match u32::from_be_bytes([a, b, c, d]) {
@@ -55,16 +69,20 @@ pub(crate) fn codestream(file: &[u8]) -> Result<Cow<'_, [u8]>, Error> {
         };
         let (body, next) = after.split_at_checked(own).unwrap_or((after, &[]));
         rest = next;
-        let part = match &kind {
-            b"jxlc" => body,
+        // (What is after its head goes to the end of the file.)
+        let start = file.len().saturating_sub(after.len());
+        let end = start.saturating_add(body.len());
+        let place = match &kind {
+            b"jxlc" => start..end,
             // (Its first four bytes are its number.)
-            b"jxlp" => body.get(4..).unwrap_or_default(),
+            b"jxlp" => start.saturating_add(4).min(end)..end,
             _ => continue,
         };
         if first.is_empty() {
-            first = part;
+            first = place;
         } else {
-            let begun = if out.is_empty() { first } else { &[] };
+            let of = |place: Range<usize>| file.get(place).unwrap_or_default();
+            let (begun, part) = (if out.is_empty() { of(first.clone()) } else { &[] }, of(place));
             out.try_reserve(begun.len().saturating_add(part.len()))
                 .map_err(|_e| Error::OutOfMemory)?;
             out.extend_from_slice(begun);
@@ -74,11 +92,10 @@ pub(crate) fn codestream(file: &[u8]) -> Result<Cow<'_, [u8]>, Error> {
             break;
         }
     }
-    match (first, out) {
-        ([], _) => Err(Error::Truncated),
-        (_, all) if all.is_empty() => Ok(Cow::Borrowed(first)),
-        (_, all) => Ok(Cow::Owned(all)),
+    if first.is_empty() {
+        return Err(Error::Truncated);
     }
+    Ok(if out.is_empty() { Stream::At(first) } else { Stream::Joined(out) })
 }
 
 /// A height, and a width that is said or is some times as much.
@@ -295,7 +312,20 @@ impl Colour {
 pub(crate) struct Clock {
     /// 0 is for ever.
     pub(crate) plays: u32,
+    /// So many ticks in so many seconds.
+    ticks: (u32, u32),
     coded: bool,
+}
+
+impl Clock {
+    /// So many ticks in milliseconds, the nearest whole number.
+    pub(crate) fn time(&self, count: u32) -> u32 {
+        let (ticks, seconds) = (u64::from(self.ticks.0.max(1)), u64::from(self.ticks.1));
+        // (32, 10 and 11 bits: less than 64 together.)
+        let all = u64::from(count).saturating_mul(seconds).saturating_mul(1000);
+        let own = all.saturating_add(ticks / 2).checked_div(ticks).unwrap_or(0);
+        u32::try_from(own).unwrap_or(u32::MAX)
+    }
 }
 
 #[derive(Debug)]
@@ -383,10 +413,10 @@ impl Image {
                 self.preview = Some(preview_size(bits)?);
             }
             if bits.flag()? {
-                // (So many ticks in so many seconds: no one needs that before all frames are given.)
-                bits.number([(0, 100), (0, 1000), (10, 1), (30, 1)])?;
-                bits.number([(0, 1), (0, 1001), (8, 1), (10, 1)])?;
+                let ticks = bits.number([(0, 100), (0, 1000), (10, 1), (30, 1)])?;
+                let seconds = bits.number([(0, 1), (0, 1001), (8, 1), (10, 1)])?;
                 self.clock = Some(Clock {
+                    ticks: (ticks, seconds),
                     plays: bits.number([(0, 0), (3, 0), (16, 0), (32, 0)])?,
                     coded: bits.flag()?,
                 });
@@ -786,10 +816,15 @@ impl Frame {
         !self.last && self.kind != Kind::Low && (self.duration == 0 || self.save != 0)
     }
 
-    pub(crate) fn grid(&self) -> Grid {
+    /// So much of a side, in a frame that is a smaller picture of others.
+    pub(crate) fn side(&self, all: u32) -> usize {
         let smaller = 1usize.wrapping_shl(self.level.wrapping_mul(3));
+        size(all).div_ceil(smaller.max(1))
+    }
+
+    pub(crate) fn grid(&self) -> Grid {
         let one = |all: u32, shift: u32| {
-            let own = size(all).div_ceil(smaller.max(1)).div_ceil(size(self.upsampling).max(1));
+            let own = self.side(all).div_ceil(size(self.upsampling).max(1));
             let eights = own.div_ceil(8usize.wrapping_shl(shift).max(1)).wrapping_shl(shift);
             let groups = |v: usize| v.div_ceil(self.group.max(1));
             (own, groups(own), groups(eights), eights)
