@@ -131,6 +131,8 @@ pub(crate) fn taken(
     let side = |v: u32| usize::try_from(v).unwrap_or(0);
     let (width, height) = (side(raster.size().width()), side(raster.size().height()));
     let count = raster.channels().count().max(1);
+    // Four inks, stored as how much of each is not there: a colour is that of its ink and of black.
+    let inks = count == 4 && !raster.channels().alpha();
     let samples = raster.samples();
     meter.spend(u64::try_from(samples.len()).unwrap_or(u64::MAX).saturating_mul(SAMPLE_WORK))?;
     let (bx, by) = (by.0.max(1), by.1.max(1));
@@ -150,6 +152,7 @@ pub(crate) fn taken(
                     [v] => ([v; 3], 255),
                     [v, a] => ([v; 3], a),
                     [r, g, b] => ([r, g, b], 255),
+                    [c, m, y, k] if inks => ([c, m, y].map(|v| part(v, k)), 255),
                     [r, g, b, a] => ([r, g, b], a),
                     _ => ([0; 3], 0),
                 };
@@ -485,9 +488,11 @@ impl<'s> Drawing<'s> {
                 let read =
                     paranoid_jpeg::decode_metered(data, scale, auto, false, limits, &mut work);
                 refused = read.as_ref().err() == Some(&paranoid_jpeg::Error::WorkLimit);
-                // (Four inks would need a profile to be colours.)
+                // (Inks are what they look like without a profile; what one says of them is not known here.)
                 read.map_err(|e| e.why()).map(|image| {
-                    let inks = image.raster.channels().count() == 4;
+                    let limits = paranoid_jpeg::Limits::default();
+                    let inks = image.raster.channels().count() == 4
+                        && paranoid_jpeg::probe(data, limits).is_ok_and(|info| info.icc.is_some());
                     let mut missing = damage(image.complete);
                     missing.add(Missing::LEFT_OUT.when(inks));
                     (image.raster, missing)

@@ -49,7 +49,7 @@ paranoid-vector::meter 1
 paranoid-svg::filters 20
 paranoid-svg::memory 1
 paranoid-svg::meter 1
-paranoid-svg::painted 15
+paranoid-svg::painted 16
 paranoid-svg::render 28
 paranoid-svg::suite 1
 paranoid-svg::text 23

@@ -97,6 +97,8 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
 - **What is wrong with a font is `left_out`, not damage.** *Why:* it is not the file's fault.
 - **A picture is only ever taken from the file itself,** from a `data:` address. *Why:* anything else is a way to
   read a file or call a server from inside a drawing. What it is, its first bytes say, not its address.
+- **A JPEG in four inks is drawn as browsers draw it without a profile:** each ink by black. With one, the picture says
+  that something was left out, as profiles are not read here.
 - **A picture is decoded once,** at the size it is seen, and kept (2^25 pixels in all, the oldest going
   first). Made smaller it is averaged, whole boxes of pixels at a time.
 - **A drawing within a drawing has 16 levels fewer than its place leaves,** and the layers and work that are

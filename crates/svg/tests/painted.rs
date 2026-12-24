@@ -307,6 +307,25 @@ fn nothing_outside_the_file_is_looked_for_and_damage_is_said() {
 }
 
 #[test]
+fn a_jpeg_in_four_inks_has_their_colours() {
+    // Cyan 133, magenta 138, yellow 143 and black 148, as Adobe stores them: how much is not there.
+    let plain = "data:;base64,/9j/7gAOQWRvYmUAZAAAAAAA/9sAQwABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB \
+        AQEBAQEBAQEBAQEBAQEBAQEBAQEB/8AAFAgACAAIBAERAAIRAAMRAAQRAP/EABYAAAMAAAAAAAAAAAAAAAAAAAYH \
+        CP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAOBAEAAgADAAQAAD8AKDQPhUD/2Q==";
+    // The same with a colour profile, which is not read: about right, and it says so.
+    let profiled = "data:;base64,/9j/4gAUSUNDX1BST0ZJTEUAAQFub25l/+4ADkFkb2JlAGQAAAAAAP/bAEMAAQEBAQEBAQEBAQEBAQEBAQEBAQEB \
+        AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAf/AABQIAAgACAQBEQACEQADEQAEEQD/ \
+        xAAWAAADAAAAAAAAAAAAAAAAAAAGBwj/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/9oADgQBAAIAAwAEAAA/ACg0D4VA \
+        /9k=";
+    for (href, left_out) in [(plain, false), (profiled, true)] {
+        let inside = format!("<image width='8' height='8' href='{href}'/>");
+        let image = try_draw(&inside, Limits::default(), &mut 0).unwrap();
+        assert_eq!(at(&image, 3, 3), [77, 80, 83, 255]);
+        assert_eq!((image.missing.left_out, image.complete), (left_out, !left_out));
+    }
+}
+
+#[test]
 fn what_is_missing_says_why() {
     let of = |inside: &str, limits: Limits| {
         let image = try_draw(inside, limits, &mut 0).unwrap();
