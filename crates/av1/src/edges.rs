@@ -114,102 +114,188 @@ fn one(
             let taps = 4usize.wrapping_shl(own.min(side(before))).min(widest);
             let from = size(row.wrapping_shr(y)).wrapping_mul(4).wrapping_mul(plane.stride);
             let from = from.wrapping_add(size(col.wrapping_shr(x)).wrapping_mul(4));
-            for i in 0..4usize {
-                let place = from.wrapping_add(i.wrapping_mul(along));
-                sample(&mut plane.samples, (place, step), (taps, number > 0), limits);
+            let place = (from, step, along);
+            // As many samples as are looked at.
+            match (taps, number > 0) {
+                (4, _) => four::<4>(&mut plane.samples, place, limits),
+                (8, true) => four::<6>(&mut plane.samples, place, limits),
+                (8, false) => four::<8>(&mut plane.samples, place, limits),
+                _ => four::<14>(&mut plane.samples, place, limits),
             }
         }
     }
 }
 
-/// §7.14.6: the samples across an edge at one place.
-fn sample(
+/// The same sample at four places along an edge.
+type Four = [i32; 4];
+
+/// Of each of four what `make` makes of it, or of two and more.
+fn each(a: Four, b: Four, make: impl Fn(i32, i32) -> i32) -> Four {
+    let mut out = a;
+    out.iter_mut().zip(b).for_each(|(slot, b)| *slot = make(*slot, b));
+    out
+}
+
+fn far(a: Four, b: Four) -> Four {
+    each(a, b, |a, b| a.wrapping_sub(b).wrapping_abs())
+}
+
+/// The most of each of some.
+fn most<const N: usize>(all: [Four; N]) -> Four {
+    all.into_iter().fold([0; 4], |most, own| each(most, own, i32::max))
+}
+
+/// For which of four something is so: all bits of one, or none.
+fn where_so(all: Four, so: impl Fn(i32) -> bool) -> Four {
+    all.map(|v| i32::from(so(v)).wrapping_neg())
+}
+
+fn both(a: Four, b: Four) -> Four {
+    each(a, b, |a, b| a & b)
+}
+
+fn is_any(all: Four) -> bool {
+    all.iter().fold(0, |any, v| any | v) != 0
+}
+
+/// Seven samples before an edge, the nearest at 6, and seven after it, from 7 on.
+type Line = [Four; 14];
+
+/// §7.14.6: `N` samples across an edge at four places: 4, 6 (of colours), 8 or 14.
+fn four<const N: usize>(
     all: &mut [u16],
-    (place, step): (usize, usize),
-    (taps, colour): (usize, bool),
+    (place, step, along): (usize, usize, usize),
     limits: Limits,
 ) {
-    // Seven before the edge, the nearest at 6, and seven after it, from 7 on.
-    let mut line = [0i32; 14];
-    let reach = match taps {
-        4 => 2usize,
-        8 => {
-            if colour {
-                3
-            } else {
-                4
+    let (taps, colour) = match N {
+        4 => (4, false),
+        6 => (8, true),
+        8 => (8, false),
+        _ => (16usize, false),
+    };
+    let start = place.wrapping_sub(step.wrapping_mul(N / 2));
+    let first = 7usize.wrapping_sub(N / 2);
+    let mut line = [[0i32; 4]; 14];
+    let Some(own) = line.get_mut(first..).and_then(<[Four]>::first_chunk_mut::<N>) else { return };
+    if along == 1 {
+        for (i, slots) in (0..N).zip(own) {
+            let row = all.get(start.wrapping_add(i.wrapping_mul(step))..).unwrap_or_default();
+            *slots = row.first_chunk::<4>().map_or([0; 4], |row| row.map(i32::from));
+        }
+    } else {
+        for i in 0..4usize {
+            let row = all.get(start.wrapping_add(i.wrapping_mul(along))..).unwrap_or_default();
+            let row = row.first_chunk::<N>().copied().unwrap_or([0; N]);
+            for (slots, v) in own.iter_mut().zip(row) {
+                if let Some(slot) = slots.get_mut(i) {
+                    *slot = v.into();
+                }
             }
         }
-        _ => 7,
-    };
-    let start = place.wrapping_sub(step.wrapping_mul(reach));
-    let used = 7usize.wrapping_sub(reach)..7usize.wrapping_add(reach);
-    let from = all.get(start..).unwrap_or_default().iter().step_by(step.max(1));
-    for (slot, &v) in line.get_mut(used.clone()).unwrap_or_default().iter_mut().zip(from) {
-        *slot = v.into();
     }
     let [p6, p5, p4, p3, p2, p1, p0, q0, q1, q2, q3, q4, q5, q6] = line;
-    let far = |a: i32, b: i32| a.wrapping_sub(b).wrapping_abs();
-    let inner = |a: i32, b: i32| far(a, b) > limits.inner;
-    if inner(p1, p0)
-        || inner(q1, q0)
-        || far(p0, q0).wrapping_mul(2).wrapping_add(far(p1, q1) / 2) > limits.across
-        || taps >= 8 && (inner(p2, p1) || inner(q2, q1))
-        || taps >= 8 && !colour && (inner(p3, p2) || inner(q3, q2))
-    {
+    let next = most([far(p1, p0), far(q1, q0)]);
+    let mut inner = next;
+    if taps >= 8 {
+        inner = most([inner, far(p2, p1), far(q2, q1)]);
+        if !colour {
+            inner = most([inner, far(p3, p2), far(q3, q2)]);
+        }
+    }
+    let across = each(far(p0, q0), far(p1, q1), |a, b| a.wrapping_mul(2).wrapping_add(b / 2));
+    let so = both(where_so(inner, |v| v <= limits.inner), where_so(across, |v| v <= limits.across));
+    if !is_any(so) {
         return;
     }
-    let flat = |a: i32, b: i32| far(a, b) <= limits.flat;
-    let near = taps >= 8
-        && flat(p1, p0)
-        && flat(q1, q0)
-        && flat(p2, p0)
-        && flat(q2, q0)
-        && (colour || flat(p3, p0) && flat(q3, q0));
-    let wide = taps >= 16
-        && flat(p6, p0)
-        && flat(q6, q0)
-        && flat(p5, p0)
-        && flat(q5, q0)
-        && flat(p4, p0)
-        && flat(q4, q0);
+    // Where all is flat near the edge, and where it is farther away too.
+    let (mut near, mut wide) = ([0; 4], [0; 4]);
+    if taps >= 8 {
+        let mut flat = most([next, far(p2, p0), far(q2, q0)]);
+        if !colour {
+            flat = most([flat, far(p3, p0), far(q3, q0)]);
+        }
+        near = both(so, where_so(flat, |v| v <= limits.flat));
+    }
+    if taps >= 16 && is_any(near) {
+        let ends = [far(p6, p0), far(q6, q0), far(p5, p0), far(q5, q0), far(p4, p0), far(q4, q0)];
+        wide = both(near, where_so(most(ends), |v| v <= limits.flat));
+    }
     let mut made = line;
-    if near {
+    if each(so, near, |so, near| so & !near) != [0; 4] {
+        narrow(&line, &mut made, next, limits);
+    }
+    if each(near, wide, |near, wide| near & !wide) != [0; 4] {
         // Each is the average of those around it, up to the last on each side.
-        let (n, twice, bits) = match (wide, colour) {
-            (true, _) => (6usize, 1usize, 4u32),
-            (_, false) => (3, 0, 3),
-            _ => (2, 1, 3),
-        };
-        let (first, last) = (6usize.wrapping_sub(n), 7usize.wrapping_add(n));
-        for i in 7usize.wrapping_sub(n)..7usize.wrapping_add(n) {
-            let mut sum = 0i32;
-            for j in 0..=n.wrapping_mul(2) {
-                let k = i.wrapping_add(j).saturating_sub(n).max(first).min(last);
-                let much = 1i32.wrapping_shl(u32::from(j.abs_diff(n) <= twice));
-                sum = sum.wrapping_add(at::<i32>(&line, k).wrapping_mul(much));
-            }
-            if let Some(slot) = made.get_mut(i) {
-                *slot = sum.wrapping_add(1i32.wrapping_shl(bits) / 2).wrapping_shr(bits);
+        if colour {
+            average::<2, 3>(&line, &mut made, near, 1);
+        } else {
+            average::<3, 3>(&line, &mut made, near, 0);
+        }
+    }
+    if is_any(wide) {
+        average::<6, 4>(&line, &mut made, wide, 1);
+    }
+    for (made, line) in made.iter_mut().zip(&line) {
+        // (Where it is not to be filtered it stays as it was.)
+        for ((v, old), so) in made.iter_mut().zip(line).zip(so) {
+            *v = *v & so | old & !so;
+        }
+    }
+    let made = made.get(first..).and_then(<[Four]>::first_chunk::<N>);
+    let made = made.copied().unwrap_or([[0; 4]; N]);
+    let sample = |v: i32| u16::try_from(v).unwrap_or(0);
+    if along == 1 {
+        for (i, own) in (0..N).zip(made) {
+            let row = all.get_mut(start.wrapping_add(i.wrapping_mul(step))..).unwrap_or_default();
+            if let Some(row) = row.first_chunk_mut::<4>() {
+                *row = own.map(sample);
             }
         }
     } else {
-        let line = far(p1, p0) > limits.line || far(q1, q0) > limits.line;
-        let half = limits.white.wrapping_add(1) / 2;
-        let within = |v: i32| v.max(half.wrapping_neg()).min(half.wrapping_sub(1));
-        let base = if line { within(p1.wrapping_sub(q1)) } else { 0 };
-        let much = within(base.wrapping_add(q0.wrapping_sub(p0).wrapping_mul(3)));
-        let first = within(much.wrapping_add(4)).wrapping_shr(3);
-        let second = within(much.wrapping_add(3)).wrapping_shr(3);
-        let white = |v: i32| v.max(0).min(limits.white);
-        (made[7], made[6]) = (white(q0.wrapping_sub(first)), white(p0.wrapping_add(second)));
-        if !line {
-            let much = first.wrapping_add(1).wrapping_shr(1);
-            (made[8], made[5]) = (white(q1.wrapping_sub(much)), white(p1.wrapping_add(much)));
+        for i in 0..4usize {
+            let row = all.get_mut(start.wrapping_add(i.wrapping_mul(along))..).unwrap_or_default();
+            if let Some(row) = row.first_chunk_mut::<N>() {
+                row.iter_mut().zip(made).for_each(|(slot, own)| *slot = sample(at(&own, i)));
+            }
         }
     }
-    let to = all.get_mut(start..).unwrap_or_default().iter_mut().step_by(step.max(1));
-    for (slot, &v) in to.zip(made.get(used).unwrap_or_default()) {
-        *slot = u16::try_from(v).unwrap_or(0);
+}
+
+/// §7.14.6.4, `N` samples at each side; those that are not so far from the middle count twice. Of 2 to the power of
+/// `BITS`.
+fn average<const N: usize, const BITS: u32>(line: &Line, made: &mut Line, so: Four, twice: usize) {
+    let (first, last) = (6usize.wrapping_sub(N), 7usize.wrapping_add(N));
+    for i in 7usize.wrapping_sub(N)..7usize.wrapping_add(N) {
+        let mut sum = [1i32.wrapping_shl(BITS) / 2; 4];
+        for j in 0..=N.wrapping_mul(2) {
+            let k = i.wrapping_add(j).saturating_sub(N).max(first).min(last);
+            let much = u32::from(j.abs_diff(N) <= twice);
+            let own = line.get(k).copied().unwrap_or_default();
+            sum = each(sum, own, |sum, v| sum.wrapping_add(v.wrapping_shl(much)));
+        }
+        if let Some(slots) = made.get_mut(i) {
+            for ((slot, sum), so) in slots.iter_mut().zip(sum).zip(so) {
+                *slot = sum.wrapping_shr(BITS) & so | *slot & !so;
+            }
+        }
     }
+}
+
+/// §7.14.6.3: only the two samples at each side; `next` is how far they are from each other.
+fn narrow(line: &Line, made: &mut Line, next: Four, limits: Limits) {
+    let [_, _, _, _, _, p1, p0, q0, q1, ..] = *line;
+    let is_line = where_so(next, |v| v > limits.line);
+    let half = limits.white.wrapping_add(1) / 2;
+    let within = |v: i32| v.max(half.wrapping_neg()).min(half.wrapping_sub(1));
+    let white = |v: i32| v.max(0).min(limits.white);
+    let base = both(each(p1, q1, |p, q| within(p.wrapping_sub(q))), is_line);
+    let step = each(q0, p0, |q, p| q.wrapping_sub(p).wrapping_mul(3));
+    let much = each(base, step, |base, step| within(base.wrapping_add(step)));
+    let first = much.map(|v| within(v.wrapping_add(4)).wrapping_shr(3));
+    let second = much.map(|v| within(v.wrapping_add(3)).wrapping_shr(3));
+    let less = each(first, is_line, |v, line| v.wrapping_add(1).wrapping_shr(1) & !line);
+    made[5] = each(p1, less, |v, much| white(v.wrapping_add(much)));
+    made[6] = each(p0, second, |v, much| white(v.wrapping_add(much)));
+    made[7] = each(q0, first, |v, much| white(v.wrapping_sub(much)));
+    made[8] = each(q1, less, |v, much| white(v.wrapping_sub(much)));
 }

@@ -11,16 +11,17 @@ use crate::tables::{
     DEFAULT_SCAN_4X4, DEFAULT_SCAN_4X8, DEFAULT_SCAN_4X16, DEFAULT_SCAN_8X4, DEFAULT_SCAN_8X8,
     DEFAULT_SCAN_8X16, DEFAULT_SCAN_8X32, DEFAULT_SCAN_16X4, DEFAULT_SCAN_16X8, DEFAULT_SCAN_16X16,
     DEFAULT_SCAN_16X32, DEFAULT_SCAN_32X8, DEFAULT_SCAN_32X16, DEFAULT_SCAN_32X32,
-    FILTER_INTRA_MODE_TO_INTRA_DIR, INTRA_MODE_CONTEXT, MAG_REF_OFFSET_WITH_TX_CLASS, MAX_TX_DEPTH,
-    MAX_TX_SIZE_RECT, MCOL_SCAN_4X4, MCOL_SCAN_4X8, MCOL_SCAN_4X16, MCOL_SCAN_8X4, MCOL_SCAN_8X8,
-    MCOL_SCAN_8X16, MCOL_SCAN_16X4, MCOL_SCAN_16X8, MCOL_SCAN_16X16, MODE_TO_TXFM, MROW_SCAN_4X4,
-    MROW_SCAN_4X8, MROW_SCAN_4X16, MROW_SCAN_8X4, MROW_SCAN_8X8, MROW_SCAN_8X16, MROW_SCAN_16X4,
-    MROW_SCAN_16X8, MROW_SCAN_16X16, PALETTE_COLOR_CONTEXT, PARTITION_SUBSIZE, QM_OFFSET,
-    SGR_PARAMS, SIG_REF_DIFF_OFFSET, SPLIT_TX_SIZE, SUBSAMPLED_SIZE, TX_SIZE_SQR, TX_SIZE_SQR_UP,
-    TX_TYPE_IN_SET_INTER, TX_TYPE_IN_SET_INTRA, TX_TYPE_INTER_INV_SET1, TX_TYPE_INTER_INV_SET2,
-    TX_TYPE_INTER_INV_SET3, TX_TYPE_INTRA_INV_SET1, TX_TYPE_INTRA_INV_SET2, WIENER_TAPS_K,
-    WIENER_TAPS_MAX, WIENER_TAPS_MIN,
+    FILTER_INTRA_MODE_TO_INTRA_DIR, INTRA_MODE_CONTEXT, MAX_TX_DEPTH, MAX_TX_SIZE_RECT,
+    MCOL_SCAN_4X4, MCOL_SCAN_4X8, MCOL_SCAN_4X16, MCOL_SCAN_8X4, MCOL_SCAN_8X8, MCOL_SCAN_8X16,
+    MCOL_SCAN_16X4, MCOL_SCAN_16X8, MCOL_SCAN_16X16, MODE_TO_TXFM, MROW_SCAN_4X4, MROW_SCAN_4X8,
+    MROW_SCAN_4X16, MROW_SCAN_8X4, MROW_SCAN_8X8, MROW_SCAN_8X16, MROW_SCAN_16X4, MROW_SCAN_16X8,
+    MROW_SCAN_16X16, PALETTE_COLOR_CONTEXT, PARTITION_SUBSIZE, QM_OFFSET, SGR_PARAMS,
+    SPLIT_TX_SIZE, SUBSAMPLED_SIZE, TX_SIZE_SQR, TX_SIZE_SQR_UP, TX_TYPE_IN_SET_INTER,
+    TX_TYPE_IN_SET_INTRA, TX_TYPE_INTER_INV_SET1, TX_TYPE_INTER_INV_SET2, TX_TYPE_INTER_INV_SET3,
+    TX_TYPE_INTRA_INV_SET1, TX_TYPE_INTRA_INV_SET2, WIENER_TAPS_K, WIENER_TAPS_MAX,
+    WIENER_TAPS_MIN,
 };
+use crate::transform::{COLUMN, Numbers};
 use crate::{Error, many};
 
 /// Sizes of blocks, transforms, predictions and kinds of transforms, by the numbers the specification has.
@@ -39,6 +40,12 @@ pub(crate) const IDENTITY: u8 = 9;
 /// How fine each step is, for 15 levels, light and colours, made by tools/reference/av1-tables.py; after a 0, so that
 /// the file is seen to be no text.
 static MATRICES: &[u8] = include_bytes!("matrices.bin");
+
+/// Of the sizes of numbers a row has room for 32, and for four more that are always 0, as there are four more rows; so
+/// many are looked at from any one on. All are 0 between two transforms.
+const SIZE_ROW: usize = 36;
+const SIZES: usize = SIZE_ROW * SIZE_ROW;
+const SIZES_AROUND: usize = 4 * SIZE_ROW + 1;
 
 /// Columns and rows of a block, in fours of samples, as powers of two.
 const BLOCK_SIDES: [(u8, u8); 22] = [
@@ -290,8 +297,11 @@ pub(crate) struct Tile<'t> {
     guided: [[i8; 2]; 3],
     /// For each pixel of a block which colour of its palette it has: of light, and of colours.
     pub(crate) indices: [Vec<u8>; 2],
-    /// A transform's numbers.
-    pub(crate) numbers: Vec<i32>,
+    /// A transform's numbers; and how large each is, without its sign, as others are told by it, with some room.
+    pub(crate) numbers: Numbers,
+    sizes: Vec<u8>,
+    /// Those that are not 0, the last first: where each is, and how large, as far as that is told at first.
+    some: Vec<(u16, u8)>,
     /// Which fours of samples of a square of 128 and around it are there, a bit for each, the row and the column before
     /// the first being there too.
     done: [[u64; 34]; 3],
@@ -308,6 +318,37 @@ pub(crate) fn sort<T>(all: &mut [T], is_before: impl Fn(&T, &T) -> bool) {
                 Some([a, b]) if is_before(b, a) => std::mem::swap(a, b),
                 _ => break,
             }
+        }
+    }
+}
+
+/// How fine the steps of a transform's numbers are.
+#[derive(Clone, Copy)]
+struct Steps {
+    first: u32,
+    others: u32,
+    /// How much finer or not each is, of 32.
+    matrix: Option<&'static [u8]>,
+    /// Bits that are cut off.
+    shift: u32,
+    /// The least a number may be, without its sign, and one more than the most.
+    most: i32,
+}
+
+impl Steps {
+    /// The number at a place, from how many steps it is, and whether it is less than nothing.
+    fn number(self, much: u32, less: bool, place: usize) -> i32 {
+        let mut step = if place == 0 { self.first } else { self.others };
+        if let Some(matrix) = self.matrix {
+            let own: u8 = at(matrix, place);
+            step = step.wrapping_mul(own.into()).wrapping_add(16).wrapping_shr(5);
+        }
+        // (Only the lowest 24 bits count, so it does not matter that it goes round.)
+        let v = (much.wrapping_mul(step) & 0xFF_FFFF).wrapping_shr(self.shift).cast_signed();
+        if less {
+            v.wrapping_neg().max(self.most.wrapping_neg())
+        } else {
+            v.min(self.most.wrapping_sub(1))
         }
     }
 }
@@ -349,7 +390,9 @@ impl<'t> Tile<'t> {
             wiener: [[[3, -7, 15]; 2]; 3],
             guided: [[-32, 31]; 3],
             indices: [many(64 * 64, 0)?, many(64 * 64, 0)?],
-            numbers: many(1024, 0)?,
+            numbers: Numbers::new()?,
+            sizes: many(SIZES, 0)?,
+            some: many(COLUMN * COLUMN + 1, (0, 0))?,
             done: [[0; 34]; 3],
             ends: (0, 0),
             broken: false,
@@ -502,7 +545,7 @@ impl<'t> Tile<'t> {
         };
         let code = code.unwrap_or_default();
         if rows && cols {
-            return self.symbols.read(code);
+            return self.symbols.read_some(code);
         }
         // All ways that split it along the edge there is, together.
         let alone = |which: usize| {
@@ -763,13 +806,13 @@ impl<'t> Tile<'t> {
 
     /// A change as it is stored: up to 2, or how many bits it has, and they.
     fn change(symbols: &mut Symbols<'_>, code: &mut [u16]) -> i32 {
-        let mut much = u32::from(symbols.read(code));
+        let mut much = u32::from(symbols.read_some(code));
         if much == 3 {
             let bits = symbols.bits(3).wrapping_add(1);
             much = symbols.bits(bits).wrapping_add(1u32.wrapping_shl(bits)).wrapping_add(1);
         }
         let much = much.cast_signed();
-        if much > 0 && symbols.bits(1) == 1 { much.wrapping_neg() } else { much }
+        if much > 0 && symbols.bit() { much.wrapping_neg() } else { much }
     }
 
     /// `read_delta_qindex`, `read_delta_lf` (§5.11.12, §5.11.13).
@@ -830,7 +873,7 @@ impl<'t> Tile<'t> {
                 own.palettes[1] = count.wrapping_add(2);
                 own.colours[1] = self.palette(own, 1, (above, before));
                 let count = usize::from(own.palettes[1]);
-                let near = self.symbols.bits(1) == 1;
+                let near = self.symbols.bit();
                 let bits = if near {
                     depth.wrapping_sub(4).wrapping_add(self.symbols.bits(2))
                 } else {
@@ -841,7 +884,7 @@ impl<'t> Tile<'t> {
                 for (i, slot) in own.colours[2].iter_mut().enumerate().take(count) {
                     if near && i > 0 {
                         let far = self.symbols.bits(bits).cast_signed();
-                        let less = far > 0 && self.symbols.bits(1) == 1;
+                        let less = far > 0 && self.symbols.bit();
                         // (It goes round at the end.)
                         last =
                             last.wrapping_add(if less { far.wrapping_neg() } else { far }) & mask;
@@ -917,7 +960,7 @@ impl<'t> Tile<'t> {
                 continue;
             }
             last = Some(v);
-            if self.symbols.bits(1) == 1 {
+            if self.symbols.bit() {
                 if let Some(slot) = out.get_mut(known) {
                     *slot = v;
                 }
@@ -997,7 +1040,7 @@ impl<'t> Tile<'t> {
                         let len = usize::from(count).wrapping_add(1);
                         let code =
                             codes.get_mut(usize::from(context)).and_then(|own| own.get_mut(..len));
-                        let v = at(&order, code.map_or(0, |code| self.symbols.read(code)));
+                        let v = at(&order, code.map_or(0, |code| self.symbols.read_some(code)));
                         if let Some(slot) = map.get_mut(row.wrapping_mul(wide).wrapping_add(col)) {
                             *slot = v;
                         }
@@ -1056,7 +1099,7 @@ impl<'t> Tile<'t> {
                     2 => codes.depth16.get_mut(which).map(|own| &mut own[..]),
                     _ => codes.depth8.get_mut(which).map(|own| &mut own[..]),
                 };
-                for _ in 0..times.map_or(0, |code| self.symbols.read(code)) {
+                for _ in 0..times.map_or(0, |code| self.symbols.read_some(code)) {
                     own.tx = at(&SPLIT_TX_SIZE, own.tx);
                 }
             }
@@ -1229,9 +1272,12 @@ impl<'t> Tile<'t> {
             self.predict(own, plane, (col, row), tx, (own_row, own_col));
         }
         if !own.skip {
-            let (count, kind) = self.coefficients(own, plane, (col, row), tx);
-            if count > 0 {
-                self.rebuild(own, plane, (col, row), (tx, kind));
+            let found = self.coefficients(own, plane, (col, row), tx);
+            let depth = self.sequence.format.depth;
+            if let (Some(kind), Some(plane)) = (found, self.planes.get_mut(plane)) {
+                let stride = plane.stride;
+                let out = plane.from(size(col).wrapping_mul(4), size(row).wrapping_mul(4));
+                self.numbers.add((tx, kind, own.exact), out, stride, depth);
             }
         }
         let bits = 1u64.wrapping_shl(wide).wrapping_sub(1).wrapping_shl(own_col);
@@ -1343,8 +1389,8 @@ impl<'t> Tile<'t> {
                 )
     }
 
-    /// §7.12.3: steps, transform, and what is left added.
-    fn rebuild(&mut self, own: &Block, plane: usize, (col, row): (u32, u32), (tx, kind): (u8, u8)) {
+    /// §7.12.3: how fine the steps of a transform are.
+    fn steps(&self, own: &Block, plane: usize, (tx, kind): (u8, u8)) -> Steps {
         let depth = self.sequence.format.depth;
         let frame = self.frame;
         let step = if frame.step_changes.is_some() { self.step } else { frame.step };
@@ -1354,9 +1400,8 @@ impl<'t> Tile<'t> {
         let steps = frame.steps.get(plane).copied().unwrap_or_default();
         let look = |all: &[[u16; 256]; 3], more: i32| {
             let which = usize::try_from(step.wrapping_add(more).clamp(0, 255)).unwrap_or(0);
-            i64::from(at(&at_row(all, usize::from(depth.wrapping_sub(8) / 2)), which))
+            u32::from(at(&at_row(all, usize::from(depth.wrapping_sub(8) / 2)), which))
         };
-        let (first, others) = (look(&DC_QLOOKUP, steps.first), look(&AC_QLOOKUP, steps.others));
         let level = frame.matrices.map_or(15, |own| at(&own, plane));
         let matrix = (level < 15 && kind < IDENTITY && !own.exact).then(|| {
             let which = usize::from(level).wrapping_mul(2).wrapping_add(usize::from(plane > 0));
@@ -1364,31 +1409,17 @@ impl<'t> Tile<'t> {
                 which.wrapping_mul(3344).wrapping_add(usize::from(at::<u16>(&QM_OFFSET, tx)));
             MATRICES.get(from.wrapping_add(1)..).unwrap_or_default()
         });
-        let shift = match tx {
-            3 | 9 | 10 | 17 | 18 => 1u32,
-            4 | 11 | 12 => 2,
-            _ => 0,
-        };
-        let most = 1i64.wrapping_shl(u32::from(depth).wrapping_add(7));
-        for (i, slot) in self.numbers.iter_mut().enumerate() {
-            if *slot == 0 {
-                continue;
-            }
-            let mut step = if i == 0 { first } else { others };
-            if let Some(matrix) = matrix {
-                step =
-                    step.wrapping_mul(at::<u8>(matrix, i).into()).wrapping_add(16).wrapping_shr(5);
-            }
-            let v = i64::from(*slot).wrapping_mul(step);
-            let size = (v.wrapping_abs() & 0xFF_FFFF).wrapping_shr(shift);
-            let v = if v < 0 { size.wrapping_neg() } else { size };
-            *slot =
-                i32::try_from(v.max(most.wrapping_neg()).min(most.wrapping_sub(1))).unwrap_or(0);
+        Steps {
+            first: look(&DC_QLOOKUP, steps.first),
+            others: look(&AC_QLOOKUP, steps.others),
+            matrix,
+            shift: match tx {
+                3 | 9 | 10 | 17 | 18 => 1,
+                4 | 11 | 12 => 2,
+                _ => 0,
+            },
+            most: 1i32.wrapping_shl(u32::from(depth).wrapping_add(7)),
         }
-        let Some(plane) = self.planes.get_mut(plane) else { return };
-        let stride = plane.stride;
-        let out = plane.from(size(col).wrapping_mul(4), size(row).wrapping_mul(4));
-        crate::transform::add(&mut self.numbers, (tx, kind, own.exact), out, stride, depth);
     }
 
     /// `get_tx_set` and what follows from it (§5.11.40, §5.11.47, §5.11.48).
@@ -1464,14 +1495,14 @@ impl<'t> Tile<'t> {
         i32::from(self.frame.step).wrapping_add(more.and_then(|own| own[0]).unwrap_or(0))
     }
 
-    /// `coeffs` (§5.11.39): a transform's numbers; how many there are, up to the last that is not 0, and its kind.
+    /// `coeffs` (§5.11.39): takes a transform's numbers; and its kind, if there are any.
     fn coefficients(
         &mut self,
         own: &Block,
         plane: usize,
         (col, row): (u32, u32),
         tx: u8,
-    ) -> (usize, u8) {
+    ) -> Option<u8> {
         let (wide, high) = tx_fours(tx);
         let (x, y) = self.halved(plane);
         let across = size(self.map.across.wrapping_shr(x).saturating_sub(col).min(wide));
@@ -1499,14 +1530,15 @@ impl<'t> Tile<'t> {
         };
         let code = self.codes.all_zero.get_mut(group).and_then(|own| own.get_mut(nothing));
         let mut trace = Trace::default();
-        let mut found = (0, 0);
+        let mut found = None;
         if !code.is_some_and(|code| self.symbols.yes(code)) {
             let kind = self.kind(own, plane, place, tx);
-            let count = self.numbers(tx, (group, colour), kind, sign, &mut trace);
-            found = (count, kind);
+            let steps = self.steps(own, plane, (tx, kind));
+            trace = self.numbers((tx, kind), (group, colour), sign, steps);
+            found = Some(kind);
         }
         if own.copied && plane == 0 {
-            self.map.each((place.1, place.0), (wide, high), |cell| cell.kind = found.1);
+            self.map.each((place.1, place.0), (wide, high), |cell| cell.kind = found.unwrap_or(0));
         }
         let fill = |all: Option<&mut [Trace]>, count: u32| {
             all.unwrap_or_default().iter_mut().take(size(count)).for_each(|slot| *slot = trace);
@@ -1557,12 +1589,11 @@ impl<'t> Tile<'t> {
     #[expect(clippy::too_many_lines, reason = "one loop back and one forth, with all they need")]
     fn numbers(
         &mut self,
-        tx: u8,
+        (tx, kind): (u8, u8),
         (group, colour): (usize, usize),
-        kind: u8,
         sign: usize,
-        trace: &mut Trace,
-    ) -> usize {
+        steps: Steps,
+    ) -> Trace {
         // Which way numbers follow each other: both, across, or down.
         let class = match kind {
             10 | 12 | 14 => 2usize,
@@ -1605,23 +1636,26 @@ impl<'t> Tile<'t> {
             end = size(1u32.wrapping_shl(bits).wrapping_add(more).wrapping_add(1));
         }
         let end = end.min(scan.len());
-        // (The transform leaves them all 0.)
-        let numbers = &mut self.numbers[..];
-        let near = SIG_REF_DIFF_OFFSET.get(class).copied().unwrap_or_default();
-        let nearer = MAG_REF_OFFSET_WITH_TX_CLASS.get(class).copied().unwrap_or_default();
         let places = COEFF_BASE_CTX_OFFSET.get(usize::from(tx)).copied().unwrap_or_default();
-        for i in (0..end).rev() {
-            let pos = usize::from(at(scan, i));
+        let (Some(last), Some(base), Some(more)) = (
+            codes.base_end.get_mut(group).and_then(|own| own.get_mut(colour)),
+            codes.base.get_mut(group).and_then(|own| own.get_mut(colour)),
+            codes.more.get_mut(group.min(3)).and_then(|own| own.get_mut(colour)),
+        ) else {
+            return Trace::default();
+        };
+        let order = scan.get(..end).unwrap_or_default();
+        let mut count = 0usize;
+        for (i, &pos) in (0..end).zip(order).rev() {
+            let pos = usize::from(pos);
             let (row, col) = (pos.wrapping_shr(shift), pos & wide.wrapping_sub(1));
-            let value = |numbers: &[i32], [down, across]: [i8; 2]| {
-                let (row, col) =
-                    (row.wrapping_add_signed(down.into()), col.wrapping_add_signed(across.into()));
-                if row < high && col < wide {
-                    at(numbers, row.wrapping_shl(shift) | col)
-                } else {
-                    0
-                }
+            let own_place = row.wrapping_mul(SIZE_ROW).wrapping_add(col);
+            // (What is outside of the transform has none, and there is always so much after a place.)
+            let Some(around) = self.sizes.get_mut(own_place..).and_then(<[u8]>::first_chunk_mut)
+            else {
+                break;
             };
+            let (near, nearer) = around_sizes(around, class);
             let mut level;
             if i.wrapping_add(1) == end {
                 let all = high.wrapping_shl(shift);
@@ -1631,16 +1665,9 @@ impl<'t> Tile<'t> {
                     _ if i <= all / 4 => 2,
                     _ => 3usize,
                 };
-                let code = codes.base_end.get_mut(group).and_then(|own| own.get_mut(colour));
-                level = code
-                    .and_then(|own| own.get_mut(which))
-                    .map_or(0, |code| symbols.read(code))
-                    .wrapping_add(1);
+                level = last.get_mut(which).map_or(0, |code| symbols.read(code)).wrapping_add(1);
             } else {
-                let sum = near
-                    .iter()
-                    .fold(0i32, |sum, &far| sum.wrapping_add(value(numbers, far).min(3)));
-                let own = usize::try_from(sum.wrapping_add(1) / 2).unwrap_or(0).min(4);
+                let own = usize::from(near.wrapping_add(1) / 2).min(4);
                 let which = if class > 0 {
                     let line = if class == 2 { row } else { col };
                     own.wrapping_add(usize::from(at::<u8>(&COEFF_BASE_POS_CTX_OFFSET, line.min(2))))
@@ -1649,15 +1676,10 @@ impl<'t> Tile<'t> {
                 } else {
                     own.wrapping_add(usize::from(at(&at_row(&places, row.min(4)), col.min(4))))
                 };
-                let code = codes.base.get_mut(group).and_then(|own| own.get_mut(colour));
-                level =
-                    code.and_then(|own| own.get_mut(which)).map_or(0, |code| symbols.read(code));
+                level = base.get_mut(which).map_or(0, |code| symbols.read(code));
             }
             if level > 2 {
-                let sum = nearer
-                    .iter()
-                    .fold(0i32, |sum, &far| sum.wrapping_add(value(numbers, far).min(15)));
-                let own = usize::try_from(sum.wrapping_add(1) / 2).unwrap_or(0).min(6);
+                let own = usize::from(nearer.wrapping_add(1) / 2).min(6);
                 let first = match class {
                     0 => row < 2 && col < 2,
                     1 => col == 0,
@@ -1668,8 +1690,7 @@ impl<'t> Tile<'t> {
                     (_, true) => 7,
                     _ => 14,
                 });
-                let code = codes.more.get_mut(group.min(3)).and_then(|own| own.get_mut(colour));
-                if let Some(code) = code.and_then(|own| own.get_mut(which)) {
+                if let Some(code) = more.get_mut(which) {
                     for _ in 0..4 {
                         let more = symbols.read(code);
                         level = level.wrapping_add(more);
@@ -1679,29 +1700,34 @@ impl<'t> Tile<'t> {
                     }
                 }
             }
-            if let Some(slot) = numbers.get_mut(pos) {
-                *slot = level.into();
+            around[0] = level;
+            if let Some(slot) = self.some.get_mut(count) {
+                *slot = (u16::try_from(pos).unwrap_or(0), level);
             }
+            // (The next takes the place of one that is 0.)
+            count = count.wrapping_add(usize::from(level > 0));
         }
-        let mut much = 0u32;
-        for i in 0..end {
-            let pos = usize::from(at(scan, i));
-            let Some(slot) = numbers.get_mut(pos).filter(|slot| **slot != 0) else { continue };
-            let less = if i == 0 {
+        let mut trace = Trace::default();
+        let (mut much, mut reach) = (0u32, (0usize, 0usize));
+        for &(pos, level) in self.some.get(..count).unwrap_or_default().iter().rev() {
+            let pos = usize::from(pos);
+            let (row, col) = (pos.wrapping_shr(shift), pos & wide.wrapping_sub(1));
+            // (All ways through the numbers begin with the first.)
+            let less = if pos == 0 {
                 let code = codes.first_sign.get_mut(colour).and_then(|own| own.get_mut(sign));
                 code.is_some_and(|code| symbols.yes(code))
             } else {
-                symbols.bits(1) == 1
+                symbols.bit()
             };
-            let mut v = slot.cast_unsigned();
+            let mut v = u32::from(level);
             if v > 14 {
                 // As many bits as there are zeros before them, and one.
                 let mut bits = 0u32;
-                while symbols.bits(1) == 0 {
+                while !symbols.bit() {
                     bits = bits.wrapping_add(1);
                     if bits > 20 {
                         self.broken = true;
-                        return end;
+                        return trace;
                     }
                 }
                 v = 1u32.wrapping_shl(bits).wrapping_add(symbols.bits(bits)).wrapping_add(14);
@@ -1711,10 +1737,17 @@ impl<'t> Tile<'t> {
             }
             let v = v & 0xF_FFFF;
             much = much.saturating_add(v);
-            *slot = if less { v.cast_signed().wrapping_neg() } else { v.cast_signed() };
+            reach = (reach.0.max(row), reach.1.max(col));
+            let which = col.wrapping_mul(COLUMN).wrapping_add(row);
+            if let Some(slot) = self.numbers.all.get_mut(which) {
+                *slot = steps.number(v, less, pos);
+            }
         }
+        self.numbers.reach = (reach.0.wrapping_add(1), reach.1.wrapping_add(1));
+        let used = self.numbers.reach.0.wrapping_mul(SIZE_ROW);
+        self.sizes.get_mut(..used).unwrap_or_default().fill(0);
         trace.much = u8::try_from(much.min(63)).unwrap_or(63);
-        end
+        trace
     }
 
     /// `read_lr` (§5.11.57): the squares whose beginning is in this one.
@@ -1907,6 +1940,22 @@ fn colour_order(map: &[u8], wide: usize, (row, col): (usize, usize), count: u8) 
     let [a, b, c, ..] = scores;
     let hash = a.wrapping_add(b.wrapping_mul(2)).wrapping_add(c.wrapping_mul(2));
     (order, at::<i8>(&PALETTE_COLOR_CONTEXT, hash).cast_unsigned())
+}
+
+/// Sums of the sizes around one that tell how likely its own is, and how likely it is that there is more of it (§8.3.2,
+/// `coeff_base` and `coeff_br`): `class` is which way numbers follow each other.
+fn around_sizes(all: &[u8; SIZES_AROUND], class: usize) -> (u8, u8) {
+    const DOWN: usize = SIZE_ROW;
+    let little = |v: u8| v.min(3);
+    let (right, below) = (all[1], all[DOWN]);
+    let both = little(right).wrapping_add(little(below));
+    let (three, one) = match class {
+        0 => ([all[DOWN + 1], all[2], all[2 * DOWN]], all[DOWN + 1]),
+        1 => ([all[2], all[3], all[4]], all[2]),
+        _ => ([all[2 * DOWN], all[3 * DOWN], all[4 * DOWN]], all[2 * DOWN]),
+    };
+    let near = three.iter().fold(both, |sum, &v| sum.wrapping_add(little(v)));
+    (near, right.wrapping_add(below).wrapping_add(one))
 }
 
 /// In what order the numbers of a transform are stored (§5.11.41).

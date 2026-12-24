@@ -8,6 +8,7 @@ a dependency of a codec crate.
 paranoid-codecs-bench decode <ours|jdec> <1|2|4|8> FILE   a JPEG at a DCT scale
 paranoid-codecs-bench png <ours|crate> FILE               a PNG, expanded as Cartouche asks
 paranoid-codecs-bench gif <ours|crate> FILE               every GIF frame, as RGBA
+paranoid-codecs-bench avif ours FILE                      an AVIF picture to show
 paranoid-codecs-bench synthetic W H SEED                  a photo-like PPM
 paranoid-codecs-bench png-fixture KIND W H SEED           a PNG (rgb, rgba, grey, grey16, palette,
                                                           screenshot, screenshot-palette,

@@ -215,15 +215,6 @@ pub(crate) static COEFF_BASE_CTX_OFFSET: [[[u8; 5]; 5]; 19] = [
 ];
 /// The same where one goes only one way.
 pub(crate) static COEFF_BASE_POS_CTX_OFFSET: [u8; 3] = [26, 31, 36];
-/// Numbers after one (rows and columns) that say how likely it is.
-pub(crate) static SIG_REF_DIFF_OFFSET: [[[i8; 2]; 5]; 3] = [
-    [[0, 1], [1, 0], [1, 1], [0, 2], [2, 0]],
-    [[0, 1], [1, 0], [0, 2], [0, 3], [0, 4]],
-    [[0, 1], [1, 0], [2, 0], [3, 0], [4, 0]],
-];
-/// The same for how much more it is.
-pub(crate) static MAG_REF_OFFSET_WITH_TX_CLASS: [[[i8; 2]; 3]; 3] =
-    [[[0, 1], [1, 0], [1, 1]], [[0, 1], [1, 0], [0, 2]], [[0, 1], [1, 0], [2, 0]]];
 /// How likely a colour is by those around it. (-1: that cannot be.)
 pub(crate) static PALETTE_COLOR_CONTEXT: [i8; 9] = [-1, -1, 0, -1, -1, 4, 3, 2, 1];
 /// The prediction a filter is like.

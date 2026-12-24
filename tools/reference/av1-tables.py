@@ -125,7 +125,7 @@ for name, t, why in [
  ('Tx_Size_Sqr', 'u8', 'The square within a transform.'), ('Tx_Size_Sqr_Up', 'u8', 'The square around it.'), ('Adjusted_Tx_Size', 'u8', 'What of a transform is stored: 32 by 32 at most.'),
  ('Intra_Mode_Context', 'u8', 'Predictions that go together, for how likely the next one is.'),
  ('Coeff_Base_Ctx_Offset', 'u8', 'How likely a number is by where it is, for each transform.'), ('Coeff_Base_Pos_Ctx_Offset', 'u8', 'The same where one goes only one way.'),
- ('Sig_Ref_Diff_Offset', 'i8', 'Numbers after one (rows and columns) that say how likely it is.'), ('Mag_Ref_Offset_With_Tx_Class', 'i8', 'The same for how much more it is.'),
+
  ('Palette_Color_Context', 'i8', 'How likely a colour is by those around it. (-1: that cannot be.)'), ('Filter_Intra_Mode_To_Intra_Dir', 'u8', 'The prediction a filter is like.'),
  ('Wiener_Taps_Min', 'i8', 'The least each of three numbers of a filter is.'), ('Wiener_Taps_Max', 'i8', 'The most.'), ('Wiener_Taps_K', 'u8', 'In how many bits the least steps from one to the next are.'),
  ('Mode_To_Angle', 'u8', 'The direction of each prediction, in degrees.'), ('Dr_Intra_Derivative', 'u16', 'How far a direction goes for each sample, in 64ths, by its angle.'),

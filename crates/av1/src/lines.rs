@@ -7,14 +7,14 @@ use crate::tables::{CDEF_DIRECTIONS, CDEF_UV_DIR};
 use crate::tile::{Map, at, size};
 use crate::{Error, many};
 
-/// What is outside of the frame.
-const NOTHING: u16 = u16::MAX;
+/// What is outside of the frame: far more than any sample, and so far from all that it counts nothing.
+const NOTHING: i16 = 30_000;
 /// How many samples there are around those that are filtered.
 const AROUND: usize = 2;
 
 /// Eight rows of a plane (or four), with two above and below and at each side, as they were before the filter.
 struct Strip {
-    all: Vec<u16>,
+    all: Vec<i16>,
     stride: usize,
     rows: usize,
 }
@@ -49,48 +49,55 @@ impl Strip {
             }
             let from = y.wrapping_mul(plane.stride);
             let own = plane.samples.get(from..).unwrap_or_default();
-            to.iter_mut().zip(own).for_each(|(slot, &v)| *slot = v);
+            // (Samples have 12 bits at most.)
+            to.iter_mut().zip(own).for_each(|(slot, &v)| *slot = v.cast_signed());
         }
     }
 }
 
-/// `constrain`: how much of a difference counts.
-fn part(far: i32, strength: i32, shift: u32) -> i32 {
-    let size = far.wrapping_abs();
-    let much = strength.wrapping_sub(size.wrapping_shr(shift)).max(0).min(size);
-    if far < 0 { much.wrapping_neg() } else { much }
+/// Adds some numbers to those from a place on.
+fn add_at<const N: usize>(sums: &mut [i16; 16], from: usize, all: [i16; N]) {
+    if let Some(own) = sums.get_mut(from..).and_then(<[i16]>::first_chunk_mut::<N>) {
+        own.iter_mut().zip(all).for_each(|(slot, v)| *slot = slot.wrapping_add(v));
+    }
 }
 
 /// §7.15.2: which way lines go in eight by eight samples, and how much they are that.
 fn direction(plane: &Plane, (x, y): (usize, usize), depth: u8) -> (usize, i32) {
     /// What a sum of so many squares is multiplied by, to be as of eight.
     const PARTS: [i32; 9] = [0, 840, 420, 280, 210, 168, 140, 120, 105];
-    let mut sums = [[0i32; 15]; 8];
+    // Sums along each way there is a line: a row is added to all of a kind at once, each time a place or half a place on.
+    let mut sums = [[0i16; 16]; 8];
     let shift = u32::from(depth).wrapping_sub(8);
     for i in 0..8usize {
-        for j in 0..8usize {
-            let v = plane.sample(x.wrapping_add(j), y.wrapping_add(i)).wrapping_shr(shift);
-            let v = i32::from(v).wrapping_sub(128);
-            let places = [
-                i.wrapping_add(j),
-                i.wrapping_add(j / 2),
-                i,
-                i.wrapping_add(3).wrapping_sub(j / 2),
-                i.wrapping_add(7).wrapping_sub(j),
-                j.wrapping_add(3).wrapping_sub(i / 2),
-                j,
-                j.wrapping_add(i / 2),
-            ];
-            for (own, place) in sums.iter_mut().zip(places) {
-                if let Some(slot) = own.get_mut(place) {
-                    *slot = slot.wrapping_add(v);
-                }
-            }
+        let from = y.wrapping_add(i).wrapping_mul(plane.stride).wrapping_add(x);
+        let row = plane.samples.get(from..).and_then(<[u16]>::first_chunk::<8>);
+        let row = row.copied().unwrap_or_default();
+        let row = row.map(|v| v.wrapping_shr(shift).cast_signed().wrapping_sub(128));
+        let (mut back, mut pairs) = (row, [0i16; 4]);
+        back.reverse();
+        for (slot, two) in pairs.iter_mut().zip(row.as_chunks::<2>().0) {
+            *slot = two[0].wrapping_add(two[1]);
         }
+        let mut pairs_back = pairs;
+        pairs_back.reverse();
+        let all = row.iter().fold(0i16, |sum, &v| sum.wrapping_add(v));
+        let half = i / 2;
+        add_at(&mut sums[0], i, row);
+        add_at(&mut sums[1], i, pairs);
+        add_at(&mut sums[2], i, [all]);
+        add_at(&mut sums[3], i, pairs_back);
+        add_at(&mut sums[4], i, back);
+        add_at(&mut sums[5], 3usize.wrapping_sub(half), row);
+        add_at(&mut sums[6], 0, row);
+        add_at(&mut sums[7], half, row);
     }
     let mut much = [0i32; 8];
     for (which, (slot, sums)) in (0..8usize).zip(much.iter_mut().zip(&sums)) {
-        let square = |i: usize| at::<i32>(sums, i).wrapping_mul(at(sums, i));
+        let square = |i: usize| {
+            let v = i32::from(at::<i16>(sums, i));
+            v.wrapping_mul(v)
+        };
         *slot = match which {
             2 | 6 => (0..8).fold(0i32, |sum, i| sum.wrapping_add(square(i))).wrapping_mul(105),
             0 | 4 => (0..7).fold(square(7).wrapping_mul(105), |sum, i| {
@@ -189,29 +196,38 @@ pub(crate) fn filter(
                     continue;
                 }
                 let from = (place.0.wrapping_shr(x), place.1.wrapping_shr(y));
-                square(
-                    strip,
-                    plane,
-                    from,
-                    8usize.wrapping_shr(x),
-                    (along, across, damping, own_way, shift),
-                );
+                let how = (along, across, damping, own_way, shift);
+                if x == 0 {
+                    square::<8>(strip, plane, from, how);
+                } else {
+                    square::<4>(strip, plane, from, how);
+                }
             }
         }
     }
     Ok(())
 }
 
-/// §7.15.3.
-fn square(
+/// How samples at some places count.
+#[derive(Clone, Copy)]
+struct Count {
+    /// How far from each sample they are.
+    far: isize,
+    much: i16,
+    strength: i16,
+    /// By how much less differences count, as a power of two.
+    less: u32,
+}
+
+/// §7.15.3: `W` samples of each row.
+fn square<const W: usize>(
     strip: &Strip,
     plane: &mut Plane,
     (x, y): (usize, usize),
-    wide: usize,
     (along, across, damping, way, shift): (i32, i32, u32, usize, u32),
 ) {
     // What the two next samples on a line count, and the two on lines at the sides of it.
-    let near = if along.wrapping_shr(shift) & 1 == 1 { [3, 3] } else { [4, 2i32] };
+    let near = if along.wrapping_shr(shift) & 1 == 1 { [3, 3] } else { [4, 2i16] };
     let less = |strength: i32| damping.saturating_sub(strength.checked_ilog2().unwrap_or(0));
     let (along_less, across_less) = (less(along), less(across));
     let far = |way: usize, k: usize| {
@@ -219,40 +235,68 @@ fn square(
             CDEF_DIRECTIONS.get(way & 7).and_then(|own| own.get(k)).copied().unwrap_or_default();
         isize::from(down).wrapping_mul(strip.stride.cast_signed()).wrapping_add(over.into())
     };
-    let steps =
-        [0, 1].map(|k| (far(way, k), far(way.wrapping_add(6), k), far(way.wrapping_add(2), k)));
-    for (i, row) in (0..strip.rows).zip(plane.rows(x, y, wide)) {
-        let from =
+    let small = |strength: i32| i16::try_from(strength).unwrap_or(0);
+    let on_line = |k: usize, much: i16| Count {
+        far: far(way, k),
+        much,
+        strength: small(along),
+        less: along_less,
+    };
+    let beside = |way: usize, k: usize, much: i16| Count {
+        far: far(way, k),
+        much,
+        strength: small(across),
+        less: across_less,
+    };
+    let (before, after) = (way.wrapping_add(6), way.wrapping_add(2));
+    let counts = [
+        on_line(0, near[0]),
+        on_line(1, near[1]),
+        beside(before, 0, 2),
+        beside(before, 1, 1),
+        beside(after, 0, 2),
+        beside(after, 1, 1),
+    ];
+    // (Where one of the two does nothing its samples need not be looked at: what is made of the others is never out of
+    // their bounds.)
+    let used = match (along > 0, across > 0) {
+        (true, false) => 0..2,
+        (false, _) => 2..6,
+        _ => 0..6,
+    };
+    let counts = counts.get(used).unwrap_or_default();
+    for (i, row) in (0..strip.rows).zip(plane.rows(x, y, W)) {
+        let place =
             i.wrapping_add(AROUND).wrapping_mul(strip.stride).wrapping_add(x).wrapping_add(AROUND);
-        for (j, slot) in (0..usize::MAX).zip(row) {
-            let place = from.wrapping_add(j);
-            let own = i32::from(at::<u16>(&strip.all, place));
-            let (mut sum, mut least, mut most) = (0i32, own, own);
-            let mut add = |far: isize, much: i32, strength: i32, less: u32| {
-                for place in
-                    [place.wrapping_add_signed(far), place.wrapping_add_signed(far.wrapping_neg())]
-                {
-                    let v: u16 = at(&strip.all, place);
-                    if v != NOTHING {
-                        let v = i32::from(v);
-                        (least, most) = (least.min(v), most.max(v));
-                        if strength > 0 {
-                            sum = sum.wrapping_add(
-                                part(v.wrapping_sub(own), strength, less).wrapping_mul(much),
-                            );
-                        }
-                    }
+        let line = |far: isize| -> [i16; W] {
+            let from = strip.all.get(place.wrapping_add_signed(far)..).unwrap_or_default();
+            from.first_chunk().copied().unwrap_or([NOTHING; W])
+        };
+        let own = line(0);
+        let (mut sums, mut least, mut most) = ([0i16; W], own, own);
+        for count in counts {
+            for line in [line(count.far), line(count.far.wrapping_neg())] {
+                for ((sum, &own), &v) in sums.iter_mut().zip(&own).zip(&line) {
+                    let far = v.wrapping_sub(own);
+                    let size = far.wrapping_abs();
+                    let much = count.strength.wrapping_sub(size.wrapping_shr(count.less));
+                    let much = much.max(0).min(size);
+                    let much = if far < 0 { much.wrapping_neg() } else { much };
+                    *sum = sum.wrapping_add(much.wrapping_mul(count.much));
                 }
-            };
-            for (&(line, before, after), (much, less)) in
-                steps.iter().zip(near.into_iter().zip([2, 1]))
-            {
-                add(line, much, along, along_less);
-                add(before, less, across, across_less);
-                add(after, less, across, across_less);
+                least.iter_mut().zip(&line).for_each(|(least, &v)| *least = (*least).min(v));
+                for ((most, &own), &v) in most.iter_mut().zip(&own).zip(&line) {
+                    *most = (*most).max(if v == NOTHING { own } else { v });
+                }
             }
-            let v = sum.wrapping_add(8).wrapping_sub((sum < 0).into()).wrapping_shr(4);
-            *slot = u16::try_from(own.wrapping_add(v).max(least).min(most)).unwrap_or(0);
+        }
+        let bounds = least.iter().zip(&most);
+        for (((slot, &own), &sum), (&least, &most)) in
+            row.iter_mut().zip(&own).zip(&sums).zip(bounds)
+        {
+            // (Rounded from nothing, both ways.)
+            let v = sum.wrapping_add(8).wrapping_add(sum.wrapping_shr(15)).wrapping_shr(4);
+            *slot = own.wrapping_add(v).max(least).min(most).cast_unsigned();
         }
     }
 }

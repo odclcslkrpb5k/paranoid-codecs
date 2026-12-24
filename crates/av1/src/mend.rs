@@ -2,8 +2,7 @@
 #![expect(
     clippy::similar_names,
     clippy::many_single_char_names,
-    clippy::large_stack_arrays,
-    reason = "a place in a plane; names of the specification; and 38 KB at most, for one square"
+    reason = "a place in a plane; names of the specification"
 )]
 
 use crate::frame::Frame;
@@ -101,13 +100,49 @@ pub(crate) fn stretched(
     Ok(out)
 }
 
-/// A part of a strip with three samples around it.
+/// How many columns are averaged: those of a part and one at each side.
+const AVERAGED: usize = WIDE + 2;
+
+/// A part of a strip with three samples around it, and what is needed on the way.
 struct Part {
-    all: [[u16; WIDE + AROUND * 2]; HIGH + AROUND * 2],
+    /// (Samples have 12 bits at most.)
+    all: [[i16; WIDE + AROUND * 2]; HIGH + AROUND * 2],
     wide: usize,
     high: usize,
     /// Where the part before this one began, if it was mended: its last samples are taken from here, as they were.
     last: Option<usize>,
+    /// Rows that are filtered across; or sums of a few samples next to each other, and of their squares.
+    rows: Vec<[i16; WIDE]>,
+    sums: Vec<[[u32; AVERAGED]; 2]>,
+    /// How flat it is around each sample, of 256, and that much of the average.
+    flat: Vec<[[i32; AVERAGED]; 2]>,
+    /// How flat it is, of 256, by how much there is around.
+    flat_of: [u16; 256],
+    /// What the two averages make of each.
+    made: [Vec<[i32; WIDE]>; 2],
+}
+
+impl Part {
+    fn new() -> Result<Self, Error> {
+        // A share of that and one, but for the first and the last.
+        let mut flat_of = [1u16; 256];
+        for (much, slot) in (0u32..256).zip(&mut flat_of).skip(1) {
+            let own =
+                much.wrapping_mul(256).wrapping_add(much / 2).checked_div(much.wrapping_add(1));
+            *slot = if much == 255 { 256 } else { u16::try_from(own.unwrap_or(0)).unwrap_or(0) };
+        }
+        Ok(Self {
+            all: [[0; WIDE + AROUND * 2]; HIGH + AROUND * 2],
+            wide: 0,
+            high: 0,
+            last: None,
+            rows: many(HIGH + AROUND * 2, [0; WIDE])?,
+            sums: many(HIGH + AROUND * 2, [[0; AVERAGED]; 2])?,
+            flat: many(HIGH + 2, [[0; AVERAGED]; 2])?,
+            flat_of,
+            made: [many(HIGH, [0; WIDE])?, many(HIGH, [0; WIDE])?],
+        })
+    }
 }
 
 /// Mends a plane; `kept` are its rows before the filter along lines.
@@ -118,15 +153,14 @@ pub(crate) fn mend(
     kept: &Kept,
     ((wide, high), halved): ((usize, usize), u32),
     depth: u8,
-) {
+) -> Result<(), Error> {
     let mends = map.mends.get(number).map_or(&[][..], |own| &own[..]);
     let across = size(at(&map.mends_across, number)).max(1);
     let down = mends.len().checked_div(across).unwrap_or(0);
     let shift = at(&frame.mending_size, number);
     let early = EARLY.wrapping_shr(halved);
     let step = HIGH.wrapping_shr(halved);
-    let mut part =
-        Part { all: [[0; WIDE + AROUND * 2]; HIGH + AROUND * 2], wide: 0, high: 0, last: None };
+    let mut part = Part::new()?;
     let mut top = 0usize;
     let mut strip = 0usize;
     while top < high {
@@ -151,10 +185,15 @@ pub(crate) fn mend(
         top = end;
         strip = strip.wrapping_add(1);
     }
+    Ok(())
 }
 
-fn rounded(v: i64, bits: u32) -> i64 {
-    v.wrapping_add(1i64.wrapping_shl(bits) / 2).wrapping_shr(bits)
+/// Adds a line, so many times. (By itself, so that it is done to many at once.)
+#[inline(never)]
+fn add_line(sums: &mut [i32; WIDE], line: &[i16; WIDE], much: i16) {
+    for (sum, &v) in sums.iter_mut().zip(line) {
+        *sum = sum.wrapping_add(i32::from(v).wrapping_mul(much.into()));
+    }
 }
 
 impl Part {
@@ -190,29 +229,35 @@ impl Part {
                     top.wrapping_add(i).saturating_sub(AROUND).max(top).min(end.wrapping_sub(1));
                 plane.samples.get(y.wrapping_mul(plane.stride)..).unwrap_or_default()
             };
-            if before {
-                row.copy_within(step..step.wrapping_add(AROUND), 0);
+            if before && let Some((first, rest)) = row.split_at_mut_checked(step) {
+                // (Its last three are the first three of this one.)
+                first.iter_mut().zip(rest).take(AROUND).for_each(|(slot, v)| *slot = *v);
             }
             let first = if before { AROUND } else { 0 };
-            for (j, slot) in
-                row.iter_mut().enumerate().take(self.wide.wrapping_add(AROUND * 2)).skip(first)
-            {
-                *slot = at(from, left.wrapping_add(j).saturating_sub(AROUND).min(last));
+            let all = self.wide.wrapping_add(AROUND * 2);
+            for (j, slot) in (0..AROUND).zip(row.iter_mut()).skip(first) {
+                *slot = at::<u16>(from, left.wrapping_add(j).saturating_sub(AROUND)).cast_signed();
+            }
+            let own = from.get(left..=last).unwrap_or_default();
+            let edge = own.last().copied().unwrap_or(0);
+            let own = own.iter().copied().chain(std::iter::repeat_n(edge, AROUND));
+            for (slot, v) in row.iter_mut().take(all).skip(AROUND).zip(own) {
+                *slot = v.cast_signed();
             }
         }
     }
 
     /// §7.17.4.
     fn wiener(
-        &self,
+        &mut self,
         plane: &mut Plane,
         (x, y): (usize, usize),
         [down, across]: [[i8; 3]; 2],
         depth: u8,
     ) {
         let taps = |own: [i8; 3]| {
-            let [a, b, c] = own.map(i32::from);
-            let middle = 128i32.wrapping_sub(a.wrapping_add(b).wrapping_add(c).wrapping_mul(2));
+            let [a, b, c] = own.map(i16::from);
+            let middle = 128i16.wrapping_sub(a.wrapping_add(b).wrapping_add(c).wrapping_mul(2));
             [a, b, c, middle, c, b, a]
         };
         let (down, across) = (taps(down), taps(across));
@@ -226,45 +271,46 @@ impl Part {
             .wrapping_sub(1)
             .wrapping_sub(offset);
         let white = 1i32.wrapping_shl(depth).wrapping_sub(1);
-        let mut lines = [[0i32; WIDE]; HIGH + AROUND * 2];
-        for (line, row) in lines.iter_mut().zip(&self.all).take(self.high.wrapping_add(AROUND * 2))
-        {
-            for (slot, own) in line.iter_mut().zip(row.windows(7)).take(self.wide) {
-                let sum = own.iter().zip(across).fold(0i32, |sum, (&v, much)| {
-                    sum.wrapping_add(i32::from(v).wrapping_mul(much))
-                });
-                let sum = sum.wrapping_add(1i32.wrapping_shl(first) / 2).wrapping_shr(first);
-                *slot = sum.max(offset.wrapping_neg()).min(most);
+        let rows = self.high.wrapping_add(AROUND * 2);
+        for (line, row) in self.rows.iter_mut().zip(&self.all).take(rows) {
+            let mut sums = [1i32.wrapping_shl(first) / 2; WIDE];
+            for (j, much) in (0..7usize).zip(across) {
+                if let Some(own) = row.get(j..).and_then(<[i16]>::first_chunk) {
+                    add_line(&mut sums, own, much);
+                }
+            }
+            for (slot, sum) in line.iter_mut().zip(sums) {
+                let v = sum.wrapping_shr(first).max(offset.wrapping_neg()).min(most);
+                *slot = i16::try_from(v).unwrap_or(0);
             }
         }
-        for (row, own) in plane.rows(x, y, self.wide).zip(lines.windows(7)).take(self.high) {
-            for (j, slot) in row.iter_mut().enumerate() {
-                let sum = own.iter().zip(down).fold(0i32, |sum, (line, much)| {
-                    sum.wrapping_add(at::<i32>(line, j).wrapping_mul(much))
-                });
-                let v = sum.wrapping_add(1i32.wrapping_shl(second) / 2).wrapping_shr(second);
-                *slot = u16::try_from(v.max(0).min(white)).unwrap_or(0);
+        for (row, own) in plane.rows(x, y, self.wide).zip(self.rows.windows(7)).take(self.high) {
+            let mut sums = [1i32.wrapping_shl(second) / 2; WIDE];
+            for (line, much) in own.iter().zip(down) {
+                add_line(&mut sums, line, much);
+            }
+            for (slot, sum) in row.iter_mut().zip(sums) {
+                *slot = u16::try_from(sum.wrapping_shr(second).max(0).min(white)).unwrap_or(0);
             }
         }
     }
 
     /// §7.17.2.
     fn guided(
-        &self,
+        &mut self,
         plane: &mut Plane,
         place: (usize, usize),
         (set, much): (u8, [i8; 2]),
         depth: u8,
     ) {
         let [first, first_strength, second, second_strength] = at::<[u16; 4]>(&SGR_PARAMS, set);
-        let mut made = [[[0i32; WIDE]; HIGH]; 2];
-        let [one, two] = &mut made;
         if first > 0 {
-            self.boxes(one, (first.into(), first_strength.into(), true), depth);
+            self.boxes(0, (first.into(), first_strength.into(), true), depth);
         }
         if second > 0 {
-            self.boxes(two, (second.into(), second_strength.into(), false), depth);
+            self.boxes(1, (second.into(), second_strength.into(), false), depth);
         }
+        let [one, two] = &self.made;
         let [w0, w1] = much.map(i32::from);
         let w2 = 128i32.wrapping_sub(w0).wrapping_sub(w1);
         let white = 1i32.wrapping_shl(depth.into()).wrapping_sub(1);
@@ -283,80 +329,100 @@ impl Part {
 
     /// §7.17.3: each sample by the average of a square around it, and by how much there is in that. `odd`: only every
     /// second row of those is used.
-    fn boxes(
-        &self,
-        out: &mut [[i32; WIDE]; HIGH],
-        (reach, strength, odd): (usize, i64, bool),
-        depth: u8,
-    ) {
+    fn boxes(&mut self, which: usize, (reach, strength, odd): (usize, i64, bool), depth: u8) {
         let side = reach.wrapping_mul(2).wrapping_add(1);
-        let count = i64::try_from(side.wrapping_mul(side)).unwrap_or(9);
-        let scale = count.wrapping_mul(count).wrapping_mul(strength);
+        let count = u32::try_from(side.wrapping_mul(side)).unwrap_or(9);
+        let scale = i64::from(count).wrapping_mul(count.into()).wrapping_mul(strength);
         let scale = (1i64 << 20).wrapping_add(scale / 2).checked_div(scale).unwrap_or(0);
-        let one = 4096i64.wrapping_add(count / 2).checked_div(count).unwrap_or(0);
+        let scale = u32::try_from(scale).unwrap_or(0);
+        let one = 4096u32.wrapping_add(count / 2).checked_div(count).unwrap_or(0);
         let shift = u32::from(depth).wrapping_sub(8);
-        // How flat it is around each, and one more on each side: of 256, and that much of the average.
-        let mut flat = [[(0i32, 0i32); WIDE + 2]; HIGH + 2];
-        for (i, line) in (0..self.high.wrapping_add(2)).zip(&mut flat) {
+        // Sums of samples next to each other, in each row there is...
+        let rows = self.high.wrapping_add(AROUND * 2);
+        for ([sums, squares], row) in self.sums.iter_mut().zip(&self.all).take(rows) {
+            (*sums, *squares) = ([0; AVERAGED], [0; AVERAGED]);
+            let own = row.map(|v| i32::from(v).cast_unsigned());
+            let square = row.map(|v| i32::from(v).wrapping_mul(v.into()).cast_unsigned());
+            for j in 0..side {
+                let j = j.wrapping_add(2).wrapping_sub(reach);
+                for (sums, all) in [(&mut *sums, &own), (&mut *squares, &square)] {
+                    if let Some(all) = all.get(j..).and_then(<[u32]>::first_chunk::<AVERAGED>) {
+                        sums.iter_mut().zip(all).for_each(|(sum, &v)| *sum = sum.wrapping_add(v));
+                    }
+                }
+            }
+        }
+        // ... and then of rows. (Of 25 squares of 12 bits: 29 bits.)
+        for (i, [flat, average]) in (0..self.high.wrapping_add(2)).zip(&mut self.flat) {
             if odd && i & 1 == 1 {
                 continue;
             }
-            for (j, slot) in (0..self.wide.wrapping_add(2)).zip(line) {
-                let (mut squares, mut sum) = (0i64, 0i64);
-                let (top, left) =
-                    (i.wrapping_add(2).wrapping_sub(reach), j.wrapping_add(2).wrapping_sub(reach));
-                for row in self.all.iter().skip(top).take(side) {
-                    for &v in row.iter().skip(left).take(side) {
-                        let v = i64::from(v);
-                        squares = squares.wrapping_add(v.wrapping_mul(v));
-                        sum = sum.wrapping_add(v);
-                    }
+            let (mut sums, mut squares) = ([0u32; AVERAGED], [0u32; AVERAGED]);
+            for own in self.sums.iter().skip(i.wrapping_add(2).wrapping_sub(reach)).take(side) {
+                let own = own[0].iter().zip(&own[1]);
+                for ((sum, square), (&a, &b)) in sums.iter_mut().zip(&mut squares).zip(own) {
+                    *sum = sum.wrapping_add(a);
+                    *square = square.wrapping_add(b);
                 }
-                let a = rounded(squares, shift.wrapping_mul(2));
-                let d = rounded(sum, shift);
-                let p = a.wrapping_mul(count).wrapping_sub(d.wrapping_mul(d)).max(0);
-                let z = rounded(p.wrapping_mul(scale), 20);
-                let much = match z {
-                    255.. => 256,
-                    0 => 1,
-                    _ => z
-                        .wrapping_mul(256)
-                        .wrapping_add(z / 2)
-                        .checked_div(z.wrapping_add(1))
-                        .unwrap_or(0),
-                };
-                let b = 256i64.wrapping_sub(much).wrapping_mul(sum).wrapping_mul(one);
-                *slot =
-                    (i32::try_from(much).unwrap_or(0), i32::try_from(rounded(b, 12)).unwrap_or(0));
+            }
+            // How much there is around it, as of 8 bits, and how flat that is.
+            let half = 1u32.wrapping_shl(shift) / 2;
+            let half_square = 1u32.wrapping_shl(shift.wrapping_mul(2)) / 2;
+            for (square, &sum) in squares.iter_mut().zip(&sums) {
+                let a = square.wrapping_add(half_square).wrapping_shr(shift.wrapping_mul(2));
+                let d = sum.wrapping_add(half).wrapping_shr(shift);
+                let much = a.wrapping_mul(count).saturating_sub(d.wrapping_mul(d));
+                *square = much.wrapping_mul(scale).wrapping_add(1 << 19).wrapping_shr(20);
+            }
+            let slots = flat.iter_mut().zip(average);
+            for ((flat, average), (&much, &sum)) in slots.zip(squares.iter().zip(&sums)) {
+                let much = u32::from(at::<u16>(
+                    &self.flat_of,
+                    usize::try_from(much.min(255)).unwrap_or(0),
+                ));
+                *flat = much.cast_signed();
+                // (No more than 32 bits, as there is at least one of the 256.)
+                let own = 256u32.wrapping_sub(much).wrapping_mul(sum).wrapping_mul(one);
+                *average = own.wrapping_add(2048).wrapping_shr(12).cast_signed();
             }
         }
-        for (i, line) in (0..self.high).zip(out) {
-            let bits = if odd && i & 1 == 1 { 8 } else { 9u32 };
-            let own = self
-                .all
-                .get(i.wrapping_add(AROUND))
-                .map_or(&[][..], |own| own.get(AROUND..).unwrap_or_default());
-            for (j, (slot, &v)) in (0..self.wide).zip(line.iter_mut().zip(own)) {
-                let (mut a, mut b) = (0i32, 0i32);
-                for (down, line) in (0..3usize).zip(flat.iter().skip(i)) {
-                    // (Odd rows, counted from the first of the strip, are even here.)
-                    if odd && i.wrapping_add(down) & 1 == 1 {
-                        continue;
-                    }
-                    for (over, &(much, average)) in (0..3usize).zip(line.iter().skip(j)) {
-                        let weight = match (odd, over == 1, down == 1) {
-                            (true, true, _) => 6,
-                            (true, false, _) => 5,
-                            (_, false, false) => 3,
-                            _ => 4,
-                        };
-                        a = a.wrapping_add(much.wrapping_mul(weight));
-                        b = b.wrapping_add(average.wrapping_mul(weight));
-                    }
-                }
-                let v = i64::from(a).wrapping_mul(v.into()).wrapping_add(b.into());
-                *slot = i32::try_from(rounded(v, bits)).unwrap_or(0);
+        let Some(made) = self.made.get_mut(which) else { return };
+        for (i, (line, row)) in
+            (0..self.high).zip(made.iter_mut().zip(self.all.iter().skip(AROUND)))
+        {
+            let around = self.flat.get(i..).unwrap_or_default();
+            let [first, second, third, ..] = around else { continue };
+            let own = row.get(AROUND..).unwrap_or_default();
+            match (odd, i & 1 == 1) {
+                // (Odd rows, counted from the first of the strip, are even here.)
+                (true, false) => weigh::<9>(line, own, [(first, [5, 6]), (third, [5, 6])]),
+                (true, true) => weigh::<8>(line, own, [(second, [5, 6])]),
+                _ => weigh::<9>(line, own, [(first, [3, 4]), (second, [4, 4]), (third, [3, 4])]),
             }
         }
+    }
+}
+
+/// What samples are made with those around them: `rows` are how flat it is, and the average of that much, and what those
+/// at the sides count, and the one in the middle. Of 2 to the power of `BITS`.
+fn weigh<'a, const BITS: u32>(
+    line: &mut [i32; WIDE],
+    own: &[i16],
+    rows: impl IntoIterator<Item = (&'a [[i32; AVERAGED]; 2], [i32; 2])>,
+) {
+    let (mut flat, mut average) = ([0i32; WIDE], [0i32; WIDE]);
+    for ([one, two], [side, middle]) in rows {
+        for (sums, all) in [(&mut flat, one), (&mut average, two)] {
+            let places = all.iter().zip(all.iter().skip(1)).zip(all.iter().skip(2));
+            for (sum, ((&a, &b), &c)) in sums.iter_mut().zip(places) {
+                let sides = a.wrapping_add(c).wrapping_mul(side);
+                *sum = sum.wrapping_add(sides).wrapping_add(b.wrapping_mul(middle));
+            }
+        }
+    }
+    for ((slot, &v), (flat, average)) in line.iter_mut().zip(own).zip(flat.into_iter().zip(average))
+    {
+        let v = flat.wrapping_mul(v.into()).wrapping_add(average);
+        *slot = v.wrapping_add(1i32.wrapping_shl(BITS) / 2).wrapping_shr(BITS);
     }
 }

@@ -268,7 +268,7 @@ fn finish(stored: &Stored<'_>, map: &Map, planes: &mut [Plane; 3]) -> Result<(),
         }
         if let Some(kept) = kept {
             let halved = u32::from(number > 0 && halved.1);
-            mend::mend(frame, map, (plane, number), kept, ((wide, high), halved), depth);
+            mend::mend(frame, map, (plane, number), kept, ((wide, high), halved), depth)?;
         }
     }
     if let Some(grain) = &frame.grain {

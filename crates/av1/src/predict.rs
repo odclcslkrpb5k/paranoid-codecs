@@ -25,12 +25,22 @@ impl Plane {
     /// Its first so many columns and rows, without what is after them.
     pub(crate) fn cut(mut self, wide: usize, high: usize) -> Vec<u16> {
         if self.stride > wide {
-            let mut col = 0usize;
-            self.samples.retain(|_| {
-                let kept = col < wide;
-                col = if col.wrapping_add(1) < self.stride { col.wrapping_add(1) } else { 0 };
-                kept
-            });
+            for row in 1..high {
+                let (to, from) = (row.wrapping_mul(wide), row.wrapping_mul(self.stride));
+                if let Some((first, last)) = self.samples.split_at_mut_checked(from)
+                    && let Some(slots) = first.get_mut(to..to.wrapping_add(wide))
+                {
+                    slots.iter_mut().zip(last).for_each(|(slot, v)| *slot = *v);
+                    continue;
+                }
+                // (The first rows are partly where they are to be.)
+                for i in 0..wide {
+                    let v = at(&self.samples, from.wrapping_add(i));
+                    if let Some(slot) = self.samples.get_mut(to.wrapping_add(i)) {
+                        *slot = v;
+                    }
+                }
+            }
         }
         self.samples.truncate(wide.saturating_mul(high));
         self.samples
@@ -77,22 +87,37 @@ pub(crate) struct Way {
 
 /// Samples along an edge; the first is the corner's, or the one before that when there are twice as many.
 struct Edge {
-    all: [i32; 288],
+    all: [i16; ALL],
 }
+
+/// The most there are: 64 at each side, and some room before and after them.
+const ALL: usize = FIRST + 128 + 16;
 
 /// Where the first after the corner is.
 const FIRST: usize = 16;
 
 impl Edge {
     fn get(&self, i: isize) -> i32 {
-        at(&self.all, FIRST.wrapping_add_signed(i))
+        at::<i16>(&self.all, FIRST.wrapping_add_signed(i)).into()
     }
 
     fn corner(&self) -> i32 {
         self.get(-1)
     }
 
-    fn after(&self) -> &[i32] {
+    /// Takes a run of samples, and the last of it again up to a length.
+    fn take(&mut self, count: usize, run: impl Iterator<Item = u16>) {
+        let mut last = 0i16;
+        let mut slots = self.all.iter_mut().skip(FIRST).take(count);
+        for (v, slot) in run.zip(slots.by_ref()) {
+            // (Samples have 12 bits at most.)
+            last = v.cast_signed();
+            *slot = last;
+        }
+        slots.for_each(|slot| *slot = last);
+    }
+
+    fn after(&self) -> &[i16] {
         self.all.get(FIRST..).unwrap_or_default()
     }
 
@@ -107,10 +132,11 @@ impl Edge {
         for i in 1..count {
             let sum = kernel.iter().enumerate().fold(0i32, |sum, (j, &much)| {
                 let k = i.wrapping_add(j).saturating_sub(2).min(count.wrapping_sub(1));
-                sum.wrapping_add(i32::from(much).wrapping_mul(at(&copy, from.wrapping_add(k))))
+                let v = at::<i16>(&copy, from.wrapping_add(k));
+                sum.wrapping_add(i32::from(much).wrapping_mul(v.into()))
             });
             if let Some(slot) = self.all.get_mut(from.wrapping_add(i)) {
-                *slot = sum.wrapping_add(8).wrapping_shr(4);
+                *slot = edge(sum.wrapping_add(8).wrapping_shr(4));
             }
         }
     }
@@ -121,10 +147,11 @@ impl Edge {
         let from = FIRST.wrapping_sub(1);
         let last = count;
         let get = |i: isize| {
-            at::<i32>(&copy, from.wrapping_add(i.max(0).min(last.cast_signed()).cast_unsigned()))
+            let i = i.max(0).min(last.cast_signed()).cast_unsigned();
+            i32::from(at::<i16>(&copy, from.wrapping_add(i)))
         };
         if let Some(slot) = self.all.get_mut(FIRST.wrapping_sub(2)) {
-            *slot = get(0);
+            *slot = edge(get(0));
         }
         for i in 0..count {
             let k = i.cast_signed();
@@ -133,7 +160,7 @@ impl Edge {
             let between = near.wrapping_sub(far).wrapping_add(8).wrapping_shr(4).max(0).min(white);
             let two = self.all.get_mut(FIRST.wrapping_add(i.wrapping_mul(2)).wrapping_sub(1)..);
             if let Some([a, b, ..]) = two {
-                (*a, *b) = (between, get(k.wrapping_add(1)));
+                (*a, *b) = (edge(between), edge(get(k.wrapping_add(1))));
             }
         }
     }
@@ -172,12 +199,16 @@ fn weights(log2: u32) -> &'static [u8] {
     }
 }
 
+/// A sample of an edge: it has 12 bits at most.
+fn edge(v: i32) -> i16 {
+    i16::try_from(v).unwrap_or(0)
+}
+
 fn sample(v: i32) -> u16 {
     u16::try_from(v).unwrap_or(0)
 }
 
 /// `predict_intra`: a square at `x` and `y`, its sides as powers of two.
-#[expect(clippy::too_many_lines, reason = "a way for each mode, one after the other")]
 pub(crate) fn intra(
     plane: &mut Plane,
     (x, y): (usize, usize),
@@ -191,8 +222,8 @@ pub(crate) fn intra(
     let middle = 1i32.wrapping_shl(u32::from(depth).wrapping_sub(1));
     let white = middle.wrapping_mul(2).wrapping_sub(1);
     let (before_x, before_y) = (x.wrapping_sub(1), y.wrapping_sub(1));
-    let mut above = Edge { all: [0; 288] };
-    let mut left = Edge { all: [0; 288] };
+    let mut above = Edge { all: [0; ALL] };
+    let mut left = Edge { all: [0; ALL] };
     // Where there is nothing it is as the nearest there is, or the middle of all levels.
     let lone = match (around.above, around.left) {
         (true, _) => i32::from(plane.sample(x, before_y)),
@@ -204,25 +235,29 @@ pub(crate) fn intra(
         end.min(from.wrapping_add(far)).wrapping_sub(from).wrapping_sub(1)
     };
     let last = there(around.above_right, wide, x, plane.wide);
-    for (i, slot) in above.all.iter_mut().skip(FIRST).take(sides).enumerate() {
-        *slot = match (around.above, around.left) {
-            (true, _) => plane.sample(x.wrapping_add(i.min(last)), before_y).into(),
-            (_, true) => lone,
-            _ => middle.wrapping_sub(1),
-        };
+    if around.above {
+        let row = before_y.wrapping_mul(plane.stride).wrapping_add(x);
+        let row = plane.samples.get(row..).unwrap_or_default();
+        above.take(sides, row.iter().copied().take(last.wrapping_add(1)));
+    } else {
+        let v = if around.left { lone } else { middle.wrapping_sub(1) };
+        above.take(sides, std::iter::once(sample(v)));
     }
     let last = there(around.below_left, high, y, plane.high);
-    for (i, slot) in left.all.iter_mut().skip(FIRST).take(sides).enumerate() {
-        *slot = match (around.left, around.above) {
-            (true, _) => plane.sample(before_x, y.wrapping_add(i.min(last))).into(),
-            (_, true) => lone,
-            _ => middle.wrapping_add(1),
-        };
+    if around.left {
+        let column = y.wrapping_mul(plane.stride).wrapping_add(before_x);
+        let column = plane.samples.get(column..).unwrap_or_default();
+        let column = column.iter().step_by(plane.stride.max(1));
+        left.take(sides, column.copied().take(last.wrapping_add(1)));
+    } else {
+        let v = if around.above { lone } else { middle.wrapping_add(1) };
+        left.take(sides, std::iter::once(sample(v)));
     }
     let corner =
         if around.above && around.left { plane.sample(before_x, before_y).into() } else { lone };
+    let corner_edge = edge(corner);
     for edge in [&mut above, &mut left] {
-        edge.all[FIRST - 1] = corner;
+        edge.all[FIRST - 1] = corner_edge;
     }
     if let Some(filter) = way.filter {
         return filtered(plane, (x, y), (wide, high), (&above, &left), (filter, white));
@@ -230,11 +265,17 @@ pub(crate) fn intra(
     match way.mode {
         V_PRED..=D67_PRED => {
             let ends = (plane.wide.wrapping_sub(x).min(wide), plane.high.wrapping_sub(y).min(high));
-            directed(plane, (x, y), (wide, high), (above, left), (around, way, white, ends));
+            directed(
+                plane,
+                (x, y),
+                (wide, high),
+                (&mut above, &mut left),
+                (around, way, white, ends),
+            );
         }
         DC_PRED => {
             let sum = |edge: &Edge, count: usize| {
-                edge.after().iter().take(count).fold(0i32, |sum, v| sum.wrapping_add(*v))
+                edge.after().iter().take(count).fold(0i32, |sum, &v| sum.wrapping_add(v.into()))
             };
             let (sum, count) = match (around.above, around.left) {
                 (true, true) => (sum(&above, wide).wrapping_add(sum(&left, high)), sides),
@@ -246,45 +287,22 @@ pub(crate) fn intra(
             let v = sample(sum.wrapping_add(count / 2).checked_div(count).unwrap_or(0));
             plane.rows(x, y, wide).take(high).for_each(|row| row.fill(v));
         }
-        9..=11 => {
-            let (across, down) = (weights(wide_log2), weights(high_log2));
-            let (last, bottom) = (
-                at::<i32>(above.after(), wide.wrapping_sub(1)),
-                at::<i32>(left.after(), high.wrapping_sub(1)),
-            );
-            let mix = |much: u8, near: i32, far: i32| {
-                let much = i32::from(much);
-                much.wrapping_mul(near).wrapping_add(256i32.wrapping_sub(much).wrapping_mul(far))
-            };
-            for ((row, &much), &first) in
-                plane.rows(x, y, wide).zip(down).zip(left.after()).take(high)
-            {
-                for ((slot, &top), &own) in row.iter_mut().zip(above.after()).zip(across) {
-                    *slot = sample(match way.mode {
-                        9 => mix(much, top, bottom)
-                            .wrapping_add(mix(own, first, last))
-                            .wrapping_add(256)
-                            .wrapping_shr(9),
-                        10 => mix(much, top, bottom).wrapping_add(128).wrapping_shr(8),
-                        _ => mix(own, first, last).wrapping_add(128).wrapping_shr(8),
-                    });
-                }
-            }
-        }
+        9..=11 => smooth(plane, (x, y), (wide_log2, high_log2), (&above, &left), way.mode),
         _ => {
             // The nearest of three to what goes on from them evenly.
+            let corner = corner_edge;
             for (row, &first) in plane.rows(x, y, wide).zip(left.after()).take(high) {
+                let to_top = first.wrapping_sub(corner).wrapping_abs();
                 for (slot, &top) in row.iter_mut().zip(above.after()) {
-                    let base = top.wrapping_add(first).wrapping_sub(corner);
-                    let far = |v: i32| base.wrapping_sub(v).wrapping_abs();
-                    let (to_first, to_top, to_corner) = (far(first), far(top), far(corner));
-                    *slot = sample(if to_first <= to_top && to_first <= to_corner {
-                        first
-                    } else if to_top <= to_corner {
-                        top
-                    } else {
-                        corner
-                    });
+                    let to_first = top.wrapping_sub(corner).wrapping_abs();
+                    let to_corner = top
+                        .wrapping_sub(corner)
+                        .wrapping_add(first)
+                        .wrapping_sub(corner)
+                        .wrapping_abs();
+                    let other = if to_top <= to_corner { top } else { corner };
+                    let is_first = to_first <= to_top && to_first <= to_corner;
+                    *slot = if is_first { first } else { other }.cast_unsigned();
                 }
             }
         }
@@ -300,52 +318,84 @@ fn filtered(
     (filter, white): (u8, i32),
 ) {
     let taps = INTRA_FILTER_TAPS.get(usize::from(filter)).copied().unwrap_or_default();
-    let mut made = [[0i32; 32]; 32];
-    for down in (0..high).step_by(2) {
+    // The row above, from its corner on, and the two that are made.
+    let mut before = [0i32; 33];
+    for (slot, v) in before.iter_mut().zip(above.all.iter().skip(FIRST - 1)) {
+        *slot = i32::from(*v);
+    }
+    let mut rows = plane.rows(x, y, wide);
+    for down in (0..high.cast_signed()).step_by(2) {
+        let mut made = [[0i32; 33]; 2];
+        for (row, slots) in (0isize..2).zip(&mut made) {
+            slots[0] = left.get(down.wrapping_add(row));
+        }
         for across in (0..wide).step_by(4) {
             let mut near = [0i32; 7];
-            for (i, slot) in near.iter_mut().enumerate() {
-                *slot = if i < 5 {
-                    let col = across.wrapping_add(i);
-                    match (down, col) {
-                        (0, col) => above.get(col.cast_signed().wrapping_sub(1)),
-                        (row, 0) => left.get(row.cast_signed().wrapping_sub(1)),
-                        (row, col) => made
-                            .get(row.wrapping_sub(1))
-                            .map_or(0, |own| at(own, col.wrapping_sub(1))),
-                    }
-                } else {
-                    let row = down.wrapping_add(i).wrapping_sub(5);
-                    match across {
-                        0 => left.get(row.cast_signed()),
-                        col => made.get(row).map_or(0, |own| at(own, col.wrapping_sub(1))),
-                    }
-                };
-            }
-            for (i, taps) in taps.iter().enumerate() {
+            let top = before.iter().skip(across).take(5);
+            near.iter_mut().zip(top).for_each(|(slot, &v)| *slot = v);
+            (near[5], near[6]) = (at(&made[0], across), at(&made[1], across));
+            for (i, taps) in (0..8usize).zip(&taps) {
                 let sum = taps.iter().zip(near).fold(0i32, |sum, (&much, v)| {
                     sum.wrapping_add(i32::from(much).wrapping_mul(v))
                 });
                 let size = sum.wrapping_abs().wrapping_add(8).wrapping_shr(4);
                 let v = if sum < 0 { size.wrapping_neg() } else { size }.max(0).min(white);
-                let row = made.get_mut(down.wrapping_add(i / 4));
-                if let Some(slot) = row.and_then(|own| own.get_mut(across.wrapping_add(i % 4))) {
+                let row = made.get_mut(i / 4);
+                let col = across.wrapping_add(i % 4).wrapping_add(1);
+                if let Some(slot) = row.and_then(|own| own.get_mut(col)) {
                     *slot = v;
                 }
             }
         }
+        for (own, row) in made.iter().zip(rows.by_ref()) {
+            row.iter_mut().zip(own.iter().skip(1)).for_each(|(slot, &v)| *slot = sample(v));
+        }
+        before = made[1];
     }
-    for (row, own) in plane.rows(x, y, wide).zip(&made).take(high) {
-        row.iter_mut().zip(own).for_each(|(slot, &v)| *slot = sample(v));
+}
+
+/// §7.11.2.6: from the edges to the last sample of each, both ways (9), down (10) or across.
+fn smooth(
+    plane: &mut Plane,
+    (x, y): (usize, usize),
+    (wide_log2, high_log2): (u32, u32),
+    (above, left): (&Edge, &Edge),
+    mode: u8,
+) {
+    let (wide, high) = (1usize.wrapping_shl(wide_log2), 1usize.wrapping_shl(high_log2));
+    let (across, down) = (weights(wide_log2), weights(high_log2));
+    let last = at::<i16>(above.after(), wide.wrapping_sub(1));
+    let bottom = at::<i16>(left.after(), high.wrapping_sub(1));
+    // (Weights are of 256.)
+    let mix = |much: i16, near: i16, far: i16| {
+        let far = i32::from(256i16.wrapping_sub(much)).wrapping_mul(far.into());
+        i32::from(much).wrapping_mul(near.into()).wrapping_add(far)
+    };
+    for ((row, &much), &first) in plane.rows(x, y, wide).zip(down).zip(left.after()).take(high) {
+        let much = i16::from(much);
+        let slots = row.iter_mut().zip(above.after()).zip(across);
+        match mode {
+            9 => slots.for_each(|((slot, &top), &own)| {
+                let both = mix(much, top, bottom).wrapping_add(mix(own.into(), first, last));
+                *slot = sample(both.wrapping_add(256).wrapping_shr(9));
+            }),
+            10 => slots.for_each(|((slot, &top), _)| {
+                *slot = sample(mix(much, top, bottom).wrapping_add(128).wrapping_shr(8));
+            }),
+            _ => slots.for_each(|((slot, _), &own)| {
+                *slot = sample(mix(own.into(), first, last).wrapping_add(128).wrapping_shr(8));
+            }),
+        }
     }
 }
 
 /// §7.11.2.4: along a direction.
+#[expect(clippy::too_many_lines, reason = "a way for each side, one after the other")]
 fn directed(
     plane: &mut Plane,
     (x, y): (usize, usize),
     (wide, high): (usize, usize),
-    (mut above, mut left): (Edge, Edge),
+    (above, left): (&mut Edge, &mut Edge),
     (around, way, white, ends): (Around, Way, i32, (usize, usize)),
 ) {
     let angle = i32::from(at::<u8>(&MODE_TO_ANGLE, way.mode))
@@ -358,7 +408,8 @@ fn directed(
             let near = left.get(0).wrapping_add(above.get(0)).wrapping_mul(5);
             let corner =
                 near.wrapping_add(above.corner().wrapping_mul(6)).wrapping_add(8).wrapping_shr(4);
-            for edge in [&mut above, &mut left] {
+            let corner = edge(corner);
+            for edge in [&mut *above, &mut *left] {
                 edge.all[FIRST - 1] = corner;
             }
         }
@@ -382,57 +433,80 @@ fn directed(
     let step = |angle: i32| {
         i32::from(at::<u16>(&DR_INTRA_DERIVATIVE, usize::try_from(angle).unwrap_or(0)))
     };
-    let number = |v: usize| i32::try_from(v).unwrap_or(0);
     let place = |v: i32| isize::try_from(v).unwrap_or(0);
-    // Between two samples of an edge, so many 64ths from its beginning.
-    let between = |edge: &Edge, far: i32, twice: u32, more: i32| {
-        let base = far.wrapping_shr(6u32.wrapping_sub(twice)).wrapping_add(more);
-        let part = far.wrapping_shl(twice).wrapping_shr(1) & 31;
-        let (a, b) = (edge.get(place(base)), edge.get(place(base.wrapping_add(1))));
-        let sum = a.wrapping_mul(32i32.wrapping_sub(part)).wrapping_add(b.wrapping_mul(part));
+    // Between two samples of an edge, so many 32nds from the first.
+    let mix = |a: i16, b: i16, part: i16| {
+        let a = i32::from(a).wrapping_mul(32i16.wrapping_sub(part).into());
+        let sum = a.wrapping_add(i32::from(b).wrapping_mul(part.into()));
         sample(sum.wrapping_add(16).wrapping_shr(5))
     };
-    let (dx, dy) = match angle {
-        ..=90 => (step(angle), 0),
-        91..180 => (step(180i32.wrapping_sub(angle)), step(angle.wrapping_sub(90))),
-        _ => (0, step(270i32.wrapping_sub(angle))),
+    // So many 64ths from the beginning of an edge: which sample that is after, and how far.
+    let split = |far: i32, twice: u32| {
+        let part = far.wrapping_shl(twice).wrapping_shr(1) & 31;
+        (far.wrapping_shr(6u32.wrapping_sub(twice)), i16::try_from(part).unwrap_or(0))
     };
-    let most = number(sides.wrapping_sub(1)).wrapping_shl(above_twice);
-    for (i, row) in plane.rows(x, y, wide).enumerate().take(high) {
-        let i = number(i);
-        for (j, slot) in row.iter_mut().enumerate() {
-            let j = number(j);
-            *slot = match angle {
-                ..90 => {
-                    let far = i.wrapping_add(1).wrapping_mul(dx);
-                    let more = j.wrapping_shl(above_twice);
-                    let base = far.wrapping_shr(6u32.wrapping_sub(above_twice)).wrapping_add(more);
-                    if base < most {
-                        between(&above, far, above_twice, more)
-                    } else {
-                        sample(above.get(place(most)))
-                    }
+    let between = |edge: &Edge, (base, part): (i32, i16)| {
+        let which = FIRST.wrapping_add_signed(place(base));
+        let two = edge.all.get(which..).and_then(<[i16]>::first_chunk::<2>);
+        two.map_or(0, |&[a, b]| mix(a, b, part))
+    };
+    let rows = (0i32..64).zip(plane.rows(x, y, wide)).take(high);
+    match angle {
+        90 => rows.for_each(|(_, row)| {
+            row.iter_mut().zip(above.after()).for_each(|(slot, &v)| *slot = v.cast_unsigned());
+        }),
+        180 => rows.zip(left.after()).for_each(|((_, row), &v)| row.fill(v.cast_unsigned())),
+        ..90 => {
+            let dx = step(angle);
+            let most = sides.wrapping_sub(1).wrapping_shl(above_twice);
+            let end = sample(above.get(most.cast_signed()));
+            for (i, row) in rows {
+                let (base, part) = split(i.wrapping_add(1).wrapping_mul(dx), above_twice);
+                let base = usize::try_from(base).unwrap_or(0).min(most);
+                // (After the last there is only that.)
+                let count = most.wrapping_sub(base).div_ceil(1usize.wrapping_shl(above_twice));
+                let own = above.after().get(base..).unwrap_or_default();
+                let two = own.iter().zip(own.iter().skip(1));
+                let count = count.min(row.len());
+                let Some((made, rest)) = row.split_at_mut_checked(count) else { continue };
+                if above_twice == 0 {
+                    made.iter_mut().zip(two).for_each(|(slot, (&a, &b))| *slot = mix(a, b, part));
+                } else {
+                    let two = two.step_by(2);
+                    made.iter_mut().zip(two).for_each(|(slot, (&a, &b))| *slot = mix(a, b, part));
                 }
-                90 => sample(above.get(place(j))),
-                91..180 => {
+                rest.fill(end);
+            }
+        }
+        91..180 => {
+            let (dx, dy) = (step(180i32.wrapping_sub(angle)), step(angle.wrapping_sub(90)));
+            let least = 1i32.wrapping_shl(above_twice).wrapping_neg();
+            for (i, row) in rows {
+                for (j, slot) in (0i32..64).zip(row) {
                     let far = j.wrapping_mul(64).wrapping_sub(i.wrapping_add(1).wrapping_mul(dx));
-                    let base = far.wrapping_shr(6u32.wrapping_sub(above_twice));
-                    if base >= 1i32.wrapping_shl(above_twice).wrapping_neg() {
-                        between(&above, far, above_twice, 0)
+                    let own = split(far, above_twice);
+                    *slot = if own.0 >= least {
+                        between(above, own)
                     } else {
                         let far =
                             i.wrapping_mul(64).wrapping_sub(j.wrapping_add(1).wrapping_mul(dy));
-                        between(&left, far, left_twice, 0)
-                    }
+                        between(left, split(far, left_twice))
+                    };
                 }
-                180 => sample(left.get(place(i))),
-                _ => between(
-                    &left,
-                    j.wrapping_add(1).wrapping_mul(dy),
-                    left_twice,
-                    i.wrapping_shl(left_twice),
-                ),
-            };
+            }
+        }
+        _ => {
+            let dy = step(270i32.wrapping_sub(angle));
+            let mut places = [(0i32, 0i16); 64];
+            for (j, slot) in (1i32..=64).zip(&mut places) {
+                *slot = split(j.wrapping_mul(dy), left_twice);
+            }
+            for (i, row) in rows {
+                let more = i.wrapping_shl(left_twice);
+                for (slot, &(base, part)) in row.iter_mut().zip(&places) {
+                    *slot = between(left, (base.wrapping_add(more), part));
+                }
+            }
         }
     }
 }

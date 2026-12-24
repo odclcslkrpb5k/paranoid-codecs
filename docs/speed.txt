@@ -54,3 +54,6 @@ photo-bacon-deflate            tiff   756470957     934294100     0.810
 photo-bacon-grey-lzw           tiff   434477292     525607056     0.827
 screenshot-4k-lzw              tiff   423172974     489460091     0.865
 screenshot-4k-deflate          tiff   350590050     345503945     1.015
+photo-bacon-web                avif   3031818501    -             -
+photo-bacon-fine               avif   3775324844    -             -
+photo-bacon-deep               avif   3794209427    -             -

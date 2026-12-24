@@ -26,6 +26,7 @@ jpeg-decoder.workspace = true
 paranoid-png.workspace = true
 paranoid-gif.workspace = true
 paranoid-tiff.workspace = true
+paranoid-avif.workspace = true
 # The PNG, GIF and TIFF decoders ours were measured against, at Cartouche's pins (docs/plan.md §7).
 png.workspace = true
 gif.workspace = true

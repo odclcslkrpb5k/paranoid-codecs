@@ -199,6 +199,7 @@ version = "0.1.0"
 dependencies = [
  "gif",
  "jpeg-decoder",
+ "paranoid-avif",
  "paranoid-gif",
  "paranoid-jpeg",
  "paranoid-png",

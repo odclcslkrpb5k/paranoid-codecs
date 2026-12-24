@@ -12,20 +12,28 @@ pub(crate) struct Symbols<'a> {
     /// How many of those after them there are.
     have: i32,
     range: u32,
-    /// How many bits were used.
-    used: u64,
     /// Likelihoods stay as they are.
     still: bool,
 }
 
 impl<'a> Symbols<'a> {
     pub(crate) fn new(data: &'a [u8], still: bool) -> Self {
-        let mut own = Self { data, at: 0, value: 0, have: -15, range: 1 << 15, used: 0, still };
+        let mut own = Self { data, at: 0, value: 0, have: -15, range: 1 << 15, still };
         own.fill();
         own
     }
 
     fn fill(&mut self) {
+        let rest = self.data.get(self.at..).unwrap_or_default();
+        if let Some(&next) = rest.first_chunk::<8>() {
+            // As many whole bytes as there is room for: what is left of the last is put there again next time.
+            let shift = self.have.wrapping_add(15).cast_unsigned();
+            self.value |= (!u64::from_be_bytes(next)).wrapping_shr(1).wrapping_shr(shift);
+            let bytes = 48i32.wrapping_sub(self.have) / 8;
+            self.at = self.at.wrapping_add(usize::try_from(bytes).unwrap_or(0));
+            self.have = self.have.wrapping_add(bytes.wrapping_mul(8));
+            return;
+        }
         while self.have <= 40 {
             // (After the last there are zeros.)
             let byte = self.data.get(self.at).copied().unwrap_or(0);
@@ -36,6 +44,12 @@ impl<'a> Symbols<'a> {
         }
     }
 
+    /// How many bits were used.
+    fn used(&self) -> usize {
+        let have = usize::try_from(self.have.wrapping_add(15)).unwrap_or(0);
+        self.at.saturating_mul(8).saturating_sub(have)
+    }
+
     /// Goes on with what is between two bounds.
     fn narrow(&mut self, above: u32, below: u32) {
         let range = above.wrapping_sub(below).max(1);
@@ -43,7 +57,6 @@ impl<'a> Symbols<'a> {
         let bits = range.leading_zeros().wrapping_sub(16);
         self.range = range.wrapping_shl(bits);
         self.value = self.value.wrapping_shl(bits);
-        self.used = self.used.wrapping_add(bits.into());
         self.have = self.have.wrapping_sub(bits.cast_signed());
         if self.have < 0 {
             self.fill();
@@ -55,7 +68,13 @@ impl<'a> Symbols<'a> {
     }
 
     /// The next value, of as many as there are likelihoods; these then change.
-    pub(crate) fn read(&mut self, code: &mut [u16]) -> u8 {
+    pub(crate) fn read<const N: usize>(&mut self, code: &mut [u16; N]) -> u8 {
+        self.read_some(code)
+    }
+
+    /// [`Self::read`], where it is only known now how many there are.
+    #[inline]
+    pub(crate) fn read_some(&mut self, code: &mut [u16]) -> u8 {
         let Some((often, likely)) = code.split_last_mut() else { return 0 };
         let count = u32::try_from(likely.len()).unwrap_or(0);
         let (top, eighth) = (self.top(), self.range.wrapping_shr(8));
@@ -107,9 +126,22 @@ impl<'a> Symbols<'a> {
         second
     }
 
+    /// `L(1)`: whether a bit is set, as likely as not; so nothing here depends on it by a branch, which could not be
+    /// foretold.
+    #[inline]
+    pub(crate) fn bit(&mut self) -> bool {
+        let below = self.range.wrapping_shr(8).wrapping_shl(7).wrapping_add(LEAST);
+        let second = self.top() < below;
+        // All bits, or none.
+        let mask = u32::from(second).wrapping_neg();
+        let above = below & mask | self.range & !mask;
+        self.narrow(above, below & !mask);
+        second
+    }
+
     /// `L(n)`: bits, each as likely as not.
     pub(crate) fn bits(&mut self, count: u32) -> u32 {
-        (0..count).fold(0u32, |v, _| v.wrapping_mul(2) | u32::from(self.either(1 << 14)))
+        (0..count).fold(0u32, |v, _| v.wrapping_mul(2) | u32::from(self.bit()))
     }
 
     /// `NS(n)`: a number less than `most`.
@@ -125,16 +157,16 @@ impl<'a> Symbols<'a> {
 
     /// Whether more was read than there is.
     pub(crate) fn is_over(&self) -> bool {
-        usize::try_from(self.used / 8).unwrap_or(usize::MAX) >= self.data.len()
+        self.used() / 8 >= self.data.len()
     }
 
     /// Whether it ended where it is to (§8.2.4): with a 1, and then only zeros.
     pub(crate) fn ended(&self) -> bool {
-        let Ok(byte) = usize::try_from(self.used / 8) else { return false };
+        let (byte, bit) = (self.used() / 8, self.used() % 8);
         let Some((&last, rest)) = self.data.get(byte..).and_then(<[u8]>::split_first) else {
             return false;
         };
-        let bit = u32::try_from(self.used % 8).unwrap_or(0);
+        let bit = u32::try_from(bit).unwrap_or(0);
         last.wrapping_shl(bit) == 0x80 && rest.iter().all(|&v| v == 0)
     }
 }

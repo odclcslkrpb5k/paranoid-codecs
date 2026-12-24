@@ -162,7 +162,7 @@ work_meters() {
 # The rows of the formats affected; all of them when the harness or the record changed.
 speed() {
   local format formats=()
-  for format in jpeg png gif tiff; do
+  for format in jpeg png gif tiff avif; do
     if in_scope paranoid-codecs-bench || in_scope "paranoid-$format"; then formats+=("$format"); fi
   done
   if ((${#formats[@]} == 0)); then
