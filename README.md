@@ -34,6 +34,7 @@ Each crate's folder has a README describing the crate and justifying the decisio
   on request.
 - **[`paranoid-webp`](crates/webp/README.md)**: WebP images, lossy and lossless, with alpha and animation, equal to
   libwebp's output.
+- **[`paranoid-raw`](crates/raw/README.md)**: Camera raw files' own previews: Canon, Nikon, Sony, Fujifilm, DNG and more.
 - **[`paranoid-ico`](crates/ico/README.md)**: Windows' icons and cursors: every picture in one, and the one for a size.
 - **[`paranoid-bmp`](crates/bmp/README.md)**: Windows' and OS/2's bitmaps, of every header and depth, BMP Suite's pictures.
 - **[`paranoid-tga`](crates/tga/README.md)**: TGA images of every kind and origin, with what a file says of its alpha.

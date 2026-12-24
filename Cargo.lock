@@ -278,6 +278,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-raw"
+version = "0.1.0"
+dependencies = [
+ "paranoid-jpeg",
+ "paranoid-pixels",
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-svg"
 version = "0.1.0"
 dependencies = [

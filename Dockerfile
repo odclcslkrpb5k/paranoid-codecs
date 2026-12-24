@@ -156,6 +156,22 @@ RUN : paranoid-codecs-dev \
       fonts-lohit-mlym \
  && rm -rf /var/lib/apt/lists/*
 
+# Raw files of seven cameras (public domain, CC0, from raw.pixls.us), which paranoid-raw's tests read.
+RUN : paranoid-codecs-dev \
+ && mkdir /opt/raw && cd /opt/raw \
+ && while read -r sum name url; do \
+      curl -fsSL --retry 3 -o "$name" "$url" && echo "$sum  $name" | sha256sum -c - || exit 1; \
+    done <<'EOF' \
+ && chmod -R a+rX /opt/raw
+a35ebb2fbec929daa5beb20d1ce5c15a8aac7b1a7a231455387f3df8a7442e07 arw https://raw.pixls.us/getfile.php/1582/nice/Sony%20-%20ILCE-7S%20-%2014bit%2014bit%20compressed%20%283:2%29.ARW
+ba644e7dd2abe74eca260e67f0206ff113bf0f62e710f8130611e964d6be5bf1 cr2 https://raw.pixls.us/getfile.php/2102/nice/Canon%20-%20EOS%2040D%20-%20sRAW2%20%28sRAW%29%20%283:2%29.CR2
+7e1a5d84297a52853b0bbe5a5c03a5d4f5b93e00b7020271523240f9cabfe50e cr3 https://raw.pixls.us/getfile.php/8964/nice/Canon%20-%20EOS%20R6%20Mark%20III%20-%20CRAW%20%283:2%29.CR3
+f39be5acf14057ce04527fd8d0574e57ec8ed5fed082d7bfaff763075a44ee8a crw https://raw.pixls.us/getfile.php/2073/nice/Canon%20-%20PowerShot%20G1%20-%20RAW%20%284:3%29.crw
+1d77dcc6cdb839b10c1948f0b4471984ab48cf15e973fb77520584cee72b603e dng https://raw.pixls.us/getfile.php/2204/nice/Canon%20-%20EOS%205D%20Mark%20III%20-%2014bit%2014bit%20%282.3471882640587%29.dng
+dabd5e74521a6980156be9fd4b88d0c37b0fe4d0e0e6f5c12db8cffff1b76297 raf https://raw.pixls.us/getfile.php/2726/nice/Fujifilm%20-%20FinePix%20S5000%20-%204:3.RAF
+d142a23aca836053ed53e9ce3cb3ed2d434541d734d71a94a6eefadcd08bd31b rw2 https://raw.pixls.us/getfile.php/7008/nice/Panasonic%20-%20DMC-LX7%20-%201:1.RW2
+EOF
+
 # Per-run caches live in the bind-mounted tree (gitignored), so the container runs as the host
 # user and nothing is shared between copies of the tree (TS-8).
 ENV CODECS_DEV_CONTAINER=1 CARGO_HOME=/work/.cache/cargo

@@ -20,6 +20,7 @@ paranoid-pixels = { path = "../crates/pixels" }
 paranoid-inflate = { path = "../crates/inflate" }
 paranoid-lzw = { path = "../crates/lzw" }
 paranoid-png = { path = "../crates/png" }
+paranoid-raw = { path = "../crates/raw" }
 paranoid-ico = { path = "../crates/ico" }
 paranoid-bmp = { path = "../crates/bmp" }
 paranoid-tga = { path = "../crates/tga" }
@@ -58,6 +59,13 @@ doc = false
 [[bin]]
 name = "png"
 path = "fuzz_targets/png.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "raw"
+path = "fuzz_targets/raw.rs"
 test = false
 doc = false
 bench = false

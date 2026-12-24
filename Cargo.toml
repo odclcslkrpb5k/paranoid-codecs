@@ -17,6 +17,7 @@ default-members = [
     "crates/tiff",
     "crates/unicode",
     "crates/vector",
+    "crates/raw",
     "crates/ico",
     "crates/bmp",
     "crates/tga",
@@ -50,6 +51,7 @@ paranoid-pnm = { path = "crates/pnm" }
 paranoid-tga = { path = "crates/tga" }
 paranoid-bmp = { path = "crates/bmp" }
 paranoid-ico = { path = "crates/ico" }
+paranoid-raw = { path = "crates/raw" }
 paranoid-ccitt = { path = "crates/ccitt" }
 paranoid-tiff = { path = "crates/tiff" }
 paranoid-xml = { path = "crates/xml" }

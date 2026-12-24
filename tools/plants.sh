@@ -285,6 +285,17 @@ plant_png_refused_work_counted() {
   # What the PNG in an icon asked for and did not get counts as done, so nothing is left for a smaller one.
   sed -i 's/^            self\.max = self\.spent;$/            self.spent = spent;/' crates/png/src/lib.rs
 }
+plant_raw_sensor_taken_for_picture() {
+  # What a sensor saw, packed as a lossless JPEG, is taken for the picture.
+  sed -i 's/^                0xC0\.\.=0xC2 => {$/                0xC0..=0xC3 => {/' crates/raw/src/lib.rs
+}
+plant_raw_small_preview_enough() {
+  # A thumbnail in the structure is enough, and the large picture in a maker's own place is not looked for.
+  sed -i 's/^const ENOUGH: u32 = 1000;$/const ENOUGH: u32 = 10;/' crates/raw/src/lib.rs
+}
+plant_raw_plain_tiff_claimed() {
+  sed -i 's/^    search\.raw = raw;$/    search.raw = raw || first > 0;/' crates/raw/src/ifd.rs
+}
 plant_ico_blank_picture_shown() {
   # A bitmap of which there is only the header is a picture, and no other is tried.
   sed -i 's/filter(|pixels| !pixels\.is_empty())/filter(|pixels| pixels.len() < usize::MAX)/' crates/bmp/src/lib.rs

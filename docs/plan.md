@@ -156,6 +156,13 @@ where that reads less; BMP to 65 of BMP Suite's files and its pictures of them, 
 there is anything to show; icons to icoutils' `icotool`. All give what there is of a file cut short. Each crate's
 README has its decisions.
 
+### 4.1n paranoid-raw (C13, 2026-12-24)
+
+The pictures cameras put into their raw files beside what the sensor saw, which are JPEGs: by the files' own structure
+(TIFF's directories, Fujifilm's header, the boxes of Canon's CR3), or by a search where that gives nothing large. The
+sensor's data is not developed. Seven cameras' files are in the build image; 32 of 17 makers were looked at by hand.
+Decisions: crates/raw/README.md.
+
 ### 4.1e paranoid-ccitt (C7, 2026-12-21)
 
 Group 3, one- and two-dimensional, and Group 4 fax data to packed rows, 1 for black, for Mainsheet's
@@ -447,5 +454,5 @@ photo: 50 → 47 (50).
 | C10 | WebP, in place of `image-webp` in Cartouche | done (2026-12-22): §4.1k; adopted by Cartouche |
 | C11 | Cartouche's small formats: QOI, PNM, TGA, BMP, ICO | done (2026-12-23): §4.1l; Cartouche is taking them |
 | C12 | What SVG text and paint still lack: the scripts of India and South-East Asia (done 2026-12-23: §4.1j); then gradients round a point in fonts, feature variations, JPEGs in four inks (done 2026-12-23). CFF2 waits: none of 630 fonts looked at has it | done but for CFF2 (owner's order for C12 to C14, 2026-12-23) |
-| C13 | Smaller formats: the preview in camera raw files, PSD's merged picture, XCF, Radiance HDR, OpenEXR, DDS | after C12 |
+| C13 | Smaller formats: the preview in camera raw files (done 2026-12-24: §4.1n), PSD's merged picture, XCF, Radiance HDR, OpenEXR, DDS | under way |
 | C14 | AVIF, then JPEG XL, then HEIC, each a crate of its own that an app can leave out | after C13. HEVC, inside HEIC, is patented: a crate apart, and last |
