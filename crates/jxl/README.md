@@ -40,6 +40,7 @@ a picture as the file says, so an Exif orientation is not to be applied again.
 - **HDR (PQ and HLG)** is as in `paranoid-avif`: the white of a page is 203 candelas a square metre (BT.2408). What is brighter is made
   darker by degrees; `Way::Shown` takes another look, `decode_light` gives all.
 - **Four inks are made red, green and blue** by multiplying with black, without the file's profile: near enough to see what it is.
+  `Info::inks` says that a picture is such.
 - **Spot colours are mixed in;** other channels than alpha and black (depth, heat...) are left out, and `missing` does not say so: they
   are no part of what is seen.
 - **Alpha that is mixed in is taken out again,** and a colour is no brighter for that than white.

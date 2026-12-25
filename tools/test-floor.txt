@@ -38,7 +38,7 @@ paranoid-av1 0
 paranoid-avif 1
 paranoid-jxl 7
 paranoid-jxl::conformance 6
-paranoid-jxl::decode 10
+paranoid-jxl::decode 11
 paranoid-jxl::memory 2
 paranoid-jxl::meter 1
 paranoid-avif::conformance 3

@@ -255,6 +255,15 @@ fn smaller(name: &str, data: &[u8], whole: &Raster, by: usize) -> u64 {
 }
 
 #[test]
+fn four_inks_are_said() {
+    let limits = Limits::default();
+    for (name, inks) in [("cmyk_layers", true), ("alpha_triangles", false)] {
+        let data = std::fs::read(format!("/opt/jxl-tests/{name}/input.jxl")).unwrap();
+        assert_eq!(probe(&data, limits).unwrap().inks, inks, "{name}");
+    }
+}
+
+#[test]
 fn boxes_may_be_in_parts() {
     let bare = enc::file(Kind::Rgb, (90, 60), "-d 1 --container=0");
     let boxed = |kind: &[u8; 4], own: &[u8]| {

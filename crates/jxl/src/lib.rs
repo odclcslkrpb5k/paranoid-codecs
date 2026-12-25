@@ -138,6 +138,7 @@ fn push<T>(all: &mut Vec<T>, one: T) -> Result<(), Error> {
 
 /// What a file says of its picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "what a file says, each by itself")]
 pub struct Info {
     /// As it is to be shown, turned.
     pub width: u32,
@@ -146,6 +147,8 @@ pub struct Info {
     pub depth: u8,
     pub grey: bool,
     pub alpha: bool,
+    /// Whether it is stored as four inks, cyan, magenta, yellow and black: its colours are then near what they are to be.
+    pub inks: bool,
     /// Whether there may be light brighter than white in it.
     pub bright: bool,
     /// Whether it moves ([`Frames`]), and how often it plays then: 0 is for ever.
@@ -291,6 +294,7 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
         depth: u8::try_from(image.depth.bits).unwrap_or(u8::MAX),
         grey: image.is_grey(),
         alpha: image.alpha().is_some(),
+        inks: image.black().is_some(),
         bright: colour::is_bright(&image),
         plays: image.clock.map(|clock| clock.plays),
     })
