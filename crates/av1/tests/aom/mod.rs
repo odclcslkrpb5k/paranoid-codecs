@@ -51,26 +51,50 @@ fn sample(drawn: Drawn, (x, y): (u32, u32), plane: u32, chance: u32) -> u32 {
     }
 }
 
-/// A picture as a `y4m` file.
+/// Where in the picture what is at a place was, in the frame `t`: a part of it turns, one slides fast, and one grows.
+fn moved((x, y): (u32, u32), (width, height): (u32, u32), t: u32) -> (u32, u32) {
+    let t = t % 32;
+    if t == 0 {
+        (x, y)
+    } else if x + y / 2 < width / 2 {
+        (x + y * t / 16 + 100, y + 200 - x * t / 16)
+    } else if y > height / 2 {
+        (x + t * 11, y + t * 5)
+    } else {
+        (x * (40 - t) / 40, y * (40 - t) / 40 + t)
+    }
+}
+
+/// Pictures as a `y4m` file.
 fn picture(
     drawn: Drawn,
     (width, height): (u32, u32),
     layout: (&str, Option<(u32, u32)>),
     depth: u32,
+    count: u32,
 ) -> Vec<u8> {
     let more = if depth > 8 { format!("p{depth}") } else { String::new() };
     let name = layout.0.trim_end_matches(if depth > 8 { "jpeg" } else { "-" });
-    let mut out =
-        format!("YUV4MPEG2 W{width} H{height} F1:1 Ip A1:1 C{name}{more}\nFRAME\n").into_bytes();
+    let mut out = format!("YUV4MPEG2 W{width} H{height} F1:1 Ip A1:1 C{name}{more}\n").into_bytes();
     let mut chance = 0x9E37_79B9u32;
-    for plane in 0..if layout.1.is_some() { 3 } else { 1 } {
+    let planes = if layout.1.is_some() { 3 } else { 1 };
+    for (t, plane) in (0..count).flat_map(|t| (0..planes).map(move |plane| (t, plane))) {
+        if plane == 0 {
+            out.extend(b"FRAME\n");
+        }
         let (x_half, y_half) = if plane > 0 { layout.1.unwrap() } else { (0, 0) };
         for y in 0..height.div_ceil(1 << y_half) {
             for x in 0..width.div_ceil(1 << x_half) {
                 chance ^= chance << 13;
                 chance ^= chance >> 17;
                 chance ^= chance << 5;
-                let v = sample(drawn, (x << x_half, y << y_half), plane, chance >> 8);
+                let at = moved((x << x_half, y << y_half), (width, height), t);
+                if count > 1 {
+                    // (What is rough moves too.)
+                    chance = (at.0 * 7919 + at.1 * 104_729 + plane + 1).wrapping_mul(0x9E37_79B9);
+                    chance ^= chance >> 15;
+                }
+                let v = sample(drawn, at, plane, chance >> 8);
                 let v = v << (depth - 8)
                     | if drawn == Drawn::Screen { 0 } else { chance >> 24 >> (16 - depth) };
                 if depth > 8 {
@@ -99,6 +123,35 @@ pub(crate) struct Asked {
 
 /// The units of one frame.
 pub(crate) fn frame(asked: Asked) -> Vec<u8> {
+    made(asked, 1)
+}
+
+/// The units of so many frames that move, those of each time by themselves.
+pub(crate) fn film(asked: Asked, count: u32) -> Vec<Vec<u8>> {
+    let data = made(asked, count);
+    let (mut all, mut at) = (Vec::<Vec<u8>>::new(), 0);
+    while at < data.len() {
+        let start = at;
+        let (mut len, mut shift) = (0, 0);
+        at += 1 + usize::from(data[at] >> 2 & 1);
+        loop {
+            len |= usize::from(data[at] & 127) << shift;
+            shift += 7;
+            at += 1;
+            if data[at - 1] < 128 {
+                break;
+            }
+        }
+        at += len;
+        if data[start] >> 3 & 15 == 2 {
+            all.push(Vec::new());
+        }
+        all.last_mut().unwrap().extend(&data[start..at]);
+    }
+    all
+}
+
+fn made(asked: Asked, count: u32) -> Vec<u8> {
     static NUMBER: AtomicUsize = AtomicUsize::new(0);
     let Asked { drawn, size, layout, depth, coarse, more } = asked;
     let layout = LAYOUTS[layout];
@@ -131,15 +184,8 @@ pub(crate) fn frame(asked: Asked) -> Vec<u8> {
         command.arg("--stdin").arg(&out).stdout(Stdio::null());
     } else {
         command = Command::new("aomenc");
-        command.args([
-            "--allintra",
-            "--limit=1",
-            "--passes=1",
-            "--threads=1",
-            "--obu",
-            "--end-usage=q",
-            "--quiet",
-        ]);
+        command.args(["--passes=1", "--threads=1", "--obu", "--end-usage=q", "--quiet"]);
+        command.args(if count > 1 { &["--good"][..] } else { &["--allintra", "--limit=1"] });
         command.args([
             format!("--profile={profile}"),
             format!("--cq-level={coarse}"),
@@ -155,7 +201,8 @@ pub(crate) fn frame(asked: Asked) -> Vec<u8> {
     }
     let mut child = command.stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     // (When it does not like what it is told it does not read: it then says why.)
-    let _written = child.stdin.take().unwrap().write_all(&picture(drawn, size, layout, depth));
+    let _written =
+        child.stdin.take().unwrap().write_all(&picture(drawn, size, layout, depth, count));
     let ended = child.wait_with_output().unwrap();
     assert!(ended.status.success(), "{asked:?}: {}", String::from_utf8_lossy(&ended.stderr));
     let mut data = std::fs::read(&out).unwrap();

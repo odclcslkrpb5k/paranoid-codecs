@@ -1,5 +1,4 @@
-//! Conformance with `dav1d` (tools/reference/dav1d.c), to the last bit: frames made by `aomenc` with every tool it has for
-//! frames that need no other.
+//! Conformance with `dav1d` (tools/reference/dav1d.c), to the last bit: frames made by `aomenc` with every tool it has.
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
@@ -9,8 +8,8 @@
 
 mod aom;
 
-use aom::{Asked, Drawn, frame};
-use paranoid_av1::{Limits, decode};
+use aom::{Asked, Drawn, film, frame};
+use paranoid_av1::{Decoder, Limits, Picture, decode};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -49,10 +48,8 @@ fn dav1d(data: &[u8]) -> Vec<u8> {
     output.stdout
 }
 
-fn check(asked: Asked) {
-    let data = frame(asked);
-    let ours = decode(&data, Limits::default()).unwrap();
-    assert!(ours.complete, "{asked:?}");
+/// A picture as the program writes it.
+fn written(ours: &Picture, all: &mut Vec<u8>) {
     let format = ours.format;
     let layout = match (format.grey, format.halved) {
         (true, _) => 0,
@@ -60,20 +57,47 @@ fn check(asked: Asked) {
         (_, (true, false)) => 2,
         _ => 3,
     };
-    let mut all =
-        format!("{} {} {} {layout}\n", ours.width, ours.height, format.depth).into_bytes();
+    all.extend(format!("{} {} {} {layout}\n", ours.width, ours.height, format.depth).as_bytes());
     for plane in &ours.planes {
         for v in &plane.samples {
             all.extend(&v.to_le_bytes()[..if format.depth > 8 { 2 } else { 1 }]);
         }
     }
-    let theirs = dav1d(&data);
-    let first = all.iter().zip(&theirs).position(|(a, b)| a != b);
+}
+
+fn same(all: &[u8], theirs: &[u8], asked: Asked) {
+    let first = all.iter().zip(theirs).position(|(a, b)| a != b);
     assert_eq!((first, all.len()), (None, theirs.len()), "{asked:?}");
 }
 
+fn check(asked: Asked) {
+    let data = frame(asked);
+    let ours = decode(&data, Limits::default()).unwrap();
+    assert!(ours.complete, "{asked:?}");
+    let mut all = Vec::new();
+    written(&ours, &mut all);
+    same(&all, &dav1d(&data), asked);
+}
+
+/// So many frames, each made of others.
+fn check_film(asked: Asked) {
+    const COUNT: u32 = 9;
+    let film = film(asked, COUNT);
+    let mut decoder = Decoder::new(Limits::default());
+    let (mut all, mut count) = (Vec::new(), 0);
+    for data in &film {
+        if let Some(ours) = decoder.picture(data).unwrap() {
+            assert!(ours.complete && ours.more.is_none(), "{asked:?}");
+            written(&ours, &mut all);
+            count += 1;
+        }
+    }
+    assert_eq!(count, COUNT, "{asked:?}");
+    same(&all, &dav1d(&film.concat()), asked);
+}
+
 /// All of them, some at once.
-fn checks(all: &[Asked]) {
+fn checks(all: &[Asked], check: fn(Asked)) {
     std::thread::scope(|scope| {
         for part in all.chunks(all.len().div_ceil(6)) {
             scope.spawn(|| part.iter().for_each(|&asked| check(asked)));
@@ -100,7 +124,7 @@ fn every_layout_and_depth() {
             }
         }
     }
-    checks(&all);
+    checks(&all, check);
 }
 
 #[test]
@@ -140,7 +164,7 @@ fn every_tool() {
             all.push(Asked { layout, depth, coarse, more, ..PLAIN });
         }
     }
-    checks(&all);
+    checks(&all, check);
 }
 
 #[test]
@@ -157,5 +181,38 @@ fn copied_blocks_and_palettes() {
             all.push(Asked { drawn: Drawn::Screen, size: (420, 260), layout, depth, coarse, more });
         }
     }
-    checks(&all);
+    checks(&all, check);
+}
+
+#[test]
+fn films() {
+    let mut all = Vec::new();
+    for (layout, depth) in [(0, 8), (2, 8), (3, 8), (0, 10), (0, 12)] {
+        for (drawn, coarse) in [(Drawn::Waves, 12), (Drawn::Waves, 45), (Drawn::Screen, 30)] {
+            all.push(Asked { drawn, layout, depth, coarse, more: "--cpu-used=4", ..PLAIN });
+        }
+    }
+    for more in [
+        "--cpu-used=1",
+        "--cpu-used=3 --lag-in-frames=0",
+        "--cpu-used=3 --sb-size=64 --tile-columns=1 --tile-rows=1",
+        "--cpu-used=3 --max-partition-size=8",
+        "--cpu-used=3 --reduced-reference-set=1",
+        "--cpu-used=3 --enable-obmc=0",
+        "--cpu-used=3 --enable-warped-motion=0",
+        "--cpu-used=3 --enable-global-motion=0",
+        "--cpu-used=3 --enable-cdef=0 --enable-restoration=0 --loopfilter-control=0",
+        "--cpu-used=3 --error-resilient=1",
+        "--cpu-used=3 --sframe-dist=3",
+        "--cpu-used=3 --frame-parallel=1",
+        "--cpu-used=3 --cdf-update-mode=2",
+        "--cpu-used=3 --aq-mode=1 --deltaq-mode=1 --delta-lf-mode=1",
+        "--cpu-used=3 --film-grain-test=3",
+        "--cpu-used=3 --resize-mode=1 --resize-denominator=11 --resize-kf-denominator=16",
+        "--cpu-used=3 --resize-mode=2 --lag-in-frames=0",
+        "--cpu-used=3 --superres-mode=2",
+    ] {
+        all.push(Asked { coarse: 25, more, ..PLAIN });
+    }
+    checks(&all, check_film);
 }

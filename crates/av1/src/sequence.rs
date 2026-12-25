@@ -29,6 +29,26 @@ pub(crate) enum Choice {
     Each,
 }
 
+/// Ways to use other frames, that a sequence has or not.
+#[derive(Debug, Clone, Copy, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "tools that are used or not, as the header has them"
+)]
+pub(crate) struct Tools {
+    /// Another frame, and what is round the block in this one.
+    pub(crate) with_intra: bool,
+    /// Two frames, each more in one part of the block.
+    pub(crate) masks: bool,
+    pub(crate) warps: bool,
+    /// Filters for up and down of their own.
+    pub(crate) two_filters: bool,
+    /// Two frames, the nearer in time counting for more.
+    pub(crate) by_time: bool,
+    /// Vectors of other frames.
+    pub(crate) old_vectors: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 #[expect(
     clippy::struct_excessive_bools,
@@ -55,6 +75,9 @@ pub(crate) struct Sequence {
     pub(crate) screen: Choice,
     pub(crate) whole_vectors: Choice,
     pub(crate) order_bits: u32,
+    /// How much shorter than numbers of frames are those that say how far one is from another.
+    pub(crate) far_bits: u32,
+    pub(crate) tools: Tools,
     pub(crate) superres: bool,
     pub(crate) cdef: bool,
     pub(crate) restoration: bool,
@@ -118,9 +141,10 @@ impl Sequence {
         let size_bits = (bits.number(4)?.wrapping_add(1), bits.number(4)?.wrapping_add(1));
         let width = bits.number(size_bits.0)?.wrapping_add(1);
         let height = bits.number(size_bits.1)?.wrapping_add(1);
-        let mut ids = None;
+        let (mut ids, mut far_bits) = (None, 0);
         if !reduced && bits.flag()? {
             let apart = bits.number(4)?.wrapping_add(2);
+            far_bits = apart;
             ids = Some(bits.number(3)?.wrapping_add(1).wrapping_add(apart));
             if ids > Some(16) {
                 return Err(Error::Corrupt("numbers of frames are too long"));
@@ -130,12 +154,16 @@ impl Sequence {
         let filter_intra = bits.flag()?;
         let edge_filter = bits.flag()?;
         let (mut screen, mut whole_vectors, mut order_bits) = (Choice::Each, Choice::Each, 0);
+        let mut tools = Tools::default();
         if !reduced {
-            // Tools for frames that need others.
-            bits.number(4)?;
+            tools.with_intra = bits.flag()?;
+            tools.masks = bits.flag()?;
+            tools.warps = bits.flag()?;
+            tools.two_filters = bits.flag()?;
             let order = bits.flag()?;
             if order {
-                bits.number(2)?;
+                tools.by_time = bits.flag()?;
+                tools.old_vectors = bits.flag()?;
             }
             if !bits.flag()? {
                 screen = Choice::Always(bits.flag()?);
@@ -164,6 +192,8 @@ impl Sequence {
             screen,
             whole_vectors,
             order_bits,
+            far_bits,
+            tools,
             superres,
             cdef,
             restoration,

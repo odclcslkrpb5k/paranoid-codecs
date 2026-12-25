@@ -1,8 +1,11 @@
 //! A tile's blocks, as they are stored (§5.11).
 #![expect(clippy::similar_names, reason = "a place in a plane; the least and the last")]
 
+use crate::between::{Mix, Way as Moving};
 use crate::codes::Codes;
+use crate::field::{Field, Vector};
 use crate::frame::{Frame, Mending, SEGMENTS};
+use crate::inter::{Room, Used};
 use crate::predict::{Around, Plane, Way, from_light, intra};
 use crate::sequence::Sequence;
 use crate::symbols::Symbols;
@@ -22,6 +25,7 @@ use crate::tables::{
     WIENER_TAPS_MIN,
 };
 use crate::transform::{COLUMN, Numbers};
+use crate::vectors::Moves;
 use crate::{Error, many};
 
 /// Sizes of blocks, transforms, predictions and kinds of transforms, by the numbers the specification has.
@@ -160,6 +164,8 @@ pub(crate) struct Map {
     pub(crate) cells: Vec<Cell>,
     /// Where from copied blocks are, if there are any.
     vectors: Vec<(i16, i16)>,
+    /// The same of blocks from other frames, if there are any.
+    pub(crate) moves: Vec<Moves>,
     /// For each square of 64 which strengths the filter along lines has; none: -1.
     pub(crate) lines: Vec<i8>,
     pub(crate) lines_across: u32,
@@ -199,6 +205,10 @@ impl Map {
                 if frame.copies { size(across.saturating_mul(down)) } else { 0 },
                 (0, 0),
             )?,
+            moves: many(
+                if frame.uses.is_some() { size(across.saturating_mul(down)) } else { 0 },
+                Moves::default(),
+            )?,
             lines: many(size(lines_across.saturating_mul(down.div_ceil(16))), -1)?,
             lines_across,
             mends,
@@ -208,6 +218,10 @@ impl Map {
 
     pub(crate) fn cell(&self, row: u32, col: u32) -> Cell {
         at(&self.cells, size(row.saturating_mul(self.across).saturating_add(col)))
+    }
+
+    pub(crate) fn moves(&self, row: u32, col: u32) -> Moves {
+        at(&self.moves, size(row.saturating_mul(self.across).saturating_add(col)))
     }
 
     pub(crate) fn vector(&self, row: u32, col: u32) -> (i32, i32) {
@@ -266,6 +280,31 @@ pub(crate) struct Block {
     pub(crate) colours: [[u16; 8]; 3],
     pub(crate) filter: Option<u8>,
     pub(crate) tx: u8,
+    /// From which frames it is, as [`Moves`] has them, and how far.
+    pub(crate) from: [i8; 2],
+    pub(crate) vectors: [Vector; 2],
+    pub(crate) filters: [u8; 2],
+    pub(crate) simple: bool,
+    pub(crate) masked: bool,
+    pub(crate) plain: bool,
+    pub(crate) mix: Mix,
+    pub(crate) way: Moving,
+    /// It is mixed with what is predicted from the frame itself, so.
+    pub(crate) with_intra: Option<u8>,
+}
+
+/// What a frame has of those before it.
+pub(crate) struct Past<'t> {
+    pub(crate) codes: Codes,
+    pub(crate) field: Field,
+    /// How many frames each it uses is before it, or less than 0 if it is after.
+    pub(crate) frames: [i32; 8],
+    /// Those that are of another size.
+    pub(crate) scaled: [bool; 8],
+    /// Of which part each four samples were.
+    pub(crate) segments: &'t [u8],
+    /// The frames themselves.
+    pub(crate) used: [Option<Used<'t>>; 8],
 }
 
 /// Of a transform above or before: how much was in it, and the sign of its first number.
@@ -307,7 +346,11 @@ pub(crate) struct Tile<'t> {
     done: [[u64; 34]; 3],
     /// Where light that is there ends, in a block whose colours are from it.
     ends: (usize, usize),
-    broken: bool,
+    pub(crate) broken: bool,
+    pub(crate) past: &'t Past<'t>,
+    pub(crate) room: Option<Room>,
+    /// Whether parts were as before, above and before.
+    pub(crate) kept: (Vec<bool>, [bool; 32]),
 }
 
 /// Puts a few things in order; of two that are the same the first stays first.
@@ -358,6 +401,7 @@ impl<'t> Tile<'t> {
         (frame, sequence): (&'t Frame, &'t Sequence),
         (map, planes): (&'t mut Map, &'t mut [Plane; 3]),
         (data, number): (&'t [u8], usize),
+        past: &'t Past<'t>,
     ) -> Result<Self, Error> {
         let across = frame.columns.len().saturating_sub(1).max(1);
         let (col, row) =
@@ -377,7 +421,7 @@ impl<'t> Tile<'t> {
             map,
             planes,
             symbols: Symbols::new(data, frame.still_codes),
-            codes: Codes::new(frame.step),
+            codes: past.codes.clone(),
             rows,
             cols,
             above,
@@ -396,6 +440,9 @@ impl<'t> Tile<'t> {
             done: [[0; 34]; 3],
             ends: (0, 0),
             broken: false,
+            past,
+            room: frame.uses.is_some().then(Room::new).transpose()?,
+            kept: (many(if frame.segments_as_before { wide } else { 0 }, false)?, [false; 32]),
         })
     }
 
@@ -415,6 +462,7 @@ impl<'t> Tile<'t> {
         let side = size(block_fours(block).0);
         for row in (self.rows.0..self.rows.1).step_by(side) {
             self.before = [[Trace::default(); 32]; 3];
+            self.kept.1 = [false; 32];
             for col in (self.cols.0..self.cols.1).step_by(side) {
                 self.changes = self.frame.step_changes.is_some();
                 self.begin(row, col, side);
@@ -465,7 +513,7 @@ impl<'t> Tile<'t> {
         let quarter = half / 2;
         let (rows, cols) =
             (row.wrapping_add(half) < self.map.down, col.wrapping_add(half) < self.map.across);
-        let way = if block < BLOCK_8X8 { 0 } else { self.way(row, col, block, (rows, cols)) };
+        let way = if block < BLOCK_8X8 { 0 } else { self.split_way(row, col, block, (rows, cols)) };
         let own = at(&at_row(&PARTITION_SUBSIZE, way), block);
         let small = at(&at_row(&PARTITION_SUBSIZE, 3u8), block);
         let (below, after) = (row.wrapping_add(half), col.wrapping_add(half));
@@ -526,7 +574,7 @@ impl<'t> Tile<'t> {
     }
 
     /// How a square is split; at the frame's edges some of it is known.
-    fn way(&mut self, row: u32, col: u32, block: u8, (rows, cols): (bool, bool)) -> u8 {
+    fn split_way(&mut self, row: u32, col: u32, block: u8, (rows, cols): (bool, bool)) -> u8 {
         if !rows && !cols {
             return 3;
         }
@@ -602,6 +650,8 @@ impl<'t> Tile<'t> {
             left,
             up_colour: coloured && inside(row, self.rows.0, high, y),
             left_colour: coloured && inside(col, self.cols.0, wide, x),
+            from: [0, -1],
+            plain: true,
             ..Block::default()
         };
         self.modes(&mut own);
@@ -615,8 +665,30 @@ impl<'t> Tile<'t> {
             cell.mode = mode;
             cell.mode_colour = colour.unwrap_or(cell.mode_colour);
         });
-        if own.copied {
-            self.copy(&own);
+        if !self.map.moves.is_empty() {
+            let short = |v: i32| i16::try_from(v).unwrap_or(0);
+            let moves = Moves {
+                from: own.from,
+                vectors: own.vectors.map(|own| (short(own.0), short(own.1))),
+                filters: own.filters,
+                simple: own.simple,
+                masked: own.masked,
+                plain: own.plain,
+            };
+            let across = self.map.across;
+            let wide = size(wide.min(across.saturating_sub(col)));
+            for row in row..row.saturating_add(high).min(self.map.down) {
+                let from = size(row.saturating_mul(across).saturating_add(col));
+                let to = from.saturating_add(wide);
+                self.map.moves.get_mut(from..to).unwrap_or_default().fill(moves);
+            }
+        }
+        if own.copied && !self.broken {
+            if self.frame.uses.is_none() {
+                self.copy(&own);
+            } else {
+                self.predict_between(&own);
+            }
         }
         self.residual(&own);
         let levels = self.levels;
@@ -632,38 +704,28 @@ impl<'t> Tile<'t> {
         });
     }
 
-    fn cell_above(&self, own: &Block) -> Option<Cell> {
+    pub(crate) fn cell_above(&self, own: &Block) -> Option<Cell> {
         own.up.then(|| self.map.cell(own.row.wrapping_sub(1), own.col))
     }
 
-    fn cell_before(&self, own: &Block) -> Option<Cell> {
+    pub(crate) fn cell_before(&self, own: &Block) -> Option<Cell> {
         own.left.then(|| self.map.cell(own.row, own.col.wrapping_sub(1)))
     }
 
     /// `intra_frame_mode_info` (§5.11.7).
     fn modes(&mut self, own: &mut Block) {
         let (above, before) = (self.cell_above(own), self.cell_before(own));
+        if self.frame.uses.is_some() {
+            return self.modes_between(own, (above, before));
+        }
         if self.frame.segment_first {
             self.segment(own);
         }
-        let segments = self.frame.segments.as_ref();
-        let skipped = segments
-            .and_then(|all| all.get(usize::from(own.segment)))
-            .is_some_and(|own| own[6].is_some());
-        own.skip = if self.frame.segment_first && skipped {
-            true
-        } else {
-            let yes = |cell: Option<Cell>| usize::from(cell.is_some_and(|cell| cell.skip));
-            let which = yes(above).wrapping_add(yes(before));
-            self.codes.skip.get_mut(which).is_some_and(|code| self.symbols.yes(code))
-        };
+        own.skip = self.is_skipped(own, (above, before));
         if !self.frame.segment_first {
             self.segment(own);
         }
-        own.exact = at(&self.frame.exact, own.segment);
-        self.read_lines(own);
-        self.read_changes(own);
-        self.changes = false;
+        self.read_steps(own);
         if self.frame.copies && self.symbols.yes(&mut self.codes.copied) {
             own.copied = true;
             if !self.vector(own) {
@@ -687,6 +749,41 @@ impl<'t> Tile<'t> {
         let code =
             self.codes.y_mode.get_mut(context(above)).and_then(|own| own.get_mut(context(before)));
         own.mode = code.map_or(0, |code| self.symbols.read(code));
+        self.intra_modes(own, (above, before));
+    }
+
+    /// Whether nothing is left after prediction.
+    pub(crate) fn is_skipped(
+        &mut self,
+        own: &Block,
+        (above, before): (Option<Cell>, Option<Cell>),
+    ) -> bool {
+        let segments = self.frame.segments.as_ref();
+        let skipped = segments
+            .and_then(|all| all.get(usize::from(own.segment)))
+            .is_some_and(|own| own[6].is_some());
+        if self.frame.segment_first && skipped {
+            return true;
+        }
+        let yes = |cell: Option<Cell>| usize::from(cell.is_some_and(|cell| cell.skip));
+        let which = yes(above).wrapping_add(yes(before));
+        self.codes.skip.get_mut(which).is_some_and(|code| self.symbols.yes(code))
+    }
+
+    /// How fine its steps are, and how strong the filters.
+    pub(crate) fn read_steps(&mut self, own: &mut Block) {
+        own.exact = at(&self.frame.exact, own.segment);
+        self.read_lines(own);
+        self.read_changes(own);
+        self.changes = false;
+    }
+
+    /// `intra_block_mode_info` (§5.11.22), after the first.
+    pub(crate) fn intra_modes(
+        &mut self,
+        own: &mut Block,
+        (above, before): (Option<Cell>, Option<Cell>),
+    ) {
         own.angle = self.angle(own.block, own.mode);
         if own.coloured {
             self.colour_mode(own);
@@ -748,7 +845,7 @@ impl<'t> Tile<'t> {
     }
 
     /// `intra_segment_id` (§5.11.8, §5.11.9).
-    fn segment(&mut self, own: &mut Block) {
+    pub(crate) fn segment(&mut self, own: &mut Block) {
         if self.frame.segments.is_none() {
             return;
         }

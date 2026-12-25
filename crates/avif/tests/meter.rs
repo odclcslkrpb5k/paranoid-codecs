@@ -11,8 +11,8 @@
 mod build;
 mod enc;
 
-use build::{Item, file, frame};
-use paranoid_avif::{Limits, Way, decode_metered};
+use build::{Item, boxed, file, frame};
+use paranoid_avif::{Frames, Limits, Way, decode_metered};
 use std::time::{Duration, Instant};
 
 fn cases() -> Vec<(String, Vec<u8>)> {
@@ -45,6 +45,18 @@ fn cases() -> Vec<(String, Vec<u8>)> {
     let nothing = Item { said: vec![("free", Vec::new()); 100], ..one };
     all.push(("many properties".to_owned(), file(&[nothing], 1)));
     all.push(("one pixel".to_owned(), enc::file("444alpha", (1, 1), 8, "")));
+    all.push(("layers".to_owned(), enc::file("420jpeg", (400, 300), 8, "--progressive")));
+    // (Of these all pictures are read.)
+    for (kind, size) in [("420jpeg", (400, 300)), ("444alpha", (400, 300)), ("mono", (8, 8))] {
+        all.push((format!("film {kind} {size:?}"), enc::film(kind, size, 8, "", 8)));
+    }
+    let mut film = enc::film("mono", (8, 8), 8, "", 40);
+    // The boxes before the film are gone through for each picture.
+    film.splice(
+        0..0,
+        boxed("ftyp", b"avis\0\0\0\0").into_iter().chain(boxed("free", &[]).repeat(20_000)),
+    );
+    all.push(("film after many boxes".to_owned(), film));
     all
 }
 
@@ -66,12 +78,18 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
             }
             for _ in 0..3 {
                 let start = Instant::now();
-                let _image = std::hint::black_box(decode_metered(
-                    &data,
-                    Way::default(),
-                    Limits::default(),
-                    &mut units,
-                ));
+                if name.starts_with("film") {
+                    let mut frames = Frames::new(&data, Way::default(), Limits::default()).unwrap();
+                    while std::hint::black_box(frames.next_frame()) != Ok(None) {}
+                    units = frames.spent();
+                } else {
+                    let _image = std::hint::black_box(decode_metered(
+                        &data,
+                        Way::default(),
+                        Limits::default(),
+                        &mut units,
+                    ));
+                }
                 best = best.min(start.elapsed().as_nanos() as f64);
             }
         }

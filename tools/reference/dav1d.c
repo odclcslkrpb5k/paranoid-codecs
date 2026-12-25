@@ -1,11 +1,23 @@
-/* The conformance reference of paranoid-av1: dav1d, on the units of one frame on standard input:
- * "WIDTH HEIGHT DEPTH LAYOUT\n", then its planes, a byte a sample or two (the lower first). The argument is which
+/* The conformance reference of paranoid-av1: dav1d, on the units of frames on standard input:
+ * for each shown "WIDTH HEIGHT DEPTH LAYOUT\n", then its planes, a byte a sample or two (the lower first). The argument is which
  * filters are on, of 1 (along edges), 2 (along lines), 4 (mending) and 8 (grain). Test code: it runs in the build
  * container, on files the tests make. */
 #include <dav1d/dav1d.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static void print(const Dav1dPicture *picture) {
+  const int layout = picture->p.layout, bytes = picture->p.bpc > 8 ? 2 : 1;
+  printf("%d %d %d %d\n", picture->p.w, picture->p.h, picture->p.bpc, layout);
+  for (int plane = 0; plane < (layout == DAV1D_PIXEL_LAYOUT_I400 ? 1 : 3); plane++) {
+    const int x = plane && layout != DAV1D_PIXEL_LAYOUT_I444, y = plane && layout == DAV1D_PIXEL_LAYOUT_I420;
+    const unsigned char *row = picture->data[plane];
+    for (int i = 0; i < (picture->p.h + y) >> y; i++, row += picture->stride[plane != 0])
+      fwrite(row, (size_t)bytes, (size_t)((picture->p.w + x) >> x), stdout);
+  }
+}
 
 int main(int argc, char **argv) {
   const int filters = argc > 1 ? atoi(argv[1]) : 15;
@@ -31,15 +43,23 @@ int main(int argc, char **argv) {
   memcpy(own, all, size);
   Dav1dPicture picture;
   memset(&picture, 0, sizeof picture);
-  if (dav1d_send_data(context, &data) < 0) return 2;
-  if (dav1d_get_picture(context, &picture) < 0) return 2;
-  const int layout = picture.p.layout, bytes = picture.p.bpc > 8 ? 2 : 1;
-  printf("%d %d %d %d\n", picture.p.w, picture.p.h, picture.p.bpc, layout);
-  for (int plane = 0; plane < (layout == DAV1D_PIXEL_LAYOUT_I400 ? 1 : 3); plane++) {
-    const int x = plane && layout != DAV1D_PIXEL_LAYOUT_I444, y = plane && layout == DAV1D_PIXEL_LAYOUT_I420;
-    const unsigned char *row = picture.data[plane];
-    for (int i = 0; i < (picture.p.h + y) >> y; i++, row += picture.stride[plane != 0])
-      fwrite(row, (size_t)bytes, (size_t)((picture.p.w + x) >> x), stdout);
+  /* (What it has not taken yet it takes once a picture is taken from it.) */
+  int count = 0;
+  for (;;) {
+    const int got = dav1d_get_picture(context, &picture);
+    if (got == 0) {
+      print(&picture);
+      dav1d_picture_unref(&picture);
+      count++;
+    } else if (got != DAV1D_ERR(EAGAIN)) {
+      return 2;
+    } else if (data.sz == 0) {
+      break;
+    }
+    if (data.sz > 0) {
+      const int sent = dav1d_send_data(context, &data);
+      if (sent < 0 && sent != DAV1D_ERR(EAGAIN)) return 2;
+    }
   }
-  return fflush(stdout) == 0 ? 0 : 3;
+  return count > 0 && fflush(stdout) == 0 ? 0 : 3;
 }

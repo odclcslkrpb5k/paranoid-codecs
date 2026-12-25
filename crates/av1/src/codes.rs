@@ -455,6 +455,341 @@ pub(crate) static WIENER: [u16; 3] = [11570, 32768, 0];
 pub(crate) static GUIDED: [u16; 3] = [16855, 32768, 0];
 /// How it is.
 pub(crate) static MENDING: [u16; 4] = [9413, 22581, 32768, 0];
+/// How light is predicted in a frame that uses others, by how large the block is.
+pub(crate) static Y_MODE_BETWEEN: [[u16; 14]; 4] = [
+    [22801, 23489, 24293, 24756, 25601, 26123, 26606, 27418, 27945, 29228, 29685, 30349, 32768, 0],
+    [18673, 19845, 22631, 23318, 23950, 24649, 25527, 27364, 28152, 29701, 29984, 30852, 32768, 0],
+    [19770, 20979, 23396, 23939, 24241, 24654, 25136, 27073, 27830, 29360, 29730, 30659, 32768, 0],
+    [20155, 21301, 22838, 23178, 23261, 23533, 23703, 24804, 25352, 26575, 27016, 28049, 32768, 0],
+];
+/// Whether a block is of the segment that was there before.
+pub(crate) static SEGMENT_KEPT: [[u16; 3]; 3] =
+    [[16384, 32768, 0], [16384, 32768, 0], [16384, 32768, 0]];
+/// Whether a block is just the mean of the two nearest frames.
+pub(crate) static SKIP_MODE: [[u16; 3]; 3] =
+    [[32621, 32768, 0], [20708, 32768, 0], [8127, 32768, 0]];
+/// Whether a block is from other frames.
+pub(crate) static INTER: [[u16; 3]; 4] =
+    [[806, 32768, 0], [16662, 32768, 0], [20186, 32768, 0], [26538, 32768, 0]];
+/// Whether it is from two.
+pub(crate) static TWO: [[u16; 3]; 5] =
+    [[26828, 32768, 0], [24035, 32768, 0], [12031, 32768, 0], [10640, 32768, 0], [2901, 32768, 0]];
+/// Whether those are one before and one after.
+pub(crate) static TWO_WAYS: [[u16; 3]; 5] =
+    [[1198, 32768, 0], [2070, 32768, 0], [9166, 32768, 0], [7499, 32768, 0], [22475, 32768, 0]];
+/// Which two on one side.
+pub(crate) static ONE_WAY: [[[u16; 3]; 3]; 3] = [
+    [[5284, 32768, 0], [3865, 32768, 0], [3128, 32768, 0]],
+    [[23152, 32768, 0], [14173, 32768, 0], [15270, 32768, 0]],
+    [[31774, 32768, 0], [25120, 32768, 0], [26710, 32768, 0]],
+];
+/// Which is the first of two.
+pub(crate) static FIRST_OF_TWO: [[[u16; 3]; 3]; 3] = [
+    [[4946, 32768, 0], [9468, 32768, 0], [1503, 32768, 0]],
+    [[19891, 32768, 0], [22441, 32768, 0], [15160, 32768, 0]],
+    [[30731, 32768, 0], [31059, 32768, 0], [27544, 32768, 0]],
+];
+/// Which is the second.
+pub(crate) static SECOND_OF_TWO: [[[u16; 3]; 2]; 3] = [
+    [[2235, 32768, 0], [1423, 32768, 0]],
+    [[17182, 32768, 0], [15175, 32768, 0]],
+    [[30606, 32768, 0], [30489, 32768, 0]],
+];
+/// Which is the only one.
+pub(crate) static ONE: [[[u16; 3]; 6]; 3] = [
+    [
+        [4897, 32768, 0],
+        [1555, 32768, 0],
+        [4236, 32768, 0],
+        [8650, 32768, 0],
+        [904, 32768, 0],
+        [1444, 32768, 0],
+    ],
+    [
+        [16973, 32768, 0],
+        [16751, 32768, 0],
+        [19647, 32768, 0],
+        [24773, 32768, 0],
+        [11014, 32768, 0],
+        [15087, 32768, 0],
+    ],
+    [
+        [29744, 32768, 0],
+        [30279, 32768, 0],
+        [31194, 32768, 0],
+        [31895, 32768, 0],
+        [26875, 32768, 0],
+        [30304, 32768, 0],
+    ],
+];
+/// Whether a vector is not one of those near.
+pub(crate) static NEW_MV: [[u16; 3]; 6] = [
+    [24035, 32768, 0],
+    [16630, 32768, 0],
+    [15339, 32768, 0],
+    [8386, 32768, 0],
+    [12222, 32768, 0],
+    [4676, 32768, 0],
+];
+/// Whether it is not that of the frame.
+pub(crate) static ZERO_MV: [[u16; 3]; 2] = [[2175, 32768, 0], [1054, 32768, 0]];
+/// Whether it is not the nearest.
+pub(crate) static REF_MV: [[u16; 3]; 6] = [
+    [23974, 32768, 0],
+    [24188, 32768, 0],
+    [17848, 32768, 0],
+    [28622, 32768, 0],
+    [24312, 32768, 0],
+    [19923, 32768, 0],
+];
+/// Whether it is one further on.
+pub(crate) static FURTHER: [[u16; 3]; 3] =
+    [[13104, 32768, 0], [24560, 32768, 0], [18945, 32768, 0]];
+/// How both vectors are said.
+pub(crate) static TWO_MODE: [[u16; 9]; 8] = [
+    [7760, 13823, 15808, 17641, 19156, 20666, 26891, 32768, 0],
+    [10730, 19452, 21145, 22749, 24039, 25131, 28724, 32768, 0],
+    [10664, 20221, 21588, 22906, 24295, 25387, 28436, 32768, 0],
+    [13298, 16984, 20471, 24182, 25067, 25736, 26422, 32768, 0],
+    [18904, 23325, 25242, 27432, 27898, 28258, 30758, 32768, 0],
+    [10725, 17454, 20124, 22820, 24195, 25168, 26046, 32768, 0],
+    [17125, 24273, 25814, 27492, 28214, 28704, 30592, 32768, 0],
+    [13046, 23214, 24505, 25942, 27435, 28442, 29330, 32768, 0],
+];
+/// Which filter makes samples between samples.
+pub(crate) static INTERP: [[u16; 4]; 16] = [
+    [31935, 32720, 32768, 0],
+    [5568, 32719, 32768, 0],
+    [422, 2938, 32768, 0],
+    [28244, 32608, 32768, 0],
+    [31206, 31953, 32768, 0],
+    [4862, 32121, 32768, 0],
+    [770, 1152, 32768, 0],
+    [20889, 25637, 32768, 0],
+    [31910, 32724, 32768, 0],
+    [4120, 32712, 32768, 0],
+    [305, 2247, 32768, 0],
+    [27403, 32636, 32768, 0],
+    [31022, 32009, 32768, 0],
+    [2963, 32093, 32768, 0],
+    [601, 943, 32768, 0],
+    [14969, 21398, 32768, 0],
+];
+/// Whether neighbours' vectors or a warp count too.
+pub(crate) static MOTION_MODE: [[u16; 4]; 22] = [
+    [10923, 21845, 32768, 0],
+    [10923, 21845, 32768, 0],
+    [10923, 21845, 32768, 0],
+    [7651, 24760, 32768, 0],
+    [4738, 24765, 32768, 0],
+    [5391, 25528, 32768, 0],
+    [19419, 26810, 32768, 0],
+    [5123, 23606, 32768, 0],
+    [11606, 24308, 32768, 0],
+    [26260, 29116, 32768, 0],
+    [20360, 28062, 32768, 0],
+    [21679, 26830, 32768, 0],
+    [29516, 30701, 32768, 0],
+    [28898, 30397, 32768, 0],
+    [30878, 31335, 32768, 0],
+    [32507, 32558, 32768, 0],
+    [10923, 21845, 32768, 0],
+    [10923, 21845, 32768, 0],
+    [28799, 31390, 32768, 0],
+    [26431, 30774, 32768, 0],
+    [28973, 31594, 32768, 0],
+    [29742, 31203, 32768, 0],
+];
+/// Whether neighbours' vectors do.
+pub(crate) static OBMC: [[u16; 3]; 22] = [
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [10437, 32768, 0],
+    [9371, 32768, 0],
+    [9301, 32768, 0],
+    [17432, 32768, 0],
+    [14423, 32768, 0],
+    [15142, 32768, 0],
+    [25817, 32768, 0],
+    [22823, 32768, 0],
+    [22083, 32768, 0],
+    [30128, 32768, 0],
+    [31014, 32768, 0],
+    [31560, 32768, 0],
+    [32638, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [23664, 32768, 0],
+    [20901, 32768, 0],
+    [24008, 32768, 0],
+    [26879, 32768, 0],
+];
+/// Whether a block is mixed with one predicted from its own frame.
+pub(crate) static WITH_INTRA: [[u16; 3]; 3] =
+    [[26887, 32768, 0], [27597, 32768, 0], [30237, 32768, 0]];
+/// How that is predicted.
+pub(crate) static WITH_INTRA_MODE: [[u16; 5]; 3] =
+    [[1875, 11082, 27332, 32768, 0], [2473, 9996, 26388, 32768, 0], [4238, 11537, 25926, 32768, 0]];
+/// Whether a wedge parts them.
+pub(crate) static WITH_INTRA_WEDGE: [[u16; 3]; 22] = [
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [20036, 32768, 0],
+    [24957, 32768, 0],
+    [26704, 32768, 0],
+    [27530, 32768, 0],
+    [29564, 32768, 0],
+    [29444, 32768, 0],
+    [26872, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+];
+/// Which wedge.
+pub(crate) static WEDGE: [[u16; 17]; 22] = [
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        2438, 4440, 6599, 8663, 11005, 12874, 15751, 18094, 20359, 22362, 24127, 25702, 27752,
+        29450, 31171, 32768, 0,
+    ],
+    [
+        806, 3266, 6005, 6738, 7218, 7367, 7771, 14588, 16323, 17367, 18452, 19422, 22839, 26127,
+        29629, 32768, 0,
+    ],
+    [
+        2779, 3738, 4683, 7213, 7775, 8017, 8655, 14357, 17939, 21332, 24520, 27470, 29456, 30529,
+        31656, 32768, 0,
+    ],
+    [
+        1684, 3625, 5675, 7108, 9302, 11274, 14429, 17144, 19163, 20961, 22884, 24471, 26719,
+        28714, 30877, 32768, 0,
+    ],
+    [
+        1142, 3491, 6277, 7314, 8089, 8355, 9023, 13624, 15369, 16730, 18114, 19313, 22521, 26012,
+        29550, 32768, 0,
+    ],
+    [
+        2742, 4195, 5727, 8035, 8980, 9336, 10146, 14124, 17270, 20533, 23434, 25972, 27944, 29570,
+        31416, 32768, 0,
+    ],
+    [
+        1727, 3948, 6101, 7796, 9841, 12344, 15766, 18944, 20638, 22038, 23963, 25311, 26988,
+        28766, 31012, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        154, 987, 1925, 2051, 2088, 2111, 2151, 23033, 23703, 24284, 24985, 25684, 27259, 28883,
+        30911, 32768, 0,
+    ],
+    [
+        1135, 1322, 1493, 2635, 2696, 2737, 2770, 21016, 22935, 25057, 27251, 29173, 30089, 30960,
+        31933, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+    [
+        2048, 4096, 6144, 8192, 10240, 12288, 14336, 16384, 18432, 20480, 22528, 24576, 26624,
+        28672, 30720, 32768, 0,
+    ],
+];
+/// Whether two are mixed by a mask.
+pub(crate) static MASKED: [[u16; 3]; 6] = [
+    [26607, 32768, 0],
+    [22891, 32768, 0],
+    [18840, 32768, 0],
+    [24594, 32768, 0],
+    [19934, 32768, 0],
+    [22674, 32768, 0],
+];
+/// Whether they are mixed evenly.
+pub(crate) static PLAIN_MEAN: [[u16; 3]; 6] = [
+    [18244, 32768, 0],
+    [12865, 32768, 0],
+    [7053, 32768, 0],
+    [13259, 32768, 0],
+    [9334, 32768, 0],
+    [4644, 32768, 0],
+];
+/// Whether the mask is not a wedge.
+pub(crate) static MASK: [[u16; 3]; 22] = [
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [23431, 32768, 0],
+    [13171, 32768, 0],
+    [11470, 32768, 0],
+    [9770, 32768, 0],
+    [9100, 32768, 0],
+    [8233, 32768, 0],
+    [6172, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+    [11820, 32768, 0],
+    [7701, 32768, 0],
+    [16384, 32768, 0],
+    [16384, 32768, 0],
+];
 /// Which parts of a vector are not 0.
 pub(crate) static MV_JOINT: [u16; 5] = [4096, 11264, 19328, 32768, 0];
 /// How long a part is.
@@ -493,6 +828,18 @@ pub(crate) static MV_BITS: [[[u16; 3]; 10]; 2] = [
         [30720, 32768, 0],
     ],
 ];
+/// Quarters of a sample when it is short.
+pub(crate) static MV_CLASS0_PART: [[[u16; 5]; 2]; 2] = [
+    [[16384, 24576, 26624, 32768, 0], [12288, 21248, 24128, 32768, 0]],
+    [[16384, 24576, 26624, 32768, 0], [12288, 21248, 24128, 32768, 0]],
+];
+/// The same when it is not.
+pub(crate) static MV_PART: [[u16; 5]; 2] =
+    [[8192, 17408, 21248, 32768, 0], [8192, 17408, 21248, 32768, 0]];
+/// An eighth when it is short.
+pub(crate) static MV_CLASS0_FINE: [[u16; 3]; 2] = [[20480, 32768, 0], [20480, 32768, 0]];
+/// The same when it is not.
+pub(crate) static MV_FINE: [[u16; 3]; 2] = [[16384, 32768, 0], [16384, 32768, 0]];
 /// Whether a transform has nothing; by how fine the steps are.
 pub(crate) static ALL_ZERO: [[[[u16; 3]; 13]; 5]; 4] = [
     [
@@ -4703,6 +5050,67 @@ pub(crate) static PALETTE_INDEX: [[[[u16; 9]; 5]; 7]; 2] = [
         ],
     ],
 ];
+/// Those of vectors.
+#[derive(Clone)]
+pub(crate) struct VectorCodes {
+    pub(crate) joint: [u16; 5],
+    pub(crate) class: [[u16; 12]; 2],
+    pub(crate) sign: [[u16; 3]; 2],
+    pub(crate) class0: [[u16; 3]; 2],
+    pub(crate) bits: [[[u16; 3]; 10]; 2],
+    pub(crate) class0_part: [[[u16; 5]; 2]; 2],
+    pub(crate) part: [[u16; 5]; 2],
+    pub(crate) class0_fine: [[u16; 3]; 2],
+    pub(crate) fine: [[u16; 3]; 2],
+}
+
+impl VectorCodes {
+    fn new() -> Self {
+        Self {
+            joint: MV_JOINT,
+            class: MV_CLASS,
+            sign: MV_SIGN,
+            class0: MV_CLASS0,
+            bits: MV_BITS,
+            class0_part: MV_CLASS0_PART,
+            part: MV_PART,
+            class0_fine: MV_CLASS0_FINE,
+            fine: MV_FINE,
+        }
+    }
+
+    fn restart(&mut self) {
+        self.joint.restart();
+        self.class.restart();
+        self.sign.restart();
+        self.class0.restart();
+        self.bits.restart();
+        self.class0_part.restart();
+        self.part.restart();
+        self.class0_fine.restart();
+        self.fine.restart();
+    }
+}
+
+/// Codes whose values are to be counted anew.
+trait Counted {
+    fn restart(&mut self);
+}
+
+impl<const N: usize> Counted for [u16; N] {
+    fn restart(&mut self) {
+        if let Some(last) = self.last_mut() {
+            *last = 0;
+        }
+    }
+}
+
+impl<T: Counted, const N: usize> Counted for [T; N] {
+    fn restart(&mut self) {
+        self.iter_mut().for_each(T::restart);
+    }
+}
+
 /// All of them, as a tile has them while it is read.
 #[derive(Clone)]
 pub(crate) struct Codes {
@@ -4741,11 +5149,31 @@ pub(crate) struct Codes {
     pub(crate) wiener: [u16; 3],
     pub(crate) guided: [u16; 3],
     pub(crate) mending: [u16; 4],
-    pub(crate) mv_joint: [u16; 5],
-    pub(crate) mv_class: [[u16; 12]; 2],
-    pub(crate) mv_sign: [[u16; 3]; 2],
-    pub(crate) mv_class0: [[u16; 3]; 2],
-    pub(crate) mv_bits: [[[u16; 3]; 10]; 2],
+    pub(crate) y_mode_between: [[u16; 14]; 4],
+    pub(crate) segment_kept: [[u16; 3]; 3],
+    pub(crate) skip_mode: [[u16; 3]; 3],
+    pub(crate) inter: [[u16; 3]; 4],
+    pub(crate) two: [[u16; 3]; 5],
+    pub(crate) two_ways: [[u16; 3]; 5],
+    pub(crate) one_way: [[[u16; 3]; 3]; 3],
+    pub(crate) first_of_two: [[[u16; 3]; 3]; 3],
+    pub(crate) second_of_two: [[[u16; 3]; 2]; 3],
+    pub(crate) one: [[[u16; 3]; 6]; 3],
+    pub(crate) new_mv: [[u16; 3]; 6],
+    pub(crate) zero_mv: [[u16; 3]; 2],
+    pub(crate) ref_mv: [[u16; 3]; 6],
+    pub(crate) further: [[u16; 3]; 3],
+    pub(crate) two_mode: [[u16; 9]; 8],
+    pub(crate) interp: [[u16; 4]; 16],
+    pub(crate) motion_mode: [[u16; 4]; 22],
+    pub(crate) obmc: [[u16; 3]; 22],
+    pub(crate) with_intra: [[u16; 3]; 3],
+    pub(crate) with_intra_mode: [[u16; 5]; 3],
+    pub(crate) with_intra_wedge: [[u16; 3]; 22],
+    pub(crate) wedge: [[u16; 17]; 22],
+    pub(crate) masked: [[u16; 3]; 6],
+    pub(crate) plain_mean: [[u16; 3]; 6],
+    pub(crate) mask: [[u16; 3]; 22],
     pub(crate) all_zero: [[[u16; 3]; 13]; 5],
     pub(crate) end16: [[[u16; 6]; 2]; 2],
     pub(crate) end32: [[[u16; 7]; 2]; 2],
@@ -4760,6 +5188,9 @@ pub(crate) struct Codes {
     pub(crate) base: [[[[u16; 5]; 42]; 2]; 5],
     pub(crate) more: [[[[u16; 5]; 21]; 2]; 5],
     pub(crate) palette_index: [[[[u16; 9]; 5]; 7]; 2],
+    /// Of vectors to other frames, and of those within the frame.
+    pub(crate) vectors: VectorCodes,
+    pub(crate) copies: VectorCodes,
     /// Of each of four levels by itself.
     pub(crate) delta_lf_each: [[u16; 5]; 4],
 }
@@ -4810,11 +5241,31 @@ impl Codes {
             wiener: WIENER,
             guided: GUIDED,
             mending: MENDING,
-            mv_joint: MV_JOINT,
-            mv_class: MV_CLASS,
-            mv_sign: MV_SIGN,
-            mv_class0: MV_CLASS0,
-            mv_bits: MV_BITS,
+            y_mode_between: Y_MODE_BETWEEN,
+            segment_kept: SEGMENT_KEPT,
+            skip_mode: SKIP_MODE,
+            inter: INTER,
+            two: TWO,
+            two_ways: TWO_WAYS,
+            one_way: ONE_WAY,
+            first_of_two: FIRST_OF_TWO,
+            second_of_two: SECOND_OF_TWO,
+            one: ONE,
+            new_mv: NEW_MV,
+            zero_mv: ZERO_MV,
+            ref_mv: REF_MV,
+            further: FURTHER,
+            two_mode: TWO_MODE,
+            interp: INTERP,
+            motion_mode: MOTION_MODE,
+            obmc: OBMC,
+            with_intra: WITH_INTRA,
+            with_intra_mode: WITH_INTRA_MODE,
+            with_intra_wedge: WITH_INTRA_WEDGE,
+            wedge: WEDGE,
+            masked: MASKED,
+            plain_mean: PLAIN_MEAN,
+            mask: MASK,
             all_zero: ALL_ZERO[which],
             end16: END16[which],
             end32: END32[which],
@@ -4829,7 +5280,99 @@ impl Codes {
             base: BASE[which],
             more: MORE[which],
             palette_index: PALETTE_INDEX,
+            vectors: VectorCodes::new(),
+            copies: VectorCodes::new(),
             delta_lf_each: [DELTA_LF; 4],
+        }
+    }
+
+    /// As another frame begins with them (`load_cdfs`): how often each was read is forgotten.
+    pub(crate) fn restart(&mut self) {
+        self.y_mode.restart();
+        self.uv_mode_plain.restart();
+        self.uv_mode.restart();
+        self.angle.restart();
+        self.copied.restart();
+        self.split8.restart();
+        self.split16.restart();
+        self.split32.restart();
+        self.split64.restart();
+        self.split128.restart();
+        self.depth8.restart();
+        self.depth16.restart();
+        self.depth32.restart();
+        self.depth64.restart();
+        self.transform_split.restart();
+        self.filter_mode.restart();
+        self.filtered.restart();
+        self.segment.restart();
+        self.skip.restart();
+        self.palette_y_size.restart();
+        self.palette_uv_size.restart();
+        self.palette_y_mode.restart();
+        self.palette_uv_mode.restart();
+        self.delta_q.restart();
+        self.delta_lf.restart();
+        self.kind_set1.restart();
+        self.kind_set2.restart();
+        self.copied_set1.restart();
+        self.copied_set2.restart();
+        self.copied_set3.restart();
+        self.cfl_sign.restart();
+        self.cfl_alpha.restart();
+        self.wiener.restart();
+        self.guided.restart();
+        self.mending.restart();
+        self.y_mode_between.restart();
+        self.segment_kept.restart();
+        self.skip_mode.restart();
+        self.inter.restart();
+        self.two.restart();
+        self.two_ways.restart();
+        self.one_way.restart();
+        self.first_of_two.restart();
+        self.second_of_two.restart();
+        self.one.restart();
+        self.new_mv.restart();
+        self.zero_mv.restart();
+        self.ref_mv.restart();
+        self.further.restart();
+        self.two_mode.restart();
+        self.interp.restart();
+        self.motion_mode.restart();
+        self.obmc.restart();
+        self.with_intra.restart();
+        self.with_intra_mode.restart();
+        self.with_intra_wedge.restart();
+        self.wedge.restart();
+        self.masked.restart();
+        self.plain_mean.restart();
+        self.mask.restart();
+        self.all_zero.restart();
+        self.end16.restart();
+        self.end32.restart();
+        self.end64.restart();
+        self.end128.restart();
+        self.end256.restart();
+        self.end512.restart();
+        self.end1024.restart();
+        self.end_more.restart();
+        self.first_sign.restart();
+        self.base_end.restart();
+        self.base.restart();
+        self.more.restart();
+        self.vectors.restart();
+        self.copies.restart();
+        self.delta_lf_each.restart();
+        // (Those of palettes are filled up: how often one of `n` colours was read is after the `n`th.)
+        for sizes in &mut self.palette_index {
+            for (codes, count) in sizes.iter_mut().zip(2usize..) {
+                for own in codes {
+                    if let Some(slot) = own.get_mut(count) {
+                        *slot = 0;
+                    }
+                }
+            }
         }
     }
 }

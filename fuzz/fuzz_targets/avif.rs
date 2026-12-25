@@ -1,10 +1,11 @@
 //! AVIF files on arbitrary bytes, under small limits. Never a panic; the picture is as large as the probe says, as it is
-//! stored, to be shown and as light; and on three threads it, or the error, and the work are the same.
+//! stored, to be shown and as light, unless some of it is missing; and on three threads it, or the error, and the work are the same. A film ends.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use paranoid_avif::{
-    Limits, Way, decode_light, decode_metered, decode_metered_threads, probe, profile,
+    Frames, Limits, Way, count, decode_light, decode_metered, decode_metered_threads, probe,
+    profile,
 };
 use std::num::NonZeroUsize;
 
@@ -17,9 +18,18 @@ fuzz_target!(|data: &[u8]| {
     let (three, mut spent) = (NonZeroUsize::new(3).unwrap(), 0);
     let shared = decode_metered_threads(data, Way::Stored, limits, &mut spent, three);
     assert!(shared == found && spent == work, "{spent} {work}");
+    let _counted = count(data, limits);
+    if let Ok(mut frames) = Frames::new(data, Way::Stored, limits) {
+        // (Each costs some work, of which there is so much.)
+        while frames.next_frame() != Ok(None) {}
+        assert!(frames.spent() <= limits.max_work);
+    }
     let Ok(image) = found else { return };
     let (info, size) = (info.unwrap(), image.raster.size());
-    assert_eq!((size.width(), size.height()), (info.width, info.height));
+    // (Of layers those that are there may be smaller.)
+    if image.missing.is_nothing() {
+        assert_eq!((size.width(), size.height()), (info.width, info.height));
+    }
     assert_eq!(image.raster.channels().count() < 3, info.grey);
     profile(data, limits).unwrap();
     if let Ok(shown) = decode_metered(data, Way::default(), limits, &mut work) {

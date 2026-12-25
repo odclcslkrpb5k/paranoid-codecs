@@ -15,6 +15,8 @@ order('TX_', '4X4 8X8 16X16 32X32 64X64 4X8 8X4 8X16 16X8 16X32 32X16 32X64 64X3
 order('', 'DCT_DCT ADST_DCT DCT_ADST ADST_ADST FLIPADST_DCT DCT_FLIPADST FLIPADST_FLIPADST ADST_FLIPADST FLIPADST_ADST IDTX V_DCT H_DCT V_ADST H_ADST V_FLIPADST H_FLIPADST')
 order('', 'DC_PRED V_PRED H_PRED D45_PRED D135_PRED D113_PRED D157_PRED D203_PRED D67_PRED SMOOTH_PRED SMOOTH_V_PRED SMOOTH_H_PRED PAETH_PRED UV_CFL_PRED')
 names['SIG_COEF_CONTEXTS_2D'] = 26
+names['MAX_FRAME_DISTANCE'] = 31
+order('WEDGE_', 'HORIZONTAL VERTICAL OBLIQUE27 OBLIQUE63 OBLIQUE117 OBLIQUE153')
 def table(name):
     m = re.search(r'^\s*' + name + r'((?:\s*\[[^\]]*\])+)\s*=\s*\{', text, re.M)
     i = m.end() - 1; d = 0; j = i
@@ -65,31 +67,87 @@ fields = [  # field, table, what it is
  ('copied_set1', 'Inter_Tx_Type_Set1', 'Of a copied block, of sixteen'), ('copied_set2', 'Inter_Tx_Type_Set2', 'Of twelve'), ('copied_set3', 'Inter_Tx_Type_Set3', 'Of two'),
  ('cfl_sign', 'Cfl_Sign', 'Signs of how much of light is in the two colours'), ('cfl_alpha', 'Cfl_Alpha', 'How much'),
  ('wiener', 'Use_Wiener', 'Whether a square is mended so'), ('guided', 'Use_Sgrproj', 'And so'), ('mending', 'Restoration_Type', 'How it is'),
+ ('y_mode_between', 'Y_Mode', 'How light is predicted in a frame that uses others, by how large the block is'),
+ ('segment_kept', 'Segment_Id_Predicted', 'Whether a block is of the segment that was there before'),
+ ('skip_mode', 'Skip_Mode', 'Whether a block is just the mean of the two nearest frames'),
+ ('inter', 'Is_Inter', 'Whether a block is from other frames'),
+ ('two', 'Comp_Mode', 'Whether it is from two'), ('two_ways', 'Comp_Ref_Type', 'Whether those are one before and one after'),
+ ('one_way', 'Uni_Comp_Ref', 'Which two on one side'), ('first_of_two', 'Comp_Ref', 'Which is the first of two'),
+ ('second_of_two', 'Comp_Bwd_Ref', 'Which is the second'), ('one', 'Single_Ref', 'Which is the only one'),
+ ('new_mv', 'New_Mv', 'Whether a vector is not one of those near'), ('zero_mv', 'Zero_Mv', 'Whether it is not that of the frame'),
+ ('ref_mv', 'Ref_Mv', 'Whether it is not the nearest'), ('further', 'Drl_Mode', 'Whether it is one further on'),
+ ('two_mode', 'Compound_Mode', 'How both vectors are said'), ('interp', 'Interp_Filter', 'Which filter makes samples between samples'),
+ ('motion_mode', 'Motion_Mode', 'Whether neighbours\' vectors or a warp count too'), ('obmc', 'Use_Obmc', 'Whether neighbours\' vectors do'),
+ ('with_intra', 'Inter_Intra', 'Whether a block is mixed with one predicted from its own frame'), ('with_intra_mode', 'Inter_Intra_Mode', 'How that is predicted'),
+ ('with_intra_wedge', 'Wedge_Inter_Intra', 'Whether a wedge parts them'), ('wedge', 'Wedge_Index', 'Which wedge'),
+ ('masked', 'Comp_Group_Idx', 'Whether two are mixed by a mask'), ('plain_mean', 'Compound_Idx', 'Whether they are mixed evenly'),
+ ('mask', 'Compound_Type', 'Whether the mask is not a wedge'),
  ('mv_joint', 'Mv_Joint', 'Which parts of a vector are not 0'), ('mv_class', 'Mv_Class', 'How long a part is'),
  ('mv_sign', 'Mv_Sign', 'Which way it goes'), ('mv_class0', 'Mv_Class0_Bit', 'Its bit when it is short'), ('mv_bits', 'Mv_Bit', 'Its bits'),
+ ('mv_class0_part', 'Mv_Class0_Fr', 'Quarters of a sample when it is short'), ('mv_part', 'Mv_Fr', 'The same when it is not'),
+ ('mv_class0_fine', 'Mv_Class0_Hp', 'An eighth when it is short'), ('mv_fine', 'Mv_Hp', 'The same when it is not'),
 ]
 coefs = [('all_zero', 'Txb_Skip', 'Whether a transform has nothing'), ('end16', 'Eob_Pt_16', 'About where the last number is, of 16'), ('end32', 'Eob_Pt_32', 'Of 32'),
  ('end64', 'Eob_Pt_64', 'Of 64'), ('end128', 'Eob_Pt_128', 'Of 128'), ('end256', 'Eob_Pt_256', 'Of 256'), ('end512', 'Eob_Pt_512', 'Of 512'),
  ('end1024', 'Eob_Pt_1024', 'Of 1024'), ('end_more', 'Eob_Extra', 'Whether it is in the second half of those'), ('first_sign', 'Dc_Sign', 'The sign of the first'),
  ('base_end', 'Coeff_Base_Eob', 'The last number, up to 3'), ('base', 'Coeff_Base', 'Any other, up to 3'), ('more', 'Coeff_Br', 'How much more it is, up to 3')]
-struct = ''; init = ''
+struct = ''; init = ''; vstruct = ''; vinit = ''; vall = ''; every = ''
 for f, t, why in fields:
     v = table(f'Default_{t}_Cdf')
-    if f in ('mv_sign', 'mv_class0', 'mv_bits'): v = [v, v]  # down and across, each by itself
-    codes += static(f.upper(), v, 'u16', why + '.'); struct += f'    pub(crate) {f}: {kind(v, "u16")},\n'; init += f'            {f}: {f.upper()},\n'
+    if f in ('mv_sign', 'mv_class0', 'mv_bits', 'mv_class0_fine', 'mv_fine'): v = [v, v]  # down and across, each by itself
+    if f.startswith('mv_'):
+        codes += static(f.upper(), v, 'u16', why + '.'); vstruct += f'    pub(crate) {f[3:]}: {kind(v, "u16")},\n'; vinit += f'            {f[3:]}: {f.upper()},\n'; vall += f'        self.{f[3:]}.restart();\n'; continue
+    codes += static(f.upper(), v, 'u16', why + '.'); struct +=  f'    pub(crate) {f}: {kind(v, "u16")},\n'; init += f'            {f}: {f.upper()},\n'; every += f'        self.{f}.restart();\n'
 for f, t, why in coefs:
     v = table(f'Default_{t}_Cdf')
-    codes += static(f.upper(), v, 'u16', why + '; by how fine the steps are.'); struct += f'    pub(crate) {f}: {kind(v[0], "u16")},\n'; init += f'            {f}: {f.upper()}[which],\n'
+    codes += static(f.upper(), v, 'u16', why + '; by how fine the steps are.'); struct += f'    pub(crate) {f}: {kind(v[0], "u16")},\n'; init += f'            {f}: {f.upper()}[which],\n'; every += f'        self.{f}.restart();\n'
 for n in range(2, 9):
     pass
 pal = [[table(f'Default_Palette_Size_{n}_{p}_Color_Cdf') for n in range(2, 9)] for p in ('Y', 'Uv')]
 pal = [[[row[:-1] + [row[-1]] + [0] * (9 - len(row)) for row in t] for t in p] for p in pal]
 codes += static('PALETTE_INDEX', pal, 'u16', 'Which colour of a palette of 2 to 8: of light, and of the two colours. (Each is filled up with 0.)')
 struct += f'    pub(crate) palette_index: {kind(pal, "u16")},\n'; init += '            palette_index: PALETTE_INDEX,\n'
-codes += f'''/// All of them, as a tile has them while it is read.
+codes += f'''/// Those of vectors.
+#[derive(Clone)]
+pub(crate) struct VectorCodes {{
+{vstruct}}}
+
+impl VectorCodes {{
+    fn new() -> Self {{
+        Self {{
+{vinit}        }}
+    }}
+
+    fn restart(&mut self) {{
+{vall}    }}
+}}
+
+/// Codes whose values are to be counted anew.
+trait Counted {{
+    fn restart(&mut self);
+}}
+
+impl<const N: usize> Counted for [u16; N] {{
+    fn restart(&mut self) {{
+        if let Some(last) = self.last_mut() {{
+            *last = 0;
+        }}
+    }}
+}}
+
+impl<T: Counted, const N: usize> Counted for [T; N] {{
+    fn restart(&mut self) {{
+        self.iter_mut().for_each(T::restart);
+    }}
+}}
+
+/// All of them, as a tile has them while it is read.
 #[derive(Clone)]
 pub(crate) struct Codes {{
-{struct}    /// Of each of four levels by itself.
+{struct}    /// Of vectors to other frames, and of those within the frame.
+    pub(crate) vectors: VectorCodes,
+    pub(crate) copies: VectorCodes,
+    /// Of each of four levels by itself.
     pub(crate) delta_lf_each: [[u16; 5]; 4],
 }}
 
@@ -104,7 +162,26 @@ impl Codes {{
             _ => 3,
         }};
         Self {{
-{init}            delta_lf_each: [DELTA_LF; 4],
+{init}            vectors: VectorCodes::new(),
+            copies: VectorCodes::new(),
+            delta_lf_each: [DELTA_LF; 4],
+        }}
+    }}
+
+    /// As another frame begins with them (`load_cdfs`): how often each was read is forgotten.
+    pub(crate) fn restart(&mut self) {{
+{every}        self.vectors.restart();
+        self.copies.restart();
+        self.delta_lf_each.restart();
+        // (Those of palettes are filled up: how often one of `n` colours was read is after the `n`th.)
+        for sizes in &mut self.palette_index {{
+            for (codes, count) in sizes.iter_mut().zip(2usize..) {{
+                for own in codes {{
+                    if let Some(slot) = own.get_mut(count) {{
+                        *slot = 0;
+                    }}
+                }}
+            }}
         }}
     }}
 }}
@@ -115,6 +192,14 @@ rest = '''//! Tables of the specification (§9 and others), made from it by tool
 
 '''
 for name, t, why in [
+ ('Subpel_Filters', 'i16', 'Six filters between two samples, for each sixteenth.'), ('Warped_Filters', 'i8', 'Filters for warps, for each 64th from one before to one after.'),
+ ('Div_Lut', 'u16', '2^14 by 1 and so many 256ths.'), ('Obmc_Mask_2', 'u8', 'How much a block counts near its edge, of 64.'), ('Obmc_Mask_4', 'u8', 'The same.'), ('Obmc_Mask_8', 'u8', 'The same.'),
+ ('Obmc_Mask_16', 'u8', 'The same.'), ('Obmc_Mask_32', 'u8', 'The same.'), ('Ii_Weights_1d', 'u8', 'How much what is predicted from the frame itself counts, of 64, by how far it is.'),
+ ('Wedge_Master_Oblique_Odd', 'u8', 'Across a steep wedge, in odd rows.'), ('Wedge_Master_Oblique_Even', 'u8', 'In even rows.'), ('Wedge_Master_Vertical', 'u8', 'Across one straight down.'),
+ ('Wedge_Codebook', 'u8', 'Of high, wide and square blocks each wedge: its direction, and where its middle is, in eighths.'),
+ ('Quant_Dist_Weight', 'u8', 'How far two frames are, against each other.'), ('Quant_Dist_Lookup', 'u8', 'How much they count then, of 16.'),
+ ('Size_Group', 'u8', 'Blocks of about the same size.'), ('Wedge_Bits', 'u8', 'How many bits say which wedge: 0 where there are none.'),
+ ('Compound_Mode_Ctx_Map', 'u8', 'Which code says how two vectors are said.'), ('Div_Mult', 'u16', 'A share of 2^14.'),
  ('Partition_Subsize', 'u8', 'How large blocks are, by how a square is split and how large it is. (22: there are none.)'),
  ('Subsampled_Size', 'u8', 'How large a block is in colours that have half the columns, half the rows, or both.'),
  ('Max_Tx_Size_Rect', 'u8', 'The largest transform a block may have.'), ('Max_Tx_Depth', 'u8', 'How often that may be split to be 4 by 4.'),

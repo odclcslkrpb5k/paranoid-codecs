@@ -19,6 +19,7 @@
 mod boxes;
 mod colour;
 mod file;
+mod film;
 mod make;
 mod missing;
 mod parallel;
@@ -27,6 +28,7 @@ mod put;
 pub use colour::Colours;
 use colour::{BITS, Lamp, ONE, Rows};
 use file::{File, Said};
+use film::Reel;
 use make::Made;
 pub use missing::Missing;
 use paranoid_av1::Picture;
@@ -125,6 +127,8 @@ pub struct Info {
     pub colours: Colours,
     /// Whether there may be light brighter than white in it (PQ and HLG).
     pub bright: bool,
+    /// Whether there is a film ([`Frames`]), and how often it plays then: 0 is for ever.
+    pub plays: Option<u32>,
 }
 
 /// A decoded picture.
@@ -209,16 +213,31 @@ fn colours(said: &Said<'_>, format: paranoid_av1::Format) -> Colours {
 pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
     let mut spent = 0;
     let mut meter = Meter { spent: &mut spent, limits, threads: 1 };
-    let file = File::read(data, &mut meter)?;
+    let Some(file) = File::read(data, &mut meter)? else {
+        let film = film::probe(data, &mut meter)?;
+        let info = film.first;
+        meter.allow(info.width, info.height)?;
+        let info = Info::new(&film.track.said, info, film.alpha);
+        return Ok(Info { plays: Some(film.track.plays), ..info });
+    };
+    let tracks = film::Track::both(data, &mut meter)?;
     let made = Made::find(&file, file.main, &mut meter)?;
     let said = file.said(file.main, &mut meter)?;
     let alpha = made.alpha(&file, file.main, &mut meter)?.is_some();
     let info = made.probe(&file, &mut meter)?;
     meter.allow(info.width, info.height)?;
     let (width, height) = Put::new((info.width, info.height), &said).0.size();
-    let colours = colours(&said, info.format);
-    let (depth, grey, bright) = (info.format.depth, info.format.grey, colours.is_bright());
-    Ok(Info { width, height, depth, grey, alpha, colours, bright })
+    let plays = tracks.map(|(track, _)| track.plays);
+    Ok(Info { width, height, plays, ..Info::new(&said, info, alpha) })
+}
+
+impl Info {
+    fn new(said: &Said<'_>, own: paranoid_av1::Info, alpha: bool) -> Self {
+        let colours = colours(said, own.format);
+        let (depth, grey, bright) = (own.format.depth, own.format.grey, colours.is_bright());
+        let (width, height) = (own.width, own.height);
+        Self { width, height, depth, grey, alpha, colours, bright, plays: None }
+    }
 }
 
 /// The ICC profile of the picture's colours, if it has one. It is as the file has it, and not looked at.
@@ -228,8 +247,10 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
 pub fn profile(data: &[u8], limits: Limits) -> Result<Option<&[u8]>, Error> {
     let mut spent = 0;
     let mut meter = Meter { spent: &mut spent, limits, threads: 1 };
-    let file = File::read(data, &mut meter)?;
-    Ok(file.said(file.main, &mut meter)?.profile)
+    match File::read(data, &mut meter)? {
+        Some(file) => Ok(file.said(file.main, &mut meter)?.profile),
+        None => Ok(film::Track::both(data, &mut meter)?.and_then(|(track, _)| track.said.profile)),
+    }
 }
 
 /// The picture to show: grey or RGB, with straight alpha last where there is some.
@@ -284,26 +305,113 @@ fn metered(
     *work = 0;
     let mut meter = Meter { spent: work, limits, threads };
     let found = Found::read(data, &mut meter)?;
-    let look = match way {
-        Way::Shown(_) if found.profile || found.colours.is_srgb() => None,
-        Way::Shown(look) if found.colours.is_bright() => Some(look),
-        Way::Shown(_) => Some(Look::default()),
-        Way::Stored => None,
-    };
-    let channels = found.channels()?;
-    let samples = match look {
-        None => found.samples(channels, &mut meter, PIXEL_WORK, |stored, alpha, out| {
-            put_pixel(out, stored.map(byte), byte(alpha));
-        })?,
-        Some(look) => {
-            let (lamp, shade) = (Lamp::new(found.colours)?, Shade::new(look));
-            found.samples(channels, &mut meter, LIGHT_WORK, |stored, alpha, out| {
-                put_pixel(out, shade.colour(lamp.light(stored)), byte(alpha));
-            })?
+    found.image(way, &mut meter)
+}
+
+/// One picture of a film.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    pub image: Image,
+    /// For how long it is shown, in milliseconds.
+    pub duration: u32,
+}
+
+/// The pictures of a film one after the other, from the first; a file with none has its picture, once. To begin again,
+/// make another.
+///
+/// Each may be made of up to eight before it, which are held: all of them together, and again as many for alpha, are within
+/// [`Limits::max_pixels`]. They may be of more sizes than one.
+pub struct Frames<D> {
+    data: D,
+    way: Way,
+    limits: Limits,
+    spent: u64,
+    /// The most each picture may take.
+    most: u64,
+    /// What reads the film, if it is one.
+    reel: Option<Reel>,
+    ended: bool,
+}
+
+impl<D> fmt::Debug for Frames<D> {
+    /// The data is left out: it may be megabytes.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Frames").field("spent", &self.spent).finish_non_exhaustive()
+    }
+}
+
+impl<D: AsRef<[u8]>> Frames<D> {
+    /// The limit of work is for all of them together.
+    ///
+    /// # Errors
+    /// As [`probe`], for what comes before the pictures.
+    pub fn new(data: D, way: Way, limits: Limits) -> Result<Self, Error> {
+        let mut spent = 0;
+        let mut meter = Meter { spent: &mut spent, limits, threads: 1 };
+        file::check_begin(data.as_ref())?;
+        let film = film::Track::both(data.as_ref(), &mut meter)?.is_some();
+        let reel = film.then(|| Reel::new(&meter));
+        Ok(Self { data, way, limits, spent, most: u64::MAX, reel, ended: false })
+    }
+
+    /// With a limit of work for each picture too, and not only for all of them together: a long film may then be allowed much,
+    /// and no picture of it more than one by itself would be.
+    #[must_use]
+    pub fn each_within(self, most: u64) -> Self {
+        Self { most, ..self }
+    }
+
+    /// The work done so far.
+    #[must_use]
+    pub fn spent(&self) -> u64 {
+        self.spent
+    }
+
+    /// The next, or none after the last. A film that is cut short ends where its data does.
+    ///
+    /// # Errors
+    /// Why there is nothing to see of the next. Those after it may be sound: ask again, until there is none. After an error
+    /// that is of the limits there are no more.
+    pub fn next_frame(&mut self) -> Result<Option<Frame>, Error> {
+        if self.ended {
+            return Ok(None);
         }
-    };
-    let raster = Raster::new(found.size()?, channels, samples).map_err(|_e| Error::OutOfMemory)?;
-    Ok(Image { raster, missing: found.missing })
+        let max_work = self.limits.max_work.min(self.spent.saturating_add(self.most));
+        let limits = Limits { max_work, ..self.limits };
+        let mut meter = Meter { spent: &mut self.spent, limits, threads: 1 };
+        let data = self.data.as_ref();
+        let own = if let Some(reel) = &mut self.reel {
+            reel.next(data, &mut meter)
+        } else {
+            self.ended = true;
+            Found::read(data, &mut meter).map(|own| Some((Ok(own), 0)))
+        };
+        let own = own.and_then(|own| {
+            let Some((found, duration)) = own else { return Ok(None) };
+            let image = found?.image(self.way, &mut meter)?;
+            Ok(Some(Frame { image, duration }))
+        });
+        self.ended |= match &own {
+            Ok(own) => own.is_none(),
+            Err(why) => why.is_limit(),
+        };
+        own
+    }
+}
+
+/// How many pictures [`Frames`] would give, by the tables of a film: far less work than to read them. Of a file cut short, how
+/// many there are up to there.
+///
+/// # Errors
+/// As [`probe`].
+pub fn count(data: &[u8], limits: Limits) -> Result<u32, Error> {
+    let mut spent = 0;
+    let mut meter = Meter { spent: &mut spent, limits, threads: 1 };
+    file::check_begin(data)?;
+    if film::Track::both(data, &mut meter)?.is_none() {
+        return probe(data, limits).map(|_| 1);
+    }
+    film::count(data, &mut meter)
 }
 
 /// The picture as light, for sRGB's red, green and blue: 1 is the white of a page (203 candelas a square metre, where the
@@ -366,7 +474,11 @@ struct Found {
 
 impl Found {
     fn read(data: &[u8], meter: &mut Meter<'_>) -> Result<Self, Error> {
-        let file = File::read(data, meter)?;
+        let Some(file) = File::read(data, meter)? else {
+            // (A film with no picture by itself: its first.)
+            let first = Reel::new(meter).next(data, meter)?;
+            return first.map_or(Err(Error::Truncated), |(found, _)| found);
+        };
         let made = Made::find(&file, file.main, meter)?;
         let said = file.said(file.main, meter)?;
         let (picture, mut missing) = made.picture(&file, meter)?;
@@ -390,6 +502,30 @@ impl Found {
         }
         let colours = colours(&said, picture.format);
         Ok(Self { colours, profile: said.profile.is_some(), picture, alpha, mixed, put, missing })
+    }
+
+    fn image(&self, way: Way, meter: &mut Meter<'_>) -> Result<Image, Error> {
+        let look = match way {
+            Way::Shown(_) if self.profile || self.colours.is_srgb() => None,
+            Way::Shown(look) if self.colours.is_bright() => Some(look),
+            Way::Shown(_) => Some(Look::default()),
+            Way::Stored => None,
+        };
+        let channels = self.channels()?;
+        let samples = match look {
+            None => self.samples(channels, meter, PIXEL_WORK, |stored, alpha, out| {
+                put_pixel(out, stored.map(byte), byte(alpha));
+            })?,
+            Some(look) => {
+                let (lamp, shade) = (Lamp::new(self.colours)?, Shade::new(look));
+                self.samples(channels, meter, LIGHT_WORK, |stored, alpha, out| {
+                    put_pixel(out, shade.colour(lamp.light(stored)), byte(alpha));
+                })?
+            }
+        };
+        let raster =
+            Raster::new(self.size()?, channels, samples).map_err(|_e| Error::OutOfMemory)?;
+        Ok(Image { raster, missing: self.missing })
     }
 
     fn channels(&self) -> Result<Channels, Error> {

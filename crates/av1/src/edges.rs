@@ -3,7 +3,8 @@
 
 use crate::frame::Frame;
 use crate::predict::Plane;
-use crate::tile::{Cell, Map, at, size, tx_log2};
+use crate::tile::{Cell, Map, at, block_fours, size, tx_log2};
+use crate::vectors::{GLOBAL, GLOBAL_GLOBAL};
 
 /// How far samples may be from each other to be filtered.
 #[derive(Clone, Copy)]
@@ -18,14 +19,22 @@ struct Limits {
 }
 
 /// §7.14.5: how strong the filter is at a cell; `which` is of the four levels.
-fn level(frame: &Frame, cell: Cell, which: usize) -> i32 {
+fn level<const OTHERS: bool>(frame: &Frame, (cell, from): (Cell, i8), which: usize) -> i32 {
     let each = frame.level_changes.is_some_and(|(_, each)| each);
     let change: i8 = at(&cell.levels, if each { which } else { 0 });
     let base = i32::from(at(&frame.edges.levels, which)).wrapping_add(change.into()).clamp(0, 63);
     let own = frame.segments.as_ref().and_then(|all| all.get(usize::from(cell.segment)));
     let own = own.and_then(|own| own.get(which.wrapping_add(1)).copied().flatten());
     let level = base.wrapping_add(own.unwrap_or(0)).clamp(0, 63);
-    let more = frame.edges.more.wrapping_shl(level.wrapping_shr(5).cast_unsigned());
+    let more = if OTHERS && from > 0 && frame.edges.by_use {
+        let use_of = usize::try_from(from).unwrap_or(0);
+        let moved = !matches!(cell.mode, GLOBAL | GLOBAL_GLOBAL);
+        let by_mode: i8 = at(&frame.deltas.modes, usize::from(moved));
+        i32::from(at(&frame.deltas.refs, use_of)).wrapping_add(by_mode.into())
+    } else {
+        frame.edges.more
+    };
+    let more = more.wrapping_shl(level.wrapping_shr(5).cast_unsigned());
     level.wrapping_add(more).clamp(0, 63)
 }
 
@@ -46,13 +55,18 @@ pub(crate) fn filter(
             continue;
         }
         for down in [false, true] {
-            one(frame, map, (plane, number), (halved, down), depth);
+            // (One of its own for frames that use no others, for which it is nearly 1% less work for the whole picture.)
+            if frame.uses.is_some() {
+                one::<true>(frame, map, (plane, number), (halved, down), depth);
+            } else {
+                one::<false>(frame, map, (plane, number), (halved, down), depth);
+            }
         }
     }
 }
 
-/// All edges of a plane: up and down, or (`down`) from side to side.
-fn one(
+/// All edges of a plane: up and down, or (`down`) from side to side. `OTHERS`: blocks may be from other frames.
+fn one<const OTHERS: bool>(
     frame: &Frame,
     map: &Map,
     (plane, number): (&mut Plane, usize),
@@ -81,13 +95,25 @@ fn one(
             if place & 1u32.wrapping_shl(own).wrapping_sub(1) != 0 {
                 continue;
             }
-            let before = if down {
-                map.cell(own_row.wrapping_sub(1u32.wrapping_shl(y)), own_col)
+            // (Where no block is from another frame that is not looked up.)
+            let from_of = |row: u32, col: u32| if OTHERS { map.moves(row, col).from[0] } else { 0 };
+            let from = from_of(own_row, own_col);
+            if OTHERS && from > 0 && cell.skip {
+                // Nothing is left there, so only edges of the block itself are filtered.
+                let (wide, high) = block_fours(cell.block);
+                let side = if down { high.wrapping_shr(y) } else { wide.wrapping_shr(x) };
+                if place & side.max(1).wrapping_sub(1) != 0 {
+                    continue;
+                }
+            }
+            let (row_before, col_before) = if down {
+                (own_row.wrapping_sub(1u32.wrapping_shl(y)), own_col)
             } else {
-                map.cell(own_row, own_col.wrapping_sub(1u32.wrapping_shl(x)))
+                (own_row, own_col.wrapping_sub(1u32.wrapping_shl(x)))
             };
-            let level = match level(frame, cell, which) {
-                0 => level(frame, before, which),
+            let before = map.cell(row_before, col_before);
+            let level = match level::<OTHERS>(frame, (cell, from), which) {
+                0 => level::<OTHERS>(frame, (before, from_of(row_before, col_before)), which),
                 level => level,
             };
             if level == 0 {

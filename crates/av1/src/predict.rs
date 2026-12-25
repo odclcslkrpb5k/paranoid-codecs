@@ -6,6 +6,7 @@ use crate::tables::{
     SM_WEIGHTS_TX_8X8, SM_WEIGHTS_TX_16X16, SM_WEIGHTS_TX_32X32, SM_WEIGHTS_TX_64X64,
 };
 use crate::tile::{D67_PRED, DC_PRED, V_PRED, at};
+use crate::{Error, many};
 
 /// A plane's samples: rows of `stride`, as many as whole squares of 128 have, so that what goes past the frame's edge
 /// has room.
@@ -20,6 +21,12 @@ pub(crate) struct Plane {
 impl Plane {
     pub(crate) fn sample(&self, x: usize, y: usize) -> u16 {
         at(&self.samples, y.wrapping_mul(self.stride).wrapping_add(x))
+    }
+
+    pub(crate) fn copy(&self) -> Result<Self, Error> {
+        let mut samples = many(self.samples.len(), 0)?;
+        samples.iter_mut().zip(&self.samples).for_each(|(slot, v)| *slot = *v);
+        Ok(Self { samples, ..*self })
     }
 
     /// Its first so many columns and rows, without what is after them.
@@ -209,6 +216,11 @@ fn sample(v: i32) -> u16 {
 }
 
 /// `predict_intra`: a square at `x` and `y`, its sides as powers of two.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    reason = "called for each transform: 1% of the instructions of a picture (2026-12-24); `inline` alone does nothing"
+)]
 pub(crate) fn intra(
     plane: &mut Plane,
     (x, y): (usize, usize),

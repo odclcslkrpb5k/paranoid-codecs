@@ -10,8 +10,8 @@
 
 mod aom;
 
-use aom::{Asked, Drawn, frame};
-use paranoid_av1::{Limits, decode_metered};
+use aom::{Asked, Drawn, film, frame};
+use paranoid_av1::{Decoder, Limits, decode_metered};
 use std::time::{Duration, Instant};
 
 fn cases() -> Vec<(String, Vec<u8>)> {
@@ -54,13 +54,66 @@ fn cases() -> Vec<(String, Vec<u8>)> {
     all
 }
 
+/// The same of films.
+fn films() -> Vec<(String, Vec<Vec<u8>>)> {
+    let mut all = Vec::new();
+    for (drawn, coarse, layout, depth, more) in [
+        (Drawn::Waves, 1, 0, 8, ""),
+        (Drawn::Waves, 1, 2, 10, "--cpu-used=3"),
+        (Drawn::Waves, 40, 0, 8, "--cpu-used=3"),
+        (Drawn::Waves, 40, 2, 10, "--cpu-used=3"),
+        (Drawn::Noise, 1, 0, 10, ""),
+        (Drawn::Noise, 50, 2, 8, "--cpu-used=3"),
+        (Drawn::Waves, 10, 2, 10, "--cpu-used=3 --max-partition-size=8"),
+        (Drawn::Waves, 30, 2, 8, "--max-partition-size=4"),
+        (Drawn::Waves, 30, 0, 8, "--resize-mode=2 --lag-in-frames=0"),
+        (Drawn::Screen, 30, 0, 8, "--cpu-used=3"),
+        (Drawn::Waves, 60, 3, 8, ""),
+    ] {
+        let asked = Asked { drawn, size: (400, 300), layout, depth, coarse, more };
+        all.push((format!("film {drawn:?} {coarse} {layout} {depth} {more}"), film(asked, 6)));
+    }
+    let plain =
+        Asked { drawn: Drawn::Waves, size: (8, 8), layout: 2, depth: 8, coarse: 20, more: "" };
+    all.push(("film, small".to_owned(), film(plain, 60)));
+    // Frames that are shown again and again: a header that says only which.
+    for more in ["", "--film-grain-test=5"] {
+        let mut own = film(Asked { size: (400, 300), more, ..plain }, 2);
+        own.extend(vec![vec![0x12, 0, 0x1A, 1, 0x88]; 300]);
+        all.push((format!("shown again {more}"), own));
+    }
+    all
+}
+
+/// What it is called, and how it is decoded, which gives the units.
+type Case = (String, Box<dyn Fn() -> u64>);
+
 #[test]
 fn every_class_of_input_costs_about_the_same_per_unit() {
     if cfg!(debug_assertions) {
         // Timing means nothing unoptimised: the gate's "work meters" step runs this in release.
         return;
     }
+    let mut all: Vec<Case> = Vec::new();
     for (name, data) in cases() {
+        let decode = move || {
+            let mut units = 0;
+            let _image = std::hint::black_box(decode_metered(&data, Limits::default(), &mut units));
+            units
+        };
+        all.push((name, Box::new(decode)));
+    }
+    for (name, film) in films() {
+        let decode = move || {
+            let mut decoder = Decoder::new(Limits::default());
+            for data in &film {
+                let _image = std::hint::black_box(decoder.picture(data));
+            }
+            decoder.spent()
+        };
+        all.push((name, Box::new(decode)));
+    }
+    for (name, decode) in all {
         let (mut best, mut units) = (f64::MAX, 0);
         // What is too dear is timed again after a while: the machine may have been busy with something else.
         for round in 0..6 {
@@ -72,8 +125,7 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
             }
             for _ in 0..3 {
                 let start = Instant::now();
-                let _image =
-                    std::hint::black_box(decode_metered(&data, Limits::default(), &mut units));
+                units = decode();
                 best = best.min(start.elapsed().as_nanos() as f64);
             }
         }

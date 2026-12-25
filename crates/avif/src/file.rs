@@ -5,11 +5,15 @@
 
 use crate::boxes::{Boxes, Bytes, first};
 use crate::{Error, Meter};
+use paranoid_av1::Choice;
 use std::borrow::Cow;
 
 /// The kinds of items that are pictures here.
 pub(crate) const FRAME: [u8; 4] = *b"av01";
 pub(crate) const GRID: [u8; 4] = *b"grid";
+/// What a picture is called that says how much of another is to be seen.
+pub(crate) const ALPHA: [&[u8]; 2] =
+    [b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha", b"urn:mpeg:hevc:2015:auxid:1"];
 
 pub(crate) struct File<'a> {
     whole: &'a [u8],
@@ -40,24 +44,31 @@ pub(crate) struct Said<'a> {
     pub(crate) role: Option<&'a [u8]>,
     /// Whether something is said that has to be known to show it, and is not.
     pub(crate) unknown: bool,
-    /// Whether it is the first of its layers that is meant.
-    pub(crate) first_layer: bool,
+    /// Which of its layers is meant.
+    pub(crate) choice: Choice,
+}
+
+/// Whether a file begins as one of this family does.
+pub(crate) fn check_begin(whole: &[u8]) -> Result<(), Error> {
+    if !matches!(whole.get(4..8), Some(b"ftyp" | b"meta" | b"free" | b"skip")) {
+        let short =
+            whole.len() < 8 && b"\0\0\0\0ftyp".iter().zip(whole).skip(4).all(|(a, b)| a == b);
+        return Err(if short {
+            Error::Truncated
+        } else {
+            Error::Corrupt("no box a file begins with")
+        });
+    }
+    Ok(())
 }
 
 impl<'a> File<'a> {
-    pub(crate) fn read(whole: &'a [u8], meter: &mut Meter<'_>) -> Result<Self, Error> {
-        if !matches!(whole.get(4..8), Some(b"ftyp" | b"meta" | b"free" | b"skip")) {
-            let short =
-                whole.len() < 8 && b"\0\0\0\0ftyp".iter().zip(whole).skip(4).all(|(a, b)| a == b);
-            return Err(if short {
-                Error::Truncated
-            } else {
-                Error::Corrupt("no box a file begins with")
-            });
-        }
+    /// `None`: it has no pictures by themselves, but may have a film.
+    pub(crate) fn read(whole: &'a [u8], meter: &mut Meter<'_>) -> Result<Option<Self>, Error> {
+        check_begin(whole)?;
         // (Each box is at least 8 bytes.)
         meter.spend(length(whole))?;
-        let meta = first(whole, *b"meta").ok_or(Error::Truncated)?;
+        let Some(meta) = first(whole, *b"meta") else { return Ok(None) };
         meter.spend(length(meta))?;
         let mut own = Self {
             whole,
@@ -97,7 +108,7 @@ impl<'a> File<'a> {
                 found.ok_or(Error::Unsupported("no picture of AV1 frames"))?.0
             }
         };
-        Ok(own)
+        Ok(Some(own))
     }
 
     /// Each item and what kind it is.
@@ -231,10 +242,7 @@ impl<'a> File<'a> {
                 continue;
             }
             let role = self.said(own, meter)?.role.unwrap_or_default();
-            if matches!(
-                role,
-                b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha" | b"urn:mpeg:hevc:2015:auxid:1"
-            ) {
+            if ALPHA.contains(&role) {
                 return Ok(Some(own));
             }
         }
@@ -286,7 +294,7 @@ impl<'a> File<'a> {
 
 impl<'a> Said<'a> {
     /// Takes one thing that is said; `None` if it is not known.
-    fn take(&mut self, kind: [u8; 4], data: &'a [u8]) -> Option<()> {
+    pub(crate) fn take(&mut self, kind: [u8; 4], data: &'a [u8]) -> Option<()> {
         let mut from = Bytes(data);
         match &kind {
             b"colr" => match from.take(4)? {
@@ -308,18 +316,16 @@ impl<'a> Said<'a> {
             }
             b"irot" => self.turns = u8::try_from(from.small(1)? & 3).ok()?,
             b"imir" => self.mirror = Some(from.small(1)? & 1 == 1),
-            b"auxC" => {
+            b"auxC" | b"auxi" => {
                 let _version = from.version()?;
                 self.role = from.0.split(|&v| v == 0).next();
             }
             // How large it is and what it is made of: a frame says so too.
             b"av1C" | b"ispe" | b"pixi" | b"pasp" | b"a1lx" | b"clli" | b"mdcv" => {}
-            // Which of its layers is meant: where that is the first, that is what is shown.
-            b"a1op" if from.small(1)? == 0 => {}
+            b"a1op" => self.choice.point = u8::try_from(from.small(1)?).ok()?,
             b"lsel" => match from.small(2)? {
-                0 => self.first_layer = true,
                 0xFFFF => {}
-                _ => return None,
+                own => self.choice.layer = Some(u8::try_from(own).ok().filter(|own| *own < 4)?),
             },
             _ => return None,
         }

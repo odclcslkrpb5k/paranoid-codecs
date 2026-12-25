@@ -2,8 +2,10 @@
 
 mod aom;
 
-use aom::{Asked, Drawn, frame};
-use paranoid_av1::{Error, Limits, decode, decode_metered, probe};
+use aom::{Asked, Drawn, film, frame};
+use paranoid_av1::{Decoder, Error, Limits, decode, decode_metered, probe};
+
+const NOT_THERE: Error = Error::Corrupt("a frame that needs one that is not there");
 
 const PLAIN: Asked =
     Asked { drawn: Drawn::Waves, size: (150, 100), layout: 0, depth: 8, coarse: 30, more: "" };
@@ -170,13 +172,13 @@ fn a_sharper_frame_that_is_not_read_is_told() {
     let data = frame(PLAIN);
     let whole = decode(&data, Limits::default()).unwrap();
     assert_eq!(whole.more, None);
-    // Without what begins another time, a frame is one more of the same picture: here one that needs another...
-    let next = needs_another().split_off(2);
-    let found = decode(&[&data[..], &next].concat(), Limits::default()).unwrap();
-    assert!(found.complete && matches!(found.more, Some(Error::Unsupported(_))));
+    // Without what begins another time, a frame is one more of the same picture: here one that is cut short, for which a
+    // whole one is not given up...
+    let next = frame(Asked { size: (300, 200), ..PLAIN }).split_off(2);
+    let found = decode(&[&data[..], &next[..next.len() / 2]].concat(), Limits::default()).unwrap();
+    assert!(found.complete && matches!(found.more, Some(Error::Corrupt(_))));
     assert_eq!(found.planes, whole.planes);
     // ... one that is larger than is allowed, and one that can be read, which is taken.
-    let next = frame(Asked { size: (300, 200), ..PLAIN }).split_off(2);
     let both = [&data[..], &next].concat();
     let limits = Limits { max_pixels: 15_000, ..Limits::default() };
     let found = decode(&both, limits).unwrap();
@@ -184,6 +186,25 @@ fn a_sharper_frame_that_is_not_read_is_told() {
     assert_eq!(found.planes, whole.planes);
     let found = decode(&both, Limits::default()).unwrap();
     assert_eq!((found.width, found.height, found.more), (300, 200, None));
+}
+
+#[test]
+fn a_picture_is_of_one_format() {
+    let data = frame(PLAIN);
+    let whole = decode(&data, Limits::default()).unwrap();
+    // One without colours, larger, after one that is shown: the probe and the decoder both stay with the first.
+    let grey = frame(Asked { size: (300, 200), layout: 3, ..PLAIN });
+    let both = [&data[..], &grey[2..]].concat();
+    let (info, found) =
+        (probe(&both, Limits::default()).unwrap(), decode(&both, Limits::default()).unwrap());
+    assert_eq!((info.width, info.height, info.format.grey), (150, 100, false));
+    assert_eq!(found.planes, whole.planes);
+    assert_eq!(found.more, Some(Error::Corrupt("a picture of two formats")));
+    // As the next picture of a film it is right.
+    let mut decoder = Decoder::new(Limits::default());
+    assert_eq!(decoder.picture(&data).unwrap().unwrap(), whole);
+    let next = decoder.picture(&grey).unwrap().unwrap();
+    assert_eq!(next, decode(&grey, Limits::default()).unwrap());
 }
 
 #[test]
@@ -195,7 +216,7 @@ fn what_is_no_frame_is_refused() {
     assert!(matches!(refused(&[0x32, 1, 0]), Error::Corrupt(_)));
     assert!(matches!(refused(&[0x0A, 1, 0xE0]), Error::Unsupported(_)));
     let data = needs_another();
-    assert!(matches!(refused(&data), Error::Unsupported(_)));
+    assert_eq!(refused(&data), NOT_THERE);
 }
 
 #[test]
@@ -213,4 +234,127 @@ fn limits_are_kept() {
     let with = |max_work| decode(&data, Limits { max_work, ..Limits::default() });
     assert!(with(work).is_ok());
     assert_eq!(with(work - 1), Err(Error::WorkLimit));
+}
+
+#[test]
+fn a_film_goes_on_after_what_is_damaged() {
+    let film =
+        film(Asked { more: "--lag-in-frames=0 --kf-max-dist=4 --error-resilient=1", ..PLAIN }, 8);
+    let all = |film: &[Vec<u8>]| {
+        let mut decoder = Decoder::new(Limits::default());
+        film.iter().map(|data| decoder.picture(data)).collect::<Vec<_>>()
+    };
+    let whole = all(&film);
+    assert!(whole.iter().all(|own| matches!(own, Ok(Some(own)) if own.complete)));
+    // Without its first frame none has what it needs, up to the next that needs none.
+    let next = (1..film.len()).find(|&i| film[i].starts_with(&film[0][..4])).unwrap();
+    let found = all(&film[1..]);
+    assert!(found[..next - 1].iter().all(|own| matches!(own, Err(Error::Corrupt(_)))));
+    assert!(found[next - 1..].iter().eq(&whole[next..]));
+    // With part of the second those made of it are shown, and say that they are not whole. (Each is read right, for they do
+    // not begin with its codes.)
+    let mut bad = film.clone();
+    let half = bad[1].len() / 2;
+    bad[1].truncate(half);
+    let found = all(&bad);
+    assert!(found[0] == whole[0] && found[next..] == whole[next..]);
+    for own in &found[1..next] {
+        assert!(matches!(own, Ok(Some(own)) if !own.complete));
+    }
+    // Where one is lost, those that say by name what they need are refused.
+    bad[1] = vec![0x12, 0, 0x32, 0];
+    let found = all(&bad);
+    assert_eq!(found[1], Err(Error::Truncated));
+    assert!(found[2..next].iter().all(|own| *own == Err(NOT_THERE)));
+    assert!(found[next..].iter().eq(&whole[next..]));
+    // One frame alone is as `decode` has it.
+    assert_eq!(decode(&film[0], Limits::default()), whole[0].clone().map(Option::unwrap));
+}
+
+/// A film whose frames take nothing from each other but samples: no codes and no vectors. In others a frame that is lost shows in
+/// those after it as damage of another sort, so that nearly only this one tells whether they are said to be wrong (the plant
+/// `av1_lost_frame_unsaid`). Do not put an ordinary one in its place.
+const ONLY_SAMPLES: &str =
+    "--lag-in-frames=0 --cdf-update-mode=0 --enable-ref-frame-mvs=0 --cpu-used=8";
+
+#[test]
+fn without_any_one_frame_the_others_are_right_or_say_they_are_not() {
+    for more in
+        [ONLY_SAMPLES, "--lag-in-frames=0", "--cpu-used=3", "--lag-in-frames=0 --error-resilient=1"]
+    {
+        let film = film(Asked { more, size: (90, 70), ..PLAIN }, 9);
+        let all = |film: &[Vec<u8>]| {
+            let mut decoder = Decoder::new(Limits::default());
+            film.iter().map(|data| decoder.picture(data)).collect::<Vec<_>>()
+        };
+        let whole = all(&film);
+        // (Broken, or said to be missing. Of one that is left out unsaid the decoder cannot know.)
+        for instead in [&[0x12, 0, 0x32, 0][..], &[]] {
+            let mut shown = 0;
+            for lost in 0..film.len() {
+                let mut bad = film.clone();
+                bad[lost] = instead.to_vec();
+                for (own, whole) in all(&bad).iter().zip(&whole).skip(lost + 1) {
+                    let Ok(Some(own)) = own else { continue };
+                    shown += usize::from(!own.complete);
+                    assert!(
+                        !own.complete || whole.as_ref().unwrap().as_ref() == Some(own),
+                        "{more} {lost}"
+                    );
+                }
+            }
+            // (Of this one they are shown, and not refused.)
+            assert!(more != ONLY_SAMPLES || shown > 20, "{shown}");
+        }
+    }
+}
+
+#[test]
+#[expect(clippy::disallowed_methods, reason = "a test: some films at once")]
+fn a_film_changed_anywhere_is_still_one() {
+    std::thread::scope(|scope| {
+        for (more, seed) in
+            [("", 1u32), ("--resize-mode=2 --lag-in-frames=0", 2), ("--cpu-used=3", 3)]
+        {
+            scope.spawn(move || {
+                let film = film(Asked { size: (90, 70), coarse: 20, more, ..PLAIN }, 7);
+                let mut chance = seed;
+                for _ in 0..150 {
+                    let mut decoder = Decoder::new(Limits::default());
+                    for data in &film {
+                        let mut bad = data.clone();
+                        chance = chance.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        let at = usize::try_from(chance >> 8).unwrap() % (bad.len() * 3);
+                        if let Some(byte) = bad.get_mut(at) {
+                            *byte ^= 1 << (chance >> 5 & 7);
+                        }
+                        if let Ok(Some(found)) = decoder.picture(&bad) {
+                            let most = (1u16 << found.format.depth) - 1;
+                            for own in &found.planes {
+                                assert_eq!(own.samples.len(), own.width * own.height);
+                                assert!(own.samples.iter().all(|&v| v <= most));
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn all_frames_that_are_held_are_within_the_limit_together() {
+    let film = film(PLAIN, 6);
+    let most = |max_pixels| {
+        let limits = Limits { max_pixels, ..Limits::default() };
+        let mut decoder = Decoder::new(limits);
+        film.iter().map(|data| decoder.picture(data)).collect::<Result<Vec<_>, _>>()
+    };
+    assert!(most(15_000 * 9).is_ok());
+    assert_eq!(most(15_000), Err(Error::TooLarge { width: 150, height: 100 }));
+    let limits = Limits { max_work: 4_000_000, ..Limits::default() };
+    let mut decoder = Decoder::new(limits);
+    let last = film.iter().map(|data| decoder.picture(data)).find(Result::is_err);
+    assert_eq!(last, Some(Err(Error::WorkLimit)));
+    assert!(decoder.spent() <= limits.max_work);
 }

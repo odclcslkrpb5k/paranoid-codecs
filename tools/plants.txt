@@ -18,6 +18,7 @@ places: webp_pixels_unpaid > 2
 places: tiff_missing_strip_unnoticed > 2
 places: font_components_free > 3
 places: jxl_colours_smaller_twice > 3
+places: avif_layers_unasked > 2
 
 # With the first in place, the second's pattern is gone.
 strand: misspelled_lint > lint_without_canary
@@ -116,15 +117,27 @@ jxl_alpha_whole_among_eighths|tests|FAIL .* every_lossy_way
 avif_first_owners_only|tests|FAIL .* paranoid-avif::decode
 avif_unknown_unsaid|tests|FAIL .* what_is_not_known_is_said
 avif_turned_the_other_way|tests|FAIL .* pictures_are_cut_turned_and_mirrored
-avif_layers_unsaid|tests|FAIL .* a_picture_of_which_only_the_first_layer
 avif_missing_cell_unsaid|tests|FAIL .* a_grid_shows_the_frames_it_has
 avif_early_whatever_it_cost|tests|FAIL .* paranoid-avif::threads
 avif_bands_one_row_off|tests|FAIL .* paranoid-avif::threads
 avif_threads_never_begun|tests|FAIL .*::each_job_is_done_on_a_thread_of_its_own
 avif_threads_for_frames_without_end|tests|FAIL .*::no_thread_is_begun_for_each_of_many
+avif_layers_unasked|tests|FAIL .* a_picture_in_layers_is_as_sharp
+avif_film_parts_uneven|tests|FAIL .* a_film_may_be_in_any_parts
+avif_film_plays_for_ever|tests|FAIL .* films
+avif_film_work_uncounted|tests|FAIL .* a_film_is_within_its_limits
 av1_two_colours_wide|tests|FAIL .* copied_blocks_and_palettes
 av1_damage_unsaid|tests|FAIL .* a_frame_cut_short_is_shown_as_far_as_it_goes
 av1_end_not_seen|tests|FAIL .* paranoid-av1::decode
+av1_vectors_cut_short|tests|FAIL .* films
+av1_neighbours_too_near|tests|FAIL .* films
+av1_warps_refused|tests|FAIL .*::a_warp_slants_no_more_than_it_may
+av1_filter_of_long_blocks|tests|FAIL .* films
+av1_held_uncounted|tests|FAIL .* all_frames_that_are_held_are_within_the_limit_together
+av1_holes_for_a_whole|tests|FAIL .* a_sharper_frame_that_is_not_read_is_told
+av1_two_formats|tests|FAIL .* a_picture_is_of_one_format
+av1_lost_frame_unsaid|tests|FAIL .* without_any_one_frame_the_others_are_right
+av1_made_of_damage_unsaid|tests|FAIL .* a_film_goes_on_after_what_is_damaged
 av1_next_picture_instead|tests|FAIL .* what_comes_after_a_frame_does_not_change_it
 dds_solid_squares_clear|tests|FAIL .* paranoid-dds::
 dds_ends_share_no_bit|tests|FAIL .* squares_to_be_seen

@@ -10,7 +10,7 @@ pub struct Missing {
     /// A sharper picture is over the [`Limits`](crate::Limits), and a smaller one that comes before it is shown.
     pub limited: bool,
     /// The file may well be sound, but has something that is not done here: something is said of the picture that is
-    /// not known, or it is in layers and only the first, the least sharp, is shown.
+    /// not known, or a grid has frames that do not go together.
     pub left_out: bool,
 }
 

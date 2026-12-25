@@ -373,9 +373,21 @@ plant_avif_threads_never_begun() {
   # There is never room for a thread: all is as it was, and takes as long as with one.
   sed -i 's/^    if !room(others\.len()) {$/    if !room(others.len()) || others.len() < 99 {/' crates/avif/src/parallel.rs
 }
-plant_avif_layers_unsaid() {
-  # The least sharp layer of a picture is shown as if it were all of it.
-  sed -i 's/^        \&\& !file\.said(id, meter)?\.first_layer$/        \&\& file.said(id, meter)?.first_layer/' crates/avif/src/make.rs
+plant_avif_layers_unasked() {
+  # The sharpest layer is shown whichever the file means.
+  sed -i 's/^    let choice = file\.said(id, meter)?\.choice;$/    let choice = paranoid_av1::Choice { layer: None, ..file.said(id, meter)?.choice };/' crates/avif/src/make.rs
+}
+plant_avif_film_parts_uneven() {
+  # Each row of the table of parts is for one part too many.
+  sed -i 's/is_some_and(|first| size(first) <= self\.part)/is_some_and(|first| size(first) < self.part)/' crates/avif/src/film.rs
+}
+plant_avif_film_work_uncounted() {
+  # What a film's frames cost is not paid.
+  sed -i 's/^        meter\.spend(self\.decoder\.spent()\.saturating_sub(before))?;$/        meter.spend(self.decoder.spent().min(before) \/ 1000)?;/' crates/avif/src/film.rs
+}
+plant_avif_film_plays_for_ever() {
+  # A film that is to play once does not say so.
+  sed -i 's/^        return Some(1);$/        return Some(0);/' crates/avif/src/film.rs
 }
 plant_av1_two_colours_wide() {
   # Two columns or rows of colours of a palette are kept as two, not four: what comes after them is read wrong.
@@ -383,15 +395,51 @@ plant_av1_two_colours_wide() {
 }
 plant_av1_damage_unsaid() {
   # One whole tile is enough to call a picture whole.
-  sed -i 's/^        complete &= tile\.decode();$/        complete |= tile.decode();/' crates/av1/src/lib.rs
+  sed -i 's/^            whole &= tile\.decode();$/            whole |= tile.decode();/' crates/av1/src/obu.rs
+}
+plant_av1_vectors_cut_short() {
+  # Blocks of other frames are taken from a sample or more nearer the edge than they are.
+  sed -i 's/^const OUTSIDE: i32 = 128;/const OUTSIDE: i32 = 120;/' crates/av1/src/vectors.rs
+}
+plant_av1_neighbours_too_near() {
+  # How neighbours moved does not count where it is a little different.
+  sed -i 's/^const NEIGHBOUR_FAR: i32 = 256;/const NEIGHBOUR_FAR: i32 = 100;/' crates/av1/src/inter.rs
+}
+plant_av1_warps_refused() {
+  # A block that slants less than it may is moved as if it did not.
+  sed -i 's/far(across, 7) < most/far(across, 4) < most/' crates/av1/src/inter.rs
+}
+plant_av1_filter_of_long_blocks() {
+  # Narrow blocks have the filter of others.
+  sed -i 's/^        1 if side <= 4 => 5,$/        1 if side <= 2 => 5,/' crates/av1/src/inter.rs
+}
+plant_av1_held_uncounted() {
+  # Of the frames held for others only the largest counts.
+  sed -i 's/others\.fold(pixels(frame), u64::saturating_add)/others.fold(pixels(frame), u64::max)/' crates/av1/src/obu.rs
+}
+plant_av1_holes_for_a_whole() {
+  # A sharper picture is shown however little of it there is.
+  sed -i 's/if own\.is_some() \&\& whole(found) \&\& !whole(own) {/if own.is_some() \&\& whole(found) \&\& found == own {/' crates/av1/src/obu.rs
+}
+plant_av1_two_formats() {
+  # A picture goes on with frames of another format, which the probe and the decoder take differently.
+  sed -i 's/^        if shown {$/        if shown \&\& data.is_empty() {/' crates/av1/src/obu.rs
+}
+plant_av1_lost_frame_unsaid() {
+  # Frames made of an old one, for the one that took its place could not be read, are called whole.
+  sed -i 's/for_each(|own| own\.complete = false);/for_each(|own| own.complete \&= true);/' crates/av1/src/obu.rs
+}
+plant_av1_made_of_damage_unsaid() {
+  # A frame made of damaged ones is called whole.
+  sed -i 's/let whole = whole \&\& used.iter().flatten().all(|own| own.complete);/let whole = whole \&\& used.len() == KEPT;/' crates/av1/src/obu.rs
 }
 plant_av1_end_not_seen() {
   # Blocks go on after the end of what there is, out of nothing.
   sed -i 's/^                if self\.broken || self\.symbols\.is_over() {$/                if self.broken || self.symbols.is_over() \&\& row == u32::MAX {/' crates/av1/src/tile.rs
 }
 plant_av1_next_picture_instead() {
-  # A picture that comes after the first takes its place, however damaged.
-  sed -i 's/^                2 if found\.is_some() => break,$/                2 if found.is_none() => {}/' crates/av1/src/obu.rs
+  # A picture that comes after the first takes its place.
+  sed -i 's/^                TIME if found\.is_some() || now\.is_some() => break,$/                TIME if found.is_none() \&\& now.is_some() => break,/' crates/av1/src/obu.rs
 }
 plant_dds_solid_squares_clear() {
   # The colours of BC2 and BC3 may be nothing, as BC1's may.

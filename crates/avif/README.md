@@ -1,17 +1,18 @@
 # paranoid-avif
 
-AVIF pictures, for untrusted files, held to the Paranoid standard. The crate has no `unsafe` code and no panic sites of its own.
+AVIF pictures and films, for untrusted files, held to the Paranoid standard. The crate has no `unsafe` code and no panic sites of its own.
 It charges all work before doing it. It depends on `paranoid-av1`, which reads the frames, and `paranoid-pixels`, both of this
 workspace.
 
 ```rust
-use paranoid_avif::{Limits, Look, Way, decode, decode_light, decode_metered, probe, profile};
+use paranoid_avif::{Frames, Limits, Look, Way, decode, decode_light, decode_metered, probe, profile};
 
 let info = probe(&bytes, Limits::default())?;          // size as shown, depth, grey, alpha, colours, whether it is HDR
 let image = decode(&bytes, Limits::default())?;        // image.raster: grey or RGB, straight alpha last; image.missing
 let icc = profile(&bytes, Limits::default())?;         // if there is one, decode gives colours as they are stored
 let image = decode_metered(&bytes, Way::Stored, Limits::default(), &mut work)?;   // never made sRGB
 let (light, missing) =  decode_light(&bytes, Limits::default())?;                 // as floats: 1 is the white of a page
+let mut film = Frames::new(&bytes, Way::default(), Limits::default())?;           // film.next_frame()?: image and milliseconds
 ```
 
 With the `threads` feature, `decode_metered_threads` is `decode_metered` on as many threads as are asked for.
@@ -30,11 +31,14 @@ or many. It cuts, turns and mirrors a picture as the file says, so an Exif orien
 - **What is damaged or missing is grey,** in a frame or a grid. Alpha that cannot be read is left out: all is seen.
 - **A grid is no larger than its frames fill,** whatever it says; of a layered one the first layers may be smaller than the rest.
 - **`missing` says why a picture is not whole:** `damaged`; `limited`, where a sharper picture is over the limits; or `left_out`, where
-  the file may be sound but has something that is not known here, or is in layers of which only the first is shown (unless the
-  file says that is the one that is meant).
+  the file may be sound but has something that is not known here.
+- **Of a picture in layers the sharpest is shown,** or the one the file means (`a1op`, `lsel`). Where that is damaged or cut short the
+  last whole one is, which may be smaller than `probe` says; in a grid it is made as large as the others.
+- **Films: `Frames`,** one picture at a time, each with its milliseconds; `count` and `Info::plays` say how many and how often. `decode`
+  gives the picture by itself, or the first of a film that has none. A film that does not say how often it plays does for ever, as
+  in browsers. One cut short ends where its data does.
 - **A file with no picture named, or none that can be read,** shows the first item that is one.
-- **Not read yet:** the sharper layers of a layered picture (the first is shown), and films, of which the picture with them is.
-  Not used: gain maps, depth, thumbnails.
+- **Not used:** gain maps, depth, thumbnails, sound, and how a film's track is turned or cut.
 - **Threads only when the caller asks,** as in `paranoid-jpeg`: the `threads` feature is off by default, and only `src/parallel.rs` can
   make any. So many frames of a grid are read at once, and of every picture so many bands of rows are made RGB. A frame is not
   divided. The picture, what is missing and the work reported are those of one thread (`tests/threads.rs`): a frame read before
@@ -45,4 +49,5 @@ or many. It cuts, turns and mirrors a picture as the file says, so an Exif orien
   329, 319 and 337.
 - **BT.2020's constant luminance** (one sample file) is taken for the usual kind.
 - **Checked against** libavif 1.3.0 (`tests/conformance.rs`): within 1 of 255. On 2026-12-24 also on 392 sample files of libavif, Netflix,
-  Microsoft and Link-U: all open, of those both read in full all are within 1, and 74 more open that libavif refuses.
+  Microsoft and Link-U: all open, of those both read in full all are within 1, and 74 more open that libavif refuses. On the same day all 14 sample films: the
+  same pictures, times and plays (three with alpha open here that libavif refuses), and all 10 layered pictures.

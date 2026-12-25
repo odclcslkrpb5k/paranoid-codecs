@@ -1,0 +1,819 @@
+//! Blocks predicted from other frames (§7.11.3).
+
+use crate::between::{Mix, Way as Moving};
+use crate::field::Vector;
+use crate::predict::{Around, Plane, Way, intra};
+use crate::refs::{Motion, Moved};
+use crate::tables::{
+    DIV_LUT, II_WEIGHTS_1D, OBMC_MASK_2, OBMC_MASK_4, OBMC_MASK_8, OBMC_MASK_16, OBMC_MASK_32,
+    QUANT_DIST_LOOKUP, QUANT_DIST_WEIGHT, SUBPEL_FILTERS, WARPED_FILTERS, WEDGE_CODEBOOK,
+    WEDGE_MASTER_OBLIQUE_EVEN, WEDGE_MASTER_OBLIQUE_ODD, WEDGE_MASTER_VERTICAL,
+};
+use crate::tile::{BLOCK_8X8, Block, Tile, at, at_row, block_fours, size};
+use crate::vectors::{GLOBAL, GLOBAL_GLOBAL, Moves, Samples};
+use crate::{Error, many};
+
+/// The longest side of a block.
+const LONGEST: usize = 128;
+/// Rows of samples from which one is made, above it and below; and at most twice as many as there are to be.
+const ROWS: usize = 2 * LONGEST + 16;
+/// Samples as they are between two filters, and places, have so many bits after the point.
+const PLACE_BITS: u32 = 10;
+/// How many times larger a frame is than another has so many.
+pub(crate) const SCALE_BITS: u32 = 14;
+/// How a frame or a block is warped has so many.
+const WARP_BITS: u32 = 16;
+/// A warp has at most half of this along, and at most so much of all else.
+const WARP_FAR: i64 = 1 << 23;
+const WARP_MOST: i64 = 1 << 13;
+/// Neighbours that moved further than this from a block, in eighths, say nothing of its warp.
+const NEIGHBOUR_FAR: i32 = 256;
+/// Frames further apart than this count as if they were not.
+const FURTHEST: i32 = 31;
+
+/// A frame that is used.
+pub(crate) struct Used<'t> {
+    pub(crate) planes: &'t [Plane; 3],
+    /// How large it is, and how much larger than the frame itself.
+    pub(crate) size: (u32, u32),
+    pub(crate) scale: (i64, i64),
+}
+
+/// Room for a block, while it is made.
+pub(crate) struct Room {
+    /// Samples from each of two frames, with some bits more than they are to have.
+    two: [Vec<i32>; 2],
+    /// Those between two filters.
+    rows: Vec<i32>,
+    mask: Vec<u8>,
+}
+
+impl Room {
+    pub(crate) fn new() -> Result<Self, Error> {
+        let all = LONGEST * LONGEST;
+        let two = [many(all, 0)?, many(all, 0)?];
+        Ok(Self { two, rows: many(ROWS * LONGEST, 0)?, mask: many(all, 0)? })
+    }
+}
+
+/// How many bits are cut off after the first filter, after the second, and at the end.
+#[derive(Clone, Copy)]
+struct Cuts {
+    first: u32,
+    second: u32,
+    last: u32,
+}
+
+impl Cuts {
+    fn new(depth: u8, two: bool) -> Self {
+        let first = if depth == 12 { 5 } else { 3u32 };
+        let second = if two { 7 } else { 14u32.wrapping_sub(first) };
+        Self { first, second, last: 14u32.wrapping_sub(first).wrapping_sub(second) }
+    }
+}
+
+fn cut(v: i32, bits: u32) -> i32 {
+    v.wrapping_add(1i32.wrapping_shl(bits) / 2).wrapping_shr(bits)
+}
+
+/// `Round2Signed`.
+fn cut_long(v: i64, bits: u32) -> i64 {
+    let own = v.wrapping_abs().wrapping_add(1i64.wrapping_shl(bits) / 2).wrapping_shr(bits);
+    if v < 0 { own.wrapping_neg() } else { own }
+}
+
+fn short(v: i64) -> i32 {
+    i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
+}
+
+fn signed(v: usize) -> i32 {
+    i32::try_from(v).unwrap_or(i32::MAX)
+}
+
+/// A plane of a frame that is used, and its last column and row.
+#[derive(Clone, Copy)]
+struct From<'p> {
+    plane: &'p Plane,
+    last: (i32, i32),
+}
+
+impl From<'_> {
+    /// Samples of a row from a column on, `across` of them; those outside are as the nearest inside.
+    fn row(self, (x, y): (i32, i32), out: &mut [i32]) {
+        let (last_x, last_y) = self.last;
+        let row =
+            usize::try_from(y.min(last_y).max(0)).unwrap_or(0).wrapping_mul(self.plane.stride);
+        let end = usize::try_from(last_x).unwrap_or(0).wrapping_add(1);
+        let row = self.plane.samples.get(row..row.wrapping_add(end)).unwrap_or_default();
+        let inside = usize::try_from(x).ok().and_then(|x| row.get(x..x.wrapping_add(out.len())));
+        if let Some(own) = inside {
+            out.iter_mut().zip(own).for_each(|(slot, &v)| *slot = v.into());
+            return;
+        }
+        for (slot, x) in out.iter_mut().zip(x..i32::MAX) {
+            *slot = at::<u16>(row, usize::try_from(x.min(last_x).max(0)).unwrap_or(0)).into();
+        }
+    }
+}
+
+/// The filter for a place between two samples: blocks that are small this way have shorter ones.
+fn taps(filter: u8, side: usize, place: i32) -> [i32; 8] {
+    let which = match filter {
+        0 | 2 if side <= 4 => 4,
+        1 if side <= 4 => 5,
+        own => own,
+    };
+    let place = usize::try_from(place.wrapping_shr(6) & 15).unwrap_or(0);
+    at_row(&at_row(&SUBPEL_FILTERS, which), place).map(i32::from)
+}
+
+fn sum(taps: &[i32; 8], v: &[i32; 8]) -> i32 {
+    taps.iter().zip(v).fold(0i32, |all, (tap, v)| all.wrapping_add(tap.wrapping_mul(*v)))
+}
+
+/// Block inter prediction (§7.11.3.4). `start`, `step`: where it begins in the other frame, and how far its samples are from each
+/// other there. The first of two filters is that down.
+fn fetch(
+    from: From<'_>,
+    (start, step): ((i32, i32), (i32, i32)),
+    (wide, high): (usize, usize),
+    filters: [u8; 2],
+    cuts: Cuts,
+    (rows, out): (&mut [i32], &mut [i32]),
+) {
+    let whole = |v: i32| v.wrapping_shr(PLACE_BITS);
+    let last = |count: usize, step: i32| signed(count).wrapping_sub(1).wrapping_mul(step);
+    let more = |v: i32| usize::try_from(v).unwrap_or(0);
+    let part = 1023;
+    let down = start.1 & part;
+    let count = more(whole(down.wrapping_add(last(high, step.1)))).wrapping_add(8);
+    let across = start.0 & part;
+    let long = more(whole(across.wrapping_add(last(wide, step.0)))).wrapping_add(8);
+    let first = whole(start.0).wrapping_sub(3);
+    let even = step.0 == 1 << PLACE_BITS;
+    let mut line = [0i32; ROWS];
+    let line = line.get_mut(..long).unwrap_or_default();
+    let top = whole(start.1).wrapping_sub(3);
+    let same = taps(filters[1], wide, across);
+    for (row, y) in rows.chunks_exact_mut(wide.max(1)).take(count).zip(top..i32::MAX) {
+        from.row((first, y), line);
+        if even {
+            if across < 64 {
+                // (All of it is of one sample, 128 of 128.)
+                let own = line.get(3..).unwrap_or_default();
+                row.iter_mut().zip(own).for_each(|(slot, v)| {
+                    *slot = v.wrapping_shl(7u32.wrapping_sub(cuts.first));
+                });
+                continue;
+            }
+            for (slot, own) in row.iter_mut().zip(line.array_windows::<8>()) {
+                *slot = cut(sum(&same, own), cuts.first);
+            }
+            continue;
+        }
+        for (slot, i) in row.iter_mut().zip(0..i32::MAX) {
+            let place = across.wrapping_add(step.0.wrapping_mul(i));
+            let own = line.get(more(whole(place))..).and_then(<[i32]>::first_chunk::<8>);
+            *slot = own.map_or(0, |own| cut(sum(&taps(filters[1], wide, place), own), cuts.first));
+        }
+    }
+    for (out, i) in out.chunks_exact_mut(wide.max(1)).take(high).zip(0..i32::MAX) {
+        let place = down.wrapping_add(step.1.wrapping_mul(i));
+        let taps = taps(filters[0], high, place);
+        let from = more(whole(place)).wrapping_mul(wide);
+        let own = rows.get(from..).unwrap_or_default();
+        if place & part < 64 {
+            let own = own.get(wide.wrapping_mul(3)..).unwrap_or_default();
+            out.iter_mut()
+                .zip(own)
+                .for_each(|(slot, v)| *slot = cut(v.wrapping_shl(7), cuts.second));
+            continue;
+        }
+        out.fill(0);
+        for (row, tap) in own.chunks_exact(wide.max(1)).zip(taps) {
+            if tap != 0 {
+                out.iter_mut().zip(row).for_each(|(slot, v)| {
+                    *slot = slot.wrapping_add(v.wrapping_mul(tap));
+                });
+            }
+        }
+        for slot in out {
+            *slot = cut(*slot, cuts.second);
+        }
+    }
+}
+
+/// `Resolve divisor` (§7.11.3.7): a number and a shift that divide by `d`, about.
+fn divisor(d: i64) -> (i64, u32) {
+    let much = d.unsigned_abs();
+    let bits = much.checked_ilog2().unwrap_or(0);
+    let rest = much.wrapping_sub(1u64.wrapping_shl(bits));
+    let which = if bits > 8 {
+        let shift = bits.wrapping_sub(8);
+        rest.wrapping_add(1u64.wrapping_shl(shift) / 2).wrapping_shr(shift)
+    } else {
+        rest.wrapping_shl(8u32.wrapping_sub(bits))
+    };
+    let own = i64::from(at::<u16>(&DIV_LUT, usize::try_from(which).unwrap_or(0)));
+    (if d < 0 { own.wrapping_neg() } else { own }, bits.wrapping_add(14))
+}
+
+/// A warp as two shears (§7.11.3.6), if it is one that can be made so.
+#[derive(Clone, Copy)]
+pub(crate) struct Warp {
+    by: [i64; 6],
+    across: (i32, i32),
+    down: (i32, i32),
+}
+
+impl Warp {
+    pub(crate) fn new(by: [i32; 6]) -> Option<Self> {
+        let by = by.map(i64::from);
+        let one = 1i64.wrapping_shl(WARP_BITS);
+        let (much, shift) = divisor(by[2]);
+        let divide = |v: i128| {
+            let v = v.wrapping_mul(much.into());
+            let half = 1i128.wrapping_shl(shift) / 2;
+            let own = v.wrapping_abs().wrapping_add(half).wrapping_shr(shift);
+            i64::try_from(if v < 0 { own.wrapping_neg() } else { own }).unwrap_or(i64::MAX)
+        };
+        let gamma = divide(i128::from(by[4]).wrapping_shl(WARP_BITS));
+        let delta = by[5]
+            .wrapping_sub(divide(i128::from(by[3]).wrapping_mul(by[4].into())))
+            .wrapping_sub(one);
+        // (The lowest six bits do not count.)
+        let fit = |v: i64| short(cut_long(v.clamp(-32_768, 32_767), 6).wrapping_shl(6));
+        let across = (fit(by[2].wrapping_sub(one)), fit(by[3]));
+        let down = (fit(gamma), fit(delta));
+        let far = |(a, b): (i32, i32), times: i32| {
+            a.wrapping_abs().wrapping_mul(4).wrapping_add(b.wrapping_abs().wrapping_mul(times))
+        };
+        let most = 1i32.wrapping_shl(WARP_BITS);
+        (by[2] > 0 && far(across, 7) < most && far(down, 4) < most).then_some(Self {
+            by,
+            across,
+            down,
+        })
+    }
+
+    /// `Warp estimation` (§7.11.3.8): of what neighbours did.
+    fn of(samples: &Samples, own: &Block) -> Option<Self> {
+        let middle = |place: u32, side: u32| {
+            place.wrapping_mul(4).wrapping_add(side.wrapping_mul(2)).cast_signed().wrapping_sub(1)
+        };
+        let (mid_y, mid_x) = (middle(own.row, own.high), middle(own.col, own.wide));
+        let (y, x) = (mid_y.wrapping_mul(8), mid_x.wrapping_mul(8));
+        let (down, over) = own.vectors[0];
+        let product = |a: i32, b: i32| {
+            i64::from(a.wrapping_mul(b).wrapping_shr(2).wrapping_add(a).wrapping_add(b))
+        };
+        let (mut a, mut bx, mut by) = ([0i64; 3], [0i64; 2], [0i64; 2]);
+        for &[from_y, from_x, to_y, to_x] in samples.all.iter().take(samples.count) {
+            let (sy, sx) = (from_y.wrapping_sub(y), from_x.wrapping_sub(x));
+            let dy = to_y.wrapping_sub(y.wrapping_add(down));
+            let dx = to_x.wrapping_sub(x.wrapping_add(over));
+            let far = |a: i32, b: i32| a.wrapping_sub(b).wrapping_abs() >= NEIGHBOUR_FAR;
+            if far(sx, dx) || far(sy, dy) {
+                continue;
+            }
+            let add = |to: &mut i64, a: i32, b: i32, more: i64| {
+                *to = to.wrapping_add(product(a, b)).wrapping_add(more);
+            };
+            add(&mut a[0], sx, sx, 8);
+            add(&mut a[1], sx, sy, 4);
+            add(&mut a[2], sy, sy, 8);
+            add(&mut bx[0], sx, dx, 8);
+            add(&mut bx[1], sy, dx, 4);
+            add(&mut by[0], sx, dy, 4);
+            add(&mut by[1], sy, dy, 8);
+        }
+        let cross =
+            |a: i64, b: i64, c: i64, d: i64| a.wrapping_mul(b).wrapping_sub(c.wrapping_mul(d));
+        let det = cross(a[0], a[2], a[1], a[1]);
+        if det == 0 {
+            return None;
+        }
+        let (mut much, shift) = divisor(det);
+        let mut left = 0;
+        if shift >= WARP_BITS {
+            left = shift.wrapping_sub(WARP_BITS);
+        } else {
+            much = much.wrapping_shl(WARP_BITS.wrapping_sub(shift));
+        }
+        let divide = |v: i64, middle: i64| {
+            let v = i128::from(v).wrapping_mul(much.into());
+            let half = 1i128.wrapping_shl(left) / 2;
+            let own = v.wrapping_abs().wrapping_add(half).wrapping_shr(left);
+            let own = if v < 0 { own.wrapping_neg() } else { own };
+            let most = i128::from(WARP_MOST).wrapping_sub(1);
+            let middle_long = i128::from(middle);
+            let own = own.clamp(middle_long.wrapping_sub(most), middle_long.wrapping_add(most));
+            i64::try_from(own).unwrap_or(0)
+        };
+        let one = 1i64.wrapping_shl(WARP_BITS);
+        let two = divide(cross(a[2], bx[0], a[1], bx[1]), one);
+        let three = divide(cross(a[0], bx[1], a[1], bx[0]), 0);
+        let four = divide(cross(a[2], by[0], a[1], by[1]), 0);
+        let five = divide(cross(a[0], by[1], a[1], by[0]), one);
+        let along = |v: i32, by_x: i64, by_y: i64| {
+            let moved = i64::from(mid_x)
+                .wrapping_mul(by_x)
+                .wrapping_add(i64::from(mid_y).wrapping_mul(by_y));
+            let own = i64::from(v).wrapping_shl(WARP_BITS.wrapping_sub(3)).wrapping_sub(moved);
+            own.clamp(WARP_FAR.wrapping_neg(), WARP_FAR.wrapping_sub(1))
+        };
+        let zero = along(over, two.wrapping_sub(one), three);
+        let first = along(down, four, five.wrapping_sub(one));
+        Self::new([zero, first, two, three, four, five].map(short))
+    }
+
+    /// `Block warp` (§7.11.3.5), all of a block.
+    fn fetch(
+        &self,
+        from: From<'_>,
+        ((x, y), (halved_x, halved_y)): ((usize, usize), (u32, u32)),
+        (wide, high): (usize, usize),
+        cuts: Cuts,
+        out: &mut [i32],
+    ) {
+        for top in (0..high).step_by(8) {
+            for left in (0..wide).step_by(8) {
+                let middle = |place: usize, more: usize, halved: u32| {
+                    i64::from(signed(place.wrapping_add(more).wrapping_add(4))).wrapping_shl(halved)
+                };
+                let (src_x, src_y) = (middle(x, left, halved_x), middle(y, top, halved_y));
+                let to = |a: i64, b: i64, c: i64, halved: u32| {
+                    a.wrapping_mul(src_x)
+                        .wrapping_add(b.wrapping_mul(src_y))
+                        .wrapping_add(c)
+                        .wrapping_shr(halved)
+                };
+                let by = &self.by;
+                let (to_x, to_y) =
+                    (to(by[2], by[3], by[0], halved_x), to(by[4], by[5], by[1], halved_y));
+                let whole = |v: i64| short(v.wrapping_shr(WARP_BITS));
+                let part = |v: i64| short(v & 0xFFFF);
+                let taps = |v: i32| {
+                    let which = usize::try_from(cut(v, 10).wrapping_add(64)).unwrap_or(0);
+                    at_row(&WARPED_FILTERS, which).map(i32::from)
+                };
+                let mut rows = [[0i32; 8]; 15];
+                for (row, i) in rows.iter_mut().zip(-7i32..) {
+                    let mut line = [0i32; 15];
+                    from.row((whole(to_x).wrapping_sub(7), whole(to_y).wrapping_add(i)), &mut line);
+                    let first = part(to_x).wrapping_add(self.across.1.wrapping_mul(i));
+                    for ((slot, own), j) in
+                        row.iter_mut().zip(line.array_windows::<8>()).zip(-4..i32::MAX)
+                    {
+                        let place = first.wrapping_add(self.across.0.wrapping_mul(j));
+                        *slot = cut(sum(&taps(place), own), cuts.first);
+                    }
+                }
+                let slots = out.chunks_exact_mut(wide.max(1)).skip(top);
+                for ((slots, rows), i) in slots.zip(rows.array_windows::<8>()).zip(-4i32..4) {
+                    let first = part(to_y).wrapping_add(self.down.1.wrapping_mul(i));
+                    let slots = slots.iter_mut().skip(left).take(8);
+                    for ((slot, column), j) in slots.zip(0..usize::MAX).zip(-4..i32::MAX) {
+                        let place = first.wrapping_add(self.down.0.wrapping_mul(j));
+                        let own = rows.map(|row| at(&row, column));
+                        *slot = cut(sum(&taps(place), &own), cuts.second);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How much the first counts at a place, of 64, by a wedge (§7.11.3.11): made for each block by itself.
+fn wedge(block: u8, (which, other): (u8, bool), (wide, high): (usize, usize), out: &mut [u8]) {
+    let shape = match high.cmp(&wide) {
+        std::cmp::Ordering::Greater => 0usize,
+        std::cmp::Ordering::Less => 1,
+        std::cmp::Ordering::Equal => 2,
+    };
+    debug_assert!(block >= BLOCK_8X8, "smaller ones have none");
+    let [way, x, y] = at_row(&at_row(&WEDGE_CODEBOOK, shape), which);
+    let from = |eighths: u8, side: usize| {
+        32usize.wrapping_sub(usize::from(eighths).wrapping_mul(side) / 8)
+    };
+    let (first_x, first_y) = (from(x, wide), from(y, high));
+    let steep = |row: usize, col: usize| {
+        // (Half a column further left in each row; from the middle on it is less than 0.)
+        let shift = 16i32.wrapping_sub(signed(row.wrapping_add(1) / 2));
+        let place = signed(col).wrapping_sub(shift).clamp(0, 63);
+        let table =
+            if row & 1 == 0 { &WEDGE_MASTER_OBLIQUE_EVEN } else { &WEDGE_MASTER_OBLIQUE_ODD };
+        at::<u8>(table, usize::try_from(place).unwrap_or(0))
+    };
+    let less = |v: u8| 64u8.wrapping_sub(v);
+    let master = |row: usize, col: usize| match way {
+        0 => at(&WEDGE_MASTER_VERTICAL, row),
+        1 => at(&WEDGE_MASTER_VERTICAL, col),
+        2 => steep(col, row),
+        3 => steep(row, col),
+        4 => less(steep(row, 63usize.wrapping_sub(col))),
+        _ => less(steep(col, 63usize.wrapping_sub(row))),
+    };
+    let own = |row: usize, col: usize| master(first_y.wrapping_add(row), first_x.wrapping_add(col));
+    // Which side of it is the first is told by what is along its edges.
+    let count = wide.wrapping_add(high).wrapping_sub(1);
+    let above = (0..wide).map(|col| usize::from(own(0, col))).fold(0, usize::wrapping_add);
+    let before = (1..high).map(|row| usize::from(own(row, 0))).fold(0, usize::wrapping_add);
+    let mean = above.wrapping_add(before).wrapping_add(count / 2).checked_div(count).unwrap_or(0);
+    let turned = (mean < 32) != other;
+    for (slots, row) in out.chunks_exact_mut(wide.max(1)).take(high).zip(0..usize::MAX) {
+        for (slot, col) in slots.iter_mut().zip(0..usize::MAX) {
+            let v = own(row, col);
+            *slot = if turned { less(v) } else { v };
+        }
+    }
+}
+
+/// `Distance weights` (§7.11.3.15): how much each of two frames counts, of 16, by how far they are.
+fn by_time(first: i32, second: i32) -> (i32, i32) {
+    let far = |v: i32| v.wrapping_abs().clamp(0, FURTHEST);
+    let (d0, d1) = (far(second), far(first));
+    let order = d0 <= d1;
+    let (own, other) = (usize::from(order), usize::from(!order));
+    let which = if d0 == 0 || d1 == 0 {
+        3
+    } else {
+        (0..3usize)
+            .find(|&i| {
+                let row = at_row(&QUANT_DIST_WEIGHT, i);
+                let a = d0.wrapping_mul(at::<u8>(&row, own).into());
+                let b = d1.wrapping_mul(at::<u8>(&row, other).into());
+                if order { a > b } else { a < b }
+            })
+            .unwrap_or(3)
+    };
+    let row = at_row(&QUANT_DIST_LOOKUP, which);
+    (at::<u8>(&row, own).into(), at::<u8>(&row, other).into())
+}
+
+impl<'t> Tile<'t> {
+    /// Which frame a name is of.
+    fn used(&self, from: i8) -> Option<&'t Used<'t>> {
+        self.past.used.get(usize::try_from(from).ok()?)?.as_ref()
+    }
+
+    /// Where a block of a plane is in another frame, and how far its samples are from each other there (§7.11.3.3).
+    fn place_in(
+        &self,
+        used: &Used<'_>,
+        plane: usize,
+        (x, y): (usize, usize),
+        (down, over): Vector,
+    ) -> ((i32, i32), (i32, i32)) {
+        let halved = self.halved(plane);
+        let one = |place: usize, by: i32, halved: u32, scale: i64| {
+            let own = i64::from(signed(place))
+                .wrapping_mul(16)
+                .wrapping_add(by.wrapping_mul(2).wrapping_shr(halved).into())
+                .wrapping_add(8);
+            let base = own.wrapping_mul(scale).wrapping_sub(8i64.wrapping_shl(SCALE_BITS));
+            let start = cut_long(base, SCALE_BITS.wrapping_add(4).wrapping_sub(PLACE_BITS));
+            let step = cut_long(scale, SCALE_BITS.wrapping_sub(PLACE_BITS));
+            (short(start.wrapping_add(32)), short(step))
+        };
+        let (start_x, step_x) = one(x, over, halved.0, used.scale.0);
+        let (start_y, step_y) = one(y, down, halved.1, used.scale.1);
+        ((start_x, start_y), (step_x, step_y))
+    }
+
+    fn plane_of(&self, used: &'t Used<'t>, plane: usize) -> Option<From<'t>> {
+        let halved = self.halved(plane);
+        let last = |side: u32, halved: u32| {
+            side.wrapping_add(halved).wrapping_shr(halved).wrapping_sub(1).cast_signed()
+        };
+        let last = (last(used.size.0, halved.0), last(used.size.1, halved.1));
+        Some(From { plane: used.planes.get(plane)?, last })
+    }
+
+    /// `compute_prediction` (§5.11.33) of a block from other frames.
+    pub(crate) fn predict_between(&mut self, own: &Block) {
+        let local = match &own.way {
+            Moving::Warped(samples) => Warp::of(samples, own),
+            Moving::Along | Moving::WithNeighbours => None,
+        };
+        for plane in 0..if own.coloured { 3usize } else { 1 } {
+            let (halved_x, halved_y) = self.halved(plane);
+            let place = (
+                size(own.col.wrapping_shr(halved_x)).wrapping_mul(4),
+                size(own.row.wrapping_shr(halved_y)).wrapping_mul(4),
+            );
+            let side = |fours: u32, halved: u32| size(fours.wrapping_mul(4).wrapping_shr(halved));
+            let small = (side(own.wide, halved_x), side(own.high, halved_y));
+            let sides = (small.0.max(4), small.1.max(4));
+            if let Some(mode) = own.with_intra {
+                let (left, above) =
+                    if plane > 0 { (own.left_colour, own.up_colour) } else { (own.left, own.up) };
+                let around = Around { left, above, above_right: false, below_left: false };
+                let way =
+                    Way { mode: at(&[0, 1, 2, 9], mode), angle: 0, filter: None, edges: None };
+                let log2 = |v: usize| v.checked_ilog2().unwrap_or(0);
+                let depth = self.sequence.format.depth;
+                if let Some(plane) = self.planes.get_mut(plane) {
+                    intra(plane, place, (log2(sides.0), log2(sides.1)), around, way, depth);
+                }
+            }
+            let moves = self.map.moves(own.row, own.col);
+            // The colours of blocks of four samples are of two or four of them, if none is from the frame itself.
+            let (x, y) = (u32::from(small.0 < 4), u32::from(small.1 < 4));
+            let near = |down: u32, over: u32| {
+                self.map.moves(
+                    own.row.wrapping_sub(y).wrapping_add(down),
+                    own.col.wrapping_sub(x).wrapping_add(over),
+                )
+            };
+            let each = [near(0, 0), near(0, x), near(y, 0), near(y, x)];
+            if (x, y) == (0, 0) || each.iter().any(|own| own.from[0] <= 0) {
+                self.region(own, plane, (place, sides), moves, local.as_ref());
+            } else {
+                for down in 0..=y {
+                    for over in 0..=x {
+                        let which = size(down.wrapping_mul(2).wrapping_add(over));
+                        let place = (
+                            place.0.wrapping_add(size(over).wrapping_mul(small.0)),
+                            place.1.wrapping_add(size(down).wrapping_mul(small.1)),
+                        );
+                        self.region(own, plane, (place, small), at(&each, which), None);
+                    }
+                }
+            }
+            if matches!(own.way, Moving::WithNeighbours) {
+                self.overlap(own, plane, sides);
+            }
+        }
+    }
+
+    /// §7.11.3.1: a part of a plane, by the vectors of one block.
+    fn region(
+        &mut self,
+        own: &Block,
+        plane: usize,
+        (to_place, sides): ((usize, usize), (usize, usize)),
+        moves: Moves,
+        local: Option<&Warp>,
+    ) {
+        let depth = self.sequence.format.depth;
+        let two = moves.from[1] > 0;
+        let cuts = Cuts::new(depth, two);
+        let whole = self.frame.uses.as_ref().is_some_and(|own| own.whole);
+        let count = sides.0.wrapping_mul(sides.1);
+        for list in 0..if two { 2usize } else { 1 } {
+            let name = at(&moves.from, list);
+            let Some(used) = self.used(name) else { return };
+            let Some(from) = self.plane_of(used, plane) else { return };
+            let motion: Motion = at(&self.frame.motions, usize::try_from(name).unwrap_or(0));
+            let global = matches!(own.mode, GLOBAL | GLOBAL_GLOBAL)
+                && motion.kind > Moved::Along
+                && used.scale == (1 << SCALE_BITS, 1 << SCALE_BITS);
+            let warp = if sides.0 < 8 || sides.1 < 8 || whole {
+                None
+            } else if let Some(local) = local {
+                Some(*local)
+            } else if global {
+                Warp::new(motion.by)
+            } else {
+                None
+            };
+            let halved = self.halved(plane);
+            let (down, over) = at(&moves.vectors, list);
+            let at_place = self.place_in(used, plane, to_place, (down.into(), over.into()));
+            let Some(room) = &mut self.room else { return };
+            let Some(out) = room.two.get_mut(list).and_then(|own| own.get_mut(..count)) else {
+                return;
+            };
+            if let Some(warp) = warp {
+                warp.fetch(from, (to_place, halved), sides, cuts, out);
+            } else {
+                fetch(from, at_place, sides, moves.filters, cuts, (&mut room.rows, out));
+            }
+        }
+        self.blend(own, plane, (to_place, sides), two);
+    }
+
+    /// Makes one of two, or of what is there, and puts it into the frame.
+    fn blend(
+        &mut self,
+        own: &Block,
+        plane: usize,
+        ((x, y), (wide, high)): ((usize, usize), (usize, usize)),
+        two: bool,
+    ) {
+        let depth = self.sequence.format.depth;
+        let cuts = Cuts::new(depth, two);
+        let white = 1i32.wrapping_shl(depth.into()).wrapping_sub(1);
+        let halved = self.halved(plane);
+        let frames = [0, 1usize].map(|which| {
+            let name = usize::try_from(at(&own.from, which)).unwrap_or(0);
+            at(&self.past.frames, name)
+        });
+        let Some(room) = &mut self.room else { return };
+        let Some(to) = self.planes.get_mut(plane) else { return };
+        let [first, second] = &room.two;
+        let own_wide = size(own.wide).wrapping_mul(4);
+        let rows = to.rows(x, y, wide).take(high);
+        let shown = |v: i32| u16::try_from(v.clamp(0, white)).unwrap_or(0);
+        let all = rows.zip(first.chunks_exact(wide.max(1)).zip(second.chunks_exact(wide.max(1))));
+        if !two && own.with_intra.is_none() {
+            for (row, (own, _)) in all {
+                row.iter_mut().zip(own).for_each(|(slot, v)| *slot = shown(*v));
+            }
+            return;
+        }
+        if two && matches!(own.mix, Mix::Mean | Mix::ByTime) {
+            let ((a, b), bits) = match own.mix {
+                Mix::Mean => ((1, 1), 1u32),
+                Mix::ByTime | Mix::Wedge(..) | Mix::ByDifference(_) => {
+                    (by_time(frames[0], frames[1]), 4)
+                }
+            };
+            for (row, (one, other)) in all {
+                for (slot, (one, other)) in row.iter_mut().zip(one.iter().zip(other)) {
+                    let sum = one.wrapping_mul(a).wrapping_add(other.wrapping_mul(b));
+                    *slot = shown(cut(sum, bits.wrapping_add(cuts.last)));
+                }
+            }
+            return;
+        }
+        if plane == 0 {
+            match own.mix {
+                Mix::Wedge(which, other) => {
+                    wedge(own.block, (which, other), (wide, high), &mut room.mask);
+                }
+                Mix::ByDifference(other) if two => {
+                    let bits = u32::from(depth).wrapping_sub(8).wrapping_add(cuts.last);
+                    for (slot, (a, b)) in room.mask.iter_mut().zip(first.iter().zip(second)) {
+                        let far = cut(a.wrapping_sub(*b).wrapping_abs(), bits);
+                        let much =
+                            u8::try_from((far / 16).wrapping_add(38).clamp(0, 64)).unwrap_or(0);
+                        *slot = if other { 64u8.wrapping_sub(much) } else { much };
+                    }
+                }
+                Mix::Mean | Mix::ByTime | Mix::ByDifference(_) => {}
+            }
+        }
+        let mask = &room.mask;
+        let smooth = own.with_intra.filter(|_| !matches!(own.mix, Mix::Wedge(..)));
+        let step = LONGEST.checked_div(wide.max(high)).unwrap_or(1);
+        let share = |row: usize, col: usize| {
+            if let Some(mode) = smooth {
+                let far = match mode {
+                    1 => row,
+                    2 => col,
+                    3 => row.min(col),
+                    _ => return 32,
+                };
+                return i32::from(at::<u8>(&II_WEIGHTS_1D, far.wrapping_mul(step)));
+            }
+            // (Of colours it is the mean of what it is of light.)
+            let (x, y) = halved;
+            let mut all = 0;
+            for down in 0..=size(y) {
+                for over in 0..=size(x) {
+                    let row = row.wrapping_shl(y).wrapping_add(down);
+                    let col = col.wrapping_shl(x).wrapping_add(over);
+                    all = i32::from(at::<u8>(mask, row.wrapping_mul(own_wide).wrapping_add(col)))
+                        .wrapping_add(all);
+                }
+            }
+            cut(all, x.wrapping_add(y))
+        };
+        for ((row, (one, other)), y) in all.zip(0..usize::MAX) {
+            for ((slot, (one, other)), x) in
+                row.iter_mut().zip(one.iter().zip(other)).zip(0..usize::MAX)
+            {
+                let much = share(y, x);
+                let rest = 64i32.wrapping_sub(much);
+                *slot = if two {
+                    let sum = much.wrapping_mul(*one).wrapping_add(rest.wrapping_mul(*other));
+                    shown(cut(sum, 6u32.wrapping_add(cuts.last)))
+                } else {
+                    let one = cut(*one, cuts.last).clamp(0, white);
+                    let sum =
+                        much.wrapping_mul((*slot).into()).wrapping_add(rest.wrapping_mul(one));
+                    shown(cut(sum, 6))
+                };
+            }
+        }
+    }
+
+    /// `Overlapped motion compensation` (§7.11.3.9): near its edges a block is also as its neighbours moved.
+    fn overlap(&mut self, own: &Block, plane: usize, (wide, high): (usize, usize)) {
+        let (halved_x, halved_y) = self.halved(plane);
+        for across in [true, false] {
+            if !(if across { own.up } else { own.left }) {
+                continue;
+            }
+            // (Colours of 4 by 8 have none from above.)
+            if across && wide.min(high) < 8 && wide.max(high) < 16 {
+                continue;
+            }
+            let (first, side, end) = if across {
+                (own.col, own.wide, self.map.across)
+            } else {
+                (own.row, own.high, self.map.down)
+            };
+            let most = side.checked_ilog2().unwrap_or(0).min(4);
+            let (mut four, mut count) = (first, 0);
+            while count < most && four < end.min(first.wrapping_add(side)) {
+                let (row, col) = if across {
+                    (own.row.wrapping_sub(1), four | 1)
+                } else {
+                    (four | 1, own.col.wrapping_sub(1))
+                };
+                let (fours_wide, fours_high) = block_fours(self.map.cell(row, col).block);
+                let step = if across { fours_wide } else { fours_high }.clamp(2, 16);
+                let moves = self.map.moves(row, col);
+                if moves.from[0] > 0 {
+                    count = count.wrapping_add(1);
+                    let samples = size(step).wrapping_mul(4);
+                    let sides = if across {
+                        (
+                            wide.min(samples.wrapping_shr(halved_x)),
+                            (high / 2).min(32usize.wrapping_shr(halved_y)),
+                        )
+                    } else {
+                        (
+                            (wide / 2).min(32usize.wrapping_shr(halved_x)),
+                            high.min(samples.wrapping_shr(halved_y)),
+                        )
+                    };
+                    let (col, row) = if across { (four, own.row) } else { (own.col, four) };
+                    let to = (
+                        size(col).wrapping_mul(4).wrapping_shr(halved_x),
+                        size(row).wrapping_mul(4).wrapping_shr(halved_y),
+                    );
+                    self.overlap_one(plane, (to, sides), moves, across);
+                }
+                four = four.wrapping_add(step);
+            }
+        }
+    }
+
+    fn overlap_one(
+        &mut self,
+        plane: usize,
+        (to_place, sides): ((usize, usize), (usize, usize)),
+        moves: Moves,
+        across: bool,
+    ) {
+        let Some(used) = self.used(moves.from[0]) else { return };
+        let Some(from) = self.plane_of(used, plane) else { return };
+        let depth = self.sequence.format.depth;
+        let (down, over) = moves.vectors[0];
+        let at_place = self.place_in(used, plane, to_place, (down.into(), over.into()));
+        let Some(room) = &mut self.room else { return };
+        let [out, _] = &mut room.two;
+        fetch(from, at_place, sides, moves.filters, Cuts::new(depth, false), (&mut room.rows, out));
+        let mask: &[u8] = match if across { sides.1 } else { sides.0 } {
+            2 => &OBMC_MASK_2,
+            4 => &OBMC_MASK_4,
+            8 => &OBMC_MASK_8,
+            16 => &OBMC_MASK_16,
+            _ => &OBMC_MASK_32,
+        };
+        let white = 1i32.wrapping_shl(depth.into()).wrapping_sub(1);
+        let Some(to) = self.planes.get_mut(plane) else { return };
+        let rows = to.rows(to_place.0, to_place.1, sides.0).take(sides.1);
+        for ((row, own), y) in rows.zip(out.chunks_exact(sides.0.max(1))).zip(0..usize::MAX) {
+            for ((slot, v), x) in row.iter_mut().zip(own).zip(0..usize::MAX) {
+                let much = i32::from(at::<u8>(mask, if across { y } else { x }));
+                let rest = 64i32.wrapping_sub(much);
+                let own = i32::from(*slot).wrapping_mul(much);
+                let sum = own.wrapping_add(rest.wrapping_mul((*v).clamp(0, white)));
+                *slot = u16::try_from(cut(sum, 6)).unwrap_or(0);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Warp;
+
+    #[test]
+    fn a_warp_slants_no_more_than_it_may() {
+        // No film shows it, for `aomenc` makes none that slants more. (`warpValid`, §7.11.3.6: 4 times how much wider it is and
+        // 7 times how far a row goes over have to be less than 1 together; and 4 times the same of columns, and of higher.)
+        const ONE: i32 = 1 << 16;
+        for (by, valid) in [
+            ([0, 0, ONE, 0, 0, ONE], true),
+            ([0, 0, ONE, 9344, 0, ONE], true),
+            ([0, 0, ONE, 9408, 0, ONE], false),
+            ([0, 0, ONE, -9344, 0, ONE], true),
+            ([0, 0, ONE, -9408, 0, ONE], false),
+            ([0, 0, ONE + 16_320, 0, 0, ONE], true),
+            ([0, 0, ONE + 16_384, 0, 0, ONE], false),
+            ([0, 0, ONE, 0, 16_320, ONE], true),
+            ([0, 0, ONE, 0, 16_384, ONE], false),
+            ([0, 0, ONE, 0, 0, ONE - 16_320], true),
+            ([0, 0, ONE, 0, 0, ONE - 16_384], false),
+            ([0, 0, 0, 0, 0, ONE], false),
+        ] {
+            assert_eq!(Warp::new(by).is_some(), valid, "{by:?}");
+        }
+    }
+}

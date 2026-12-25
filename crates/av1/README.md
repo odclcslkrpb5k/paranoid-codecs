@@ -1,29 +1,34 @@
 # paranoid-av1
 
-AV1 frames that need no other: the pictures of AVIF, for untrusted files, held to the Paranoid standard. The crate has no
-`unsafe` code and no panic sites of its own. It charges all work before doing it. Its only dependency is `paranoid-pixels` from
-this workspace.
+AV1 frames, those of AVIF's pictures and films, for untrusted files, held to the Paranoid standard. The crate has no `unsafe`
+code and no panic sites of its own. It charges all work before doing it. Its only dependency is `paranoid-pixels` from this workspace.
 
 ```rust
-use paranoid_av1::{Limits, decode, decode_metered, probe};
+use paranoid_av1::{Decoder, Limits, decode, decode_metered, probe};
 
 let info = probe(&units, Limits::default())?;          // size, depth, how colours are laid out and what they mean
 let picture = decode(&units, Limits::default())?;      // picture.planes: light, and two colours; picture.complete
 let picture = decode_metered(&units, Limits::default(), &mut work)?;
+let mut film = Decoder::new(Limits::default());        // film.picture(&units_of_one_time)? for each, in order
 ```
 
-It takes the units of a frame ("OBUs"), as they are in AVIF and in `.obu` files. It has all that AV1 has for frames that need no
-other: 8, 10 and 12 bits; colours at all places, half of them or a quarter, or none; frames without loss; palettes, copied blocks,
-light that colours follow; all filters, frames that are stretched, and grain. Planes are given as they are stored: what colours
-they are is for who reads the container.
+It takes the units of a frame ("OBUs"), as they are in AVIF and in `.obu` files. It has all that AV1 has: 8, 10 and
+12 bits; colours at all places, half of them or a quarter, or none; frames without loss; palettes, copied blocks, light that
+colours follow; blocks of one or two other frames, of any size, moved, warped and mixed in every way there is; all filters,
+frames that are stretched, and grain. Planes are given as they are stored: what colours they are is for who reads the container.
 
 ## Decisions
 
-- **The first picture.** Those after it are not looked at.
+- **`decode` gives the first picture;** those after it are not looked at. A `Decoder` gives each, from the units of one time (a sample
+  of a film). It holds up to eight frames for those to come: together with the one being decoded they are within `max_pixels`.
+- **Of a picture in layers the last,** which is the sharpest, or the one that `Choice` names. Where that is damaged or over a limit
+  the last whole one is given instead, and `more` says why.
+- **A frame that needs one that is not there is refused;** one made of damaged frames is shown, and `complete` is false.
 - **A tile that is damaged is shown as far as it goes,** and so are all others: each is read by itself. What is not there is
   grey, and `complete` is false. A tile that does not end as it has to is damaged somewhere, though nothing else tells.
-- **Not read yet:** frames that need others, which are films, and the sharper pictures of a layered one: of that the
-  first, and `more` says why the next was not read.
 - **Checked against** dav1d 1.5.3 to the last bit: on frames of `aomenc` and `avifenc` with each tool they have
   (`tests/conformance.rs`); and on 2026-12-24 on 392 sample files of libavif, Netflix, Microsoft and others, 414 made ones, with
-  the filters and without. One differs, which has a tile missing on purpose.
+  the filters and without. One differs, which has a tile missing on purpose. On the same day 89 films and layered pictures
+  (23 of libavif's, Netflix's and Link-U's samples, 41 made with `aomenc`'s tools one by one, 25 of layers): every frame shown is the
+  same. No file has intra-only frames in the middle, switch frames, vectors of whole samples only, or references said the short way:
+  those are by the specification's text alone. How far a warp may slant no encoder shows, and a test of its own has it.

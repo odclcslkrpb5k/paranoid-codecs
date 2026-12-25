@@ -2,11 +2,12 @@
 
 mod build;
 mod enc;
+mod film;
 
 use build::{Item, boxed, file, frame};
 use paranoid_avif::{
-    Colours, Error, Limits, Look, Missing, Way, decode, decode_light, decode_metered, probe,
-    profile,
+    Colours, Error, Frame, Frames, Limits, Look, Missing, Way, count, decode, decode_light,
+    decode_metered, probe, profile,
 };
 
 const ALPHA: &[u8] = b"\0\0\0\0urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\0";
@@ -151,10 +152,10 @@ fn what_is_not_known_is_said() {
         item.said = vec![(kind, own.to_vec())];
         stored(&file(&[item], 1)).missing
     };
-    for (kind, own) in [("pasp", &[0; 8][..]), ("lsel", &[0, 0]), ("a1op", &[0])] {
+    for (kind, own) in [("pasp", &[0; 8][..]), ("lsel", &[0, 0]), ("a1op", &[0]), ("a1op", &[2])] {
         assert!(with(kind, own).is_nothing(), "{kind}");
     }
-    for (kind, own) in [("clop", &[1][..]), ("lsel", &[0, 1]), ("a1op", &[2])] {
+    for (kind, own) in [("clop", &[1][..]), ("lsel", &[0, 9]), ("lsel", &[1, 0])] {
         assert_eq!(with(kind, own), LEFT_OUT, "{kind}");
     }
     // A part that is not inside the picture, or is none: all of it is shown.
@@ -170,30 +171,191 @@ fn what_is_not_known_is_said() {
     }
 }
 
+/// The frames of a picture in two layers, and how many bytes the first has.
+#[expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    reason = "a test: a failure is a test failure"
+)]
+fn layered() -> (Vec<u8>, usize) {
+    let data = enc::file("420jpeg", (128, 64), 8, "--progressive --cicp 1/13/6");
+    let at = data.windows(4).position(|own| own == b"a1lx").unwrap();
+    // (Lengths of two bytes, unless it says otherwise.)
+    assert_eq!(data[at + 4], 0);
+    let first = usize::from(u16::from_be_bytes([data[at + 5], data[at + 6]]));
+    (frame(&data), first)
+}
+
 #[test]
-fn a_picture_of_which_only_the_first_layer_is_shown_says_so() {
-    let own = enc::file("420jpeg", (128, 64), 8, "--progressive");
-    assert_eq!(stored(&own).missing, LEFT_OUT);
-    assert_eq!(decode_light(&own, Limits::default()).unwrap().1, LEFT_OUT);
-    // So does a grid of such.
+fn a_picture_in_layers_is_as_sharp_as_what_there_is_of_it() {
+    let (data, first) = layered();
+    let with = |data: &[u8], said: Vec<(&'static str, Vec<u8>)>| {
+        stored(&file(&[Item { said, ..av1(data) }], 1))
+    };
+    let whole = with(&data, Vec::new());
+    assert!(whole.missing.is_nothing());
+    // Any of them may be the one that is meant.
+    let blurred = with(&data, vec![("lsel", vec![0, 0])]);
+    assert!(blurred.missing.is_nothing() && blurred.raster != whole.raster);
+    assert_eq!(with(&data, vec![("lsel", vec![0, 1])]), whole);
+    assert_eq!(with(&data, vec![("lsel", vec![255, 255])]), whole);
+    // Of the second only a part: the first is shown, all of it.
+    let cut = with(&data[..first + (data.len() - first) / 2], Vec::new());
+    assert_eq!((cut.missing, &cut.raster), (DAMAGED, &blurred.raster));
+}
+
+#[test]
+fn a_grid_of_layers_shows_what_there_is_of_each() {
+    let (data, first) = layered();
     let grid = Item {
         kind: "grid",
         data: vec![0, 0, 0, 1, 1, 0, 0, 64],
-        links: vec![("dimg", vec![2, 2])],
+        links: vec![("dimg", vec![2, 3])],
         ..Item::default()
     };
-    assert_eq!(stored(&file(&[grid.clone(), av1(&frame(&own))], 1)).missing, LEFT_OUT);
-    // And one whose first layers are smaller than what is to fill it: that is no damage.
-    let grid = Item { data: vec![0, 0, 0, 1, 2, 0, 0, 128], ..grid };
-    let found = stored(&file(&[grid, av1(&frame(&own))], 1));
-    assert_eq!((found.missing, found.raster.size().width()), (LEFT_OUT, 256));
-    // Unless that is the one that is meant.
-    let mut item = av1(&frame(&own));
-    assert_eq!(stored(&file(std::slice::from_ref(&item), 1)).missing, LEFT_OUT);
-    item.said = vec![("lsel", vec![0, 0])];
-    assert!(stored(&file(&[item.clone()], 1)).missing.is_nothing());
-    item.said = vec![("lsel", vec![255, 255])];
-    assert_eq!(stored(&file(&[item], 1)).missing, LEFT_OUT);
+    let with = |a: &[u8], b: &[u8]| stored(&file(&[grid.clone(), av1(a), av1(b)], 1));
+    let (whole, cut) = (with(&data, &data), with(&data, &data[..first + 20]));
+    assert!(whole.missing.is_nothing());
+    assert_eq!((cut.missing, cut.raster.size()), (DAMAGED, whole.raster.size()));
+    let blurred = with(&data[..first], &data[..first]);
+    // The left half is that of the sharp one, and the right half that of the other.
+    for ((own, sharp), other) in cut
+        .raster
+        .samples()
+        .chunks(256 * 3)
+        .zip(whole.raster.samples().chunks(256 * 3))
+        .zip(blurred.raster.samples().chunks(256 * 3))
+    {
+        assert_eq!(own[..126 * 3], sharp[..126 * 3]);
+        assert_eq!(own[130 * 3..], other[130 * 3..]);
+    }
+}
+
+#[expect(clippy::unwrap_used, reason = "a test: a failure is a test failure")]
+fn frames(data: &[u8]) -> Vec<Result<Frame, Error>> {
+    let mut frames = Frames::new(data, Way::Stored, Limits::default()).unwrap();
+    std::iter::from_fn(|| frames.next_frame().transpose()).collect()
+}
+
+#[test]
+fn a_film_is_shown_as_far_as_it_goes() {
+    let data = enc::film("444alpha", (90, 60), 8, "--cicp 1/13/6 -k 3", 6);
+    let whole = frames(&data);
+    assert_eq!(whole.len(), 6);
+    assert!(whole.iter().all(|own| own.as_ref().is_ok_and(|own| own.image.missing.is_nothing())));
+    // Cut short: those there are, of which the last may be damaged or have no alpha.
+    for part in 5..10 {
+        let cut = &data[..data.len() * part / 10];
+        let found = frames(cut);
+        assert!(found.len() <= 6 && found.len() >= whole.len() * (part - 4) / 10);
+        assert_eq!(count(cut, Limits::default()).unwrap(), u32::try_from(found.len()).unwrap());
+        for (own, whole) in found.iter().zip(&whole) {
+            let (own, whole) = (own.as_ref().unwrap(), whole.as_ref().unwrap());
+            assert_eq!(own.duration, whole.duration);
+            assert!(own.image == whole.image || own.image.missing == DAMAGED);
+        }
+    }
+    // The picture by itself is the first; and so it is of a file that has only the film.
+    let first = &whole[0].as_ref().unwrap().image;
+    assert_eq!(&stored(&data), first);
+    let mut only = data.clone();
+    let at = only.windows(4).position(|own| own == b"meta").unwrap();
+    only[at..at + 4].copy_from_slice(b"free");
+    assert_eq!(&stored(&only), first);
+    assert_eq!(frames(&only), whole);
+    let info = |data: &[u8]| probe(data, Limits::default()).unwrap();
+    assert_eq!(info(&only), info(&data));
+    // A picture that is no film is one, once.
+    let still = enc::file("mono", (20, 30), 8, "");
+    assert_eq!(count(&still, Limits::default()), Ok(1));
+    assert_eq!(info(&still).plays, None);
+    let found = frames(&still);
+    assert_eq!(found, [Ok(Frame { image: stored(&still), duration: 0 })]);
+}
+
+#[test]
+fn a_film_may_be_in_any_parts() {
+    let data = enc::film("mono", (60, 40), 8, "--cicp 1/13/6", 7);
+    let whole: Vec<_> = frames(&data).into_iter().map(|own| own.unwrap().image).collect();
+    let samples = film::samples(&data);
+    assert_eq!((whole.len(), samples.len()), (7, 7));
+    let times = [10, 20, 30, 5, 5, 1, 400];
+    for (parts, wide) in [
+        (&[7][..], false),
+        (&[1; 7], true),
+        (&[2, 2, 3], false),
+        (&[3, 1, 1, 0, 2], true),
+        (&[1, 5, 1], false),
+    ] {
+        let made = film::film(&samples, parts, &times, wide);
+        let found = frames(&made);
+        assert_eq!(found.len(), 7, "{parts:?}");
+        for ((own, whole), time) in found.iter().zip(&whole).zip(times) {
+            let own = own.as_ref().unwrap();
+            assert!(own.image == *whole && own.duration == time * 10, "{parts:?}");
+        }
+        assert_eq!(count(&made, Limits::default()), Ok(7));
+    }
+}
+
+#[test]
+fn a_film_is_within_its_limits() {
+    let data = enc::film("420jpeg", (90, 60), 8, "", 6);
+    let all = |limits, most| {
+        let mut frames = Frames::new(&data, Way::Stored, limits).unwrap().each_within(most);
+        let found: Vec<_> = std::iter::from_fn(|| frames.next_frame().transpose()).collect();
+        assert!(frames.spent() <= limits.max_work);
+        found
+    };
+    let mut frames = Frames::new(&data, Way::Stored, Limits::default()).unwrap();
+    for _ in 0..6 {
+        assert!(frames.next_frame().unwrap().is_some());
+    }
+    let needed = frames.spent();
+    // (That there are no more is some work too.)
+    assert_eq!(frames.next_frame(), Ok(None));
+    let work = frames.spent();
+    let with = |max_work| Limits { max_work, ..Limits::default() };
+    assert!(all(with(work), work).iter().all(Result::is_ok));
+    // The last is too much, and there are none after it; and so it is where one may not be that much.
+    let found = all(with(needed - 1), work);
+    assert!(found.len() == 6 && found[5] == Err(Error::WorkLimit));
+    let found = all(with(work), work / 20);
+    assert!(found.len() < 6 && found.last() == Some(&Err(Error::WorkLimit)));
+    let small = Limits { max_pixels: 90 * 60 * 2 - 1, ..Limits::default() };
+    let found = all(small, work);
+    assert_eq!(found.last(), Some(&Err(Error::TooLarge { width: 90, height: 60 })));
+}
+
+#[test]
+#[expect(clippy::disallowed_methods, reason = "a test: some files at once")]
+fn a_film_changed_anywhere_is_still_one_or_none() {
+    std::thread::scope(|scope| {
+        for (kind, more) in [("420jpeg", "--repetition-count 2"), ("444alpha", "")] {
+            scope.spawn(move || {
+                let data = enc::film(kind, (34, 20), 8, more, 4);
+                let limits = Limits { max_pixels: 1 << 14, max_work: 1 << 28, ..Limits::default() };
+                let head = data.windows(4).position(|own| own == b"moov").unwrap();
+                for at in (head..data.len()).step_by(2) {
+                    for with in [0x01, 0x80, 0xFF] {
+                        let mut bad = data.clone();
+                        bad[at] ^= with;
+                        let _probed = probe(&bad, limits);
+                        let _counted = count(&bad, limits);
+                        let Ok(mut frames) = Frames::new(&bad, Way::Stored, limits) else {
+                            continue;
+                        };
+                        let mut all = 0;
+                        while frames.next_frame() != Ok(None) {
+                            all += 1;
+                            assert!(all < 100, "{at} {with}: it does not end");
+                        }
+                        assert!(frames.spent() <= limits.max_work);
+                    }
+                }
+            });
+        }
+    });
 }
 
 #[test]

@@ -10,7 +10,7 @@
 
 mod enc;
 
-use paranoid_avif::{Limits, Way, decode_metered, probe};
+use paranoid_avif::{Frames, Limits, Raster, Way, count, decode_metered, probe};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -35,18 +35,31 @@ fn program() -> &'static Path {
 
 /// What libavif makes of a file: the numbers it says, and red, green, blue and alpha.
 fn libavif(name: &str, data: &[u8]) -> (Vec<i64>, Vec<u8>) {
-    let mut child =
-        Command::new(program()).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    line(run(name, data, &[]))
+}
+
+/// The numbers on a line, and what comes after it.
+fn line(mut all: Vec<u8>) -> (Vec<i64>, Vec<u8>) {
+    let end = all.iter().position(|&v| v == b'\n').unwrap();
+    let rest = all.split_off(end + 1);
+    let head = String::from_utf8(all).unwrap();
+    (head.split_whitespace().map(|v| v.parse().unwrap()).collect(), rest)
+}
+
+fn run(name: &str, data: &[u8], more: &[&str]) -> Vec<u8> {
+    let mut child = Command::new(program())
+        .args(more)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
     let mut stdin = child.stdin.take().unwrap();
     let input = data.to_vec();
     let writer = std::thread::spawn(move || stdin.write_all(&input).unwrap());
-    let mut out = child.wait_with_output().unwrap();
+    let out = child.wait_with_output().unwrap();
     writer.join().unwrap();
     assert!(out.status.success(), "{name}: libavif refuses it");
-    let end = out.stdout.iter().position(|&v| v == b'\n').unwrap();
-    let samples = out.stdout.split_off(end + 1);
-    let head = String::from_utf8(out.stdout).unwrap();
-    (head.split_whitespace().map(|v| v.parse().unwrap()).collect(), samples)
+    out.stdout
 }
 
 /// What is to be seen of a picture, as the standard has it said: cut, then turned, then mirrored.
@@ -99,15 +112,22 @@ fn check(name: &str, data: &[u8]) {
     assert_eq!(own, head[15..19], "{name}");
     let channels = raster.channels();
     assert_eq!((channels.count() < 3, channels.alpha()), (info.grey, info.alpha), "{name}");
+    compare(name, &raster, &theirs);
+}
+
+/// They are the same but for 1 of 255.
+fn compare(name: &str, raster: &Raster, theirs: &[[u8; 4]]) {
+    let channels = raster.channels();
+    let grey = channels.count() < 3;
     let (mut most, mixed) = (0, name.contains("--premultiply"));
-    for (ours, theirs) in raster.samples().chunks(channels.count()).zip(&theirs) {
-        let colours = if info.grey { 1 } else { 3 };
+    for (ours, theirs) in raster.samples().chunks(channels.count()).zip(theirs) {
+        let colours = if grey { 1 } else { 3 };
         for (a, b) in ours[..colours].iter().zip(theirs) {
             // (libavif takes alpha out of bytes, where what was rounded grows.)
             let room = if mixed { 255u8.div_ceil(theirs[3].max(1)) } else { 0 };
             most = most.max(a.abs_diff(*b).saturating_sub(room));
         }
-        if info.alpha {
+        if channels.alpha() {
             most = most.max(ours[colours].abs_diff(theirs[3]));
         }
     }
@@ -195,4 +215,50 @@ fn pictures_are_cut_turned_and_mirrored() {
         all.push(("mono", (66, 40), 8, more));
     }
     checks(&all);
+}
+
+#[test]
+fn layers() {
+    checks(&[
+        ("420jpeg", (150, 100), 8, "--cicp 1/13/6 -r full --progressive"),
+        ("444p10", (150, 100), 10, "--cicp 1/13/6 -r limited --progressive"),
+        ("mono", (90, 70), 8, "--cicp 1/13/6 -r full --progressive"),
+        ("444alpha", (150, 100), 8, "--cicp 1/13/6 -r full --progressive"),
+    ]);
+}
+
+#[test]
+fn films() {
+    const COUNT: u32 = 7;
+    for (kind, depth, more) in [
+        ("420jpeg", 8, "--cicp 1/13/6 -r full --fps 25"),
+        ("420p10", 10, "--cicp 9/13/9 -r limited --timescale 1000 --duration 70 -k 3"),
+        ("422", 8, "--cicp 1/13/1 -r limited --repetition-count 3"),
+        ("444p12", 12, "--cicp 1/13/6 -r full --repetition-count 0"),
+        ("mono", 8, "--cicp 1/13/6 -r full --repetition-count infinite"),
+        ("444alpha", 8, "--cicp 1/13/6 -r full --fps 7"),
+        ("444alpha", 8, "--cicp 1/13/6 -r full --premultiply --qalpha 100"),
+    ] {
+        let name = format!("film {kind} {more}");
+        let data = enc::film(kind, (150, 100), depth, more, COUNT);
+        let (head, mut rest) = line(run(&name, &data, &["film"]));
+        assert_eq!(head[0], i64::from(COUNT), "{name}");
+        assert_eq!(count(&data, Limits::default()), Ok(COUNT), "{name}");
+        // (libavif says how often it plays again; less than nothing is for ever, or that nothing is said.)
+        let plays = u32::try_from(head[1] + 1).unwrap_or(0);
+        assert_eq!(probe(&data, Limits::default()).unwrap().plays, Some(plays), "{name}");
+        let mut frames = Frames::new(&data, Way::Stored, Limits::default()).unwrap();
+        for _ in 0..COUNT {
+            let own = frames.next_frame().unwrap().unwrap();
+            assert!(own.image.missing.is_nothing(), "{name}");
+            let (head, mut samples) = line(rest);
+            assert_eq!(i64::from(own.duration), head[0], "{name}");
+            let raster = own.image.raster;
+            let size = (raster.size().width().into(), raster.size().height().into());
+            assert_eq!(size, (head[1], head[2]), "{name}");
+            rest = samples.split_off(150 * 100 * 4);
+            compare(&name, &raster, samples.as_chunks().0);
+        }
+        assert!(rest.is_empty() && frames.next_frame() == Ok(None), "{name}");
+    }
 }

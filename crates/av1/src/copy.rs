@@ -168,7 +168,7 @@ impl Tile<'_> {
     /// `assign_mv`, `read_mv` (§5.11.26, §5.11.31); whether it may be from there.
     pub(crate) fn vector(&mut self, own: &mut Block) -> bool {
         let (down, over) = self.likely(own);
-        let joint = self.symbols.read(&mut self.codes.mv_joint);
+        let joint = self.symbols.read(&mut self.codes.copies.joint);
         let mut far = [0i32; 2];
         for (which, slot) in far.iter_mut().enumerate() {
             // Down is in the second and the third, across in the first and the third.
@@ -182,16 +182,17 @@ impl Tile<'_> {
 
     fn part(&mut self, which: usize) -> i32 {
         let (symbols, codes): (&mut Symbols<'_>, _) = (&mut self.symbols, &mut self.codes);
-        let less = codes.mv_sign.get_mut(which).is_some_and(|code| symbols.yes(code));
-        let class = codes.mv_class.get_mut(which).map_or(0, |code| symbols.read(code));
+        let less = codes.copies.sign.get_mut(which).is_some_and(|code| symbols.yes(code));
+        let class = codes.copies.class.get_mut(which).map_or(0, |code| symbols.read(code));
         let v = if class == 0 {
             codes
-                .mv_class0
+                .copies
+                .class0
                 .get_mut(which)
                 .map_or(0, |code| i32::from(symbols.read(code)))
                 .wrapping_add(1)
         } else {
-            let bits = codes.mv_bits.get_mut(which).map_or(&mut [][..], |own| &mut own[..]);
+            let bits = codes.copies.bits.get_mut(which).map_or(&mut [][..], |own| &mut own[..]);
             let low = (0u32..)
                 .zip(bits)
                 .take(class.into())

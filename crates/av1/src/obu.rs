@@ -1,20 +1,48 @@
-//! Units one after the other (§5.3), and in them the first frame there is and its tiles.
+//! Units one after the other (§5.3): the frames in them, what they leave for each other, and what is shown.
 
 use crate::bits::Bits;
-use crate::frame::Frame;
+use crate::codes::Codes;
+use crate::field::{Field, Left, left};
+use crate::frame::{Frame, Header};
+use crate::inter::{SCALE_BITS, Used};
+use crate::predict::Plane;
+use crate::refs::{KEPT, Kind, Known, Known8, later};
 use crate::sequence::Sequence;
-use crate::{Error, Limits};
+use crate::tile::{Map, Past, Tile, size};
+use crate::{
+    Choice, Error, Layer, Limits, Picture, SAMPLE_WORK, TILE_WORK, blank, bytes, finish, many,
+    show, shown, spend,
+};
+
+/// The frames there may be at once: those for others, one to be shown, and the one that is being made.
+const HELD: usize = KEPT + 2;
+/// Units of work a sample more, in a frame that uses others.
+const USED_WORK: u64 = 50;
+/// And a tile of such a frame, for the room its blocks are made in.
+const USED_TILE_WORK: u64 = 60_000;
+/// Units a sample to show a frame that is kept, and for its grain.
+const SHOWN_WORK: u64 = 4;
+const GRAIN_WORK: u64 = 16;
 
 /// One frame, as it is stored.
-pub(crate) struct Stored<'a> {
-    pub(crate) sequence: Sequence,
-    pub(crate) frame: Frame,
+struct Stored<'a> {
+    sequence: Sequence,
+    frame: Frame,
     /// The data of each tile, a row after the other; those not there have none.
-    pub(crate) tiles: Vec<&'a [u8]>,
-    /// Whether all were there.
-    pub(crate) whole: bool,
-    /// Why the frame after it was not read.
-    pub(crate) more: Option<Error>,
+    tiles: Vec<&'a [u8]>,
+}
+
+/// What a frame is once it is decoded, and all it leaves for others but what its header says.
+struct Trail {
+    sequence: Sequence,
+    frame: Frame,
+    planes: [Plane; 3],
+    /// Those it begins with that is made of it: one, or none if none is to come.
+    codes: Vec<Codes>,
+    vectors: Vec<Left>,
+    /// Of which part each four samples are.
+    segments: Vec<u8>,
+    complete: bool,
 }
 
 /// `leb128()`: seven bits a byte, the lowest first; and what is after it.
@@ -30,106 +58,599 @@ fn length(data: &[u8]) -> Option<(usize, &[u8])> {
     None
 }
 
-impl<'a> Stored<'a> {
-    /// The first frame that is shown and needs no other. `layers` is how many layers there are to go through for
-    /// the best there is: all of them, and the last is taken.
-    pub(crate) fn find(data: &'a [u8], limits: Limits) -> Result<Self, Error> {
-        let mut rest = data;
-        let mut sequence: Option<Sequence> = None;
-        let mut found: Option<Self> = None;
-        while let Some((&head, after)) = rest.split_first() {
-            let (kind, extended, sized) = (head.wrapping_shr(3) & 15, head & 4 != 0, head & 2 != 0);
-            let mut after = after;
-            let mut layer = (0, 0);
-            if extended {
-                let Some((&own, more)) = after.split_first() else { break };
-                layer = (u32::from(own.wrapping_shr(5)), u32::from(own.wrapping_shr(3) & 3));
-                after = more;
-            }
-            let (len, after) = if sized {
-                match length(after) {
-                    Some(own) => own,
-                    None => break,
-                }
-            } else {
-                (after.len(), after)
-            };
-            let own = after.get(..len).unwrap_or(after);
-            rest = after.get(len..).unwrap_or_default();
-            if let Some(sequence) = &sequence
-                && let (true, true, Some(&(layers, _))) =
-                    (kind != 1, extended, sequence.points[0].as_ref())
-                && layers != 0
-                && layers.wrapping_shr(layer.0) & layers.wrapping_shr(layer.1.wrapping_add(8)) & 1
-                    == 0
-            {
-                continue;
-            }
-            match kind {
-                1 => match Sequence::read(own) {
-                    Ok(own) => sequence = Some(own),
-                    // (What there is already is better than nothing.)
-                    Err(_) if found.is_some() => break,
-                    Err(why) => return Err(why),
-                },
-                // What comes now is of another time.
-                2 if found.is_some() => break,
-                // A frame's header, by itself or with its tiles.
-                3 | 6 => {
-                    if found.as_ref().is_some_and(|own| own.count() > own.tiles.len()) {
-                        // (The same header again.)
-                        continue;
-                    }
-                    let Some(sequence) = &sequence else {
-                        return Err(Error::Corrupt("a frame before what is said of all"));
-                    };
-                    let mut bits = Bits::new(own);
-                    let frame = match Frame::read(&mut bits, sequence, layer, limits) {
-                        Ok(frame) => frame,
-                        Err(why) => match &mut found {
-                            Some(found) => {
-                                found.more = Some(why);
-                                break;
-                            }
-                            None => return Err(why),
-                        },
-                    };
-                    let mut stored = Self {
-                        sequence: *sequence,
-                        frame,
-                        tiles: Vec::new(),
-                        whole: false,
-                        more: None,
-                    };
-                    if kind == 6 {
-                        stored.group(bits.rest())?;
-                    }
-                    found = Some(stored);
-                }
-                4 => {
-                    if let Some(stored) = &mut found
-                        && let Err(why) = stored.group(own)
-                    {
-                        // (Nor are the tiles before these lost for them.)
-                        if why == Error::OutOfMemory {
-                            return Err(why);
-                        }
-                        break;
-                    }
-                }
-                _ => {}
-            }
+/// The units of some data, one after the other, with the layer each is of.
+struct Units<'a> {
+    rest: &'a [u8],
+}
+
+struct Unit<'a> {
+    kind: u8,
+    /// In time and in space, if it says so.
+    layer: Option<(u32, u32)>,
+    data: &'a [u8],
+}
+
+impl<'a> Iterator for Units<'a> {
+    type Item = Unit<'a>;
+
+    fn next(&mut self) -> Option<Unit<'a>> {
+        let (&head, mut after) = self.rest.split_first()?;
+        self.rest = &[];
+        let mut layer = None;
+        if head & 4 != 0 {
+            let (&own, more) = after.split_first()?;
+            layer = Some((u32::from(own.wrapping_shr(5)), u32::from(own.wrapping_shr(3) & 3)));
+            after = more;
         }
-        let mut found = found.ok_or(Error::Truncated)?;
-        found.whole =
-            found.tiles.len() == found.count() && found.tiles.iter().all(|own| !own.is_empty());
-        Ok(found)
+        let (len, after) = if head & 2 != 0 { length(after)? } else { (after.len(), after) };
+        let data = after.get(..len).unwrap_or(after);
+        self.rest = after.get(len..).unwrap_or_default();
+        Some(Unit { kind: head.wrapping_shr(3) & 15, layer, data })
+    }
+}
+
+/// Kinds of units.
+const SEQUENCE: u8 = 1;
+const TIME: u8 = 2;
+const HEADER: u8 = 3;
+const TILES: u8 = 4;
+const FRAME: u8 = 6;
+const HEADER_AGAIN: u8 = 7;
+
+impl Unit<'_> {
+    /// Whether it is of a layer that is not asked for.
+    fn is_left_out(&self, sequence: Option<&Sequence>, choice: Choice) -> bool {
+        let Some((time, space)) = self.layer else { return false };
+        let point = sequence.and_then(|own| {
+            let asked = own.points.get(usize::from(choice.point)).and_then(Option::as_ref);
+            asked.or(own.points[0].as_ref())
+        });
+        let layers = point.map_or(0, |own| own.0);
+        self.kind != SEQUENCE
+            && (choice.layer.is_some_and(|last| space > last.into())
+                || layers != 0
+                    && layers.wrapping_shr(time) & layers.wrapping_shr(space.wrapping_add(8)) & 1
+                        == 0)
+    }
+}
+
+/// How large a frame is, and what is said of all.
+type Large = (Sequence, (u32, u32));
+
+/// How large the picture of the first time is, by the headers of its frames: as the last that is shown.
+pub(crate) fn last(data: &[u8], choice: Choice, limits: Limits) -> Result<Large, Error> {
+    let mut sequence: Option<Sequence> = None;
+    let mut known = Known8::default();
+    let (mut found, mut wrong) = (None, None);
+    for unit in (Units { rest: data }) {
+        if unit.is_left_out(sequence.as_ref(), choice) {
+            continue;
+        }
+        let own = match unit.kind {
+            // (As in the decoder, a time in which nothing is shown is passed over.)
+            TIME if found.is_some() => break,
+            SEQUENCE => {
+                follow(unit.data, (&mut sequence, &mut known), found.is_some()).map(|()| None)
+            }
+            HEADER | FRAME => header(&unit, sequence.as_ref(), &mut known, limits),
+            _ => Ok(None),
+        };
+        match own {
+            Ok(own) => found = own.or(found),
+            Err(_) if found.is_some() => break,
+            Err(why) => wrong = wrong.or(Some(why)),
+        }
+    }
+    found.ok_or(wrong.unwrap_or(Error::Truncated))
+}
+
+/// Reads what is said of all, for the probe and the decoder alike. Samples of another format are not of the same picture as
+/// what is `shown` of it already, and nothing that is kept is of use for them.
+fn follow(
+    data: &[u8],
+    (sequence, known): (&mut Option<Sequence>, &mut Known8),
+    shown: bool,
+) -> Result<(), Error> {
+    let own = Sequence::read(data)?;
+    if sequence.is_some_and(|old| old.format != own.format) {
+        if shown {
+            return Err(OTHER_FORMAT);
+        }
+        known.clear();
+    }
+    *sequence = Some(own);
+    Ok(())
+}
+
+/// How large the frame is that a header is of, if it is shown; it is kept for those after it.
+fn header(
+    unit: &Unit<'_>,
+    sequence: Option<&Sequence>,
+    known: &mut Known8,
+    limits: Limits,
+) -> Result<Option<Large>, Error> {
+    let sequence = sequence.ok_or(NOTHING_SAID)?;
+    let layer = unit.layer.unwrap_or_default();
+    match Frame::read(&mut Bits::new(unit.data), sequence, layer, known, limits)? {
+        Header::Frame(frame) => {
+            known.keep(frame.takes, &frame.known(sequence));
+            let size = (frame.full_width, frame.size.1);
+            Ok(frame.shown.then_some((*sequence, size)))
+        }
+        Header::Again(which) => {
+            let own = known.get(which)?.clone();
+            if own.kind == Kind::Key {
+                known.keep(0xFF, &own);
+            }
+            Ok(Some((*sequence, (own.full_width, own.size.1))))
+        }
+    }
+}
+
+/// Why no more of a picture is read where frames of another format follow.
+const OTHER_FORMAT: Error = Error::Corrupt("a picture of two formats");
+/// Why there is no frame where no sequence (`sequence_header_obu`) came first.
+const NOTHING_SAID: Error = Error::Corrupt("a frame before what is said of all");
+/// Why there is none where one is asked for that was not read, or is of no more use.
+pub(crate) const NOT_THERE: Error = Error::Corrupt("a frame that needs one that is not there");
+
+/// Decodes the pictures of a film, one after the other: each may be made of those before it.
+///
+/// What is held for those to come is at most eight frames; all of them, and the one being decoded, have to be within
+/// [`Limits::max_pixels`] together. [`Limits::max_work`] is for all that it ever does.
+pub struct Decoder {
+    limits: Limits,
+    choice: Choice,
+    pub(crate) work: u64,
+    sequence: Option<Sequence>,
+    known: Known8,
+    /// The frames that are held, and where each of the eight that others may use is among them.
+    held: Vec<Option<Trail>>,
+    places: [Option<usize>; KEPT],
+}
+
+impl std::fmt::Debug for Decoder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Decoder").field("work", &self.work).finish_non_exhaustive()
+    }
+}
+
+impl Decoder {
+    #[must_use]
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            choice: Choice::default(),
+            work: 0,
+            sequence: None,
+            known: Known8::default(),
+            held: Vec::new(),
+            places: [None; KEPT],
+        }
     }
 
+    /// With only some layers of each picture.
+    #[must_use]
+    pub fn choose(self, choice: Choice) -> Self {
+        Self { choice, ..self }
+    }
+
+    /// Sets how much more work it may do from now on.
+    pub fn allow(&mut self, more: u64) {
+        self.limits.max_work = self.work.saturating_add(more);
+    }
+
+    /// How much work it has done.
+    #[must_use]
+    pub fn spent(&self) -> u64 {
+        self.work
+    }
+
+    /// The picture of the next time, from its units (a sample of a film), if it shows any. Of several layers it is the last.
+    /// A time whose data is missing has to be given too, as no data: only so are those made of it known not to be whole.
+    ///
+    /// # Errors
+    /// As [`Error`] says. Those after it can still be read, but may need what was not.
+    pub fn picture(&mut self, data: &[u8]) -> Result<Option<Picture>, Error> {
+        self.unit(data, false)
+    }
+
+    /// [`Self::picture`]; `alone`: nothing after this is asked for, so what is not used in it is not kept.
+    pub(crate) fn unit(&mut self, data: &[u8], alone: bool) -> Result<Option<Picture>, Error> {
+        spend(&mut self.work, self.limits, bytes(data))?;
+        let (mut found, mut more) = (None, None);
+        let read = self.read(data, alone, (&mut found, &mut more));
+        let picture = match (read, found) {
+            (Err(why), _) => Err(why),
+            (Ok(()), Some(own)) => self.show(own, more).map(Some),
+            (Ok(()), None) => Ok(None),
+        };
+        if picture.is_err() || more.is_some() || data.is_empty() {
+            // (What was to take the place of a frame did not: those made of it from now on are not as they should be.)
+            self.held.iter_mut().flatten().for_each(|own| own.complete = false);
+        }
+        picture
+    }
+
+    /// Reads all frames of one time: where the one to be shown is, and why there is no sharper one.
+    fn read(
+        &mut self,
+        data: &[u8],
+        alone: bool,
+        (found, more): (&mut Option<usize>, &mut Option<Error>),
+    ) -> Result<(), Error> {
+        let mut units = Units { rest: data };
+        let mut now: Option<Stored<'_>> = None;
+        while let Some(unit) = units.next() {
+            if unit.is_left_out(self.sequence.as_ref(), self.choice) {
+                continue;
+            }
+            let own = match unit.kind {
+                // (What comes now is of another time.)
+                TIME if found.is_some() || now.is_some() => break,
+                SEQUENCE => {
+                    let shown = found.is_some() || now.as_ref().is_some_and(|own| own.frame.shown);
+                    follow(unit.data, (&mut self.sequence, &mut self.known), shown)
+                }
+                // (A header that comes while there are tiles to come is the same again.)
+                HEADER | FRAME if now.is_none() => self.header(&unit, &mut now, found),
+                TILES => match &mut now {
+                    Some(stored) => stored.group(unit.data),
+                    None => Ok(()),
+                },
+                _ => Ok(()),
+            };
+            match own {
+                Ok(()) => {}
+                // (Tiles before those that are wrong are not lost for them.)
+                Err(why) if now.is_some() && why != Error::OutOfMemory => break,
+                // (What there is already is better than nothing.)
+                Err(why) if found.is_some() && why != Error::OutOfMemory => {
+                    // (Of what is said of all nothing is missed in this picture, unless it is of a frame that is not taken.)
+                    *more = (unit.kind != SEQUENCE || why == OTHER_FORMAT).then_some(why);
+                    break;
+                }
+                Err(why) => return Err(why),
+            }
+            if let Some(stored) = now.take_if(|own| own.count() == own.tiles.len()) {
+                let last = alone && !is_more(units.rest);
+                match self.frame(stored, last, *found) {
+                    Ok(own) => *found = self.better(*found, own, more),
+                    Err(why) if found.is_some() && why != Error::OutOfMemory => {
+                        *more = Some(why);
+                        break;
+                    }
+                    Err(why) => return Err(why),
+                }
+            }
+        }
+        if let Some(stored) = now {
+            match self.frame(stored, alone, *found) {
+                Ok(own) => *found = self.better(*found, own, more),
+                Err(why) if found.is_some() && why != Error::OutOfMemory => *more = Some(why),
+                Err(why) => return Err(why),
+            }
+        }
+        Ok(())
+    }
+
+    /// A frame's header, by itself or with its tiles; or one that says to show another.
+    fn header<'a>(
+        &mut self,
+        unit: &Unit<'a>,
+        now: &mut Option<Stored<'a>>,
+        found: &mut Option<usize>,
+    ) -> Result<(), Error> {
+        let sequence = self.sequence.ok_or(NOTHING_SAID)?;
+        let mut bits = Bits::new(unit.data);
+        let layer = unit.layer.unwrap_or_default();
+        let header = Frame::read(&mut bits, &sequence, layer, &mut self.known, self.limits)?;
+        // (Some may be of no more use.)
+        for (slot, known) in self.places.iter_mut().zip(&self.known.all) {
+            if known.is_none() {
+                *slot = None;
+            }
+        }
+        match header {
+            Header::Again(which) => {
+                let trail = self.place(which)?;
+                let known = self.known.get(which)?.clone();
+                if known.kind == Kind::Key {
+                    // It is as if it came only now, and all begins with it (§7.21).
+                    self.keep(0xFF, &known, trail);
+                }
+                *found = Some(trail);
+            }
+            Header::Frame(frame) => {
+                let mut stored = Stored { sequence, frame, tiles: Vec::new() };
+                if unit.kind == FRAME {
+                    // (What is wrong with its tiles is told once it is there.)
+                    let own = stored.group(bits.rest());
+                    *now = Some(stored);
+                    own?;
+                } else {
+                    *now = Some(stored);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Where one of the eight is.
+    fn place(&self, which: usize) -> Result<usize, Error> {
+        self.places.get(which).copied().flatten().ok_or(NOT_THERE)
+    }
+
+    fn trail(&self, which: usize) -> Result<&Trail, Error> {
+        self.held.get(self.place(which)?).and_then(Option::as_ref).ok_or(NOT_THERE)
+    }
+
+    /// §7.20: `places` has a bit for each of the eight.
+    fn keep(&mut self, places: u8, known: &Known, at: usize) {
+        self.known.keep(places, known);
+        for (slot, i) in self.places.iter_mut().zip(0..u32::MAX) {
+            if places.wrapping_shr(i) & 1 == 1 {
+                *slot = Some(at);
+            }
+        }
+    }
+
+    /// Lets go of all that is of no more use, and says whether there is room for a frame with the others.
+    fn make_room(&mut self, frame: &Frame, found: Option<usize>) -> Result<(), Error> {
+        if self.held.is_empty() {
+            self.held.try_reserve_exact(HELD).map_err(|_e| Error::OutOfMemory)?;
+            self.held.resize_with(HELD, || None);
+        }
+        for (slot, i) in self.held.iter_mut().zip(0..usize::MAX) {
+            if found != Some(i) && !self.places.contains(&Some(i)) {
+                *slot = None;
+            }
+        }
+        let pixels =
+            |frame: &Frame| u64::from(frame.full_width).saturating_mul(frame.size.1.into());
+        let others = self.held.iter().flatten().map(|own| pixels(&own.frame));
+        if others.fold(pixels(frame), u64::saturating_add) > self.limits.max_pixels {
+            return Err(Error::TooLarge { width: frame.full_width, height: frame.size.1 });
+        }
+        Ok(())
+    }
+
+    /// Of two pictures of the same time the later one, which is sharper; but not one with holes for one that is whole.
+    fn better(
+        &self,
+        found: Option<usize>,
+        own: Option<usize>,
+        more: &mut Option<Error>,
+    ) -> Option<usize> {
+        let whole = |which: Option<usize>| {
+            let own = which.and_then(|own| self.held.get(own)).and_then(Option::as_ref);
+            own.is_some_and(|own| own.complete)
+        };
+        if own.is_some() && whole(found) && !whole(own) {
+            *more = Some(Error::Corrupt("a sharper picture that is not whole"));
+            return found;
+        }
+        own.or(found)
+    }
+
+    /// Decodes a frame, and keeps it for others unless it is the `last` that is asked for; says where it is if it is to be shown.
+    /// `found`: the one that would be shown now.
+    fn frame(
+        &mut self,
+        stored: Stored<'_>,
+        last: bool,
+        found: Option<usize>,
+    ) -> Result<Option<usize>, Error> {
+        let Stored { sequence, frame, tiles } = &stored;
+        self.make_room(frame, found)?;
+        // (Blocks are read whole, however little of them is in the picture.)
+        let side = |v: u32| u64::from(v.div_ceil(8)).saturating_mul(8);
+        let pixels = side(frame.full_width).saturating_mul(side(frame.size.1));
+        let samples = pixels.saturating_mul(halves(sequence)) / 2;
+        let count = u64::try_from(tiles.len()).unwrap_or(u64::MAX);
+        let needs = frame.uses.is_some();
+
+        let (each, tile) = if needs {
+            (SAMPLE_WORK.wrapping_add(USED_WORK), TILE_WORK.wrapping_add(USED_TILE_WORK))
+        } else {
+            (SAMPLE_WORK, TILE_WORK)
+        };
+        let units = samples.saturating_mul(each).saturating_add(count.saturating_mul(tile));
+        spend(&mut self.work, self.limits, units)?;
+
+        let (known, is_shown) = (frame.known(sequence), frame.shown);
+        let kept = if last { 0 } else { frame.takes };
+        let trail = self.made(stored, kept != 0)?;
+        let mut free = self.held.iter_mut().zip(0..usize::MAX);
+        let Some((slot, at)) = free.find(|(slot, _)| slot.is_none()) else { return Ok(None) };
+        *slot = Some(trail);
+        self.keep(kept, &known, at);
+        Ok(is_shown.then_some(at))
+    }
+
+    /// The frame itself; with what others need of it, if it is `kept`.
+    fn made(&self, stored: Stored<'_>, kept: bool) -> Result<Trail, Error> {
+        let Stored { sequence, frame, tiles } = stored;
+        let mut map = Map::new(&frame, &sequence)?;
+        let mut planes = blank(sequence.format, &map)?;
+        let fours = (map.across, map.down);
+        let before = frame.codes_of.map(|which| self.trail(which)).transpose()?;
+        let mut codes = match before {
+            Some(own) => own.codes.first().ok_or(NOT_THERE)?.clone(),
+            None => Codes::new(frame.step),
+        };
+        codes.restart();
+        // (Parts are as before only in a frame that is as large.)
+        let segments = match (before, frame.codes_of) {
+            (Some(own), Some(which)) if self.known.get(which)?.fours() == fours => {
+                &own.segments[..]
+            }
+            _ => &[],
+        };
+        let used = self.used(&frame, &sequence)?;
+        let past = self.past(&frame, &sequence, &used, (codes, segments, fours))?;
+        let mut whole = tiles.len() == count_of(&frame);
+        let mut last_codes = None;
+        for (number, data) in (0..usize::MAX).zip(&tiles) {
+            if data.is_empty() {
+                whole = false;
+                continue;
+            }
+            let mut tile =
+                Tile::new((&frame, &sequence), (&mut map, &mut planes), (data, number), &past)?;
+            whole &= tile.decode();
+            if frame.codes_last.is_some_and(|own| size(own) == number) {
+                last_codes = Some(tile.codes);
+            }
+        }
+        finish(&frame, sequence.format, &map, &mut planes)?;
+        let whole = whole && used.iter().flatten().all(|own| own.complete);
+        let (mut vectors, mut parts) = (Vec::new(), Vec::new());
+        let mut codes = Vec::new();
+        if kept {
+            codes = many(1, last_codes.unwrap_or(past.codes))?;
+            if let Some(uses) = &frame.uses {
+                vectors = left(&map, uses, &sequence, frame.order)?;
+            }
+            parts = many(map.cells.len(), 0)?;
+            if frame.segments.is_some() && !frame.segments_said {
+                parts.iter_mut().zip(segments).for_each(|(slot, own)| *slot = *own);
+            } else {
+                parts.iter_mut().zip(&map.cells).for_each(|(slot, own)| *slot = own.segment);
+            }
+        }
+        Ok(Trail { sequence, frame, planes, codes, vectors, segments: parts, complete: whole })
+    }
+
+    /// The frames that one uses, each by its name.
+    fn used(&self, frame: &Frame, sequence: &Sequence) -> Result<[Option<&Trail>; KEPT], Error> {
+        let mut used = [None; KEPT];
+        let Some(asked) = &frame.uses else { return Ok(used) };
+        for (slot, &which) in used.iter_mut().skip(1).zip(&asked.which) {
+            let own = self.trail(which)?;
+            if own.sequence.format != sequence.format {
+                return Err(Error::Corrupt("a frame that needs one of other colours"));
+            }
+            let (own_size, other) = (frame.size, (own.frame.full_width, own.frame.size.1));
+            let fits = |own: u32, other: u32| {
+                own.saturating_mul(2) >= other && own <= other.saturating_mul(16)
+            };
+            if !fits(own_size.0, other.0) || !fits(own_size.1, other.1) {
+                return Err(Error::Corrupt("a frame that needs one of quite another size"));
+            }
+            *slot = Some(own);
+        }
+        Ok(used)
+    }
+
+    /// What a frame has of those before it.
+    fn past<'t>(
+        &self,
+        frame: &Frame,
+        sequence: &Sequence,
+        used: &[Option<&'t Trail>; KEPT],
+        (codes, segments, fours): (Codes, &'t [u8], (u32, u32)),
+    ) -> Result<Past<'t>, Error> {
+        let mut past = Past {
+            codes,
+            field: Field::default(),
+            frames: [0; KEPT],
+            scaled: [false; KEPT],
+            segments,
+            used: [const { None }; KEPT],
+        };
+        let Some(asked) = &frame.uses else { return Ok(past) };
+        past.frames = asked.orders.map(|own| later(sequence, frame.order, own));
+        let slots = past.used.iter_mut().zip(&mut past.scaled);
+        for ((slot, scaled), own) in slots.zip(used) {
+            let Some(own) = own else { continue };
+            let size = (own.frame.full_width, own.frame.size.1);
+            let scale = |other: u32, own: u32| {
+                let all =
+                    i64::from(other).wrapping_shl(SCALE_BITS).wrapping_add(i64::from(own / 2));
+                all.checked_div(own.into()).unwrap_or(0)
+            };
+            let scale = (scale(size.0, frame.size.0), scale(size.1, frame.size.1));
+            *scaled = scale != (1 << SCALE_BITS, 1 << SCALE_BITS);
+            *slot = Some(Used { planes: &own.planes, size, scale });
+        }
+        if asked.old_vectors {
+            let mut known = [None; KEPT];
+            for ((slot, own), &which) in known.iter_mut().zip(used).skip(1).zip(&asked.which) {
+                *slot = own
+                    .zip(self.known.get(which).ok())
+                    .map(|(own, known)| (known, &own.vectors[..]));
+            }
+            past.field = Field::new(fours, sequence, (frame.order, asked.orders), &known)?;
+        }
+        Ok(past)
+    }
+
+    /// A frame as it is shown.
+    fn show(&mut self, at: usize, more: Option<Error>) -> Result<Picture, Error> {
+        let slot = self.held.get_mut(at).ok_or(NOT_THERE)?;
+        if !self.places.contains(&Some(at)) {
+            // (One that is not kept for others is taken as it is.)
+            let own = slot.take().ok_or(NOT_THERE)?;
+            return picture(&own.frame, &own.sequence, own.planes, (own.complete, more));
+        }
+        let own = slot.as_ref().ok_or(NOT_THERE)?;
+        let pixels = u64::from(own.frame.full_width).saturating_mul(own.frame.size.1.into());
+        let samples = pixels.saturating_mul(halves(&own.sequence)) / 2;
+        let grain = if own.frame.grain.is_some() { GRAIN_WORK } else { 0 };
+        let each = SHOWN_WORK.wrapping_add(grain);
+        spend(&mut self.work, self.limits, samples.saturating_mul(each))?;
+        let [a, b, c] = &own.planes;
+        let planes = [a.copy()?, b.copy()?, c.copy()?];
+        picture(&own.frame, &own.sequence, planes, (own.complete, more))
+    }
+}
+
+/// A picture of a frame's planes: with its grain, and cut to its size.
+fn picture(
+    frame: &Frame,
+    sequence: &Sequence,
+    mut planes: [Plane; 3],
+    (complete, more): (bool, Option<Error>),
+) -> Result<Picture, Error> {
+    show(frame, sequence, &mut planes)?;
+    let format = sequence.format;
+    let (width, height) = (frame.full_width, frame.size.1);
+    let mut layers = Vec::new();
+    layers.try_reserve_exact(3).map_err(|_e| Error::OutOfMemory)?;
+    for (number, plane) in (0..if format.grey { 1 } else { 3 }).zip(planes) {
+        let (wide, high) = shown((width, height), format, number);
+        layers.push(Layer { width: wide, height: high, samples: plane.cut(wide, high) });
+    }
+    Ok(Picture { width, height, format, planes: layers, complete, more })
+}
+
+/// How many samples there are, in halves of as many as there are pixels.
+fn halves(sequence: &Sequence) -> u64 {
+    match (sequence.format.grey, sequence.format.halved) {
+        (true, _) => 2u64,
+        (_, (true, true)) => 3,
+        (_, (true, false)) => 4,
+        _ => 6,
+    }
+}
+
+/// Whether there is a frame more of the same time.
+fn is_more(rest: &[u8]) -> bool {
+    let kinds = Units { rest }.map(|own| own.kind).take_while(|kind| *kind != TIME);
+    kinds.into_iter().any(|kind| matches!(kind, HEADER | FRAME | HEADER_AGAIN))
+}
+
+/// How many tiles a frame has.
+fn count_of(frame: &Frame) -> usize {
+    let side = |all: &[u32]| all.len().saturating_sub(1);
+    side(&frame.columns).saturating_mul(side(&frame.rows))
+}
+
+impl<'a> Stored<'a> {
     /// How many tiles there are to be.
-    pub(crate) fn count(&self) -> usize {
-        let side = |all: &[u32]| all.len().saturating_sub(1);
-        side(&self.frame.columns).saturating_mul(side(&self.frame.rows))
+    fn count(&self) -> usize {
+        count_of(&self.frame)
     }
 
     /// `tile_group_obu` (§5.11.1): some tiles, each but the last with its length before it.

@@ -9,38 +9,44 @@
     clippy::todo,
     clippy::unimplemented
 )]
-//! A decoder of AV1 frames that need no other frame, as those of AVIF's still pictures, held to the Paranoid
+//! A decoder of AV1 frames, as those of AVIF's still pictures and films, held to the Paranoid
 //! standard (docs/plan.md): no `unsafe`, no panics, every limit enforced and all work paid for before it is done.
 //!
-//! [`probe`] says what a frame is, and [`decode`] gives its planes: how light it is, and two colours, as they are
-//! stored. What of it is damaged or not there is grey, and [`Picture::complete`] says so.
+//! [`probe`] says what a frame is, and [`decode`] gives the planes of the first picture: how light it is, and two colours,
+//! as they are stored. A [`Decoder`] gives the pictures of a film, one after the other. What of it is damaged or not there is grey, and [`Picture::complete`] says so.
 //!
 //! Names are those of the AV1 specification where it has any that say something; sections (§) are its own.
 
+mod between;
 mod bits;
 mod codes;
 mod copy;
 mod edges;
+mod field;
 mod frame;
 mod grain;
+mod inter;
 mod lines;
 mod mend;
 mod obu;
 mod predict;
+mod refs;
 mod sequence;
 mod symbols;
 mod tables;
 mod tile;
 mod transform;
+mod vectors;
 
-use frame::Mending;
+use frame::{Frame, Mending};
 use grain::Grained;
 use mend::Kept;
-use obu::Stored;
+pub use obu::Decoder;
 use predict::Plane;
 pub use sequence::Format;
+use sequence::Sequence;
 use std::fmt;
-use tile::{Map, Tile};
+use tile::Map;
 
 /// Units of work a sample, whatever it is of; and a byte of what is stored.
 const SAMPLE_WORK: u64 = 50;
@@ -82,7 +88,8 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Caps applied before anything is allocated or decoded.
+/// Caps applied before anything is allocated or decoded. `max_pixels` is for all frames that are held at once: those of a film
+/// need up to eight others.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub max_side: u32,
@@ -96,6 +103,15 @@ impl Default for Limits {
     fn default() -> Self {
         Self { max_side: 1 << 24, max_pixels: 200_000_000, max_work: 1 << 34 }
     }
+}
+
+/// Which of its layers a picture is, of one that has more than one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Choice {
+    /// Of the choices the frames offer (`operating_point_idc`); of one there is none of it is the first.
+    pub point: u8,
+    /// The last layer that is read, by its number in space; or all are.
+    pub layer: Option<u8>,
 }
 
 /// What a frame says of itself.
@@ -123,9 +139,9 @@ pub struct Picture {
     pub format: Format,
     /// How light it is, and then the two colours, unless there are none.
     pub planes: Vec<Layer>,
-    /// Whether all of it was there.
+    /// Whether all of it was there, and all it was made of.
     pub complete: bool,
-    /// Why the frame that comes after it, of the same time, was not read, if there is one: it is the same picture,
+    /// Why the frame that comes after it, of the same time, was not read, if it was not: it is the same picture,
     /// sharper or larger.
     pub more: Option<Error>,
 }
@@ -150,65 +166,58 @@ fn bytes(data: &[u8]) -> u64 {
     u64::try_from(data.len()).unwrap_or(u64::MAX).saturating_mul(BYTE_WORK)
 }
 
-/// What the first frame says of itself.
+/// Units of work a byte, that whoever calls [`probe`] is to count for it.
+pub const PROBE_WORK: u64 = BYTE_WORK;
+
+/// What the first picture is, by its headers.
 ///
 /// # Errors
 /// As [`Error`] says; the limits are applied as for [`decode`].
 pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
-    spend(&mut 0, limits, bytes(data))?;
-    let stored = Stored::find(data, limits)?;
-    let format = stored.sequence.format;
-    Ok(Info { width: stored.frame.full_width, height: stored.frame.size.1, format })
+    probe_choice(data, Choice::default(), limits)
 }
 
-/// The first frame's picture.
+/// [`probe`], for a choice of layers. It is as large as the last of them, which [`decode_choice`] gives unless it cannot be read.
 ///
 /// # Errors
-/// As [`Error`] says.
+/// As [`probe`].
+pub fn probe_choice(data: &[u8], choice: Choice, limits: Limits) -> Result<Info, Error> {
+    spend(&mut 0, limits, bytes(data))?;
+    let (sequence, size) = obu::last(data, choice, limits)?;
+    Ok(Info { width: size.0, height: size.1, format: sequence.format })
+}
+
+/// The first picture.
+///
+/// # Errors
+/// As [`Error`] says. What of a frame is damaged or not there is grey, and [`Picture::complete`] says so.
 pub fn decode(data: &[u8], limits: Limits) -> Result<Picture, Error> {
     decode_metered(data, limits, &mut 0)
 }
 
-/// [`decode`], which also says how much work it was.
+/// [`decode`]; it also says how much work it was.
 ///
 /// # Errors
 /// As [`decode`].
 pub fn decode_metered(data: &[u8], limits: Limits, work: &mut u64) -> Result<Picture, Error> {
+    decode_choice(data, Choice::default(), limits, work)
+}
+
+/// [`decode_metered`], for a choice of layers.
+///
+/// # Errors
+/// As [`decode`].
+pub fn decode_choice(
+    data: &[u8],
+    choice: Choice,
+    limits: Limits,
+    work: &mut u64,
+) -> Result<Picture, Error> {
     *work = 0;
-    spend(work, limits, bytes(data))?;
-    let stored = Stored::find(data, limits)?;
-    let (frame, sequence) = (&stored.frame, &stored.sequence);
-    // (Blocks are read whole, however little of them is in the picture.)
-    let side = |v: u32| u64::from(v.div_ceil(8)).saturating_mul(8);
-    let pixels = side(frame.full_width).saturating_mul(side(frame.size.1));
-    // In halves of as many as there are pixels.
-    let halves = match (sequence.format.grey, sequence.format.halved) {
-        (true, _) => 2u64,
-        (_, (true, true)) => 3,
-        (_, (true, false)) => 4,
-        _ => 6,
-    };
-    let samples = pixels.saturating_mul(halves) / 2;
-    let tiles = u64::try_from(stored.tiles.len()).unwrap_or(u64::MAX);
-    let each = samples.saturating_mul(SAMPLE_WORK);
-    spend(work, limits, tiles.saturating_mul(TILE_WORK).saturating_add(each))?;
-    let mut map = Map::new(frame, sequence)?;
-    let mut planes = blank(&stored, &map)?;
-    let mut complete = stored.whole;
-    for (number, data) in (0..usize::MAX).zip(&stored.tiles).filter(|(_, data)| !data.is_empty()) {
-        let mut tile = Tile::new((frame, sequence), (&mut map, &mut planes), (data, number))?;
-        complete &= tile.decode();
-    }
-    finish(&stored, &map, &mut planes)?;
-    let format = sequence.format;
-    let (width, height) = (frame.full_width, frame.size.1);
-    let mut layers = Vec::new();
-    layers.try_reserve_exact(3).map_err(|_e| Error::OutOfMemory)?;
-    for (number, plane) in (0..if format.grey { 1 } else { 3 }).zip(planes) {
-        let (wide, high) = shown((width, height), format, number);
-        layers.push(Layer { width: wide, height: high, samples: plane.cut(wide, high) });
-    }
-    Ok(Picture { width, height, format, planes: layers, complete, more: stored.more })
+    let mut decoder = Decoder::new(limits).choose(choice);
+    let picture = decoder.unit(data, true);
+    *work = decoder.work;
+    picture?.ok_or(Error::Truncated)
 }
 
 /// How large a plane is.
@@ -219,8 +228,7 @@ fn shown((width, height): (u32, u32), format: Format, number: usize) -> (usize, 
 }
 
 /// Planes of nothing yet: the middle of all levels.
-fn blank(stored: &Stored<'_>, map: &Map) -> Result<[Plane; 3], Error> {
-    let format = stored.sequence.format;
+fn blank(format: Format, map: &Map) -> Result<[Plane; 3], Error> {
     let middle = 1u16.wrapping_shl(u32::from(format.depth).wrapping_sub(1));
     let one = |number: usize| {
         if number > 0 && format.grey {
@@ -238,9 +246,8 @@ fn blank(stored: &Stored<'_>, map: &Map) -> Result<[Plane; 3], Error> {
     Ok([one(0)?, one(1)?, one(2)?])
 }
 
-/// All that is done to a frame once its blocks are there (§7.4, §7.18.3).
-fn finish(stored: &Stored<'_>, map: &Map, planes: &mut [Plane; 3]) -> Result<(), Error> {
-    let (frame, format) = (&stored.frame, stored.sequence.format);
+/// All that is done to a frame once its blocks are there (§7.4); it is then as others use it.
+fn finish(frame: &Frame, format: Format, map: &Map, planes: &mut [Plane; 3]) -> Result<(), Error> {
     let (halved, depth) = (format.halved, format.depth);
     edges::filter(frame, map, planes, halved, depth);
     let mut kept = [None, None, None];
@@ -271,6 +278,13 @@ fn finish(stored: &Stored<'_>, map: &Map, planes: &mut [Plane; 3]) -> Result<(),
             mend::mend(frame, map, (plane, number), kept, ((wide, high), halved), depth)?;
         }
     }
+    Ok(())
+}
+
+/// What is done to a frame only where it is shown (§7.18.3).
+fn show(frame: &Frame, sequence: &Sequence, planes: &mut [Plane; 3]) -> Result<(), Error> {
+    let format = sequence.format;
+    let (halved, depth) = (format.halved, format.depth);
     if let Some(grain) = &frame.grain {
         let size = shown((frame.full_width, frame.size.1), format, 0);
         grain::add(grain, planes, Grained { size, halved, depth, plain: format.matrix == 0 })?;
