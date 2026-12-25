@@ -42,6 +42,15 @@ impl Plane {
         Ok(own)
     }
 
+    /// Leaves the rows from `first` on, and none after so many.
+    pub(crate) fn keep(&mut self, first: usize, count: usize) {
+        let from = first.saturating_mul(self.w).min(self.data.len());
+        self.data.copy_within(from.., 0);
+        let left = self.data.len().saturating_sub(from);
+        self.data.truncate(left.min(count.saturating_mul(self.w)));
+        self.h = self.h.saturating_sub(first).min(count);
+    }
+
     /// Leaves the top left part, if there is more.
     pub(crate) fn cut(&mut self, w: usize, h: usize) {
         let (w, h) = (w.min(self.w), h.min(self.h));
@@ -235,10 +244,10 @@ pub(crate) fn soften(
 
 /// How strong the filter that keeps edges is.
 #[derive(Debug)]
-pub(crate) enum Strength {
+pub(crate) enum Strength<'a> {
     Same(f32),
     /// For each block, and how many a row has.
-    Blocks(Vec<f32>, usize),
+    Blocks(&'a [f32], usize),
 }
 
 /// What a block's strength is divided by; and from which strength on nothing is done.
@@ -266,7 +275,7 @@ const NEAR: [(usize, usize); 4] = [(1, 2), (2, 1), (2, 3), (3, 2)];
 pub(crate) fn smooth(
     planes: &mut [Plane; 3],
     filter: &Filter,
-    strength: &Strength,
+    strength: &Strength<'_>,
     work: &mut Work,
 ) -> Result<(), Error> {
     let mut pass = |scale: f32, near: &[(usize, usize)], plus: bool| {
@@ -288,7 +297,7 @@ pub(crate) fn smooth(
 fn smooth_once(
     planes: &mut [Plane; 3],
     filter: &Filter,
-    strength: &Strength,
+    strength: &Strength<'_>,
     scale: f32,
     near: &[(usize, usize)],
     plus: bool,
@@ -352,7 +361,7 @@ fn smooth_once(
 }
 
 /// How strong the filter is for each sample of a row (more than 0: not at all); and whether it is so for any.
-fn strengths(own: &mut [f32], strength: &Strength, y: usize, whole: f32, border: f32) -> bool {
+fn strengths(own: &mut [f32], strength: &Strength<'_>, y: usize, whole: f32, border: f32) -> bool {
     let outer = matches!(y % 8, 0 | 7);
     let mut any = false;
     for (x, block) in crate::num::numbered(own.chunks_mut(8)) {

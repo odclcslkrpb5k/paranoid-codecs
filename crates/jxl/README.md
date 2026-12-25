@@ -8,7 +8,7 @@ use paranoid_jxl::{Frames, Limits, Look, Way, count, decode, decode_light, decod
 
 let info = probe(&bytes, Limits::default())?;          // size as shown, depth, grey, alpha, whether it is HDR, whether it moves
 let image = decode(&bytes, None, Limits::default())?;  // image.raster: grey or RGB, straight alpha last; image.missing
-let small = decode(&bytes, Some((200, 100)), Limits::default())?;   // no smaller than that; an eighth of the size, if that will do
+let small = decode(&bytes, Some((200, 100)), Limits::default())?;   // no smaller than that; a half, a quarter or an eighth, if that will do
 let icc = profile(&bytes, Limits::default())?;         // if there is one, decode gives colours as they are stored
 let image = decode_metered(&bytes, Way::Stored, None, Limits::default(), &mut work)?;   // never made sRGB
 let (light, missing) = decode_light(&bytes, Limits::default())?;   // as floats: 1 is the white of a page
@@ -43,10 +43,16 @@ a picture as the file says, so an Exif orientation is not to be applied again.
 - **Spot colours are mixed in;** other channels than alpha and black (depth, heat...) are left out, and `missing` does not say so: they
   are no part of what is seen.
 - **Alpha that is mixed in is taken out again,** and a colour is no brighter for that than white.
-- **A smaller picture** is the means of eight by eight pixels, which lossy files hold apart: ten times faster and more. It is only given
+- **A smaller picture** is a half, a quarter or an eighth as wide and high, each pixel the mean of those it stands for. An eighth is
+  ten times faster and more, as lossy files hold those means apart; a half and a quarter are two to seven times faster for a photo, as
+  all its frequencies are still read. The filter that keeps edges is left out of them: they are
+  0.2 of a step of 255 off the true means for it at usual qualities, and 0.7 at the lowest. They are only given
   where that is all there is to the picture: one lossy frame, without other channels, patches or splines; also one made from a JPEG whose colours have fewer samples. Noise is left out of it.
 - **The JPEG file** that one was made from is not made again; `jbrd` boxes are not read, nor Exif and other notes.
 - **Large, but not without end:** the limits are of pixels, and at most five samples for each are held for a frame.
+- **A lossy photo is made some rows at a time:** it takes 5 to 6 bytes a pixel, with the 3 that are shown, and 1.6 to 2 for a half (24
+  and 9 megapixels, 2026-12-24). So it is for one frame that is all of the picture, without other channels, patches, splines or noise; all else
+  is held whole, at 15 bytes a pixel and more.
 - **Checked against** libjxl 0.11.1 (`tests/conformance.rs`): the conformance suite's 27 files, and what `cjxl` makes in 100 ways, within
   a rounding of 8 bits. Before that, on 2026-12-24, its floats: of 346 comparisons, frames apart and put together, all are within
   1/1024 but for one sample, where libjxl's curve jumps. No file was found with a preview, colours halved in another way than JPEG's

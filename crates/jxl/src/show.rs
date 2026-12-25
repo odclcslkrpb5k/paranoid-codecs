@@ -11,8 +11,30 @@ use paranoid_pixels::{Channels, Size};
 /// Samples of a picture as they are given.
 pub(crate) struct Pixels<T> {
     pub(crate) size: Size,
-    pub(crate) channels: Channels,
     pub(crate) samples: Vec<T>,
+}
+
+/// Where a picture goes, some rows of it after the other.
+pub(crate) trait Out {
+    /// One so large begins; what there was is forgotten.
+    fn begin(&mut self, size: (usize, usize)) -> Result<(), Error>;
+
+    /// Its rows from `y` on.
+    fn put(&mut self, y: usize, rows: &Layers, work: &mut Work) -> Result<(), Error>;
+}
+
+/// A picture's pixels, made with `give` of its colours and its alpha.
+pub(crate) struct Canvas<T, G> {
+    pub(crate) channels: Channels,
+    orientation: u8,
+    /// Which extra channel is alpha, and whether it is mixed in; and which is black.
+    alpha: Option<(usize, bool)>,
+    black: Option<usize>,
+    give: G,
+    /// Work for each pixel.
+    each: u64,
+    whole: (usize, usize),
+    pub(crate) pixels: Option<Pixels<T>>,
 }
 
 /// How large a picture is once it is turned.
@@ -20,75 +42,97 @@ pub(crate) fn turned(image: &Header, (w, h): (u32, u32)) -> (u32, u32) {
     if image.orientation > 4 { (h, w) } else { (w, h) }
 }
 
-pub(crate) fn channels(image: &Header) -> Result<Channels, Error> {
+fn channels(image: &Header) -> Result<Channels, Error> {
     let alpha = image.alpha().is_some();
     let colours = if image.is_grey() { 1u8 } else { 3 };
     Channels::new(colours.saturating_add(alpha.into()), alpha).ok_or(Error::Corrupt("no colours"))
 }
 
-/// Each pixel's samples, as `give` makes them of its colours and its alpha.
-pub(crate) fn pixels<T: Copy + Default>(
-    layers: &Layers,
-    image: &Header,
-    work: &mut Work,
-    each_work: u64,
-    give: impl Fn([f32; 3], f32) -> ([T; 3], T),
-) -> Result<Pixels<T>, Error> {
-    let (w, h) = layers.size();
-    let count = w.checked_mul(h).ok_or(Error::OutOfMemory)?;
-    work.spend(long(count).saturating_mul(each_work))?;
-    let channels = channels(image)?;
-    let each = channels.count();
-    let mut samples = many(count.checked_mul(each).ok_or(Error::OutOfMemory)?, T::default())?;
-    let short = |v: usize| u32::try_from(v).map_err(|_e| Error::OutOfMemory);
-    let (wide, high) = turned(image, (short(w)?, short(h)?));
-    let size = Size::new(wide, high).ok_or(Error::Corrupt("a picture of no pixels"))?;
-    let alpha = image.alpha();
-    let black = image.black();
-    let [red, green, blue] = &layers.colours;
-    for y in 0..h {
-        let colours = red.row(y).iter().zip(green.row(y)).zip(blue.row(y));
-        let row = |which: Option<usize>| {
-            which.and_then(|i| layers.extras.get(i)).map(|p| p.row(y)).unwrap_or_default()
-        };
-        let (alphas, blacks) = (row(alpha.map(|a| a.0)), row(black));
-        if image.orientation <= 1 && each == 3 && blacks.is_empty() {
-            // (Most pictures: nothing to look up, so that it is done many at a time.)
-            let start = y.wrapping_mul(w).wrapping_mul(3);
-            let (out, _) = samples.get_mut(start..).unwrap_or_default().as_chunks_mut::<3>();
-            for (slot, ((&r, &g), &b)) in out.iter_mut().zip(colours) {
-                *slot = give([r, g, b], 1.0).0;
-            }
-            continue;
-        }
-        let mixed = alpha.is_some_and(|a| a.1);
-        let (first, step) = place(image.orientation, (w, h), y);
-        let mut slot = first;
-        for (x, ((&r, &g), &b)) in crate::num::numbered(colours) {
-            let mut own = [r, g, b];
-            let much = alphas.get(x).copied().unwrap_or(1.0);
-            if mixed && much > 0.0 {
-                // (Rounded, a colour may be more than its alpha: it is no brighter for that than white.)
-                own = own.map(|v| (v / much).min(v.max(1.0)));
-            }
-            if let Some(&black) = blacks.get(x) {
-                // (1 is no ink, of all four.)
-                own = own.map(|v| v * black);
-            }
-            let ([r, g, b], a) = give(own, much);
-            let start = slot.wrapping_mul(each);
-            let out = samples.get_mut(start..start.wrapping_add(each));
-            match out.unwrap_or_default() {
-                [grey] => *grey = g,
-                [grey, last] => (*grey, *last) = (g, a),
-                [red, green, blue] => (*red, *green, *blue) = (r, g, b),
-                [red, green, blue, last] => (*red, *green, *blue, *last) = (r, g, b, a),
-                _ => {}
-            }
-            slot = slot.wrapping_add_signed(step);
-        }
+impl<T, G> Canvas<T, G> {
+    pub(crate) fn new(image: &Header, each: u64, give: G) -> Result<Self, Error> {
+        Ok(Self {
+            channels: channels(image)?,
+            orientation: image.orientation,
+            alpha: image.alpha(),
+            black: image.black(),
+            give,
+            each,
+            whole: (0, 0),
+            pixels: None,
+        })
     }
-    Ok(Pixels { size, channels, samples })
+
+    /// The picture, if there was one.
+    pub(crate) fn pixels(self) -> Result<Pixels<T>, Error> {
+        self.pixels.ok_or(Error::Corrupt("a picture of no pixels"))
+    }
+}
+
+impl<T: Copy + Default, G: Fn([f32; 3], f32) -> ([T; 3], T)> Out for Canvas<T, G> {
+    fn begin(&mut self, (w, h): (usize, usize)) -> Result<(), Error> {
+        self.pixels = None;
+        self.whole = (w, h);
+        let count = w.checked_mul(h).and_then(|all| all.checked_mul(self.channels.count()));
+        let samples = many(count.ok_or(Error::OutOfMemory)?, T::default())?;
+        let short = |v: usize| u32::try_from(v).map_err(|_e| Error::OutOfMemory);
+        let (wide, high) = if self.orientation > 4 { (h, w) } else { (w, h) };
+        let size = Size::new(short(wide)?, short(high)?);
+        let size = size.ok_or(Error::Corrupt("a picture of no pixels"))?;
+        self.pixels = Some(Pixels { size, samples });
+        Ok(())
+    }
+
+    fn put(&mut self, first_row: usize, layers: &Layers, work: &mut Work) -> Result<(), Error> {
+        let (w, h) = self.whole;
+        let count = layers.size().0.saturating_mul(layers.size().1);
+        work.spend(long(count).saturating_mul(self.each))?;
+        let Some(Pixels { samples, .. }) = &mut self.pixels else { return Ok(()) };
+        let each = self.channels.count();
+        let [red, green, blue] = &layers.colours;
+        for (y, to) in (0..layers.size().1).zip(first_row..h) {
+            let colours = red.row(y).iter().zip(green.row(y)).zip(blue.row(y));
+            let row = |which: Option<usize>| {
+                which.and_then(|i| layers.extras.get(i)).map(|p| p.row(y)).unwrap_or_default()
+            };
+            let (alphas, blacks) = (row(self.alpha.map(|a| a.0)), row(self.black));
+            if self.orientation <= 1 && each == 3 && blacks.is_empty() {
+                // (Most pictures: nothing to look up, so that it is done many at a time.)
+                let start = to.wrapping_mul(w).wrapping_mul(3);
+                let (out, _) = samples.get_mut(start..).unwrap_or_default().as_chunks_mut::<3>();
+                for (slot, ((&r, &g), &b)) in out.iter_mut().zip(colours) {
+                    *slot = (self.give)([r, g, b], 1.0).0;
+                }
+                continue;
+            }
+            let mixed = self.alpha.is_some_and(|a| a.1);
+            let (first, step) = place(self.orientation, (w, h), to);
+            let mut slot = first;
+            for (x, ((&r, &g), &b)) in crate::num::numbered(colours) {
+                let mut own = [r, g, b];
+                let much = alphas.get(x).copied().unwrap_or(1.0);
+                if mixed && much > 0.0 {
+                    // (Rounded, a colour may be more than its alpha: it is no brighter for that than white.)
+                    own = own.map(|v| (v / much).min(v.max(1.0)));
+                }
+                if let Some(&black) = blacks.get(x) {
+                    // (1 is no ink, of all four.)
+                    own = own.map(|v| v * black);
+                }
+                let ([r, g, b], a) = (self.give)(own, much);
+                let start = slot.wrapping_mul(each);
+                let out = samples.get_mut(start..start.wrapping_add(each));
+                match out.unwrap_or_default() {
+                    [grey] => *grey = g,
+                    [grey, last] => (*grey, *last) = (g, a),
+                    [red, green, blue] => (*red, *green, *blue) = (r, g, b),
+                    [red, green, blue, last] => (*red, *green, *blue, *last) = (r, g, b, a),
+                    _ => {}
+                }
+                slot = slot.wrapping_add_signed(step);
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Where the first pixel of row `y` goes, and how far it is from there to the next. (Orientations as Exif has them.)

@@ -40,7 +40,7 @@ use film::{Film, Shown};
 pub use missing::Missing;
 use paranoid_pixels::Shade;
 pub use paranoid_pixels::{Channels, Light, Look, Raster, Size};
-use show::{Pixels, byte, pixels, turned};
+use show::{Canvas, byte, turned};
 use std::fmt;
 
 /// Work for a pixel, to make a picture of its samples; and more, for one that is made of light.
@@ -257,15 +257,11 @@ impl<D: AsRef<[u8]>> Frames<D> {
         let data = self.joined.as_deref().or_else(file).unwrap_or_default();
         let allowed = self.work.0.min(self.most);
         let mut work = Work(allowed);
-        let own = (|| {
-            let mut shown = self.film.next(data, None, self.limits, &mut work)?;
-            let image = &self.film.image;
-            let duration = image.clock.map_or(0, |clock| clock.time(shown.duration));
-            draw::spots(&mut shown.layers, image, &mut work)?;
-            Ok(Frame { image: made(image, shown, self.way, &mut work)?, duration })
-        })();
+        let own = pictured(&mut self.film, data, self.way, None, self.limits, &mut work);
         self.work.0 = self.work.0.saturating_sub(allowed.saturating_sub(work.0));
-        own
+        let (image, ticks) = own?;
+        let duration = self.film.image.clock.map_or(0, |clock| clock.time(ticks));
+        Ok(Frame { image, duration })
     }
 }
 
@@ -313,7 +309,7 @@ pub fn profile(data: &[u8], limits: Limits) -> Result<Option<Vec<u8>>, Error> {
 }
 
 /// The picture to show: grey or RGB, with straight alpha last where there is some. Where a smaller one is enough, and is
-/// far less work, it is an eighth as wide and high, but not smaller than `wanted`.
+/// less work, it is a half, a quarter or an eighth as wide and high, but not smaller than `wanted`.
 ///
 /// # Errors
 /// As [`Error`] says. What of a picture is damaged or missing is blurred or black, and [`Image::missing`] says so.
@@ -345,21 +341,6 @@ fn begin(file: &[u8], work: &mut Work) -> Result<(), Error> {
     work.spend(boxed.saturating_add(FILE_WORK))
 }
 
-/// What there is to see, with inks of their own mixed in.
-fn found(
-    data: &[u8],
-    wanted: Option<(u32, u32)>,
-    limits: Limits,
-    work: &mut Work,
-) -> Result<(header::Image, Shown), Error> {
-    begin(data, work)?;
-    let data = header::codestream(data)?;
-    let mut film = Film::new(&data, limits, work)?;
-    let mut shown = film.next(&data, wanted, limits, work)?;
-    draw::spots(&mut shown.layers, &film.image, work)?;
-    Ok((film.image, shown))
-}
-
 fn picture(
     data: &[u8],
     way: Way,
@@ -367,32 +348,45 @@ fn picture(
     limits: Limits,
     work: &mut Work,
 ) -> Result<Image, Error> {
-    let (image, shown) = found(data, wanted, limits, work)?;
-    made(&image, shown, way, work)
+    begin(data, work)?;
+    let data = header::codestream(data)?;
+    let mut film = Film::new(&data, limits, work)?;
+    pictured(&mut film, &data, way, wanted, limits, work).map(|own| own.0)
 }
 
-/// What there is to see, as colours are asked for.
-fn made(image: &header::Image, shown: Shown, way: Way, work: &mut Work) -> Result<Image, Error> {
-    let Shown { layers, missing, .. } = shown;
+/// What there is to see next, as colours are asked for; and for how long, in ticks.
+fn pictured(
+    film: &mut Film,
+    data: &[u8],
+    way: Way,
+    wanted: Option<(u32, u32)>,
+    limits: Limits,
+    work: &mut Work,
+) -> Result<(Image, u32), Error> {
+    let image = &film.image;
     let look = match way {
         Way::Stored => None,
         Way::Shown(_) if colour::has_profile(image) => None,
         Way::Shown(look) if colour::is_bright(image) => Some(look),
         Way::Shown(_) => Some(Look::default()),
     };
-    let lamp = if look.is_some() { Lamp::new(image)? } else { None };
-    let own = match (look, lamp) {
-        (Some(look), Some(lamp)) => {
+    let lamp = if look.is_some() { Lamp::new(image, work)? } else { None };
+    let (channels, Shown { missing, duration }, own) =
+        if let (Some(look), Some(lamp)) = (look, lamp) {
             let shade = Shade::new(look);
-            pixels(&layers, image, work, LIGHT_WORK, |stored, alpha| {
+            let mut out = Canvas::new(image, LIGHT_WORK, |stored, alpha| {
                 (shade.colour(lamp.light(stored)), byte(alpha))
-            })?
-        }
-        _ => pixels(&layers, image, work, PIXEL_WORK, |own, alpha| (own.map(byte), byte(alpha)))?,
-    };
-    let Pixels { size, channels, samples } = own;
-    let raster = Raster::new(size, channels, samples).map_err(|_e| Error::OutOfMemory)?;
-    Ok(Image { raster, missing })
+            })?;
+            let shown = film.next(data, wanted, limits, work, &mut out)?;
+            (out.channels, shown, out.pixels()?)
+        } else {
+            let give = |own: [f32; 3], alpha| (own.map(byte), byte(alpha));
+            let mut out = Canvas::new(image, PIXEL_WORK, give)?;
+            let shown = film.next(data, wanted, limits, work, &mut out)?;
+            (out.channels, shown, out.pixels()?)
+        };
+    let raster = Raster::new(own.size, channels, own.samples).map_err(|_e| Error::OutOfMemory)?;
+    Ok((Image { raster, missing }, duration))
 }
 
 /// The picture as light, for sRGB's red, green and blue: 1 is the white of a page (203 candelas a square metre, where the
@@ -402,16 +396,20 @@ fn made(image: &header::Image, shown: Shown, way: Way, work: &mut Work) -> Resul
 /// As [`decode`].
 pub fn decode_light(data: &[u8], limits: Limits) -> Result<(Light, Missing), Error> {
     let mut work = Work(limits.max_work);
-    let (image, Shown { layers, missing, .. }) = found(data, None, limits, &mut work)?;
-    let lamp = Lamp::new(&image)?;
-    let own = pixels(&layers, &image, &mut work, LIGHT_WORK, |stored, alpha| {
+    begin(data, &mut work)?;
+    let data = header::codestream(data)?;
+    let mut film = Film::new(&data, limits, &mut work)?;
+    let lamp = Lamp::new(&film.image, &mut work)?;
+    let mut out = Canvas::new(&film.image, LIGHT_WORK, |stored: [f32; 3], alpha: f32| {
         let light = lamp.as_ref().map_or_else(
             || stored.map(|v| paranoid_pixels::to_light(v.max(0.0))),
             |lamp| lamp.light(stored),
         );
         (light.map(|v| if v.is_finite() { v } else { 0.0 }), alpha.clamp(0.0, 1.0))
     })?;
-    let Pixels { size, channels, samples } = own;
-    let light = Light::new(size, channels, samples).map_err(|_e| Error::OutOfMemory)?;
+    let Shown { missing, .. } = film.next(&data, None, limits, &mut work, &mut out)?;
+    let channels = out.channels;
+    let own = out.pixels()?;
+    let light = Light::new(own.size, channels, own.samples).map_err(|_e| Error::OutOfMemory)?;
     Ok((light, missing))
 }

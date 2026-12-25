@@ -175,54 +175,83 @@ fn damage_anywhere_is_survived() {
 }
 
 #[test]
-fn a_smaller_picture_is_an_eighth_and_the_same() {
+fn a_smaller_picture_is_the_means_of_the_whole() {
     for (kind, more) in [
         (Kind::Rgb, "-d 1"),
+        // With every kind of transform, among them those not of a whole block.
+        (Kind::Rgb, "-d 3 -e 7"),
+        (Kind::Grey, "-d 1"),
         // Of a JPEG, colours may have a half or a quarter of the samples.
         (Kind::Jpeg("-sample 1x1"), ""),
         (Kind::Jpeg("-sample 2x1"), ""),
         (Kind::Jpeg("-sample 2x2"), ""),
         (Kind::Jpeg("-sample 1x2 -progressive"), ""),
     ] {
-        an_eighth(kind, more);
-    }
-}
-
-fn an_eighth(kind: Kind, more: &str) {
-    let data = enc::file(kind, (203, 117), more);
-    let limits = Limits::default();
-    let mut work = [0; 2];
-    let whole = decode_metered(&data, Way::Stored, None, limits, &mut work[0]).unwrap();
-    let small = decode_metered(&data, Way::Stored, Some((26, 15)), limits, &mut work[1]).unwrap();
-    assert!(small.missing.is_nothing() && work[1] * 3 < work[0], "{kind:?} {work:?}");
-    let size = small.raster.size();
-    assert_eq!((size.width(), size.height()), (26, 15));
-    // Each pixel is about the mean of those it stands for. (Of light, not of what is stored: near by that is the same.)
-    let (mut colours, mut light) = (0.0, 0.0);
-    for (y, row) in small.raster.samples().chunks(26 * 3).take(14).enumerate() {
-        for (x, pixel) in row.chunks(3).take(25).enumerate() {
-            let off = [0, 1, 2].map(|c| {
-                let all = (0..64).map(|i| {
-                    let at = ((y * 8 + i / 8) * 203 + x * 8 + i % 8) * 3 + c;
-                    f64::from(whole.raster.samples()[at])
-                });
-                all.sum::<f64>() / 64.0 - f64::from(pixel[c])
-            });
-            colours += off.iter().map(|v| v.abs()).sum::<f64>() / 3.0;
-            light += (0.299 * off[0] + 0.587 * off[1] + 0.114 * off[2]).abs();
+        // (High enough to be made in more than one part.)
+        let data = enc::file(kind, (203, 317), more);
+        let name = format!("{kind:?} {more}");
+        let mut work = 0;
+        let whole = decode_metered(&data, Way::Stored, None, Limits::default(), &mut work).unwrap();
+        for (by, least) in [(2, 1), (4, 1), (8, 3)] {
+            let own = smaller(&name, &data, &whole.raster, by);
+            assert!(own * least < work, "{name}, {by}: {own} is not much less work than {work}");
         }
     }
-    // (How bright it is, is stored whole always. A colour stored with fewer samples has a mean only of 128 or 256 pixels.)
-    let most = if matches!(kind, Kind::Jpeg(told) if told != "-sample 1x1") { 4.5 } else { 1.0 };
-    let (light, colours) = (light / 350.0, colours / 350.0);
-    assert!(light < 0.5 && colours < most, "{kind:?}: {light} and {colours} off");
-    // Not where more is wanted, nor where there is none.
-    for (data, wanted) in
-        [(&data, (27, 15)), (&enc::file(Kind::Grey, (203, 117), "-d 0"), (10, 10))]
-    {
-        let found = decode(data, Some(wanted), limits).unwrap().raster.size();
-        assert_eq!((found.width(), found.height()), (203, 117));
+    // Where there is none, all of it.
+    let data = enc::file(Kind::Grey, (203, 117), "-d 0");
+    let found = decode(&data, Some((10, 10)), Limits::default()).unwrap().raster.size();
+    assert_eq!((found.width(), found.height()), (203, 117));
+}
+
+/// Compares a picture `by` times smaller with the whole; and says how much work it was.
+fn smaller(name: &str, data: &[u8], whole: &Raster, by: usize) -> u64 {
+    let limits = Limits::default();
+    let (w, h, each) = (203usize, 317usize, usize::from(whole.channels().count() > 2) * 2 + 1);
+    let (wide, high) = (w.div_ceil(by), h.div_ceil(by));
+    let wanted = |more: usize| (u32::try_from(wide + more).unwrap(), u32::try_from(high).unwrap());
+    let mut work = 0;
+    let small = decode_metered(data, Way::Stored, Some(wanted(0)), limits, &mut work).unwrap();
+    assert!(small.missing.is_nothing(), "{name}");
+    let size = small.raster.size();
+    assert_eq!((size.width(), size.height()), wanted(0), "{name}");
+    // One more is too many for it.
+    let more = decode(data, Some(wanted(1)), limits).unwrap().raster.size();
+    assert!(more.width() > size.width() && more.height() > size.height(), "{name}, {by}");
+    // Each pixel is about the mean of those it stands for. (Of light, not of what is stored: near by that is the same.)
+    let (mut colours, mut light, mut worst) = (0.0, 0.0, 0f64);
+    let all = by * by;
+    for y in 0..h / by {
+        let mut line = 0.0;
+        for x in 0..w / by {
+            let off: Vec<f64> = (0..each)
+                .map(|c| {
+                    let sum: f64 = (0..all)
+                        .map(|i| ((y * by + i / by) * w + x * by + i % by) * each + c)
+                        .map(|at| f64::from(whole.samples()[at]))
+                        .sum();
+                    let own = f64::from(small.raster.samples()[(y * wide + x) * each + c]);
+                    sum / f64::from(u32::try_from(all).unwrap()) - own
+                })
+                .collect();
+            colours += off.iter().map(|v| v.abs()).sum::<f64>();
+            line += match *off {
+                [red, green, blue] => (0.299 * red + 0.587 * green + 0.114 * blue).abs(),
+                _ => off[0].abs(),
+            };
+        }
+        light += line;
+        worst = worst.max(line);
     }
+    let real = |v: usize| f64::from(u32::try_from(v).unwrap());
+    let (across, down) = (real(w / by), real(h / by));
+    let (light, line) = (light / across / down, worst / across);
+    let colours = colours / across / down / real(each);
+    // (How bright it is, is stored whole always. A colour stored with fewer samples has a mean only of 128 or 256 pixels.)
+    let halved = name.contains("-sample") && !name.contains("1x1");
+    let most = if halved { 4.5 } else { 1.0 };
+    let said = format!("{name}, {by}: {light} off, {line} in a line, colours {colours}");
+    assert!(light < 0.7 && line < 1.5 && colours < most, "{said}");
+    work
 }
 
 #[test]

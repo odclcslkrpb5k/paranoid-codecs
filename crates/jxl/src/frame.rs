@@ -6,8 +6,9 @@ use crate::draw::{self, Layers, Patches, Reference, References, Splines};
 use crate::header::{Frame, Grid, Image as Header, Ink, Kind, Sections};
 use crate::missing::Missing;
 use crate::modular::{Channel, Image, Tree};
-use crate::num::{at, real, set, size};
+use crate::num::{at, real, real_size, set, size};
 use crate::render::{self, Plane, Samples, Strength};
+use crate::show::Out;
 use crate::vardct::{Area, Lossy, Room};
 use crate::{Error, Work, many, push};
 use std::ops::RangeInclusive;
@@ -95,39 +96,145 @@ pub(crate) fn decode(
     shape(own?, f, image, kept, work)
 }
 
-/// A lossy frame an eighth as wide and high: the means of its blocks.
-pub(crate) fn decode_small(
-    data: &[u8],
-    sections: &Sections,
+/// A lossy frame that is all of a picture, or one a half, a quarter or an eighth as wide and high (`by` 2, 4 or 8): the means
+/// of so many samples across and down. Those of eight are in the file; others are given some rows at a time, so that there is
+/// never room for all samples but in what is shown.
+pub(crate) fn decode_plain(
+    (data, sections): (&[u8], &Sections),
     f: &Frame,
     image: &Header,
     kept: &mut Kept,
     work: &mut Work,
     missing: &mut Missing,
-) -> Result<Layers, Error> {
+    (by, out): (usize, &mut dyn Out),
+) -> Result<(), Error> {
     let mut parts = Parts::new(data, sections, *work);
-    let own = means(&mut parts, f, image, kept, missing);
+    let own = if by == 8 {
+        means(&mut parts, f, image, kept, missing, out)
+    } else {
+        bands(&mut parts, f, image, kept, missing, by, out)
+    };
     *work = parts.work;
-    let mut layers = Layers { colours: own?, extras: Vec::new() };
-    let (w, h) = f.grid().size;
-    whole_colours(&mut layers.colours, f, (w.div_ceil(8), h.div_ceil(8)), work)?;
-    colour::from_stored(&mut layers.colours, f.ycbcr, image, work)?;
-    Ok(layers)
+    own
 }
 
+/// An eighth of a frame.
 fn means(
     parts: &mut Parts<'_>,
     f: &Frame,
     image: &Header,
     kept: &mut Kept,
     missing: &mut Missing,
-) -> Result<[Plane; 3], Error> {
+    out: &mut dyn Out,
+) -> Result<(), Error> {
     let grid = f.grid();
     let mut own = parts.with(0, |bits| global(bits, f, image, &grid, kept, missing))?;
     read_lows(parts, f, &grid, &mut own, missing)?;
-    let mut lossy = own.lossy.ok_or(bad("a frame of no frequencies"))?;
+    let mut lossy = own.lossy.ok_or(NO_FREQUENCIES)?;
     finish_lows(&mut lossy, f, kept, &mut parts.work)?;
-    Ok(lossy.means)
+    let mut layers = Layers { colours: lossy.means, extras: Vec::new() };
+    let work = &mut parts.work;
+    whole_colours(
+        &mut layers.colours,
+        f,
+        (grid.size.0.div_ceil(8), grid.size.1.div_ceil(8)),
+        work,
+    )?;
+    colour::from_stored(&mut layers.colours, f.ycbcr, image, work)?;
+    out.begin(layers.size())?;
+    out.put(0, &layers, work)
+}
+
+/// All of a frame, some rows of it after the other.
+fn bands(
+    parts: &mut Parts<'_>,
+    f: &Frame,
+    image: &Header,
+    kept: &mut Kept,
+    missing: &mut Missing,
+    by: usize,
+    out: &mut dyn Out,
+) -> Result<(), Error> {
+    let grid = f.grid();
+    let mut begun = Begun::read(parts, f, image, kept, missing)?;
+    let mut whole = std::mem::take(&mut begun.global.whole);
+    let lossy = begun.global.lossy.as_ref().ok_or(NO_FREQUENCIES)?;
+    let strengths = if by == 1 && f.filter.passes > 0 { strengths(lossy, f)? } else { Vec::new() };
+    let mut room = Some(Room::new(grid.blocks, &mut parts.work)?);
+    let (w, h) = (grid.size.0.div_ceil(by), grid.size.1.div_ceil(by));
+    out.begin((w, h))?;
+    // Rows of blocks: what is next to those shown, for filters look at seven samples up and down. Of halved colours the
+    // sample next to one is two away, so there are two rows of blocks.
+    let edge = if f.halved.iter().any(|own| own.1 > 0) { 2usize } else { 1 };
+    let more = edge.saturating_mul(2);
+    let side = 8usize.checked_div(by).unwrap_or(1);
+    let of_group = f.group / 8;
+    let most = grid.blocks.1.min(of_group.saturating_add(more));
+    let mut raw: [Plane; 3] = Default::default();
+    for ((plane, mean), (_, vs)) in raw.iter_mut().zip(&lossy.means).zip(f.halved) {
+        let rows = most.div_ceil(1usize.wrapping_shl(vs));
+        *plane = Plane::new(mean.w.saturating_mul(side), rows.saturating_mul(side))?;
+    }
+    // The first row of blocks there is, and the first row of samples not shown yet.
+    let (mut top, mut next) = (0usize, 0usize);
+    for row in 0..grid.groups.1 {
+        for col in 0..grid.groups.0 {
+            begun.group(parts, (col, row), &mut room, &mut whole, missing)?;
+            let Some(room) = &mut room else { continue };
+            let area = Area::new(
+                (col.saturating_mul(of_group), row.saturating_mul(of_group)),
+                of_group,
+                grid.blocks,
+            );
+            lossy.samples(&mut parts.work, room, area, &mut raw, (by, top))?;
+        }
+        let last = row.saturating_add(1) == grid.groups.1;
+        let end = row.saturating_add(1).saturating_mul(of_group).min(grid.blocks.1);
+        let first = top.saturating_mul(side);
+        let rows = if last { h } else { end.saturating_mul(side) }.saturating_sub(first);
+        let shown = if last { h } else { end.saturating_sub(edge).saturating_mul(side) };
+        let mut layers = Layers::default();
+        for (to, from) in layers.colours.iter_mut().zip(&raw) {
+            parts.work.spend(render::passing(from.data.len()))?;
+            *to = from.copy()?;
+        }
+        let work = &mut parts.work;
+        whole_colours(&mut layers.colours, f, (w, rows), work)?;
+        if let Some(weights) = f.filter.gaborish {
+            render::soften(&mut layers.colours, &weights.map(|own| lighter(own, by)), work)?;
+        }
+        if by == 1 {
+            let wide = grid.blocks.0;
+            let own = strengths.get(top.saturating_mul(wide)..).unwrap_or_default();
+            render::smooth(&mut layers.colours, &f.filter, &Strength::Blocks(own, wide), work)?;
+        }
+        for plane in &mut layers.colours {
+            plane.keep(next.saturating_sub(first), shown.saturating_sub(next));
+        }
+        colour::from_stored(&mut layers.colours, f.ycbcr, image, work)?;
+        out.put(next, &layers, work)?;
+        next = shown;
+        if !last {
+            // What the next rows have above them goes to the top.
+            let from = end.saturating_sub(more);
+            for (plane, (_, vs)) in raw.iter_mut().zip(f.halved) {
+                let first = from.saturating_sub(top).wrapping_shr(vs).saturating_mul(side);
+                let start = first.saturating_mul(plane.w).min(plane.data.len());
+                plane.data.copy_within(start.., 0);
+            }
+            top = from;
+        }
+    }
+    Ok(())
+}
+
+/// What the filter of a frame has of the samples round each, for one of means of `by` by `by`: as much as those have of what
+/// is one sample further on, of which 1 / `by` is new.
+fn lighter((next, across): (f32, f32), by: usize) -> (f32, f32) {
+    let new = 1.0 / real_size(by);
+    let old = 1.0 - new;
+    let own = 1.0 + 4.0 * (next * old + across * old * old);
+    ((next * new + 2.0 * across * old * new) / own, across * new * new / own)
 }
 
 /// What there is of an image of which there are only smaller pictures so far, meant to be its low frequencies.
@@ -399,51 +506,73 @@ fn each((across, down): (usize, usize)) -> impl Iterator<Item = (usize, (usize, 
     crate::num::numbered((0..down).flat_map(move |y| (0..across).map(move |x| (x, y))))
 }
 
-/// All sections of a frame.
-fn read(
-    parts: &mut Parts<'_>,
-    f: &Frame,
-    image: &Header,
-    kept: &mut Kept,
-    missing: &mut Missing,
-) -> Result<Raw, Error> {
-    let grid = f.grid();
-    kept.seen = if f.is_end() {
-        (kept.seen.0.wrapping_add(1), 0)
-    } else {
-        (kept.seen.0, kept.seen.1.wrapping_add(1))
-    };
-    let mut own = parts.with(0, |bits| global(bits, f, image, &grid, kept, missing))?;
-    let good_lows = read_lows(parts, f, &grid, &mut own, missing)?;
-    let Global { drawn, mut whole, tree, steps, mut lossy } = own;
-    let tree = tree.as_ref();
-    let all = |(a, b): (usize, usize)| a.saturating_mul(b);
-    let (groups, lows) = (all(grid.groups), all(grid.lows));
-    let side = f.group;
-    let tables = lows.saturating_mul(3).saturating_add(1);
-    let mut coded = true;
-    if let Some(lossy) = &mut lossy {
-        finish_lows(lossy, f, kept, &mut parts.work)?;
-        let own = parts.with(lows.saturating_add(1), |bits| {
-            lossy.read_passes(bits, tree, tables, groups, f.passes.len())
-        });
-        coded = note(own, missing)?;
-    }
-    let mut layers = Layers::default();
-    let mut room = None;
-    if let Some(lossy) = &lossy {
-        for (plane, mean) in layers.colours.iter_mut().zip(&lossy.means) {
-            *plane = Plane::new(mean.w.saturating_mul(8), mean.h.saturating_mul(8))?;
+/// What is said of a file whose lossy frame has nothing lossy in it.
+const NO_FREQUENCIES: Error = bad("a frame of no frequencies");
+
+/// A frame whose groups come next.
+struct Begun<'f> {
+    f: &'f Frame,
+    grid: Grid,
+    global: Global,
+    /// Which groups of low frequencies could be read.
+    good_lows: Vec<bool>,
+    /// How frequencies are coded could be read, if there are any.
+    coded: bool,
+    /// Streams before those of the quantizers' tables.
+    tables: usize,
+}
+
+impl<'f> Begun<'f> {
+    fn read(
+        parts: &mut Parts<'_>,
+        f: &'f Frame,
+        image: &Header,
+        kept: &mut Kept,
+        missing: &mut Missing,
+    ) -> Result<Self, Error> {
+        let grid = f.grid();
+        kept.seen = if f.is_end() {
+            (kept.seen.0.wrapping_add(1), 0)
+        } else {
+            (kept.seen.0, kept.seen.1.wrapping_add(1))
+        };
+        let mut global = parts.with(0, |bits| global(bits, f, image, &grid, kept, missing))?;
+        let good_lows = read_lows(parts, f, &grid, &mut global, missing)?;
+        let all = |(a, b): (usize, usize)| a.saturating_mul(b);
+        let (groups, lows) = (all(grid.groups), all(grid.lows));
+        let tables = lows.saturating_mul(3).saturating_add(1);
+        let mut coded = true;
+        if let Some(lossy) = &mut global.lossy {
+            finish_lows(lossy, f, kept, &mut parts.work)?;
+            let own = parts.with(lows.saturating_add(1), |bits| {
+                lossy.read_passes(bits, global.tree.as_ref(), tables, groups, f.passes.len())
+            });
+            coded = note(own, missing)?;
         }
-        room = Some(Room::new(grid.blocks, &mut parts.work)?);
+        Ok(Self { f, grid, global, good_lows, coded, tables })
     }
-    for (i, (x, y)) in each(grid.groups) {
+
+    /// Reads the group in a column and a row of them: its frequencies, if it has any, and its part of the channels of whole numbers.
+    fn group(
+        &self,
+        parts: &mut Parts<'_>,
+        (x, y): (usize, usize),
+        room: &mut Option<Room>,
+        whole: &mut Image,
+        missing: &mut Missing,
+    ) -> Result<(), Error> {
+        let all = |(a, b): (usize, usize)| a.saturating_mul(b);
+        let (f, grid) = (self.f, &self.grid);
+        let (groups, lows) = (all(grid.groups), all(grid.lows));
+        let i = y.saturating_mul(grid.groups.0).saturating_add(x);
+        let side = f.group;
+        let (lossy, tree) = (self.global.lossy.as_ref(), self.global.tree.as_ref());
         let corner = (x.saturating_mul(side), y.saturating_mul(side));
         let of_blocks = Area::new((corner.0 / 8, corner.1 / 8), side / 8, grid.blocks);
         let low = (y / 8).saturating_mul(grid.lows.0).saturating_add(x / 8);
-        let mut good = coded && at(&good_lows, low);
+        let mut good = self.coded && at(&self.good_lows, low);
         let mut read = 0usize;
-        if let Some(room) = &mut room {
+        if let Some(room) = room {
             room.clear();
         }
         let section = |pass: usize| {
@@ -457,14 +586,14 @@ fn read(
             let shifts = least..=before.wrapping_sub(1);
             before = least;
             let own = parts.with(section(pass), |bits| {
-                if let (Some(lossy), Some(room)) = (&lossy, &mut room) {
+                if let (Some(lossy), Some(room)) = (lossy, &mut *room) {
                     lossy.read_values(bits, room, pass, of_blocks, shift)?;
                 }
                 // (17 streams are for tables of quantizers.)
-                let stream = tables.saturating_add(17).saturating_add(section(pass));
+                let stream = self.tables.saturating_add(17).saturating_add(section(pass));
                 let stream = stream.saturating_sub(lows).saturating_sub(2);
                 let part = Part { at: corner, side, largest: side, stream };
-                group(bits, &mut whole, tree, part, shifts)
+                group(bits, whole, tree, part, shifts)
             });
             let cut = own == Err(Error::Truncated);
             good = note(own, missing)?;
@@ -472,7 +601,7 @@ fn read(
                 read = pass.saturating_add(1);
             }
         }
-        let (Some(lossy), Some(room)) = (&lossy, &mut room) else { continue };
+        let (Some(lossy), Some(room)) = (lossy, room) else { return Ok(()) };
         if !good && read < f.passes.len() {
             // Some of a pass was not to be trusted: only those before it are taken.
             room.clear();
@@ -483,8 +612,37 @@ fn read(
                 note(own, missing)?;
             }
         }
-        lossy.samples(&mut parts.work, room, of_blocks, &mut layers.colours)?;
+        Ok(())
     }
+}
+
+/// All sections of a frame.
+fn read(
+    parts: &mut Parts<'_>,
+    f: &Frame,
+    image: &Header,
+    kept: &mut Kept,
+    missing: &mut Missing,
+) -> Result<Raw, Error> {
+    let grid = f.grid();
+    let mut begun = Begun::read(parts, f, image, kept, missing)?;
+    let mut whole = std::mem::take(&mut begun.global.whole);
+    let mut layers = Layers::default();
+    let mut room = None;
+    if let Some(lossy) = &begun.global.lossy {
+        for (plane, mean) in layers.colours.iter_mut().zip(&lossy.means) {
+            *plane = Plane::new(mean.w.saturating_mul(8), mean.h.saturating_mul(8))?;
+        }
+        room = Some(Room::new(grid.blocks, &mut parts.work)?);
+    }
+    for (_, (x, y)) in each(grid.groups) {
+        begun.group(parts, (x, y), &mut room, &mut whole, missing)?;
+        let (Some(lossy), Some(room)) = (&begun.global.lossy, &mut room) else { continue };
+        let side = f.group / 8;
+        let area = Area::new((x.saturating_mul(side), y.saturating_mul(side)), side, grid.blocks);
+        lossy.samples(&mut parts.work, room, area, &mut layers.colours, (1, 0))?;
+    }
+    let Global { drawn, steps, lossy, .. } = begun.global;
     whole.undo(&mut parts.work)?;
     planes(&mut layers, whole, lossy.is_some(), f, image, steps, &mut parts.work)?;
     Ok(Raw { layers, lossy, drawn })
@@ -536,15 +694,14 @@ fn planes(
 }
 
 /// How strong the filter that keeps edges is for each block.
-fn strength(lossy: Option<&Lossy>, f: &Frame) -> Result<Strength, Error> {
+fn strengths(lossy: &Lossy, f: &Frame) -> Result<Vec<f32>, Error> {
     let filter = &f.filter;
-    let Some(lossy) = lossy else { return Ok(Strength::Same(render::STRENGTH / filter.sigma)) };
     let mut all = many(lossy.quant.len(), 0f32)?;
     for (slot, (quant, sharp)) in all.iter_mut().zip(lossy.quant.iter().zip(&lossy.sharp)) {
         let own = filter.quant * lossy.step / (f32::from(*quant) * render::STRENGTH);
         *slot = 1.0 / (own * at(&filter.sharp, *sharp)).min(-1e-4);
     }
-    Ok(Strength::Blocks(all, lossy.blocks.0))
+    Ok(all)
 }
 
 /// Cuts colours to a size, and makes those as large that were stored with fewer samples.
@@ -585,7 +742,11 @@ fn shape(
         render::soften(&mut layers.colours, weights, work)?;
     }
     if f.filter.passes > 0 {
-        let strength = strength(lossy.as_ref(), f)?;
+        let own = lossy.as_ref().map(|lossy| strengths(lossy, f)).transpose()?;
+        let strength = match (&own, &lossy) {
+            (Some(own), Some(lossy)) => Strength::Blocks(own, lossy.blocks.0),
+            _ => Strength::Same(render::STRENGTH / f.filter.sigma),
+        };
         render::smooth(&mut layers.colours, &f.filter, &strength, work)?;
     }
     let base = lossy.as_ref().map_or([0.0, 1.0], |l| l.base);

@@ -10,16 +10,24 @@ export CARGO_TARGET_DIR="$PWD/.cache/plant-try-target"
 copy=.cache/plant-try
 missed=0
 
+# What each file of the crates holds.
+sums() {
+  find crates -type f -print0 | sort -z | xargs -0 sha256sum
+}
+
 try() {
   local name=$1 crate
   rm -rf "$copy"
   mkdir -p "$copy"
   tar c --exclude=./.cache --exclude=./.git . | tar x -C "$copy"
   cd "$copy"
+  # (Compared with the copy as it was, not with the tree, which may have been changed since.)
+  sums >sums.before
   # shellcheck source=/dev/null
   source tools/plants.sh
   "plant_$name"
-  crate=$({ diff -rq --exclude=.cache --exclude=.git ../.. . || true; } | grep -om1 'crates/[a-z0-9]*' | head -n 1) || true
+  sums >sums.after
+  crate=$({ diff sums.before sums.after || true; } | grep -om1 'crates/[a-z0-9]*' | head -n 1) || true
   if [[ -z "$crate" ]]; then
     printf 'NOTHING  %s changes no crate\n' "$name"
     return 1

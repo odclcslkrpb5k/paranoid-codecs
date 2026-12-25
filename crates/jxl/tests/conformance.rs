@@ -142,6 +142,32 @@ fn checks(all: &[(Kind, &str)]) {
     });
 }
 
+/// Pictures of more than one row of groups, which are made some rows at a time: each has a part of the one before above it.
+#[test]
+fn pictures_made_some_rows_at_a_time() {
+    let rows = |down: u32, all: &[(Kind, &str)]| {
+        each(all, |&(kind, more)| {
+            check(&format!("{kind:?} {more}, {down}"), &enc::file(kind, (90, down), more));
+        });
+    };
+    let mut all = vec![
+        (Kind::Rgb, "-d 1"),
+        (Kind::Rgb, "-d 6 --epf=3 -e 7"),
+        (Kind::Rgb, "-d 2 --epf=0 --gaborish=1"),
+        (Kind::Grey, "-d 2"),
+        (Kind::Jpeg("-sample 1x1 -quality 60"), ""),
+        (Kind::Jpeg("-sample 2x2 -quality 60"), ""),
+        (Kind::Jpeg("-sample 1x2 -quality 60"), ""),
+    ];
+    rows(700, &all);
+    // One row, or one block, more than a group.
+    rows(257, &all);
+    rows(265, &all);
+    // (And with nothing after the second.)
+    all.truncate(2);
+    rows(512, &all);
+}
+
 #[test]
 fn files_of_the_conformance_suite() {
     let entries = std::fs::read_dir("/opt/jxl-tests").unwrap();

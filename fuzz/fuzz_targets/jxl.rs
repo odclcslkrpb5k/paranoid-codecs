@@ -49,11 +49,13 @@ fuzz_target!(|data: &[u8]| {
     if let Ok(shown) = decode_metered(data, Way::default(), None, limits, &mut work) {
         assert_eq!((shown.raster.size(), shown.missing), (size, image.missing));
     }
-    let wanted = (info.width.div_ceil(9), info.height.div_ceil(9));
-    if let Ok(small) = decode(data, Some(wanted), limits) {
-        let small = small.raster.size();
-        assert!(small.width() >= wanted.0 && small.height() >= wanted.1);
-        assert!(small.width() <= info.width && small.height() <= info.height);
+    for by in [2, 4, 9] {
+        let wanted = (info.width.div_ceil(by), info.height.div_ceil(by));
+        if let Ok(small) = decode(data, Some(wanted), limits) {
+            let small = small.raster.size();
+            assert!(small.width() >= wanted.0 && small.height() >= wanted.1);
+            assert!(small.width() <= info.width && small.height() <= info.height);
+        }
     }
     if let Ok((light, missing)) = decode_light(data, limits) {
         assert_eq!(

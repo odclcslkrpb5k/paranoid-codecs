@@ -312,6 +312,8 @@ const PAPER: f32 = 203.0;
 const HLG_MOST: f32 = 1000.0;
 /// Steps of a table of light, from none to white: between them it is as good as straight.
 const STEPS: u16 = 4096;
+/// Work for each of them: two powers of a number, for the dearest curve.
+const STEP_WORK: u64 = 20;
 
 /// How the colours of a file are made light, for sRGB's red, green and blue: 1 is the white of a page.
 #[derive(Debug)]
@@ -328,7 +330,7 @@ pub(crate) struct Lamp {
 
 impl Lamp {
     /// None: colours are stored as sRGB has them, or as nobody knows.
-    pub(crate) fn new(image: &Header) -> Result<Option<Self>, Error> {
+    pub(crate) fn new(image: &Header, work: &mut Work) -> Result<Option<Self>, Error> {
         let c = &image.colour;
         if c.is_known() && c.space == 3 {
             return Ok(None);
@@ -347,6 +349,7 @@ impl Lamp {
             return Ok(None);
         }
         let curve = if known { Curve::of(c, image.intensity) } else { None };
+        work.spend(u64::from(STEPS).saturating_mul(STEP_WORK))?;
         let mut table = many(usize::from(STEPS).saturating_add(2), 0f32)?;
         for (v, slot) in (0u16..u16::MAX).zip(&mut table) {
             let v = f32::from(v) / f32::from(STEPS);

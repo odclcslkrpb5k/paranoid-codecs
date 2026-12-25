@@ -301,8 +301,20 @@ plant_jxl_damage_unsaid() {
   sed -i 's/^    missing\.damage(own\.is_err());$/    missing.damage(own.is_err() \&\& f.width == 0);/' crates/jxl/src/frame.rs
 }
 plant_jxl_small_whatever_is_wanted() {
-  # An eighth of a picture is given where it is as high as is wanted, but not as wide.
-  sed -i 's/^        alone \&\& plain \&\& w >= wide \&\& h >= high$/        alone \&\& plain \&\& w.saturating_add(1) >= wide \&\& h >= high/' crates/jxl/src/film.rs
+  # A smaller picture is given where it is as high as is wanted, but not as wide.
+  sed -i 's/^        let (wide, high) = wanted\.unwrap_or((u32::MAX, u32::MAX));$/        let (wide, high) = wanted.map_or((u32::MAX, u32::MAX), |(w, h)| (w.saturating_sub(1), h));/' crates/jxl/src/film.rs
+}
+plant_jxl_waves_folded_wrong() {
+  # In a picture half as wide the fast waves are added to the slow ones they look like, where they are to be taken away.
+  sed -i 's/^                \*slot = own \* cosine - far \* sine;$/                *slot = own * cosine + far * sine;/' crates/jxl/src/dct.rs
+}
+plant_jxl_rows_seen_apart() {
+  # Of a picture made some rows at a time, filters see nothing of the rows below.
+  sed -i 's/^        let shown = if last { h } else { end\.saturating_sub(edge)\.saturating_mul(side) };$/        let shown = if last { h } else { end.saturating_mul(side) };/' crates/jxl/src/frame.rs
+}
+plant_jxl_all_samples_held() {
+  # There is room for the samples of the whole picture, though only some rows are made at a time.
+  sed -i 's/^    let most = grid\.blocks\.1\.min(of_group\.saturating_add(more));$/    let most = grid.blocks.1.max(more);/' crates/jxl/src/frame.rs
 }
 plant_jxl_table_one_off() {
   # Where one property says how a number is foretold, the leaf next to the right one is taken.

@@ -103,7 +103,10 @@ png_refused_work_counted|tests|FAIL .* (work_is_charged_before_the_decode|a_png_
 jxl_bands_counted_each|tests|FAIL .* every_lossy_way
 jxl_part_numbers_kept|tests|FAIL .* boxes_may_be_in_parts
 jxl_damage_unsaid|tests|FAIL .* (files_cut_short|damage_anywhere)
-jxl_small_whatever_is_wanted|tests|FAIL .* a_smaller_picture_is_an_eighth
+jxl_small_whatever_is_wanted|tests|FAIL .* a_smaller_picture_is_the_means
+jxl_waves_folded_wrong|tests|FAIL .* (a_smaller_picture_is_the_means|smaller_blocks_are_means)
+jxl_rows_seen_apart|tests|FAIL .* (pictures_made_some_rows|files_of_the_conformance)
+jxl_all_samples_held|tests|FAIL .* a_photo_takes_a_few_bytes
 jxl_table_one_off|tests|FAIL .* every_lossless_way
 jxl_time_in_ticks|tests|FAIL .* every_picture_of_files_that_move
 jxl_ghost_of_the_one_before|tests|FAIL .* what_is_missing_of_a_film
@@ -115,8 +118,8 @@ avif_layers_unsaid|tests|FAIL .* a_picture_of_which_only_the_first_layer
 avif_missing_cell_unsaid|tests|FAIL .* a_grid_shows_the_frames_it_has
 avif_early_whatever_it_cost|tests|FAIL .* paranoid-avif::threads
 avif_bands_one_row_off|tests|FAIL .* paranoid-avif::threads
-avif_threads_never_begun|tests|FAIL .* each_job_is_done_on_a_thread_of_its_own
-avif_threads_for_frames_without_end|tests|FAIL .* no_thread_is_begun_for_each_of_many
+avif_threads_never_begun|tests|FAIL .*::each_job_is_done_on_a_thread_of_its_own
+avif_threads_for_frames_without_end|tests|FAIL .*::no_thread_is_begun_for_each_of_many
 av1_two_colours_wide|tests|FAIL .* copied_blocks_and_palettes
 av1_damage_unsaid|tests|FAIL .* a_frame_cut_short_is_shown_as_far_as_it_goes
 av1_end_not_seen|tests|FAIL .* paranoid-av1::decode

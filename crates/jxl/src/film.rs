@@ -1,22 +1,22 @@
 //! Frames one after the other: what there is to see each time.
 
 use crate::bits::Bits;
-use crate::draw::Layers;
+use crate::draw::{self, Layers};
 use crate::frame::{self, Kept};
 use crate::header::{Frame, Image as Header, Kind, Sections};
 use crate::missing::Missing;
 use crate::num::{long, size};
+use crate::show::Out;
 use crate::{Error, Limits, Work};
 
 /// Work for a frame, whatever it holds.
-const FRAME_WORK: u64 = 2000;
+const FRAME_WORK: u64 = 4000;
 /// How many samples there may be for each pixel the limits allow: red, green, blue, alpha, and one more.
 const CHANNELS: u64 = 5;
 
-/// A picture to show, or as much of it as there is.
+/// What is said of a picture that was shown, or as much of it as there is.
 #[derive(Debug)]
 pub(crate) struct Shown {
-    pub(crate) layers: Layers,
     pub(crate) missing: Missing,
     /// For how long, in ticks.
     pub(crate) duration: u32,
@@ -123,6 +123,7 @@ impl Film {
         wanted: Option<(u32, u32)>,
         limits: Limits,
         work: &mut Work,
+        out: &mut dyn Out,
     ) -> Result<Shown, Error> {
         let mut missing = Missing::default();
         let mut seen = None;
@@ -138,18 +139,18 @@ impl Film {
                 continue;
             }
             allow(&self.image, (f.width, f.height), limits)?;
-            if wanted.is_some_and(|wanted| self.is_enough(f, wanted)) {
-                let small = frame::decode_small(
-                    head.data,
-                    &head.sections,
+            if let Some(by) = self.enough(f, wanted) {
+                let own = frame::decode_plain(
+                    (head.data, &head.sections),
                     f,
                     &self.image,
                     &mut self.kept,
                     work,
                     &mut missing,
+                    (by, &mut *out),
                 );
-                match small {
-                    Ok(layers) => return Ok(Shown { layers, missing, duration: f.duration }),
+                match own {
+                    Ok(()) => return Ok(Shown { missing, duration: f.duration }),
                     Err(why) => break why,
                 }
             }
@@ -163,7 +164,8 @@ impl Film {
             }
             if f.is_end() {
                 if let Some(layers) = seen {
-                    return Ok(Shown { layers, missing, duration: f.duration });
+                    self.show(layers, work, out)?;
+                    return Ok(Shown { missing, duration: f.duration });
                 }
                 break Error::Corrupt("a frame of nothing");
             }
@@ -175,7 +177,15 @@ impl Film {
         if seen.is_none() {
             seen = frame::from_lows(&mut self.kept, &self.image, work)?;
         }
-        Ok(Shown { layers: seen.ok_or(why)?, missing, duration: 0 })
+        self.show(seen.ok_or(why)?, work, out)?;
+        Ok(Shown { missing, duration: 0 })
+    }
+
+    /// Gives all of a picture at once, with inks of their own mixed in.
+    fn show(&self, mut layers: Layers, work: &mut Work, out: &mut dyn Out) -> Result<(), Error> {
+        draw::spots(&mut layers, &self.image, work)?;
+        out.begin(layers.size())?;
+        out.put(0, &layers, work)
     }
 
     fn one(
@@ -190,20 +200,28 @@ impl Film {
         layers.map_or(Ok(None), |layers| frame::put(layers, f, image, kept, work))
     }
 
-    /// Whether an eighth of a frame is all of the picture, and as large as is wanted.
-    fn is_enough(&self, f: &Frame, (wide, high): (u32, u32)) -> bool {
+    /// If a frame is plainly all of the picture, and no other needs it: how many times smaller it may be made to be still as
+    /// large as is wanted.
+    fn enough(&self, f: &Frame, wanted: Option<(u32, u32)>) -> Option<usize> {
         let image = &self.image;
-        let (w, h) = (image.width.div_ceil(8), image.height.div_ceil(8));
-        let (w, h) = if image.orientation > 4 { (h, w) } else { (w, h) };
+        let (wide, high) = wanted.unwrap_or((u32::MAX, u32::MAX));
+        let (wide, high) = if image.orientation > 4 { (high, wide) } else { (wide, high) };
         let alone = f.kind == Kind::Picture
             && f.is_end()
+            && !f.is_kept()
             && f.blends.iter().all(|b| b.mode == 0)
             && f.origin == (0, 0)
             && (f.width, f.height) == (image.width, image.height);
-        // (Noise is of single pixels, and too small to be seen so.)
         let plain =
             !f.modular && !f.patches && !f.splines && f.upsampling == 1 && image.extras.is_empty();
-        alone && plain && w >= wide && h >= high
+        if !(alone && plain) {
+            return None;
+        }
+        let by = [8u32, 4, 2]
+            .into_iter()
+            .find(|&by| image.width.div_ceil(by) >= wide && image.height.div_ceil(by) >= high);
+        // (Noise is of single pixels, and too small to be seen in a smaller picture; a whole one with it is made at once.)
+        by.map(size).or((!f.noise).then_some(1))
     }
 }
 

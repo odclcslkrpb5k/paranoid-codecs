@@ -68,6 +68,8 @@ pub(crate) struct Waves {
     halves: Vec<f32>,
     /// From n means to the n lowest frequencies of all, for n of 1, 2, 4... 32, one after the other: n rows of n.
     lowest: Vec<f32>,
+    /// The cosine and sine of `j pi / 2n` for n of 4, 8... 256, one after the other: j to n / 2, those of n begin at n / 2 - 2.
+    folds: Vec<(f32, f32)>,
     lines: Vec<Lanes>,
     spare: Vec<Lanes>,
     turned: Vec<f32>,
@@ -91,6 +93,14 @@ impl Waves {
                 *slot = 0.5 / ((real_size(i) + 0.5) * PI / real_size(n)).cos();
             }
         }
+        let mut folds = many(LONGEST.wrapping_sub(2), (0.0, 0.0))?;
+        let mut slots = folds.iter_mut();
+        for n in [4usize, 8, 16, 32, 64, 128, 256] {
+            for (j, slot) in (0..n / 2).zip(&mut slots) {
+                let (sine, cosine) = (real_size(j) * PI / (2.0 * real_size(n))).sin_cos();
+                *slot = (cosine, sine);
+            }
+        }
         // (1 + 4 + 16... + 1024 of them.)
         let mut lowest = many(1365, 0.0)?;
         let mut slots = lowest.iter_mut();
@@ -110,6 +120,7 @@ impl Waves {
         Ok(Self {
             halves,
             lowest,
+            folds,
             lines: many(LONGEST, [0.0; LANES])?,
             spare: many(LONGEST, [0.0; LANES])?,
             turned: many(most, 0.0)?,
@@ -131,6 +142,42 @@ impl Waves {
             run.columns(v, Sides { rows: cols, cols: rows }, turned, true);
             run.columns(turned, sides, v, false);
         }
+    }
+
+    /// Frequencies of a block to those of one half as wide and high, whose samples are the means of two by two.
+    ///
+    /// The mean of two samples next to each other of a wave j is the same wave on half as many places, `cos(j pi / 2n)` as
+    /// high; and the wave n - j is there the wave j upside down, `cos((n - j) pi / 2n) = sin(j pi / 2n)` as high. That of n / 2
+    /// is nothing.
+    pub(crate) fn halve(&self, v: &mut [f32], sides: Sides) -> Sides {
+        // (The longer side is across.)
+        let (rows, cols) = (sides.rows.min(sides.cols), sides.rows.max(sides.cols));
+        let table = |n: usize| self.folds.get((n / 2).wrapping_sub(2)..).unwrap_or_default();
+        let (top, bottom) = v.split_at_mut((rows / 2).wrapping_mul(cols).min(v.len()));
+        let ends = top.chunks_exact_mut(cols.max(1)).skip(1);
+        let bottom = bottom.get(..top_len(rows, cols)).unwrap_or_default();
+        for ((own, far), (cosine, sine)) in
+            ends.zip(bottom.chunks_exact(cols.max(1)).rev()).zip(table(rows).iter().skip(1))
+        {
+            own.iter_mut().zip(far).for_each(|(slot, far)| *slot = *slot * cosine - far * sine);
+        }
+        let half = cols / 2;
+        let mut row = [0f32; LONGEST];
+        for y in 0..rows / 2 {
+            let from = v.get(y.wrapping_mul(cols)..).unwrap_or_default();
+            crate::num::copy(from, row.get_mut(..cols).unwrap_or_default());
+            let out = v.get_mut(y.wrapping_mul(half)..).unwrap_or_default();
+            let (near, far) = row.split_at_checked(half).unwrap_or_default();
+            let far = far.get(..half).unwrap_or_default();
+            // (Of the first there is no other; it is as it was.)
+            let far = std::iter::once(&0.0).chain(far.iter().rev());
+            for (slot, ((own, far), (cosine, sine))) in
+                out.iter_mut().zip(near.iter().zip(far).zip(table(cols)))
+            {
+                *slot = own * cosine - far * sine;
+            }
+        }
+        Sides { rows: sides.rows / 2, cols: sides.cols / 2 }
     }
 
     /// The lowest frequencies of a transform, from means of eight by eight: the longer side across, `v` being as wide as
@@ -161,6 +208,24 @@ impl Waves {
                 }
             }
         }
+    }
+}
+
+/// Samples in the lower half of rows.
+fn top_len(rows: usize, cols: usize) -> usize {
+    (rows / 2).saturating_mul(cols)
+}
+
+/// The means of squares of `by` by `by` (2 or 4) of eight by eight samples, in their place.
+pub(crate) fn means_of(v: &mut Square, by: usize) {
+    let from = *v;
+    let side = 8usize.checked_div(by).unwrap_or(1);
+    let share = 1.0 / real_size(by.wrapping_mul(by));
+    for (i, slot) in (0..side.wrapping_mul(side)).zip(v) {
+        let (x, y) = (i.checked_rem(side).unwrap_or(0), i.checked_div(side).unwrap_or(0));
+        let rows = from.as_chunks::<8>().0.iter().skip(y.wrapping_mul(by)).take(by);
+        let own = rows.flat_map(|row| row.iter().skip(x.wrapping_mul(by)).take(by));
+        *slot = own.sum::<f32>() * share;
     }
 }
 
@@ -218,6 +283,11 @@ fn inverse(halves: &[f32], v: &mut [Lanes], spare: &mut [Lanes]) {
         *own = four(*own);
         return;
     }
+    // (Of the smallest that are made of larger ones.)
+    if let [first, second] = v {
+        (*first, *second) = both(*first, *second);
+        return;
+    }
     let half = v.len() / 2;
     let Some((even, rest)) = spare.split_at_mut_checked(half) else { return };
     let Some(odd) = rest.get_mut(..half) else { return };
@@ -259,7 +329,7 @@ pub(crate) enum Small {
 }
 
 /// Eight rows of eight.
-type Square = [f32; 64];
+pub(crate) type Square = [f32; 64];
 
 fn get(v: &Square, x: usize, y: usize) -> f32 {
     at(v, y.wrapping_mul(8).wrapping_add(x))
@@ -415,6 +485,35 @@ mod tests {
                     }
                 }
                 assert!((sum as f32 - v[i]).abs() < 1e-3, "{rows}x{cols} at {i}: {sum} {}", v[i]);
+            }
+        }
+    }
+
+    /// A block made half as wide and high, or a quarter, is the means of what it is whole.
+    #[test]
+    fn smaller_blocks_are_means() {
+        let mut waves = Waves::new(65_536).unwrap();
+        for (rows, cols) in [(8, 8), (16, 8), (8, 32), (64, 32), (32, 64), (256, 128)] {
+            let some = |i: usize| ((i * 7919 % 101) as f32 - 50.0) / (1 + i % 97) as f32;
+            let from: Vec<f32> = (0..rows * cols).map(some).collect();
+            let mut whole = from.clone();
+            waves.block(&mut whole, Sides { rows, cols });
+            for by in [2usize, 4] {
+                let (mut own, mut sides) = (from.clone(), Sides { rows, cols });
+                for _ in 0..by / 2 {
+                    sides = waves.halve(&mut own, sides);
+                }
+                waves.block(&mut own, sides);
+                assert_eq!((sides.rows, sides.cols), (rows / by, cols / by));
+                // (Numbers of 24 bits are off by some of the last of the largest there is.)
+                let off = 1e-5 * whole.iter().fold(1f32, |most, v| most.max(v.abs()));
+                for (i, own) in crate::num::numbered(own.iter().take(sides.rows * sides.cols)) {
+                    let (x, y) = (i % sides.cols * by, i / sides.cols * by);
+                    let sum: f32 =
+                        (0..by * by).map(|k| whole[(y + k / by) * cols + x + k % by]).sum();
+                    let mean = sum / (by * by) as f32;
+                    assert!((mean - own).abs() < off, "{rows}x{cols} {by} {i}: {mean} {own}");
+                }
             }
         }
     }

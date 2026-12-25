@@ -30,6 +30,7 @@ fn child() {
     let Ok(data) = std::fs::read(file) else { std::process::exit(NO_MEMORY) };
     let result = match std::env::var("CODECS_MEMORY_JOB").unwrap().as_str() {
         "idle" => Ok(()),
+        "half" => decode(&data, Some((500, 2000)), Limits::default()).map(drop),
         "light" => decode_light(&data, Limits::default()).map(drop),
         _ => decode(&data, None, Limits::default()).map(drop),
     };
@@ -65,11 +66,7 @@ fn check(name: &str, job: &str, data: &[u8]) {
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);
     std::fs::write(&file, data).unwrap();
     // The least the child itself needs, then every step until the decode has enough.
-    let mut kib = STEP_KIB;
-    while run("idle", &file, kib).0 != Some(DONE) {
-        kib += STEP_KIB;
-        assert!(kib < 1 << 20, "{name}: the child never starts");
-    }
+    let mut kib = idle(name, &file);
     let mut refused = 0;
     loop {
         // A little over the least: the child's own small allocations are not the decoder's.
@@ -83,6 +80,33 @@ fn check(name: &str, job: &str, data: &[u8]) {
         assert!(kib < 1 << 20, "{name}: never enough");
     }
     assert!(refused >= 10, "{name}: memory ran out in only {refused} runs");
+    std::fs::remove_file(file).unwrap();
+}
+
+/// How many KiB the child needs before it does anything.
+fn idle(name: &str, file: &Path) -> usize {
+    let mut kib = STEP_KIB;
+    while run("idle", file, kib).0 != Some(DONE) {
+        kib += STEP_KIB;
+        assert!(kib < 1 << 20, "{name}: the child never starts");
+    }
+    kib
+}
+
+/// A photo is made some rows at a time: what it takes is little more than the bytes shown, 3 for each pixel.
+#[test]
+fn a_photo_takes_a_few_bytes_a_pixel() {
+    let (w, h) = (1000, 4000);
+    let data = enc::file(Kind::Rgb, (w, h), "-d 1 -e 3");
+    let file = format!("jxl-memory-{}-photo.jxl", std::process::id());
+    let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);
+    std::fs::write(&file, data).unwrap();
+    let least = idle("photo", &file);
+    for (job, bytes) in [("decode", 8), ("half", 3)] {
+        let kib = least + usize::try_from(w * h * bytes / 1024).unwrap();
+        let (status, said) = run(job, &file, kib);
+        assert_eq!(status, Some(DONE), "{job} in {bytes} bytes a pixel: {said}");
+    }
     std::fs::remove_file(file).unwrap();
 }
 
