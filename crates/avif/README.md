@@ -50,6 +50,9 @@ or many. It cuts, turns and mirrors a picture as the file says, so an Exif orien
   A grid of over 1024 frames is read on one
   thread, as a small file may have 65,536 that are not there, and beginning threads is counted by no limit. Measured on 2026-12-24 with 9 megapixels in 12 frames, on 1 to 5 threads: 402, 240, 179, 144 and 191 ms; and on
   2026-12-25 in one frame of 8 tiles, on 1 to 4: 359, 229, 182 and 157 ms (368, 334, 322 and 315 before a frame was divided).
+- **Films on threads** (measured on 2026-12-25, ms a frame on 1, 2 and 4 threads): 1280×720 19.8, 12.5 and 7.9; 480×270 4.9, 3.9 and 3.4, but
+  20.6, 22.3 and 22.6 where six other processes wanted the same two cores. A least size for threads was tried and left out: it cost as much
+  on a quiet machine as it saved on a busy one. Only the caller can know which it is; for small films on a busy one, ask for one.
 - **BT.2020's constant luminance** (one sample file) is taken for the usual kind.
 - **Checked against** libavif 1.3.0 (`tests/conformance.rs`): within 1 of 255. On 2026-12-24 also on 392 sample files of libavif, Netflix,
   Microsoft and Link-U: all open, of those both read in full all are within 1, and 74 more open that libavif refuses. On the same day all 14 sample films: the

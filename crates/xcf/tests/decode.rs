@@ -106,6 +106,20 @@ fn a_palette_gives_colours() {
 }
 
 #[test]
+fn a_palette_gives_colours_to_each_of_some_layers() {
+    let colours = [[10u8, 20, 30], [40, 50, 60], [200, 100, 0]];
+    let palette = [long(3), colours.concat()].concat();
+    // Numbers with how much is seen: all, nothing, and what is as good as nothing (127) or all (128).
+    let (upper, lower) = ([[1u8, 255], [1, 0], [1, 127], [1, 128]], [2u8, 2, 0, 2]);
+    let size = (4, 1);
+    let layers = vec![layer(size, 5, upper.concat()), layer(size, 4, lower.to_vec())];
+    let properties = vec![(1, palette)];
+    let file = File { base: 2, size, properties, layers, ..PLAIN };
+    let wanted = [colours[1], colours[2], colours[0], colours[1]].map(|[r, g, b]| [r, g, b, 255]);
+    assert_eq!(samples(&file), wanted.concat());
+}
+
+#[test]
 fn what_else_a_layer_says_is_done() {
     let (red, green) = (flat([255, 0, 0, 255]), flat([0, 255, 0, 255]));
     let with = |properties: Vec<(u32, Vec<u8>)>| Layer { properties, ..green.clone() };
