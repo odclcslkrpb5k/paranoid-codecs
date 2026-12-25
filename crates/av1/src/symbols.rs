@@ -175,3 +175,31 @@ impl<'a> Symbols<'a> {
 fn likely_but_last(count: u32) -> usize {
     usize::try_from(count.wrapping_sub(1)).unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Symbols;
+
+    #[test]
+    fn after_the_last_value_there_is_a_one_and_only_zeros() {
+        let mut ended = 0;
+        for v in 0..=u16::MAX {
+            let data = [v.to_be_bytes()[0], v.to_be_bytes()[1], 0];
+            let mut own = Symbols::new(&data, true);
+            own.bits(3);
+            let used = own.used();
+            assert!((3..=6).contains(&used), "{used}");
+            assert_eq!(own.ended(), v << used == 0x8000, "{v:016b} after {used}");
+            ended += u32::from(own.ended());
+            let more = [data[0], data[1], 1];
+            let mut own = Symbols::new(&more, true);
+            own.bits(3);
+            assert!(!own.ended());
+        }
+        assert!(ended >= 8);
+        // Nothing is left of what is used up.
+        let mut own = Symbols::new(&[0x55], true);
+        own.bits(9);
+        assert!(!own.ended());
+    }
+}

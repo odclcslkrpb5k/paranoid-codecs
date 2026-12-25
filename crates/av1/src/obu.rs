@@ -107,7 +107,7 @@ impl Unit<'_> {
             asked.or(own.points[0].as_ref())
         });
         let layers = point.map_or(0, |own| own.0);
-        self.kind != SEQUENCE
+        !matches!(self.kind, SEQUENCE | TIME)
             && (choice.layer.is_some_and(|last| space > last.into())
                 || layers != 0
                     && layers.wrapping_shr(time) & layers.wrapping_shr(space.wrapping_add(8)) & 1
@@ -499,7 +499,7 @@ impl Decoder {
             }
             _ => &[],
         };
-        let used = self.used(&frame, &sequence)?;
+        let used = self.used(&frame)?;
         let past = self.past(&frame, &sequence, &used, (codes, segments, fours))?;
         let mut whole = tiles.len() == count_of(&frame);
         let read = (&frame, &sequence);
@@ -542,23 +542,12 @@ impl Decoder {
         Ok(Trail { sequence, frame, planes, codes, vectors, segments: parts, complete: whole })
     }
 
-    /// The frames that one uses, each by its name.
-    fn used(&self, frame: &Frame, sequence: &Sequence) -> Result<[Option<&Trail>; KEPT], Error> {
+    /// The frames that one uses, each by its name. (Its header is refused where one is of a size or a format it cannot use.)
+    fn used(&self, frame: &Frame) -> Result<[Option<&Trail>; KEPT], Error> {
         let mut used = [None; KEPT];
         let Some(asked) = &frame.uses else { return Ok(used) };
         for (slot, &which) in used.iter_mut().skip(1).zip(&asked.which) {
-            let own = self.trail(which)?;
-            if own.sequence.format != sequence.format {
-                return Err(Error::Corrupt("a frame that needs one of other colours"));
-            }
-            let (own_size, other) = (frame.size, (own.frame.full_width, own.frame.size.1));
-            let fits = |own: u32, other: u32| {
-                own.saturating_mul(2) >= other && own <= other.saturating_mul(16)
-            };
-            if !fits(own_size.0, other.0) || !fits(own_size.1, other.1) {
-                return Err(Error::Corrupt("a frame that needs one of quite another size"));
-            }
-            *slot = Some(own);
+            *slot = Some(self.trail(which)?);
         }
         Ok(used)
     }
@@ -705,5 +694,161 @@ impl<'a> Stored<'a> {
             rest = after;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Decoder, FRAME, HEADER, SEQUENCE, Stored, TIME, Units, last};
+    use crate::bits::tests::written;
+    use crate::frame::tests::{KEY, of_tiles, read, sequence};
+    use crate::sequence::tests::PLAIN;
+    use crate::{Choice, Error, Limits};
+
+    /// A unit that says how long it is.
+    fn unit(kind: u8, data: &[u8]) -> Vec<u8> {
+        [&[kind << 3 | 2, u8::try_from(data.len()).unwrap()], data].concat()
+    }
+
+    #[test]
+    fn units_say_which_layer_they_are_of() {
+        // (After a layer's five bits come three that say nothing.)
+        for (own, layer) in [(0b1010_1111, (5, 1)), (0b0101_0000, (2, 2)), (0b0001_1010, (0, 3))] {
+            let data = [FRAME << 3 | 4 | 2, own, 1, 7, FRAME << 3, 8, 9];
+            let all: Vec<_> = Units { rest: &data }.map(|own| (own.layer, own.data)).collect();
+            assert_eq!(all, [(Some(layer), &[7][..]), (None, &[8, 9])]);
+        }
+    }
+
+    #[test]
+    fn units_of_layers_not_asked_for_are_left_out() {
+        let mut sequence = sequence();
+        // Times 0 and 1 and layers 0 and 2 in space; time 0 and layer 0; and all there is.
+        sequence.points[0] = Some((0b0101_0000_0011, false));
+        sequence.points[1] = Some((0b0001_0000_0001, false));
+        sequence.points[2] = Some((0, false));
+        let is_in = |kind: u8, layer: Option<(u8, u8)>, point: u8, last: Option<u8>| {
+            let own = layer.map_or(0, |(time, space)| time << 5 | space << 3);
+            let data = [kind << 3 | if layer.is_some() { 4 } else { 0 }, own];
+            let unit = Units { rest: &data }.next().unwrap();
+            !unit.is_left_out(Some(&sequence), Choice { point, layer: last })
+        };
+        for (layer, point, last, wanted) in [
+            ((0, 0), 0, None, true),
+            ((1, 2), 0, None, true),
+            ((2, 0), 0, None, false),
+            ((0, 1), 0, None, false),
+            ((0, 0), 1, None, true),
+            ((1, 0), 1, None, false),
+            ((0, 2), 1, None, false),
+            ((7, 3), 2, None, true),
+            // (There is no such point: it is the first.)
+            ((1, 2), 9, None, true),
+            ((0, 1), 9, None, false),
+            ((0, 2), 0, Some(2), true),
+            ((0, 2), 0, Some(1), false),
+            ((0, 2), 2, Some(1), false),
+            ((0, 1), 2, Some(1), true),
+        ] {
+            assert_eq!(
+                is_in(FRAME, Some(layer), point, last),
+                wanted,
+                "{layer:?} {point} {last:?}"
+            );
+            // What is said of all, and where a time begins, is of all layers.
+            assert!(
+                is_in(SEQUENCE, Some(layer), point, last) && is_in(TIME, Some(layer), point, last)
+            );
+            assert!(is_in(FRAME, None, point, last));
+        }
+    }
+
+    #[test]
+    fn tiles_come_in_order() {
+        let stored = |tiles: &str| {
+            let (own, _) = read(&of_tiles(tiles), &sequence(), &mut <_>::default()).unwrap();
+            Stored { sequence: sequence(), frame: own, tiles: Vec::new() }
+        };
+        // Which tiles there are, in five bits; and then each but the last after how long it is, less one.
+        let (one, two) = ([0b1000_1000, 1, 10, 11, 20], [0b1101_1000, 0, 30, 40, 41]);
+        let mut four = stored("1 10 1 2:0 2:0");
+        assert_eq!(four.count(), 4);
+        four.group(&one).unwrap();
+        assert_eq!(four.tiles, [&[10, 11][..], &[20]]);
+        assert!(matches!(four.group(&one), Err(Error::Corrupt(_))));
+        four.group(&two).unwrap();
+        assert_eq!(four.tiles, [&[10, 11][..], &[20], &[30], &[40, 41]]);
+        // Those that are left out are not there; all at once need not say which they are.
+        let mut four = stored("1 10 1 2:0 2:0");
+        four.group(&two).unwrap();
+        assert_eq!(four.tiles, [&[][..], &[], &[30], &[40, 41]]);
+        let mut four = stored("1 10 1 2:0 2:0");
+        four.group(&[0, 0, 1, 0, 2, 0, 3, 4, 5]).unwrap();
+        assert_eq!(four.tiles, [&[1][..], &[2], &[3], &[4, 5]]);
+        // The last before the first, and one there is none of.
+        assert!(stored("1 10 1 2:0 2:0").group(&[0b1100_1000, 0, 1, 2]).is_err());
+        let mut three = stored("1 11 0 2:0 2:0");
+        assert_eq!(three.count(), 3);
+        assert!(three.group(&[0b1101_1000, 0, 1, 2]).is_err());
+        three.group(&[0b1011_0000, 0, 1, 2]).unwrap();
+        assert_eq!(three.tiles, [&[][..], &[1], &[2]]);
+    }
+
+    #[test]
+    fn all_begins_with_a_frame_that_needs_none_where_it_is_shown_again() {
+        // One that is not shown, kept in the first place only; it is shown; and one of the same size as that in the last.
+        let hidden = "0 2:0 0 1 0 0 1 8:1 8:79 8:49 0 0 1 0 0 8:0 0 0 0 0 0 0";
+        let after = "0 2:1 1 0 0 1 3:7 8:0 3:7 3:7 3:7 3:7 3:7 3:7 3:7 1 0 1 0 0 1 0 0 8:0 0 0 0 0 0 0 0 0000000";
+        let size = |units: &[(u8, &str)]| {
+            let all = units.iter().flat_map(|&(kind, text)| unit(kind, &written(text)));
+            let own = last(&all.collect::<Vec<_>>(), Choice::default(), Limits::default());
+            own.map(|own| own.1)
+        };
+        assert_eq!(size(&[(SEQUENCE, PLAIN), (HEADER, KEY)]), Ok((150, 100)));
+        let shown = [(SEQUENCE, PLAIN), (HEADER, hidden), (HEADER, "1 3:0")];
+        assert_eq!(size(&shown), Ok((80, 50)));
+        assert_eq!(
+            size(&[(SEQUENCE, PLAIN), (HEADER, hidden), (HEADER, after)]),
+            Err(super::NOT_THERE)
+        );
+        // (That it is read is told by what comes after it: it takes the place of none, and one more of it is refused.)
+        let mut sequence_known = (sequence(), crate::refs::Known8::default());
+        for text in [hidden, "1 3:0"] {
+            let data = unit(HEADER, &written(text));
+            let own = Units { rest: &data }.next().unwrap();
+            super::header(&own, Some(&sequence_known.0), &mut sequence_known.1, Limits::default())
+                .unwrap();
+        }
+        assert!(
+            sequence_known
+                .1
+                .all
+                .iter()
+                .all(|own| own.as_ref().is_some_and(|own| own.size == (80, 50)))
+        );
+    }
+
+    #[test]
+    fn parts_are_as_before_only_in_a_frame_as_large() {
+        // (What is in the tiles is of no matter here.)
+        let first = unit(FRAME, &written(KEY));
+        for (width, height, part) in [(150, 100, 3), (145, 97, 3), (150, 96, 0), (144, 100, 0)] {
+            let text = format!(
+                "0 2:1 1 0 0 1 3:0 8:1 3:0 3:0 3:0 3:0 3:0 3:0 3:0 0000000 8:{} 8:{} 0
+                 0 1 0 0 1 0 0 8:0 0 0 0 0 1 0 0 0 0 0000000",
+                width - 1,
+                height - 1
+            );
+            let second = unit(FRAME, &written(&text));
+            let mut decoder = Decoder::new(Limits::default());
+            let data = [unit(SEQUENCE, &written(PLAIN)), first.clone()].concat();
+            assert!(decoder.picture(&data).unwrap().is_some());
+            let before = decoder.held.iter_mut().flatten();
+            before.for_each(|own| own.segments.fill(3));
+            let found = decoder.picture(&second).unwrap().unwrap();
+            assert_eq!((found.width, found.height), (width, height));
+            let own = decoder.trail(0).unwrap();
+            assert!(!own.segments.is_empty() && own.segments.iter().all(|&own| own == part));
+        }
     }
 }

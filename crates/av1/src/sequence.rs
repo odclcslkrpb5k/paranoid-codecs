@@ -258,3 +258,77 @@ impl Sequence {
         Ok((format, bits.flag()?))
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::{Choice, Format, Sequence};
+    use crate::Error;
+    use crate::bits::Bits;
+    use crate::bits::tests::{is_at_end, written};
+
+    /// Frames of 150 by 100, in squares of 64, that use no tool there is: 8 bits, and colours at a quarter of places.
+    pub(crate) const PLAIN: &str =
+        "3:0 0 0 0 0 5:0 12:0 5:0 4:7 4:7 8:149 8:99 0 000 0000 0 00 000 0 0 0 0 2:0 0 0";
+
+    #[test]
+    fn times_are_passed_over() {
+        // Ticks that are even, how long buffers wait, and for each of three points how it is to be decoded: levels up to 7
+        // have no tier, and only the first and the last of the points have times.
+        let text = "3:0 0 0 1 32:9 32:8 1 00110 1 5:3 32:7 5:5 5:2 1 5:2
+            12:257 5:7 1 4:9 4:6 1 1 4:9
+            12:259 5:8 1 0 0
+            12:0 5:31 0 1 4:1 4:2 0 1 4:15
+            4:7 4:7 8:149 8:99 0 000 0000 0 00 000 0 0 0 0 2:2 1 1";
+        let own = Sequence::read(&written(text)).unwrap();
+        assert_eq!((own.even, own.times), (true, Some((3, 6))));
+        assert_eq!(own.points[..3], [Some((257, true)), Some((259, false)), Some((0, true))]);
+        assert_eq!(own.points[3], None);
+        assert_eq!((own.bits, own.most), ((8, 8), (150, 100)));
+        assert_eq!((own.format.place, own.apart, own.grain), (2, true, true));
+    }
+
+    #[test]
+    fn frames_have_numbers_of_up_to_16_bits() {
+        let of = |far: u32, more: u32| {
+            let text = format!(
+                "3:0 0 0 0 0 5:0 12:0 5:0 4:7 4:7 8:149 8:99 1 4:{far} 3:{more} 100 0000 0 11 000 0 0 0 0 2:1 0 1"
+            );
+            Sequence::read(&written(&text))
+        };
+        let own = of(12, 1).unwrap();
+        assert_eq!((own.ids, own.far_bits, own.large, own.grain), (Some(16), 14, true, true));
+        assert_eq!((own.screen, own.whole_vectors), (Choice::Each, Choice::Each));
+        assert_eq!(of(0, 0).unwrap().ids, Some(3));
+        assert!(matches!(of(12, 2), Err(Error::Corrupt(_))));
+        assert!(matches!(of(15, 7), Err(Error::Corrupt(_))));
+    }
+
+    #[test]
+    fn colours_are_as_the_profile_has_them() {
+        let of = |profile: u8, text: &str| {
+            let data = written(text);
+            let mut bits = Bits::new(&data);
+            let (own, _) = Sequence::format(&mut bits, profile)?;
+            assert!(is_at_end(&mut bits), "{profile}: {text}");
+            Ok::<Format, Error>(own)
+        };
+        // Red, green and blue as they are, which only profiles 1, and 2 with 12 bits, have; nothing else is said of them.
+        let plain = "1 8:1 8:13 8:0 0";
+        for (profile, before) in [(0, "0 0"), (2, "0 0"), (2, "10 0")] {
+            let found = of(profile, &format!("{before} {plain}"));
+            assert!(matches!(found, Err(Error::Corrupt(_))), "{profile} {before}");
+        }
+        for (profile, before, depth) in [(1, "0", 8), (1, "1", 10), (2, "11 0", 12)] {
+            let own = of(profile, &format!("{before} {plain}")).unwrap();
+            assert_eq!((own.depth, own.halved, own.full), (depth, (false, false), true));
+        }
+        // The same mixing, or none, with another way to store light: then more is said. It needs all colours there are.
+        assert_eq!(of(1, "0 1 8:1 8:1 8:0 1 0").unwrap().halved, (false, false));
+        assert!(matches!(of(0, "0 0 1 8:1 8:1 8:0 1 2:0 0"), Err(Error::Corrupt(_))));
+        assert_eq!(of(2, "11 0 1 8:1 8:1 8:0 1 0 0").unwrap().halved, (false, false));
+        assert!(matches!(of(2, "11 0 1 8:1 8:1 8:0 1 1 0 0"), Err(Error::Corrupt(_))));
+        assert_eq!(of(2, "11 0 0 1 1 0 0").unwrap().halved, (true, false));
+        assert_eq!(of(2, "0 0 0 0 0").unwrap().halved, (true, false));
+        assert_eq!(of(0, "0 1 0 1").unwrap().halved, (true, true));
+    }
+}

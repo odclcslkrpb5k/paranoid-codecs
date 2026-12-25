@@ -786,3 +786,260 @@ impl Grain {
         Ok(own)
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::{Frame, Grain, Header, Mending};
+    use crate::bits::Bits;
+    use crate::bits::tests::{is_at_end, written};
+    use crate::refs::{Kind, Known8};
+    use crate::sequence::{self, Sequence};
+    use crate::{Error, Limits};
+
+    /// A frame by itself that is shown, without loss, in one tile; and one that uses only the first of those kept.
+    pub(crate) const KEY: &str = "0 2:0 1 0 0 0 0 1 0 0 8:0 0 0 0 0 0 0";
+    const INTER: &str = "0 2:1 1 0 0 0 3:0 8:0 3:0 3:0 3:0 3:0 3:0 3:0 3:0 0 0 1 0 0 1 0 0 8:0 0 0 0 0 0 0 0 0000000";
+
+    pub(crate) fn sequence() -> Sequence {
+        Sequence::read(&written(sequence::tests::PLAIN)).unwrap()
+    }
+
+    /// [`KEY`] with other tiles, of 3 squares by 2.
+    pub(crate) fn of_tiles(tiles: &str) -> String {
+        format!("0 2:0 1 0 0 0 0 {tiles} 8:0 0 0 0 0 0 0")
+    }
+
+    /// The header of a frame, and all that is said by it; or which is shown again.
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "a test: what is not read as written is a failure of it"
+    )]
+    fn header(text: &str, sequence: &Sequence, known: &mut Known8) -> Result<Header, Error> {
+        let data = written(text);
+        let mut bits = Bits::new(&data);
+        let own = Frame::read(&mut bits, sequence, (1, 1), known, Limits::default())?;
+        assert!(is_at_end(&mut bits), "{text}");
+        Ok(own)
+    }
+
+    /// A frame; it is kept in all places it says.
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "a test: what is not read as written is a failure of it"
+    )]
+    pub(crate) fn read(
+        text: &str,
+        sequence: &Sequence,
+        known: &mut Known8,
+    ) -> Result<(Frame, Known8), Error> {
+        match header(text, sequence, known)? {
+            Header::Frame(own) => {
+                known.keep(own.takes, &own.known(sequence));
+                Ok((own, known.clone()))
+            }
+            Header::Again(which) => panic!("{which} again"),
+        }
+    }
+
+    /// What is kept after [`KEY`].
+    fn kept(sequence: &Sequence) -> Known8 {
+        read(KEY, sequence, &mut Known8::default()).unwrap().1
+    }
+
+    #[test]
+    fn only_some_frames_can_be_shown_again() {
+        let mut sequence = sequence();
+        let mut known = kept(&sequence);
+        // One that was shown and needs no other cannot; one that needs others can, and one that says so.
+        assert!(matches!(header("1 3:2", &sequence, &mut known), Err(Error::Corrupt(_))));
+        assert!(read(INTER, &sequence, &mut known).unwrap().0.showable);
+        for (says, can) in [(1, true), (0, false)] {
+            let text = format!("0 2:0 0 {says} 0 0 0 8:4 0 0 1 0 0 8:0 0 0 0 0 0 0");
+            let (own, mut known) = read(&text, &sequence, &mut known).unwrap();
+            assert_eq!((own.kind, own.shown, own.showable, own.takes), (Kind::Key, false, can, 4));
+            assert_eq!(header("1 3:2", &sequence, &mut known).is_ok(), can);
+            assert!(header("1 3:1", &sequence, &mut known).is_err());
+            // With a time to be shown at, and its number, which is to be the same.
+            sequence.times = Some((5, 3));
+            sequence.ids = Some(4);
+            known.all[2].as_mut().unwrap().id = 9;
+            assert_eq!(header("1 3:2 5:21 4:9", &sequence, &mut known).is_ok(), can);
+            assert!(header("1 3:2 5:21 4:8", &sequence, &mut known).is_err());
+            (sequence.times, sequence.ids) = (None, None);
+        }
+    }
+
+    #[test]
+    fn a_frame_alone_does_not_take_the_place_of_all() {
+        let sequence = sequence();
+        let text = |takes: u8| format!("0 2:2 1 0 0 0 8:{takes} 0 0 1 0 0 8:0 0 0 0 0 0 0");
+        let (own, _) = read(&text(254), &sequence, &mut kept(&sequence)).unwrap();
+        assert_eq!((own.kind, own.shown, own.showable, own.takes), (Kind::Alone, true, true, 254));
+        assert!(matches!(
+            read(&text(255), &sequence, &mut kept(&sequence)),
+            Err(Error::Corrupt(_))
+        ));
+    }
+
+    #[test]
+    fn times_are_of_points_the_frame_is_in() {
+        let mut sequence = sequence();
+        sequence.times = Some((4, 3));
+        // The frame is of time 1 and layer 1: in all layers there are where none is said, and where both are.
+        for (point, is_in) in [
+            ((0, true), true),
+            ((0, false), false),
+            ((0xF0F, true), true),
+            ((0xF0F, false), false),
+            ((0x201, true), false),
+            ((0x102, true), false),
+            ((0x202, true), true),
+        ] {
+            sequence.points = [None; 32];
+            sequence.points[5] = Some(point);
+            let time = if is_in { "3:5" } else { "" };
+            let text = format!("0 2:0 1 4:6 0 0 1 {time} 0 0 1 0 0 8:0 0 0 0 0 0 0");
+            assert!(read(&text, &sequence, &mut Known8::default()).is_ok());
+        }
+    }
+
+    #[test]
+    fn frames_that_are_used_are_not_too_far_off_in_size() {
+        let mut sequence = sequence();
+        sequence.most = (160, 96);
+        let mut known = kept(&sequence);
+        for (size, fits) in [
+            ((160, 96), true),
+            ((320, 192), true),
+            ((321, 96), false),
+            ((160, 193), false),
+            ((10, 6), true),
+            ((9, 96), false),
+            ((160, 5), false),
+        ] {
+            let own = known.all[0].as_mut().unwrap();
+            (own.full_width, own.size.1) = size;
+            assert_eq!(read(INTER, &sequence, &mut known.clone()).is_ok(), fits, "{size:?}");
+        }
+        // Nor of other colours.
+        for (depth, halved) in [(10, (true, true)), (8, (true, false))] {
+            let mut known = kept(&sequence);
+            let own = &mut known.all[0].as_mut().unwrap().format;
+            (own.depth, own.halved) = (depth, halved);
+            assert!(matches!(read(INTER, &sequence, &mut known), Err(Error::Corrupt(_))));
+        }
+    }
+
+    #[test]
+    fn tiles_may_be_as_large_as_each_says() {
+        let mut sequence = sequence();
+        // Of 3 squares by 2 the first two columns, and both rows; there is nothing to say of what must be.
+        let (own, _) =
+            read(&of_tiles("0 10 1 1:0 2:0"), &sequence, &mut Known8::default()).unwrap();
+        assert_eq!((&own.columns[..], &own.rows[..]), (&[0, 32, 38][..], &[0, 26][..]));
+        // Of 79 by 47, where a tile has at most 64 across and, as large as that, 14 down.
+        sequence.most = (5000, 3000);
+        let text = of_tiles("0 6:63 4:15 4:15 4:15 4:15 3:7 3:5 2:3");
+        let (own, _) = read(&text, &sequence, &mut Known8::default()).unwrap();
+        assert_eq!(own.columns, [0, 1024, 1250]);
+        assert_eq!(own.rows, [0, 224, 448, 672, 750]);
+        assert_eq!((own.tile_bits, own.codes_last, own.length_bytes), (3, Some(5), 4));
+    }
+
+    #[test]
+    fn parts_of_a_frame_are_as_said_or_as_before() {
+        let sequence = sequence();
+        // The first uses the last frame everywhere it is, and the third has steps of its own.
+        let parts = "1 00000 1 3:4 00 00000000 1 9:511 0000000 00000000 00000000 00000000 00000000 00000000";
+        let text = format!("0 2:0 1 0 0 0 0 1 0 0 8:0 0 0 0 0 {parts} 0");
+        let mut known = Known8::default();
+        let (first, _) = read(&text, &sequence, &mut known).unwrap();
+        let all = first.segments.unwrap();
+        assert_eq!((all[0][5], all[2][0]), (Some(4), Some(-1)));
+        assert_eq!(all.iter().flatten().flatten().count(), 2);
+        assert_eq!((first.last_segment, first.segment_first, first.segments_said), (2, true, true));
+        let text = INTER.replace("8:0 0 0 0 0 0 0 0 0000000", "8:0 0 0 0 0 1 0 0 0 0 0000000");
+        let (own, _) = read(&text, &sequence, &mut known).unwrap();
+        assert_eq!(own.segments, first.segments);
+        assert_eq!((own.last_segment, own.segment_first, own.segments_said), (2, true, false));
+    }
+
+    #[test]
+    fn filters_are_as_each_plane_says() {
+        let mut sequence = sequence();
+        sequence.restoration = true;
+        // Edges are filtered up and down only, or from side to side only: colours still say how much.
+        for (levels, colours) in [("6:5 6:0", "6:3 6:4"), ("6:0 6:5", "6:3 6:4"), ("6:0 6:0", "")] {
+            let text = format!(
+                "0 2:0 1 0 0 0 0 1 0 0 8:50 0 0 0 0 0 0 {levels} {colours} 3:1 0 2:1 2:0 2:3 1 0 1 0 0"
+            );
+            let (own, _) = read(&text, &sequence, &mut Known8::default()).unwrap();
+            let wanted = if colours.is_empty() { [0, 0] } else { [3, 4] };
+            assert_eq!((&own.edges.levels[2..], own.edges.sharpness), (&wanted[..], 1));
+            assert_eq!(own.mending, [Mending::Switched, Mending::None, Mending::Guided]);
+            assert_eq!(own.mending_size, [7, 6, 6]);
+        }
+    }
+
+    #[test]
+    fn grain_is_of_light_and_colours_or_as_that_of_another() {
+        let mut sequence = sequence();
+        let mut known = kept(&sequence);
+        sequence.grain = true;
+        let of = |sequence: &Sequence, grain: &str| {
+            let colours = if sequence.format.grey { "" } else { "0 0" };
+            let text = format!("0 2:0 1 0 0 0 0 1 0 0 8:0 0 {colours} 0 0 0 1 16:7 {grain}");
+            read(&text, sequence, &mut Known8::default()).map(|own| own.0.grain.unwrap())
+        };
+        // How many levels there are, and how many numbers of what is before each, of the three.
+        let counts = |own: &Grain| (own.points.map(|own| own.len()), own.from.map(|own| own.len()));
+        // Where colours are at a quarter of places and light has none, they have none.
+        let end = "2:0 2:0 1 0";
+        let own = of(&sequence, &format!("4:0 0 2:1 2:1 {end}")).unwrap();
+        assert_eq!(counts(&own), ([0; 3], [0; 3]));
+        assert_eq!((own.seed, own.scale, own.lag, own.overlap, own.within), (7, 9, 1, true, false));
+        // Either of them alone is refused; with both each has one number more than light, which is for that.
+        let light = "4:1 8:10 8:20";
+        for colours in ["4:1 8:1 8:2 4:0", "4:0 4:1 8:1 8:2"] {
+            let found = of(&sequence, &format!("{light} 0 {colours} 2:1 2:0 {end}"));
+            assert!(matches!(found, Err(Error::Corrupt(_))));
+        }
+        let (four, five) = ("8:1 8:2 8:3 8:4", "8:1 8:2 8:3 8:4 8:5");
+        let mix = "8:1 8:2 9:3";
+        let both = "4:1 8:1 8:2 4:2 8:1 8:2 8:3 8:4";
+        let text = format!("{light} 0 {both} 2:1 2:1 {four} {five} {five} 2:0 2:0 {mix} {mix} 1 0");
+        let own = of(&sequence, &text).unwrap();
+        assert_eq!(counts(&own), ([1, 1, 2], [4, 5, 5]));
+        assert_eq!((own.from[0][0], own.mix[1]), (-127, (1, 2, 3)));
+        // As that of light, of which there may be none.
+        let own = of(&sequence, &format!("{light} 1 2:1 2:1 {four} {five} {five} {end}")).unwrap();
+        assert_eq!(counts(&own), ([1, 0, 0], [4, 5, 5]));
+        let last = of(&sequence, &format!("4:0 1 2:1 2:1 {four} {four} {end}")).unwrap();
+        assert_eq!(counts(&last), ([0; 3], [0, 4, 4]));
+        // Colours at half of places may have it without light, and one of them alone.
+        let mut other = sequence;
+        other.format.halved = (true, false);
+        let text = format!("4:0 0 4:1 8:1 8:2 4:0 2:1 2:1 {four} 2:0 2:0 {mix} 1 0");
+        assert_eq!(counts(&of(&other, &text).unwrap()), ([0, 1, 0], [0, 4, 0]));
+        other.format.grey = true;
+        let own = of(&other, &format!("{light} 2:1 2:1 {four} {end}")).unwrap();
+        assert_eq!(counts(&own), ([1, 0, 0], [4, 0, 0]));
+        // A frame may have that of one it uses, with a seed of its own, but not that of any other.
+        known.all.iter_mut().flatten().for_each(|own| own.grain = Some(last.clone()));
+        for (which, wanted) in [(0, true), (5, false)] {
+            let found = read(&format!("{INTER} 1 16:9 0 3:{which}"), &sequence, &mut known.clone());
+            let grain = found.ok().and_then(|own| own.0.grain);
+            assert_eq!(grain, wanted.then(|| Grain { seed: 9, ..last.clone() }));
+        }
+    }
+
+    #[test]
+    fn small_frames_are_not_worth_threads() {
+        let mut sequence = sequence();
+        for (size, worth) in [((127, 129), 0), ((128, 128), 1), ((256, 256), 4), ((512, 512), 8)] {
+            sequence.most = size;
+            let (own, _) = read(KEY, &sequence, &mut Known8::default()).unwrap();
+            assert_eq!(crate::apart::worth(&own, 8), worth);
+        }
+    }
+}

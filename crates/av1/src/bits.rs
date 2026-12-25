@@ -73,3 +73,74 @@ impl<'a> Bits<'a> {
         self.data.get(self.at.div_ceil(8)..).unwrap_or_default()
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::Bits;
+
+    /// Bits as they are told in words: `5:9` is a 9 in five bits, and all else is bits one by one. After them comes [`END`].
+    pub(crate) fn written(text: &str) -> Vec<u8> {
+        let mut all = String::new();
+        for word in text.split_whitespace() {
+            if let Some((count, v)) = word.split_once(':') {
+                let (count, v): (usize, u64) = (count.parse().unwrap(), v.parse().unwrap());
+                let digits = format!("{v:0count$b}");
+                assert_eq!(digits.len(), count, "{word}");
+                all.push_str(&digits);
+            } else {
+                all.push_str(word);
+            }
+        }
+        let end = format!("{END:016b}0000000");
+        all.push_str(&end);
+        let (bytes, _) = all.as_bytes().as_chunks::<8>();
+        bytes.iter().map(|own| own.iter().fold(0, |v, &bit| v << 1 | (bit & 1))).collect()
+    }
+
+    /// What comes after [`written`] bits. (None of it is the same when it is read a few bits early or late.)
+    pub(crate) const END: u32 = 0xA5C3;
+
+    /// Whether all that was [`written`] is read, and no more.
+    pub(crate) fn is_at_end(bits: &mut Bits<'_>) -> bool {
+        bits.number(16) == Ok(END)
+    }
+
+    #[test]
+    fn numbers_below_another_take_no_more_bits_than_they_need() {
+        for most in (0..70u32).chain([1000, 0x8000_0001, u32::MAX]) {
+            // As the encoder writes them (§4.10.7): the first few have one bit less.
+            let count = most.checked_ilog2().map_or(0, |own| own + 1);
+            let short = (1u64 << count) - u64::from(most);
+            for v in (0..most.min(70)).chain(most.checked_sub(1)) {
+                let v = u64::from(v);
+                let text = if v < short {
+                    if count > 1 { format!("{}:{v}", count - 1) } else { String::new() }
+                } else {
+                    format!("{count}:{}", v + short)
+                };
+                let data = written(&text);
+                let mut bits = Bits::new(&data);
+                assert_eq!(bits.below(most).map(u64::from), Ok(v), "of {most}");
+                assert!(is_at_end(&mut bits), "{v} of {most}");
+            }
+        }
+    }
+
+    #[test]
+    fn long_numbers_say_how_long_they_are() {
+        for v in [0, 1, 2, 6, 7, 254, 255, 0xFFFF_FFFE] {
+            let digits = format!("{:b}", u64::from(v) + 1);
+            let data = written(&format!("{}{digits}", "0".repeat(digits.len() - 1)));
+            let mut bits = Bits::new(&data);
+            assert_eq!(bits.long(), Ok(v));
+            assert!(is_at_end(&mut bits), "{v}");
+        }
+        // After 32 zeros or more there is only the one.
+        for zeros in [32, 33, 60] {
+            let data = written(&format!("{}1", "0".repeat(zeros)));
+            let mut bits = Bits::new(&data);
+            assert_eq!(bits.long(), Ok(u32::MAX));
+            assert!(is_at_end(&mut bits), "{zeros}");
+        }
+    }
+}

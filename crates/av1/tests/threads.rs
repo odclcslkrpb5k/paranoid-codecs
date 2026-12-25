@@ -120,3 +120,9 @@ fn films_are_the_same() {
         assert!(pictures(&film, 3) == pictures(&film, 1), "{more}, damaged");
     }
 }
+
+#[test]
+fn a_decoder_says_how_many_threads_it_has() {
+    let own = Decoder::new(Limits::default()).on_threads(NonZeroUsize::new(3).unwrap());
+    assert!(format!("{own:?}").contains("threads: 3"), "{own:?}");
+}

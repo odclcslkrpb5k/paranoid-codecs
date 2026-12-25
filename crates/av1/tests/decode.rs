@@ -3,7 +3,9 @@
 mod aom;
 
 use aom::{Asked, Drawn, film, frame};
-use paranoid_av1::{Decoder, Error, Limits, decode, decode_metered, probe};
+use paranoid_av1::{
+    Choice, Decoder, Error, Limits, decode, decode_choice, decode_metered, probe, probe_choice,
+};
 
 const NOT_THERE: Error = Error::Corrupt("a frame that needs one that is not there");
 
@@ -357,4 +359,186 @@ fn all_frames_that_are_held_are_within_the_limit_together() {
     let last = film.iter().map(|data| decoder.picture(data)).find(Result::is_err);
     assert_eq!(last, Some(Err(Error::WorkLimit)));
     assert!(decoder.spent() <= limits.max_work);
+}
+
+/// The kind of each unit, and what is in it.
+#[expect(clippy::indexing_slicing, reason = "a test: a failure is a test failure")]
+fn units(data: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    let (mut all, mut at) = (Vec::new(), 0);
+    while at < data.len() {
+        let kind = data[at] >> 3;
+        let (mut len, mut shift) = (0, 0);
+        loop {
+            at += 1;
+            len |= usize::from(data[at] & 127) << shift;
+            shift += 7;
+            if data[at] < 128 {
+                break;
+            }
+        }
+        all.push((kind, data[at + 1..][..len].to_vec()));
+        at += 1 + len;
+    }
+    all
+}
+
+/// Units of a layer, or of none.
+#[expect(clippy::unwrap_used, reason = "a test: a failure is a test failure")]
+fn joined(units: &[(u8, Vec<u8>)], layer: Option<u8>) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (kind, data) in units {
+        out.push(kind << 3 | if layer.is_some() { 6 } else { 2 });
+        out.extend(layer.map(|own| own << 3));
+        out.extend([
+            u8::try_from(data.len() & 127).unwrap() | 128,
+            u8::try_from(data.len() >> 7).unwrap(),
+        ]);
+        out.extend(data);
+    }
+    out
+}
+
+const TIME: u8 = 2;
+const HEADER: u8 = 3;
+const TILES: u8 = 4;
+
+#[test]
+fn work_is_so_much_a_byte_a_sample_and_a_tile() {
+    // (152 by 104 is what is read of 151 by 99, in halves of samples to be whole numbers.)
+    for (layout, halves) in [(0, 3), (1, 4), (2, 6), (3, 2)] {
+        let film = film(Asked { size: (151, 99), layout, more: "--lag-in-frames=0", ..PLAIN }, 2);
+        let bytes = |i: usize| 64 * u64::try_from(film[i].len()).unwrap();
+        let read = |each: u64| 152 * 104 * halves / 2 * each;
+        let mut work = 0;
+        decode_metered(&film[0], Limits::default(), &mut work).unwrap();
+        assert_eq!(work, bytes(0) + read(50) + 30_000, "{layout}");
+        // In a film each is kept for others too, and what is shown is made of it; one that uses others is twice the work.
+        let mut decoder = Decoder::new(Limits::default());
+        let shown = 151 * 99 * halves / 2 * 4;
+        let (first, second) = (work + shown, bytes(1) + read(100) + 90_000 + shown);
+        decoder.picture(&film[0]).unwrap().unwrap();
+        assert_eq!(decoder.spent(), first);
+        // What more it may do is said for each.
+        decoder.allow(second - 1);
+        assert_eq!(decoder.picture(&film[1]), Err(Error::WorkLimit));
+        let mut decoder = Decoder::new(Limits::default());
+        decoder.picture(&film[0]).unwrap().unwrap();
+        decoder.allow(second);
+        assert!(decoder.picture(&film[1]).unwrap().unwrap().complete);
+        assert_eq!(decoder.spent(), first + second);
+    }
+}
+
+#[test]
+fn a_picture_may_be_made_of_those_of_the_same_time() {
+    let film = film(Asked { more: "--lag-in-frames=0", ..PLAIN }, 3);
+    let mut decoder = Decoder::new(Limits::default());
+    let last = film.iter().map(|data| decoder.picture(data).unwrap().unwrap()).last().unwrap();
+    let mut data = film[0].clone();
+    data.extend(film[1..].iter().flat_map(|own| own.iter().skip(2)));
+    assert_eq!(decode(&data, Limits::default()).unwrap(), last);
+    assert!(film[2][..2] == [TIME << 3 | 2, 0] && last.complete);
+}
+
+#[test]
+fn the_probe_goes_as_far_as_the_decoder() {
+    let (data, other) = (
+        frame(Asked { more: "--full-still-picture-hdr", ..PLAIN }),
+        frame(Asked { size: (300, 200), ..PLAIN }),
+    );
+    let size = |data: &[u8]| {
+        let (info, own) = (probe(data, Limits::default()), decode(data, Limits::default()));
+        let (info, own) = (info.unwrap(), own.unwrap());
+        assert_eq!((info.width, info.height), (own.width, own.height));
+        (own.width, own.more)
+    };
+    assert_eq!(size(&[&data[..], &other[2..]].concat()), (300, None));
+    // The next is of another time; and none is read after what is wrong.
+    assert_eq!(size(&[&data[..], &other].concat()), (150, None));
+    let wrong = [HEADER << 3 | 2, 1, 0xD0];
+    assert_eq!(
+        size(&[&data[..], &wrong, &other[2..]].concat()),
+        (150, Some(Error::Corrupt("a frame to be shown that is not to be")))
+    );
+    // Before there is any, what is wrong is told if nothing comes.
+    let data = [&data[..2], &units(&data)[1].1].concat();
+    assert!(probe(&data, Limits::default()).is_err());
+}
+
+#[test]
+fn tiles_may_be_in_more_units_than_one() {
+    let asked = Asked {
+        size: (256, 128),
+        more: "--sb-size=64 --tile-columns=1 --tile-rows=1 --num-tile-groups=4 --enable-cdef=0 --enable-restoration=0",
+        ..PLAIN
+    };
+    let data = frame(asked);
+    let whole = decode(&data, Limits::default()).unwrap();
+    let all = units(&data);
+    let first = all.iter().position(|own| own.0 == TILES).unwrap();
+    assert!(
+        whole.complete && all[first..].len() == 4 && all[first..].iter().all(|own| own.0 == TILES)
+    );
+    let part = |own: &paranoid_av1::Picture, row: usize, col: usize| {
+        let rows = own.planes[0].samples.chunks(256).skip(64 * row + 8).take(40);
+        rows.flat_map(|own| own[128 * col + 8..][..104].to_vec()).collect::<Vec<_>>()
+    };
+    // The header may be there again.
+    let header = all[..first].iter().find(|own| own.0 == HEADER).unwrap();
+    let mut more = all.clone();
+    more.insert(first + 2, header.clone());
+    assert_eq!(decode(&joined(&more, None), Limits::default()).unwrap(), whole);
+    // Without one of them, or with one that comes twice, those before it are there, and it is told.
+    for (more, there) in [
+        ([&all[..=first], &all[first + 2..]].concat(), [true, false, true, true]),
+        ([&all[..first + 2], &all[first..]].concat(), [true, true, false, false]),
+        (all[..=first].to_vec(), [true, false, false, false]),
+    ] {
+        let found = decode(&joined(&more, None), Limits::default()).unwrap();
+        assert!(!found.complete);
+        for (i, there) in there.into_iter().enumerate() {
+            let same = part(&found, i / 2, i % 2) == part(&whole, i / 2, i % 2);
+            assert_eq!(same, there, "{i}");
+        }
+    }
+    // After another picture, of which there is no room, or no work, for one more: with all its tiles, or without some.
+    let small = frame(PLAIN);
+    let alone = decode(&small, Limits::default()).unwrap();
+    for tiles in [4, 1] {
+        let next = joined(&all[1..first + tiles], None);
+        let limits = Limits { max_pixels: 15_000 + 256 * 128 - 1, ..Limits::default() };
+        let found = decode(&[&small[..], &next].concat(), limits).unwrap();
+        assert_eq!(found.planes, alone.planes);
+        assert_eq!(found.more, Some(Error::TooLarge { width: 256, height: 128 }));
+        let limits = Limits { max_work: 1_000_000, ..limits };
+        assert_eq!(decode(&next, limits), Err(Error::WorkLimit));
+    }
+}
+
+#[test]
+fn layers_not_asked_for_are_not_read() {
+    let (rough, fine) =
+        (frame(Asked { coarse: 60, ..PLAIN }), frame(Asked { size: (300, 200), ..PLAIN }));
+    let data = [joined(&units(&rough), Some(0)), joined(&units(&fine)[1..], Some(1))].concat();
+    for (layer, wanted) in [(Some(0), &rough), (Some(1), &fine), (None, &fine)] {
+        let choice = Choice { point: 0, layer };
+        let wanted = decode(wanted, Limits::default()).unwrap();
+        let found = decode_choice(&data, choice, Limits::default(), &mut 0).unwrap();
+        assert!(found == wanted, "{layer:?}");
+        assert_eq!(probe_choice(&data, choice, Limits::default()).unwrap().width, wanted.width);
+        let found = Decoder::new(Limits::default()).choose(choice).picture(&data);
+        assert!(found.unwrap().unwrap() == wanted, "{layer:?}");
+    }
+}
+
+#[test]
+fn a_tile_that_does_not_end_as_it_is_to_is_not_whole() {
+    let mut data = units(&frame(PLAIN));
+    let whole = decode(&joined(&data, None), Limits::default()).unwrap();
+    // Zeros may come after its end, and nothing else.
+    for (more, complete) in [(0, true), (1, false)] {
+        data.last_mut().unwrap().1.push(more);
+        let found = decode(&joined(&data, None), Limits::default()).unwrap();
+        assert_eq!((found.planes == whole.planes, found.complete), (true, complete));
+    }
 }

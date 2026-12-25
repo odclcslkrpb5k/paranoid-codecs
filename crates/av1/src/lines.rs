@@ -410,3 +410,34 @@ fn square<const W: usize>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::frame::tests::{read, sequence};
+    use crate::refs::Known8;
+    use crate::tile::Map;
+
+    #[test]
+    fn squares_are_filtered_as_each_says() {
+        let mut sequence = sequence();
+        (sequence.cdef, sequence.most) = (true, (64, 64));
+        // Two ways: the first does nothing, and the second is strong.
+        let text = "0 2:0 1 0 0 0 0 1 8:50 0 0 0 0 0 0 6:0 6:0 3:0 0 2:0 2:1 4:0 2:0 4:0 2:0 4:9 2:3 4:9 2:3 0 0";
+        let (frame, _) = read(text, &sequence, &mut Known8::default()).unwrap();
+        for (which, changes) in [(-1, false), (0, false), (1, true)] {
+            let mut map = Map::new(&frame, &sequence).unwrap();
+            map.lines.fill(which);
+            let mut planes = crate::blank(sequence.format, &map).unwrap();
+            // Flat, but for a sample here and there.
+            for plane in &mut planes {
+                plane.samples.iter_mut().step_by(37).for_each(|v| *v = 131);
+            }
+            let before = planes.each_ref().map(|own| own.samples.clone());
+            super::filter(&frame, &map, &mut planes, (sequence.format.halved, 8), 1).unwrap();
+            let after = planes.each_ref().map(|own| own.samples.clone());
+            for (before, after) in before.iter().zip(&after) {
+                assert_eq!(before != after, changes, "{which}");
+            }
+        }
+    }
+}
