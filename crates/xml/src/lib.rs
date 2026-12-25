@@ -133,3 +133,23 @@ pub struct Options<'a> {
     /// is refused.
     pub internal_entities: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        for (error, wanted) in [
+            (Error::Syntax { at: 3, what: "x" }, "not well-formed XML at byte 3: x"),
+            (Error::Unfinished, "the document is not finished"),
+            (Error::UnknownEntity { at: 3 }, "an unknown entity at byte 3"),
+            (Error::Unsupported("x"), "not supported: x"),
+            (Error::Limit { at: 3, what: "x" }, "over the limit at byte 3: x"),
+            (Error::WorkLimit, "the document takes too much work"),
+            (Error::OutOfMemory, "out of memory"),
+        ] {
+            assert_eq!(error.to_string(), wanted);
+        }
+    }
+}

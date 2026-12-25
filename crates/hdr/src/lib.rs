@@ -312,3 +312,25 @@ fn read<T: Copy + Default>(
     }
     Ok((size, out.into_flattened(), complete))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        for (error, wanted) in [
+            (Error::Truncated, "the Radiance picture data is truncated"),
+            (Error::Unsupported("x"), "unsupported Radiance picture: x"),
+            (Error::Corrupt("x"), "corrupt Radiance picture: x"),
+            (
+                Error::TooLarge { width: 7, height: 8 },
+                "a 7×8 Radiance picture is larger than the limits allow",
+            ),
+            (Error::WorkLimit, "the Radiance picture needs more work than the limits allow"),
+            (Error::OutOfMemory, "no memory for the Radiance picture"),
+        ] {
+            assert_eq!(error.to_string(), wanted);
+        }
+    }
+}

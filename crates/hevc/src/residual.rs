@@ -515,3 +515,38 @@ fn remaining(cabac: &mut Cabac<'_>, rice: u32) -> Result<i32, &'static str> {
     };
     Ok(i32::try_from(v).unwrap_or(i32::MAX / 4).min(i32::MAX / 4))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::remaining;
+    use crate::cabac::Cabac;
+
+    #[test]
+    fn numbers_are_no_longer_than_any_stream_has_them() {
+        // Ones, a zero, and then ones: as many as the number has, and more. Bits that are as likely as not are those of what is
+        // read, divided by the range (510 at first, of 9 bits).
+        let read = |ones: u32, rice: u32| {
+            let bits = (u128::MAX >> 32) ^ (1 << (95 - ones));
+            let data = (bits * 510) << (128 - 96 - 9);
+            let data = data.to_be_bytes();
+            let mut cabac = Cabac::new(&data);
+            remaining(&mut cabac, rice)
+        };
+        // (9.3.3.11: up to 3 ones each is worth one, or as many as `rice` bits say; from there on twice as many each time.)
+        for (ones, rice, wanted) in [
+            (0, 0, 0),
+            (3, 0, 3),
+            (0, 2, 3),
+            (3, 2, 15),
+            (4, 0, 5),
+            (5, 1, 19),
+            (20, 0, (1 << 18) + 1),
+            (20, 4, (1 << 22) + 31),
+        ] {
+            assert_eq!(read(ones, rice), Ok(wanted), "{ones} {rice}");
+        }
+        for ones in [21, 22, 40] {
+            assert!(read(ones, 0).is_err(), "{ones}");
+        }
+    }
+}

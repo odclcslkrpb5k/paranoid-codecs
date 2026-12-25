@@ -34,4 +34,8 @@ this one: a program that is not to have HEVC in it leaves it out, and still has 
 - **Checked against** libheif 1.21.2 (`tests/conformance.rs`): within 1 of 255, or 2 where it rounds twice. At the outermost samples of pictures
   with fewer colours both ways it is wrong by up to 69, measured against the original; ours is held to that there. On 2026-12-25 also on
   the 63 files of Nokia's HEIF conformance suite: of the 50 that open 47 are within 2 inside the edges, two libheif refuses and of one it shows another
-  item; 11 are films, one is made of other frames, and one has no HEVC picture. No photo of a phone was at hand.
+  item; 11 are films, one is made of other frames, and one has no HEVC picture.
+- **Photos of phones and cameras** (2026-12-25, files of public test collections, not in this repository): iPhone 7 Plus to 13 Pro Max, Samsung,
+  Nokia, Canon and Sony, up to 200 megapixels. All are within 2 of libheif inside the edges, but for those of a Sony A7 IV.
+- **Colours said of a grid's frames only** are not used: what the frames themselves say is. Files of a Sony A7 IV say of them that samples are
+  of some levels only, where they are of all. libheif goes by that, and is 18 from the small JPEG the camera put in one of them, and ours 4 (means of 255).

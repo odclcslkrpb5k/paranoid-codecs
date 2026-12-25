@@ -336,3 +336,22 @@ impl<'a> Cabac<'a> {
         false
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Cabac;
+
+    #[test]
+    fn it_is_known_when_more_is_read_than_there_is() {
+        for len in [2, 3, 9, 40] {
+            let data = vec![0x55; len];
+            let mut cabac = Cabac::new(&data);
+            // (9 bits are taken at first, and one for each of these.)
+            for i in 9..=len * 8 {
+                assert!(!cabac.is_over(), "{i} of {len} bytes");
+                cabac.bit();
+            }
+            assert!(cabac.is_over(), "{len} bytes");
+        }
+    }
+}

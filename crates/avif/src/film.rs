@@ -373,7 +373,6 @@ impl Reel {
         };
         let picture = match came.picture {
             Ok(own) => own,
-            Err(why) if why.is_limit() => return Err(why),
             Err(why) => return Ok(Some((Err(why), time))),
         };
         let mut missing = Missing::default();
@@ -437,16 +436,114 @@ pub(crate) fn count(whole: &[u8], meter: &mut Meter<'_>) -> Result<u32, Error> {
     Ok(place.sample)
 }
 
-#[cfg(all(test, feature = "threads"))]
+#[cfg(test)]
 mod tests {
-    use super::{Meter, Reel};
+    use super::{Bytes, Meter, Track, plays};
 
+    #[test]
+    fn a_film_plays_as_often_as_is_said() {
+        // A version, flags (of which 1 is that it begins again), how many there are, and how long once is.
+        for (edits, all, wanted) in [
+            (&b"\0\0\0\x01\0\0\0\x01\0\0\0\x0A"[..], Some(30), Some(3)),
+            (b"\0\0\0\x01\0\0\0\x01\0\0\0\x0A", Some(31), Some(4)),
+            (b"\0\0\0\x01\0\0\0\x01\0\0\0\x0A", None, None),
+            (b"\0\0\0\0\0\0\0\x01\0\0\0\x0A", Some(30), Some(1)),
+            (b"\0\0\0\x02\0\0\0\x01\0\0\0\x0A", Some(30), Some(1)),
+            (b"\x01\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x0A", Some(30), Some(3)),
+            (b"\0\0\0\x01\0\0\0\x01\0\0\0\0", Some(30), None),
+            (b"", Some(30), None),
+        ] {
+            assert_eq!(plays(edits, all), wanted, "{edits:?}");
+        }
+    }
+
+    fn boxed(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+        let len = u32::try_from(data.len().wrapping_add(8)).unwrap();
+        [&len.to_be_bytes(), &kind[..], data].concat()
+    }
+
+    /// A track whose heads are of a version, with what is said of its samples.
+    fn track(version: u8, kind: [u8; 4], count: u8, parts: &[u8]) -> Vec<u8> {
+        let long = if version == 1 { 8usize } else { 4 };
+        let zeros = |count: usize| vec![0; count];
+        let number = |v: u8| [&zeros(long.wrapping_sub(1))[..], &[v]].concat();
+        let head = [
+            &[version, 0, 0, 0][..],
+            &zeros(long.wrapping_mul(2)),
+            &[0, 0, 0, 7, 0, 0, 0, 0],
+            &number(30),
+            &zeros(52),
+            &[0, 90, 0, 0, 0, 60, 0, 0],
+        ];
+        let clock =
+            [&[version, 0, 0, 0][..], &zeros(long.wrapping_mul(2)), &[0, 0, 0, 25], &number(10)];
+        let edits = [&[version, 0, 0, 1, 0, 0, 0, 1][..], &number(10)];
+        let tables = [
+            boxed(*b"stsd", &[&zeros(8)[..], &boxed(kind, &zeros(78))].concat()),
+            boxed(*b"stsz", &[&zeros(4)[..], &[0, 0, 0, 5, 0, 0, 0, count]].concat()),
+            boxed(*b"stco", &[&zeros(8)[..], parts].concat()),
+        ];
+        let media =
+            [boxed(*b"mdhd", &clock.concat()), boxed(*b"minf", &boxed(*b"stbl", &tables.concat()))];
+        [
+            boxed(*b"tkhd", &head.concat()),
+            boxed(*b"edts", &boxed(*b"elst", &edits.concat())),
+            boxed(*b"mdia", &media.concat()),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_track_is_one_of_frames_that_are_somewhere() {
+        let mut spent = 0;
+        let mut meter = Meter::new(&mut spent, paranoid_heif::Limits::default(), 1);
+        for version in [0, 1] {
+            let data = track(version, *b"av01", 3, &[0, 0, 0, 100]);
+            let own = Track::read(&data, &mut meter).unwrap().unwrap();
+            assert_eq!((own.id, own.clock, own.plays), (7, 25, 3), "version {version}");
+            assert_eq!((own.size, own.count, own.each), (Some((90, 60)), 3, 5));
+            assert_eq!(Bytes(own.parts).small(4), Some(100));
+            // How long all of it is comes after the box's own 8 bytes, the version, two times and the number. (All ones: for ever.)
+            let (at, len) = if version == 1 { (36, 8) } else { (28, 4) };
+            let mut data = data.clone();
+            data.get_mut(at..).unwrap().get_mut(..len).unwrap().fill(0xFF);
+            assert_eq!(Track::read(&data, &mut meter).unwrap().unwrap().plays, 0);
+        }
+        for (kind, count, parts) in
+            [(*b"hvc1", 3, &[0, 0, 0, 100][..]), (*b"av01", 0, &[0, 0, 0, 100]), (*b"av01", 3, &[])]
+        {
+            let data = track(0, kind, count, parts);
+            assert!(Track::read(&data, &mut meter).unwrap().is_none(), "{kind:?} {count}");
+        }
+    }
+
+    #[test]
+    fn samples_may_all_be_as_long() {
+        let mut spent = 0;
+        let mut meter = Meter::new(&mut spent, paranoid_heif::Limits::default(), 1);
+        let track = Track {
+            count: 3,
+            each: 5,
+            parts: &[0, 0, 0, 100],
+            wide: 4,
+            in_parts: &[0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0, 1],
+            ..Track::default()
+        };
+        let mut place = super::Place::default();
+        for at in [100, 105, 110] {
+            let own = place.next(&track, &mut meter).unwrap().unwrap();
+            assert_eq!((own.at, own.len), (at, 5));
+        }
+        assert!(place.next(&track, &mut meter).unwrap().is_none());
+    }
+
+    #[cfg(feature = "threads")]
     #[test]
     fn threads_reach_what_reads_a_film() {
         // (Did they not, no picture would tell: only how long it takes.)
         let mut spent = 0;
         let limits = paranoid_heif::Limits::default();
-        let reel = Reel::new(&Meter::new(&mut spent, limits, 2));
+        let reel = super::Reel::new(&Meter::new(&mut spent, limits, 2));
         for (reel, wanted) in [
             (format!("{reel:?}"), "threads: 2,"),
             (format!("{:?}", reel.on_threads(3)), "threads: 3,"),

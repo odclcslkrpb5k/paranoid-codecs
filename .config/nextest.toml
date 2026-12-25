@@ -4,3 +4,8 @@
 # room for a busy machine.
 [profile.default]
 slow-timeout = { period = "30s", terminate-after = 4 }
+
+# For tools/mutants. The first failure ends the tests that still run: else nextest waits for them, the time limit
+# may come first, and what was caught is called a timeout (2026-12-25: 67 of 87).
+[profile.mutants]
+fail-fast = { max-fail = 1, terminate = "immediate" }

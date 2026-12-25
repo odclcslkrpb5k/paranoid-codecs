@@ -352,6 +352,48 @@ fn a_film_is_within_its_limits() {
 }
 
 #[test]
+fn a_film_whose_alpha_is_wrong_is_shown_without() {
+    let data = enc::film("444alpha", (90, 60), 8, "--cicp 1/13/6", 3);
+    let whole: Vec<_> = frames(&data).into_iter().map(|own| own.unwrap().image).collect();
+    // Where the samples of the second track, which has the alpha, are.
+    let table = data.windows(4).rposition(|own| own == b"stco").unwrap();
+    let at = u32::from_be_bytes(*data[table + 12..].first_chunk().unwrap());
+    let mut bad = data.clone();
+    bad[usize::try_from(at).unwrap()..][..8].fill(0xFF);
+    let found = frames(&bad);
+    assert_eq!(found.len(), 3);
+    let first = &found[0].as_ref().unwrap().image;
+    assert!(first.missing == DAMAGED && !first.raster.channels().alpha());
+    let colours = |own: &paranoid_avif::Image, each: usize| -> Vec<u8> {
+        own.raster.samples().chunks(each).flat_map(|own| own[..3].to_vec()).collect()
+    };
+    assert_eq!(colours(first, 3), colours(&whole[0], 4));
+    // With too little work for the alpha there is no picture, and none that is said to be sound but smaller.
+    let mut own = Frames::new(&data, Way::Stored, Limits::default()).unwrap();
+    let before = own.spent();
+    assert!(own.next_frame().unwrap().is_some());
+    let work = own.spent() - before;
+    for part in 0..40 {
+        let frames = Frames::new(&data, Way::Stored, Limits::default()).unwrap();
+        let found = frames.each_within(work * part / 40).next_frame();
+        assert_eq!(found, Err(Error::WorkLimit), "{part}");
+    }
+}
+
+#[test]
+fn a_sample_cut_short_is_damaged_though_all_of_its_picture_is_there() {
+    let samples = [frame(&enc::file("mono", (60, 40), 8, ""))];
+    // (Padding, a unit of its own: AV1, 5.8.)
+    let longer = [&samples[0][..], &[0x7A, 5, 1, 2, 3, 4, 0x80]].concat();
+    let made = film::film(&[longer], &[1], &[1], false);
+    let whole = stored(&film::film(&samples, &[1], &[1], false));
+    assert!(whole.missing.is_nothing());
+    assert_eq!(stored(&made), whole);
+    let cut = stored(&made[..made.len() - 7]);
+    assert!(cut.missing == DAMAGED && cut.raster == whole.raster);
+}
+
+#[test]
 #[expect(clippy::disallowed_methods, reason = "a test: some files at once")]
 fn a_film_changed_anywhere_is_still_one_or_none() {
     std::thread::scope(|scope| {

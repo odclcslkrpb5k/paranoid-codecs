@@ -680,8 +680,37 @@ impl Tiles {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{MOST_OTHERS, Others};
+pub(crate) mod tests {
+    use super::{
+        MOST_OTHERS, MOST_TILES, Others, Range, Sequence, Settings, Stored, Tiles, more, profile,
+        sides, timing,
+    };
+    use crate::Error;
+    use crate::bits::Bits;
+    use crate::bits::tests::{is_at_end, written};
+
+    /// What is read of [`written`] bits, if it is all of them.
+    #[expect(clippy::panic_in_result_fn, reason = "a test: what is left unread is a failure")]
+    fn read<T>(text: &str, one: impl Fn(&mut Bits<'_>) -> Result<T, Error>) -> Result<T, Error> {
+        let data = written(text);
+        let mut bits = Bits::new(&data);
+        let own = one(&mut bits)?;
+        assert!(is_at_end(&mut bits), "{text}");
+        Ok(own)
+    }
+
+    /// A sequence's header, of pictures of 8 bits: how large they are, what is not shown of them, and what comes after the sets
+    /// (how many there are first).
+    pub(crate) fn sequence(size: (u32, u32), hidden: [u32; 4], more: &str) -> Vec<u8> {
+        let [left, right, above, below] = hidden;
+        written(&format!(
+            "4:0 3:0 1 {} u0 u0 u{} u{} 1 u{left} u{right} u{above} u{below} u0 u0 u4 1 u0 u0 u0 \
+             u0 u1 u0 u2 u0 u0 0 0 0 0 {more} 0 0 0 0",
+            "0".repeat(96),
+            size.0,
+            size.1,
+        ))
+    }
 
     #[test]
     fn others_are_put_the_nearest_before_first_and_then_those_after() {
@@ -695,5 +724,138 @@ mod tests {
         }
         assert_eq!(own.count, MOST_OTHERS);
         assert!(own.insert(1).is_err());
+    }
+
+    #[test]
+    fn a_picture_is_whole_blocks_of_which_some_are_shown() {
+        let read = |size, hidden| {
+            let data = sequence(size, hidden, "u0 0");
+            let mut bits = Bits::new(&data);
+            let own = Sequence::read(&mut bits).map(|own| own.1.shown());
+            assert!(own.is_err() || is_at_end(&mut bits));
+            own
+        };
+        assert_eq!(read((64, 48), [0; 4]), Ok((64, 48)));
+        assert_eq!(read((64, 48), [1, 62, 40, 7]), Ok((1, 1)));
+        for (size, hidden) in [
+            ((0, 48), [0; 4]),
+            ((64, 0), [0; 4]),
+            ((65, 48), [0; 4]),
+            ((64, 44), [0; 4]),
+            ((64, 48), [1, 63, 0, 0]),
+            ((64, 48), [0, 0, 40, 8]),
+        ] {
+            assert_eq!(read(size, hidden), Err(Error::Corrupt("a picture's size")), "{size:?}");
+        }
+    }
+
+    #[test]
+    fn sets_of_others_are_as_they_are_said() {
+        let list = |own: Others| own.later[..own.count].to_vec();
+        // Two before (1, and 3 more), and one after (5).
+        let first = read("u2 u1 u0 1 u2 0 u4 1", |bits| Others::read(bits, &[], false)).unwrap();
+        assert_eq!(list(first), [-1, -4, 5]);
+        // Like it, but all two earlier: the second of these is left out, and the last is the one it is like.
+        let like = "1 1 u1 1 00 01 1";
+        let second = read(like, |bits| Others::read(bits, &[first], false)).unwrap();
+        assert_eq!(list(second), [-2, -3, 3]);
+        // Five earlier: one is the picture itself, and is none of the others.
+        let own = read("1 1 u4 1 1 1 1", |bits| Others::read(bits, &[first], false)).unwrap();
+        assert_eq!(list(own), [-5, -6, -9]);
+        // One later, and in a slice, where it is said which it is like.
+        for (back, wanted) in [(0, [-1, -2, 1, 4]), (1, [-3, 1, 6, 0])] {
+            let text = format!("1 u{back} 0 u0 1 1 1 1");
+            let own = read(&text, |bits| Others::read(bits, &[first, second], true)).unwrap();
+            let count = if back == 0 { 4 } else { 3 };
+            assert_eq!(list(own), wanted[..count]);
+        }
+        let like_none =
+            read("1 u2 0 u0 1 1 1 1", |bits| Others::read(bits, &[first, second], true));
+        assert!(like_none.is_err());
+        // One of its own, though there is one it could be like.
+        let own = read("0 u0 u1 u0 1", |bits| Others::read(bits, &[first], false)).unwrap();
+        assert_eq!(list(own), [1]);
+        let far = |by: u32| read(&format!("u1 u0 u{by} 1"), |bits| Others::read(bits, &[], false));
+        assert!(far(1 << 15).is_ok() && far((1 << 15) + 1).is_err());
+    }
+
+    #[test]
+    fn what_is_said_of_parts_is_passed_over() {
+        let some = "01".repeat(44);
+        // (Of parts that are not there nothing follows, whatever is said of them.)
+        let parts = format!("{some} 8:9 11 01 11 11 11 11 11 11 {some} 8:7 8:3");
+        read(&parts, |bits| profile(bits, 2)).unwrap();
+        read(&format!("{some} 8:9 10 11 00 00 00 00 00 00 {some} {some} 8:7"), |bits| {
+            profile(bits, 2)
+        })
+        .unwrap();
+        read(&format!("{some} 8:9"), |bits| profile(bits, 0)).unwrap();
+    }
+
+    #[test]
+    fn how_fast_data_comes_is_passed_over() {
+        let four = "u3 u0 u9 u1 1";
+        for (text, parts) in [
+            // Both kinds, and finer: always as fast, two each; and late, with one each.
+            (format!("1 1 1 31:5 15:9 1 u4 u1 {four} {four} {four} {four} 0 0 1 {four} {four}"), 1),
+            // One kind.
+            ("1 0 0 8:5 15:9 0 1 u4 u0 u3 u7 0".to_string(), 0),
+            ("0 1 0 8:5 15:9 0 0 0 u1 u3 u7 0 u3 u7 1".to_string(), 0),
+            ("0 0 1 u4 u1".to_string(), 0),
+        ] {
+            read(&text, |bits| timing(bits, parts)).unwrap();
+        }
+    }
+
+    #[test]
+    fn tools_that_are_not_known_are_refused() {
+        let hard = read("0001 4:0 0 0 2:0 1", more).unwrap();
+        assert!(hard.1);
+        assert!(!read("0100 4:0 0", more).unwrap().1);
+        for text in ["0001 4:0 1 0 2:0 1", "0001 4:0 0 1 2:0 1", "0010 4:0"] {
+            assert!(matches!(read(text, more), Err(Error::Unsupported(_))), "{text}");
+        }
+        assert!(read("111 0 0 1 0 1 0", Range::read).unwrap().sizes_kept);
+        for text in ["000 0 1 0 0 0 0", "000 0 0 0 0 0 1"] {
+            assert!(matches!(read(text, Range::read), Err(Error::Unsupported(_))), "{text}");
+        }
+        // The same of settings, after all that may be said of them.
+        let settings = |more: &str| {
+            let text = format!("{SETTINGS} 1 {more}");
+            read(&text, Settings::read).map(|own| own.1.offset_shifts)
+        };
+        assert_eq!(settings("1001 4:0 0 0 u1 u2 0 0"), Ok((1, 2)));
+        assert_eq!(settings("0110 4:0"), Ok((0, 0)));
+        for text in ["0001 4:0 1 0", "0001 4:0 0 1", "0101 4:0 0 0", "0011 4:0 0 0"] {
+            assert!(matches!(settings(text), Err(Error::Unsupported(_))), "{text}");
+        }
+    }
+
+    /// Settings of nothing much, but that some slices are not to be shown, and that two bits more are in their headers; all but
+    /// whether more follows.
+    pub(crate) const SETTINGS: &str =
+        "u0 u0 0 1 3:2 0 0 u0 u0 s0 0 0 0 s0 s0 0 00 0 0 0 0 0 0 0 u0 0";
+
+    #[test]
+    fn sizes_are_within_each_other() {
+        assert_eq!(read("u0 u1 u0 u2", sides), Ok([(3, 4), (2, 4)]));
+        assert_eq!(read("u1 u2 u1 u2", sides), Ok([(4, 6), (3, 5)]));
+        for text in ["u0 u0 u0 u0", "u1 u3 u0 u1", "u0 u1 u1 u0", "u1 u0 u0 u3", "u1 u2 u1 u3"] {
+            assert!(read(text, sides).is_err(), "{text}");
+        }
+        let stored = |text| {
+            read(text, |bits| Stored::read(bits, (8, 8), (3, 4))).map(|own| (own.depths, own.sizes))
+        };
+        assert_eq!(stored("4:7 4:6 u0 u1 1"), Ok(((8, 7), (3, 4))));
+        for text in ["4:8 4:7 u0 u1 1", "4:7 4:8 u0 u1 1", "4:7 4:7 u0 u2 1"] {
+            assert!(stored(text).is_err(), "{text}");
+        }
+        let tiles = |across: usize, down: usize| {
+            let own = read(&format!("u{} u{} 1 0", across - 1, down - 1), Tiles::read)?;
+            Ok::<_, Error>(own.counts)
+        };
+        assert_eq!(tiles(MOST_TILES, 1), Ok((MOST_TILES, 1)));
+        assert_eq!(tiles(1, MOST_TILES), Ok((1, MOST_TILES)));
+        assert!(tiles(MOST_TILES + 1, 1).is_err() && tiles(1, MOST_TILES + 1).is_err());
     }
 }

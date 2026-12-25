@@ -99,6 +99,9 @@ fn threads_leave_the_same_out() {
 fn shown(data: &[u8], limits: Limits, threads: usize) -> Vec<(Result<Option<Frame>, Error>, u64)> {
     let frames = Frames::new(data, Way::Stored, limits).unwrap();
     let mut frames = frames.on_threads(NonZeroUsize::new(threads).unwrap());
+    // (Were they lost, no picture would tell.) Those for colours to show, and for what reads the film and its alpha.
+    let told = format!("{frames:?}").matches(&format!("threads: {threads},")).count();
+    assert_eq!(told, 3);
     let mut all = Vec::new();
     // (After an error there may be more, and after the last there is none.)
     while all.last().is_none_or(|(own, _)| *own != Ok(None)) {

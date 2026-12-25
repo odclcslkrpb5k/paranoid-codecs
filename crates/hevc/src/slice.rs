@@ -162,3 +162,53 @@ fn others(bits: &mut Bits<'_>, sequence: &Sequence) -> Result<(), Error> {
 fn ceil_log2(count: u32) -> u32 {
     32u32.wrapping_sub(count.saturating_sub(1).leading_zeros())
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::bits::Bits;
+    use crate::bits::tests::{is_at_end, written};
+    use crate::sets::tests::{SETTINGS, sequence};
+    use crate::sets::{Sequence, Settings};
+
+    /// The step a slice's header gives (or none), of a picture that others may be made of.
+    fn step(more: &str, text: &str) -> Option<i32> {
+        let data = sequence((64, 48), [0; 4], more);
+        let sequence = Sequence::read(&mut Bits::new(&data)).unwrap().1;
+        let data = written(&format!("{SETTINGS} 0"));
+        let settings = Settings::read(&mut Bits::new(&data)).unwrap().1;
+        let data = written(text);
+        let mut bits = Bits::new(&data);
+        let own = super::whole(&mut bits, 21, 0, (&sequence, &settings)).ok()?;
+        assert!(is_at_end(&mut bits), "{more}: {text}");
+        Some(own.step)
+    }
+
+    #[test]
+    fn steps_have_a_least_and_a_most() {
+        for (by, wanted) in [(-27, None), (-26, Some(0)), (3, Some(29)), (25, Some(51)), (26, None)]
+        {
+            // Two bits, its kind, whether it is shown, when (8 bits), a set of none of its own, and the steps.
+            assert_eq!(step("u0 0", &format!("00 u2 1 8:7 0 u0 u0 s{by}")), wanted, "{by}");
+        }
+    }
+
+    #[test]
+    fn which_pictures_are_kept_is_passed_over() {
+        let one = "u1 u0 u0 1";
+        // Of one set none is chosen, of two by one bit, of three by two.
+        assert_eq!(step(&format!("u1 {one} 0"), "00 u2 1 8:7 1 s1"), Some(27));
+        assert_eq!(step(&format!("u2 {one} 0 {one} 0"), "00 u2 1 8:7 1 1 s1"), Some(27));
+        let three = format!("u3 {one} 0 {one} 0 {one}");
+        assert_eq!(step(&format!("{three} 0"), "00 u2 1 8:7 1 10 s1"), Some(27));
+        // One like the last but one of them.
+        assert_eq!(step(&format!("{three} 0"), "00 u2 1 8:7 0 1 u1 0 u0 1 1 s1"), Some(27));
+        // Of long before: three that are listed (two are chosen, by two bits each), and one that is not; of one more is said when.
+        let listed = "1 u3 9:1 9:2 9:3";
+        let kept = "u2 u1 10 0 01 1 u5 9:6 0";
+        let text = format!("00 u2 1 8:7 0 u0 u0 {kept} s1");
+        assert_eq!(step(&format!("u0 {listed}"), &text), Some(27));
+        // One that is listed needs no bits, and where there is none it is not asked how many.
+        assert_eq!(step("u0 1 u1 9:1", "00 u2 1 8:7 0 u0 u0 u1 u0 1 u5 s1"), Some(27));
+        assert_eq!(step("u0 1 u0", "00 u2 1 8:7 0 u0 u0 u2 9:6 0 9:5 1 u3 s1"), Some(27));
+    }
+}

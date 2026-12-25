@@ -70,5 +70,8 @@ mod tests {
         let all: Vec<_> = Boxes(data).collect();
         // (The last says it is shorter than what it says that with.)
         assert_eq!(all, [(*b"one ", &b""[..]), (*b"two ", b""), (*b"thr3", b"!")]);
+        // One of length 0 goes on to the end.
+        let all: Vec<_> = Boxes(b"\0\0\0\x08one \0\0\0\0last\0\0\0\x08in it").collect();
+        assert_eq!(all, [(*b"one ", &b""[..]), (*b"last", b"\0\0\0\x08in it")]);
     }
 }

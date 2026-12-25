@@ -386,3 +386,81 @@ fn a_layer_alone_is_as_it_is_among_others() {
         }
     }
 }
+
+#[test]
+fn a_layer_alone_is_not_shown_as_it_is_where_there_is_more_to_it() {
+    let own = [100, 150, 200, 255];
+    let masked = Layer {
+        properties: vec![(7, long(28)), (35, long(1)), (11, long(1))],
+        mask: Some(vec![0, 51, 255, 0]),
+        ..flat(own)
+    };
+    let faint =
+        Layer { properties: vec![(7, long(28)), (35, long(1)), (6, long(51))], ..flat(own) };
+    for (name, layer, wanted) in [("masked", masked, [0, 51, 255, 0]), ("faint", faint, [51; 4])] {
+        let alpha: Vec<u8> = samples(&of(vec![layer])).chunks(4).map(|own| own[3]).collect();
+        assert_eq!(alpha, wanted, "{name}");
+    }
+}
+
+#[test]
+fn a_layer_may_take_away_what_is_beside_it() {
+    // Two bands of 64 rows. A layer of two by two in the first is over one that fills both.
+    let under = Layer {
+        properties: vec![(7, long(28)), (35, long(1))],
+        ..layer((4, 128), 1, [9, 9, 9, 255].repeat(4 * 128))
+    };
+    for (keep, left) in [(1, 4 * 128), (2, 4 * 128), (3, 4), (4, 4)] {
+        let over = Layer {
+            properties: vec![(7, long(28)), (35, long(keep))],
+            ..flat([200, 200, 200, 255])
+        };
+        let file = File { size: (4, 128), layers: vec![over, under.clone()], ..PLAIN };
+        let found = samples(&file);
+        assert_eq!(found.chunks(4).filter(|own| own[3] > 0).count(), left, "keeping {keep}");
+    }
+}
+
+#[test]
+fn each_kind_of_layer_is_paid_for() {
+    // Two layers as large as the picture: what another mode costs more than the plain one, for each pixel of the upper.
+    let size = (100, 70);
+    let pixels = 100 * 70;
+    let of = |precision: u32, said: [(u32, u32); 2]| {
+        let bytes = if precision == 150 { 1 } else { 2 };
+        let layers = said.map(|(mode, space)| Layer {
+            // (Always as many, as what a file says is paid for too. A space of 0 is that of the mode.)
+            properties: vec![(7, long(mode)), (35, long(2)), (36, long(space))],
+            ..layer(size, 1, noise(100 * 70 * 4 * bytes, 5))
+        });
+        let file = File { version: 12, precision, size, layers: layers.to_vec(), ..PLAIN };
+        let mut work = 0;
+        decode_metered(&file.bytes(), Limits::default(), &mut work).unwrap();
+        work
+    };
+    let normal = (28, 0);
+    let plain = of(150, [normal, normal]);
+    for (upper, more) in [
+        // In light, in colours as they are stored, in Lab; an old one; and put together as they are stored.
+        ((30, 0), 4),
+        ((31, 0), 28),
+        ((24, 0), 20),
+        ((3, 0), 28),
+        ((30, 3), 20),
+        ((28, 2), 28),
+    ] {
+        assert_eq!(of(150, [upper, normal]), plain + more * pixels, "{upper:?}");
+        // The lowest is as it is, whatever its mode; only the plain one may be put together otherwise.
+        let lowest = if upper.0 == 28 { more } else { 0 };
+        assert_eq!(of(150, [normal, upper]), plain + lowest * pixels, "{upper:?}");
+    }
+    // Noise: what begins it, and of each layer the 70 rows of it and each pixel; the layer is made in a place of its own, and put
+    // together as it is stored, as with (28, 2).
+    let (begun, noise) = (1 << 14, 70 * 2048 + (4 + 1 + 28) * pixels);
+    let some = (1, 0);
+    assert_eq!(of(150, [some, normal]), plain + begun + noise);
+    assert_eq!(of(150, [some, some]), plain + begun + 2 * noise);
+    // Samples of 16 bits, stored as sRGB has them, are brought to light, those of both layers; those that are light are not.
+    let (seen, light) = (of(250, [normal, normal]), of(200, [normal, normal]));
+    assert_eq!(seen, light + 2 * 24 * pixels);
+}

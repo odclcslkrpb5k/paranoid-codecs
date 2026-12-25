@@ -513,3 +513,20 @@ fn weave(planes: &[u8], out: &mut [u8], count: usize) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::runs;
+
+    #[test]
+    fn runs_say_how_much_there_was() {
+        // Two planes of 5: 5 of the same, and 5 as they are.
+        let data = [4, 7, 251, 1, 2, 3, 4, 5];
+        for (len, known) in [(8, 10), (7, 9), (4, 6), (3, 5), (2, 5), (1, 0), (0, 0)] {
+            let mut planes = [0; 10];
+            assert_eq!(runs(&data[..len], &mut planes, 5), known, "{len}");
+            let whole = [7, 7, 7, 7, 7, 1, 2, 3, 4, 5];
+            assert!(planes[..known] == whole[..known] && planes[known..].iter().all(|&v| v == 0));
+        }
+    }
+}

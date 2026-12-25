@@ -333,3 +333,25 @@ fn show(frame: &Frame, sequence: &Sequence, planes: &mut [Plane; 3]) -> Result<(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        for (error, wanted) in [
+            (Error::Truncated, "the AV1 frame data is truncated"),
+            (Error::Unsupported("x"), "unsupported AV1 frame: x"),
+            (Error::Corrupt("x"), "corrupt AV1 frame: x"),
+            (
+                Error::TooLarge { width: 7, height: 8 },
+                "a 7×8 AV1 frame is larger than the limits allow",
+            ),
+            (Error::WorkLimit, "the AV1 frame needs more work than the limits allow"),
+            (Error::OutOfMemory, "no memory for the AV1 frame"),
+        ] {
+            assert_eq!(error.to_string(), wanted);
+        }
+    }
+}

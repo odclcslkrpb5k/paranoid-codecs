@@ -93,3 +93,61 @@ impl<'a> Bits<'a> {
         self.at.div_ceil(8)
     }
 }
+
+#[cfg(test)]
+#[expect(clippy::arithmetic_side_effects, reason = "a test: small numbers made here")]
+pub(crate) mod tests {
+    use super::Bits;
+
+    /// Bits as they are told in words: `u7` and `s-3` are numbers as [`Bits::long`] and [`Bits::signed`] read them, `5:9` is a 9 in
+    /// five bits, and all else is bits one by one. After them comes [`END`].
+    pub(crate) fn written(text: &str) -> Vec<u8> {
+        let mut all = String::new();
+        let long = |v: u64| {
+            let digits = format!("{:b}", v + 1);
+            format!("{}{digits}", "0".repeat(digits.len() - 1))
+        };
+        for word in text.split_whitespace() {
+            let bits = if let Some(v) = word.strip_prefix('u') {
+                long(v.parse().unwrap())
+            } else if let Some(v) = word.strip_prefix('s') {
+                let v: i64 = v.parse().unwrap();
+                long(if v > 0 { v.unsigned_abs() * 2 - 1 } else { v.unsigned_abs() * 2 })
+            } else if let Some((count, v)) = word.split_once(':') {
+                let (count, v): (usize, u32) = (count.parse().unwrap(), v.parse().unwrap());
+                format!("{v:0count$b}")
+            } else {
+                word.to_string()
+            };
+            all.push_str(&bits);
+        }
+        let end = format!("{END:016b}0000000");
+        all.push_str(&end);
+        let (bytes, _) = all.as_bytes().as_chunks::<8>();
+        bytes.iter().map(|own| own.iter().fold(0, |v, &bit| v << 1 | (bit - b'0'))).collect()
+    }
+
+    /// What comes after [`written`] bits. (None of it is the same when it is read a few bits early or late.)
+    pub(crate) const END: u32 = 0xA5C3;
+
+    /// Whether all that was [`written`] is read, and no more.
+    pub(crate) fn is_at_end(bits: &mut Bits<'_>) -> bool {
+        bits.number(16) == Ok(END)
+    }
+
+    #[test]
+    fn numbers_have_a_largest() {
+        for v in [0, 1, 2, 7, 254, 255, 0xFFFF_FFFE] {
+            let data = written(&format!("u{v}"));
+            let mut bits = Bits::new(&data);
+            assert_eq!(bits.long(), Ok(v));
+            assert!(is_at_end(&mut bits), "{v}");
+        }
+        assert!(Bits::new(&written("u4294967295")).long().is_err());
+        for (v, wanted) in [(-7, false), (-6, true), (0, true), (5, true), (6, false)] {
+            let data = written(&format!("s{v}"));
+            let found = Bits::new(&data).signed((-6, 5), "x");
+            assert_eq!(found.ok(), wanted.then_some(v));
+        }
+    }
+}

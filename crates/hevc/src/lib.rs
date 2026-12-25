@@ -447,3 +447,66 @@ fn cut(plane: &Plane, sequence: &Sequence, (x_by, y_by): (u32, u32)) -> Result<L
     }
     Ok(Layer { width, height, samples })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Error, Limits, bytes, check, open};
+    use crate::bits::Bits;
+    use crate::sets::Sequence;
+    use crate::sets::tests::sequence;
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        for (error, wanted) in [
+            (Error::Truncated, "the HEVC data is truncated"),
+            (Error::Unsupported("x"), "unsupported HEVC picture: x"),
+            (Error::Corrupt("x"), "corrupt HEVC picture: x"),
+            (
+                Error::TooLarge { width: 7, height: 8 },
+                "a 7×8 HEVC picture is larger than the limits allow",
+            ),
+            (Error::WorkLimit, "the HEVC picture needs more work than the limits allow"),
+            (Error::OutOfMemory, "no memory for the HEVC picture"),
+        ] {
+            assert_eq!(error.to_string(), wanted);
+        }
+    }
+
+    #[test]
+    fn units_are_paid_for() {
+        assert_eq!(bytes(&[]), 0);
+        // (Each has a start of up to four bytes.)
+        assert_eq!(bytes(&[&[0; 3], &[]]), (3 + 4 + 4) * 64);
+    }
+
+    #[test]
+    fn units_of_other_layers_are_passed_over() {
+        // The kind, and the layer: a bit of the first byte, and five of the second.
+        assert_eq!(open(&&[0x42, 0x01, 7][..]), Some((33, &[7][..])));
+        for other in [[0x43, 0x01, 7], [0x42, 0x09, 7], [0x43, 0x09, 7]] {
+            assert_eq!(open(&&other[..]), None, "{other:?}");
+        }
+        assert_eq!(open(&&[0x42][..]), None);
+    }
+
+    #[test]
+    fn what_is_not_shown_counts_where_it_is_much() {
+        let checked = |size, hidden, max_side| {
+            let data = sequence(size, hidden, "u0 0");
+            let own = Sequence::read(&mut Bits::new(&data)).unwrap().1;
+            check(&own, Limits { max_side, ..Limits::default() })
+        };
+        let too_large = |width, height| Err(Error::TooLarge { width, height });
+        // 63 of a side are little, and 64 are not; and if it is much of one side, both are as they are stored.
+        for (hidden, most, wanted) in [
+            ([0, 63, 0, 0], 193, Ok(())),
+            ([0, 63, 0, 0], 192, too_large(193, 128)),
+            ([0, 64, 0, 0], 255, too_large(256, 128)),
+            ([0, 64, 0, 0], 256, Ok(())),
+            ([0, 63, 0, 64], 255, too_large(256, 128)),
+            ([0, 64, 0, 63], 255, too_large(256, 128)),
+        ] {
+            assert_eq!(checked((256, 128), hidden, most), wanted, "{hidden:?} {most}");
+        }
+    }
+}

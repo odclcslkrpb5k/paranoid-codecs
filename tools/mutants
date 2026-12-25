@@ -50,7 +50,9 @@ rm -rf .cache/mutants
 # --gitignore: each of the -j copies would otherwise carry .cache (corpora, renders, build
 # output: tens of GB), enough to fill the disk.
 # Ten times what the tests take by themselves: here they run beside two other copies and whatever else the machine
-# does. With three times, 33 of 34 "timeouts" of 2026-12-25 ended when they were given more time, and tell nothing.
+# does. With three times, 29 of 34 "timeouts" of 2026-12-25 were caught when they were run again, and 3 were missed: read
+# what is left in timeout.txt as not known, and run it again by itself.
+export NEXTEST_PROFILE=mutants
 cargo mutants "${args[@]}" "${options[@]}" --gitignore=true -j 3 --test-tool=nextest --timeout-multiplier 10 --output .cache/mutants || true
 out=.cache/mutants/mutants.out
 [[ -s "$out/outcomes.json" ]] || { printf 'mutants: the run produced no outcomes\n' >&2; exit 1; }

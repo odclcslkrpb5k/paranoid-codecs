@@ -226,7 +226,9 @@ pub struct Frames<D> {
 impl<D> fmt::Debug for Frames<D> {
     /// The data is left out: it may be megabytes.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Frames").field("spent", &self.spent).finish_non_exhaustive()
+        let mut own = f.debug_struct("Frames");
+        own.field("spent", &self.spent).field("threads", &self.threads).field("reel", &self.reel);
+        own.finish_non_exhaustive()
     }
 }
 
@@ -322,4 +324,26 @@ pub fn decode_light(data: &[u8], limits: Limits) -> Result<(Light, Missing), Err
     let mut spent = 0;
     let mut meter = Meter::new(&mut spent, limits, 1);
     Ok(read(data, &mut meter)?.light(&mut meter)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        for (error, wanted) in [
+            (Error::Truncated, "the AVIF file data is truncated"),
+            (Error::Unsupported("x"), "unsupported AVIF file: x"),
+            (Error::Corrupt("x"), "corrupt AVIF file: x"),
+            (
+                Error::TooLarge { width: 7, height: 8 },
+                "a 7×8 AVIF file is larger than the limits allow",
+            ),
+            (Error::WorkLimit, "the AVIF file needs more work than the limits allow"),
+            (Error::OutOfMemory, "no memory for the AVIF file"),
+        ] {
+            assert_eq!(error.to_string(), wanted);
+        }
+    }
 }

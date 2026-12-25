@@ -157,6 +157,35 @@ fn a_grid_shows_the_frames_it_has() {
     }
 }
 
+/// Two Sony A7 IV files (of `metadata-extractor` and `pillow_heif`, seen 2026-12-25) say of the frames of their grids that samples are
+/// of some levels only, and in the frames that they are of all. The camera's own small JPEG in each is as the frames say.
+#[test]
+fn colours_said_of_a_frame_of_a_grid_are_not_those_of_the_grid() {
+    let one = plain((64, 64));
+    let colours = |full: u8| ("colr", [&b"nclx\0\x01\0\x0D\0\x06"[..], &[full]].concat());
+    let made = |of_grid: Option<u8>, of_frames: Option<u8>| {
+        let grid = Item {
+            kind: "grid",
+            data: vec![0, 0, 0, 1, 0, 128, 0, 64],
+            said: of_grid.map(colours).into_iter().collect(),
+            links: vec![("dimg", vec![2, 3])],
+        };
+        let mut frame = one.clone();
+        frame.said.extend(of_frames.map(colours));
+        stored(&file(&[grid, frame.clone(), frame], 1))
+    };
+    let own = made(None, None);
+    assert!(own.missing.is_nothing());
+    // What is said of the grid counts, and either is something else than the other.
+    let (some, all) = (made(Some(0), None), made(Some(0x80), None));
+    assert_ne!(some.raster, all.raster);
+    for of_frames in [0, 0x80] {
+        assert_eq!(made(None, Some(of_frames)), own);
+        assert_eq!(made(Some(0), Some(of_frames)), some);
+        assert_eq!(made(Some(0x80), Some(of_frames)), all);
+    }
+}
+
 #[test]
 fn a_file_cut_short_is_shown_as_far_as_it_goes() {
     let one = plain((150, 100));

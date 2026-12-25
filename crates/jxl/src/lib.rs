@@ -417,3 +417,25 @@ pub fn decode_light(data: &[u8], limits: Limits) -> Result<(Light, Missing), Err
     let light = Light::new(own.size, channels, own.samples).map_err(|_e| Error::OutOfMemory)?;
     Ok((light, missing))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        for (error, wanted) in [
+            (Error::Truncated, "the JPEG XL file data is truncated"),
+            (Error::Unsupported("x"), "unsupported JPEG XL file: x"),
+            (Error::Corrupt("x"), "corrupt JPEG XL file: x"),
+            (
+                Error::TooLarge { width: 7, height: 8 },
+                "a 7×8 JPEG XL file is larger than the limits allow",
+            ),
+            (Error::WorkLimit, "the JPEG XL file needs more work than the limits allow"),
+            (Error::OutOfMemory, "no memory for the JPEG XL file"),
+        ] {
+            assert_eq!(error.to_string(), wanted);
+        }
+    }
+}

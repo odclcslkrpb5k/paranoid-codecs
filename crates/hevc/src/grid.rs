@@ -205,3 +205,19 @@ fn zigzag((x, y): (u32, u32)) -> u32 {
     };
     spread(x) | spread(y).wrapping_shl(1)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::bounds;
+
+    #[test]
+    fn tiles_have_something_in_them_and_are_in_the_picture() {
+        assert_eq!(bounds(3, None, 10).unwrap(), [0, 3, 6, 10]);
+        assert_eq!(bounds(3, Some(&[2, 7]), 10).unwrap(), [0, 2, 9, 10]);
+        // (What the last would be is not said.)
+        for sizes in [[2, 8], [2, 9], [11, 1], [0, 3], [3, 0], [u32::MAX, 5]] {
+            assert!(bounds(3, Some(&sizes), 10).is_err(), "{sizes:?}");
+        }
+        assert!(bounds(11, None, 10).is_err());
+    }
+}

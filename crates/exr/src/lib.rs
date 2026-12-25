@@ -203,3 +203,25 @@ fn read<T: Copy + Default>(
     let channels = if picture.alpha() { Channels::RGBA } else { Channels::RGB };
     Ok((picture.size, channels, samples, complete))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        for (error, wanted) in [
+            (Error::Truncated, "the OpenEXR picture data is truncated"),
+            (Error::Unsupported("x"), "unsupported OpenEXR picture: x"),
+            (Error::Corrupt("x"), "corrupt OpenEXR picture: x"),
+            (
+                Error::TooLarge { width: 7, height: 8 },
+                "a 7×8 OpenEXR picture is larger than the limits allow",
+            ),
+            (Error::WorkLimit, "the OpenEXR picture needs more work than the limits allow"),
+            (Error::OutOfMemory, "no memory for the OpenEXR picture"),
+        ] {
+            assert_eq!(error.to_string(), wanted);
+        }
+    }
+}
