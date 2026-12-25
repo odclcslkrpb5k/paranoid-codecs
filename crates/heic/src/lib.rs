@@ -163,3 +163,25 @@ pub fn decode_light(data: &[u8], limits: Limits) -> Result<(Light, Missing), Err
     let mut meter = Meter::new(&mut spent, limits, 1);
     Ok(read(data, &mut meter)?.light(&mut meter)?)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        for (error, wanted) in [
+            (Error::Truncated, "the HEIC file data is truncated"),
+            (Error::Unsupported("x"), "unsupported HEIC file: x"),
+            (Error::Corrupt("x"), "corrupt HEIC file: x"),
+            (
+                Error::TooLarge { width: 7, height: 8 },
+                "a 7×8 HEIC file is larger than the limits allow",
+            ),
+            (Error::WorkLimit, "the HEIC file needs more work than the limits allow"),
+            (Error::OutOfMemory, "no memory for the HEIC file"),
+        ] {
+            assert_eq!(error.to_string(), wanted);
+        }
+    }
+}

@@ -150,10 +150,14 @@ av1_two_formats|tests|FAIL .* a_picture_is_of_one_format
 av1_lost_frame_unsaid|tests|FAIL .* without_any_one_frame_the_others_are_right
 av1_made_of_damage_unsaid|tests|FAIL .* a_film_goes_on_after_what_is_damaged
 av1_next_picture_instead|tests|FAIL .* what_comes_after_a_frame_does_not_change_it
-av1_tiles_in_turn_only|tests|FAIL .*::tiles_are_read_apart
+av1_tiles_in_turn_only|tests|FAIL .*::threads_have_all_there_is_to_do
 av1_apart_mends_lost|tests|FAIL .* paranoid-av1::threads threads_change_nothing_but_time
 av1_apart_codes_lost|tests|FAIL .* paranoid-av1::threads films_are_the_same
 av1_filter_strips_shifted|tests|FAIL .* paranoid-av1::threads threads_change_nothing_but_time
+av1_lines_all_at_once|tests|FAIL .*::threads_have_all_there_is_to_do
+av1_lines_next_to_nothing|tests|FAIL .* paranoid-av1::threads [a-z]
+av1_mended_on_one|tests|FAIL .*::threads_have_all_there_is_to_do
+avif_film_threads_forgotten|tests|FAIL .* threads_reach_what_reads_a_film
 dds_solid_squares_clear|tests|FAIL .* paranoid-dds::
 dds_ends_share_no_bit|tests|FAIL .* squares_to_be_seen
 dds_smaller_sizes_flat|tests|FAIL .* every_size_there_is

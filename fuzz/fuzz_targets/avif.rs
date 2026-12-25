@@ -1,5 +1,6 @@
 //! AVIF files on arbitrary bytes, under small limits. Never a panic; the picture is as large as the probe says, as it is
-//! stored, to be shown and as light, unless some of it is missing; and on three threads it, or the error, and the work are the same. A film ends.
+//! stored, to be shown and as light, unless some of it is missing; and on three threads it, or the error, and the work are the same,
+//! as are those of a film. A film ends.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -21,7 +22,19 @@ fuzz_target!(|data: &[u8]| {
     let _counted = count(data, limits);
     if let Ok(mut frames) = Frames::new(data, Way::Stored, limits) {
         // (Each costs some work, of which there is so much.)
-        while frames.next_frame() != Ok(None) {}
+        // (Threads take long to begin: one film in eight is read on them too.)
+        let shared = data.len() % 8 == 0;
+        let shared = shared.then(|| Frames::new(data, Way::Stored, limits).unwrap());
+        let mut shared = shared.map(|own| own.on_threads(NonZeroUsize::new(3).unwrap()));
+        loop {
+            let own = frames.next_frame();
+            if let Some(shared) = &mut shared {
+                assert!(shared.next_frame() == own && shared.spent() == frames.spent());
+            }
+            if own == Ok(None) {
+                break;
+            }
+        }
         assert!(frames.spent() <= limits.max_work);
     }
     let Ok(image) = found else { return };

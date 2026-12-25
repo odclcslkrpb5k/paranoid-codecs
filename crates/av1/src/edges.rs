@@ -1,12 +1,12 @@
 //! The filter along the edges of transforms (§7.14).
 
-use crate::apart::worth;
+use crate::apart::{add, next, worth};
 use crate::frame::Frame;
 use crate::predict::Plane;
 use crate::tile::{Cell, Map, at, block_fours, size, tx_log2};
 use crate::vectors::{GLOBAL, GLOBAL_GLOBAL};
 use crate::{Error, many, part};
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 /// How far samples may be from each other to be filtered.
 #[derive(Clone, Copy)]
@@ -116,9 +116,7 @@ fn across(whole: Whole<'_>, planes: &mut [Plane; 3], threads: usize) {
     });
     let left = Mutex::new(all);
     let work = |(): &mut ()| {
-        loop {
-            let next = left.lock().unwrap_or_else(PoisonError::into_inner).next();
-            let Some((number, rows, samples)) = next else { break };
+        while let Some((number, rows, samples)) = next(&left) {
             whole.one(samples, Part { number, down: false, rows, cols: whole.all().1 });
         }
     };
@@ -162,9 +160,7 @@ fn downwards(
     let left = Mutex::new(all.iter_mut().zip(&mut done));
     crate::parallel::run(&mut jobs, |()| {
         let Ok(mut room) = many(most, 0) else { return };
-        loop {
-            let next = left.lock().unwrap_or_else(PoisonError::into_inner).next();
-            let Some(((number, cols, rows), done)) = next else { break };
+        while let Some(((number, cols, rows), done)) = next(&left) {
             let stride = rows.first().map_or(0, |own| own.len()).max(1);
             let len = stride.saturating_mul(rows.len());
             let Some(room) = room.get_mut(..len) else { break };
@@ -181,13 +177,6 @@ fn downwards(
         }
     });
     Ok(done)
-}
-
-/// Adds one, if there is room.
-fn add<T>(all: &mut Vec<T>, one: T) -> Result<(), Error> {
-    all.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
-    all.push(one);
-    Ok(())
 }
 
 impl Whole<'_> {

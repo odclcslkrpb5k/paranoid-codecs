@@ -36,14 +36,15 @@ or many. It cuts, turns and mirrors a picture as the file says, so an Exif orien
   last whole one is, which may be smaller than `probe` says; in a grid it is made as large as the others.
 - **Films: `Frames`,** one picture at a time, each with its milliseconds; `count` and `Info::plays` say how many and how often. `decode`
   gives the picture by itself, or the first of a film that has none. A film that does not say how often it plays does for ever, as
-  in browsers. One cut short ends where its data does.
+  in browsers. One cut short ends where its data does. Pictures are as large as they are stored; `Info::film_size` is what all are to be
+  shown as (libavif stretches them to that), for a film may begin with smaller ones.
 - **A file with no picture named, or none that can be read,** shows the first item that is one. If it names one of a kind that is not known here,
   `missing.left_out` says so.
 - **Not used:** gain maps, depth, thumbnails, sound, and how a film's track is turned or cut.
 - **Threads only when the caller asks,** as in `paranoid-jpeg`: the `threads` feature is off by default, and only `src/parallel.rs` of
   `paranoid-heif` can make any. So many frames of a grid are read at once, and of every picture so many bands of rows are made RGB. Of a
-  single frame so many tiles are read at once (`paranoid-av1`; `avifenc` makes 8 of 9 megapixels unless told otherwise). A film's
-  frames are read on one. The picture, what is missing and the work reported are those of one thread (`tests/threads.rs`): a frame read before
+  single frame so many tiles are read at once (`paranoid-av1`; `avifenc` makes 8 of 9 megapixels unless told otherwise). `Frames::on_threads`
+  reads each picture of a film so too, one after the other. The picture, what is missing and the work reported are those of one thread (`tests/threads.rs`): a frame read before
   its turn is only taken if no limit was met and there is still as much work left as it was, and else read again. All frames held
   at once are no larger than one may be; a file over the limit of work may have cost as many times that as there are threads.
   A grid of over 1024 frames is read on one

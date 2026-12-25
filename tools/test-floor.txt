@@ -26,7 +26,7 @@ paranoid-tiff 0
 paranoid-unicode 0
 paranoid-vector 0
 paranoid-webp 0
-paranoid-xcf 1
+paranoid-xcf 5
 paranoid-xml 0
 paranoid-ccitt::conformance 5
 paranoid-ccitt::decode 13
@@ -37,8 +37,8 @@ paranoid-gif::meter 1
 paranoid-av1 1
 paranoid-hevc 4
 paranoid-avif 0
-paranoid-heif 1
-paranoid-heic 1
+paranoid-heif 19
+paranoid-heic 3
 paranoid-heic::conformance 3
 paranoid-heic::decode 9
 paranoid-heic::meter 1

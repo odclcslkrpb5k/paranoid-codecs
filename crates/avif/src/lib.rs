@@ -90,6 +90,9 @@ pub struct Info {
     pub bright: bool,
     /// Whether there is a film ([`Frames`]), and how often it plays then: 0 is for ever.
     pub plays: Option<u32>,
+    /// How large the pictures of the film are to be shown, all of them, if it says so and the limits allow it. Some may be
+    /// stored smaller, the first too, and [`Frames`] gives them as they are stored.
+    pub film_size: Option<(u32, u32)>,
 }
 
 /// What the file says of its picture.
@@ -104,16 +107,17 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
         let info = film.first;
         meter.allow(info.width, info.height)?;
         let info = paranoid_heif::Info::new(&film.track.said, info, film.alpha);
-        return Ok(Info::new(info, Some(film.track.plays)));
+        return Ok(Info::new(info, Some(film.track.film(&meter))));
     };
-    let plays = film::Track::both(data, &mut meter)?.map(|(track, _)| track.plays);
-    Ok(Info::new(info, plays))
+    let film = film::Track::both(data, &mut meter)?.map(|(track, _)| track.film(&meter));
+    Ok(Info::new(info, film))
 }
 
 impl Info {
-    fn new(own: paranoid_heif::Info, plays: Option<u32>) -> Self {
+    fn new(own: paranoid_heif::Info, film: Option<film::Film>) -> Self {
         let paranoid_heif::Info { width, height, depth, grey, alpha, colours, bright } = own;
-        Self { width, height, depth, grey, alpha, colours, bright, plays }
+        let (plays, film_size) = (film.map(|own| own.plays), film.and_then(|own| own.size));
+        Self { width, height, depth, grey, alpha, colours, bright, plays, film_size }
     }
 }
 
@@ -212,6 +216,8 @@ pub struct Frames<D> {
     spent: u64,
     /// The most each picture may take.
     most: u64,
+    /// On how many threads at most.
+    threads: usize,
     /// What reads the film, if it is one.
     reel: Option<Reel>,
     ended: bool,
@@ -235,7 +241,7 @@ impl<D: AsRef<[u8]>> Frames<D> {
         check_begin(data.as_ref())?;
         let film = film::Track::both(data.as_ref(), &mut meter)?.is_some();
         let reel = film.then(|| Reel::new(&meter));
-        Ok(Self { data, way, limits, spent, most: u64::MAX, reel, ended: false })
+        Ok(Self { data, way, limits, spent, most: u64::MAX, threads: 1, reel, ended: false })
     }
 
     /// With a limit of work for each picture too, and not only for all of them together: a long film may then be allowed much,
@@ -243,6 +249,15 @@ impl<D: AsRef<[u8]>> Frames<D> {
     #[must_use]
     pub fn each_within(self, most: u64) -> Self {
         Self { most, ..self }
+    }
+
+    /// On up to `threads` threads (the `threads` feature), which read each picture as [`decode_metered_threads`] does. The
+    /// pictures, the errors and the work stay the same. No thread is left between two pictures.
+    #[cfg(feature = "threads")]
+    #[must_use]
+    pub fn on_threads(self, threads: std::num::NonZeroUsize) -> Self {
+        let threads = threads.get();
+        Self { threads, reel: self.reel.map(|own| own.on_threads(threads)), ..self }
     }
 
     /// The work done so far.
@@ -262,7 +277,7 @@ impl<D: AsRef<[u8]>> Frames<D> {
         }
         let max_work = self.limits.max_work.min(self.spent.saturating_add(self.most));
         let limits = Limits { max_work, ..self.limits };
-        let mut meter = Meter::from(&mut self.spent, limits);
+        let mut meter = Meter::from(&mut self.spent, limits, self.threads);
         let data = self.data.as_ref();
         let own = if let Some(reel) = &mut self.reel {
             reel.next(data, &mut meter)

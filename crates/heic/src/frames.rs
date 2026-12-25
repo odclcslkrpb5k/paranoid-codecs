@@ -122,8 +122,29 @@ fn format(own: paranoid_hevc::Format) -> Format {
 
 #[cfg(test)]
 mod tests {
-    use super::Hevc;
+    use super::{CONFIG_HEAD, Hevc, units};
     use paranoid_heif::{Codec as _, Limits, Said};
+
+    #[test]
+    fn units_cut_short_are_not_all_there() {
+        // Before each unit how long it is, in 2 bytes; one unit that is said once (of 3 bytes), and two of a frame.
+        let config = [&[0; CONFIG_HEAD][..], &[1, 1, 32, 0, 1, 0, 3, 7, 8, 9]].concat();
+        let data = [0, 2, 1, 2, 0, 1, 5];
+        let (all, whole) = units(Some(&config), &data).unwrap();
+        assert!(whole);
+        assert_eq!(all, [&[7, 8, 9][..], &[1, 2], &[5]]);
+        // Of what is said once a byte is missing, and all else is there.
+        let (all, whole) = units(Some(&config[..config.len() - 1]), &data).unwrap();
+        assert!(!whole);
+        assert_eq!(all, [&[7, 8][..], &[1, 2], &[5]]);
+        // Of the first of the frame's units, with none after it; and of how long the next is.
+        let (all, whole) = units(Some(&config), &data[..3]).unwrap();
+        assert!(!whole);
+        assert_eq!(all, [&[7, 8, 9][..], &[1]]);
+        let (all, whole) = units(Some(&config), &data[..5]).unwrap();
+        assert!(!whole);
+        assert_eq!(all, [&[7, 8, 9][..], &[1, 2]]);
+    }
 
     #[test]
     fn colours_with_fewer_bits_than_light_are_given_as_many() {

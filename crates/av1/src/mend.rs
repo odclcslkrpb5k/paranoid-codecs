@@ -1,15 +1,12 @@
 //! Frames stretched to their full width (§7.16), and mended (§7.17).
-#![expect(
-    clippy::similar_names,
-    clippy::many_single_char_names,
-    reason = "a place in a plane; names of the specification"
-)]
 
+use crate::apart::{next, rooms, worth};
 use crate::frame::Frame;
 use crate::predict::Plane;
 use crate::tables::{SGR_PARAMS, UPSCALE_FILTER};
 use crate::tile::{Map, Mend, at, size};
 use crate::{Error, many};
+use std::sync::Mutex;
 
 /// Rows of a plane as they were before the filter along lines: two before and two after each place where one strip
 /// of 64 ends and the next begins.
@@ -145,46 +142,59 @@ impl Part {
     }
 }
 
-/// Mends a plane; `kept` are its rows before the filter along lines.
-pub(crate) fn mend(
+/// A plane that is to be mended.
+#[derive(Clone, Copy)]
+pub(crate) struct Whole<'w> {
+    pub(crate) number: usize,
+    /// Its rows before the filter along lines.
+    pub(crate) kept: &'w Kept,
+    /// How much of it is in the picture, and whether its rows are half of those of light.
+    pub(crate) size: (usize, usize),
+    pub(crate) halved: u32,
+}
+
+/// The rows of a strip, so far from each other.
+struct Rows<'r> {
+    samples: &'r mut [u16],
+    stride: usize,
+}
+
+impl Rows<'_> {
+    /// So many samples of each, from a column on.
+    fn from(&mut self, x: usize, wide: usize) -> impl Iterator<Item = &mut [u16]> {
+        let rows = self.samples.chunks_mut(self.stride.max(1));
+        rows.map(move |row| row.get_mut(x..x.wrapping_add(wide)).unwrap_or_default())
+    }
+}
+
+/// Mends planes, on up to so many threads: no strip of rows has to do with another, but for the rows that were kept.
+pub(crate) fn mend<'a>(
     frame: &Frame,
     map: &Map,
-    (plane, number): (&mut Plane, usize),
-    kept: &Kept,
-    ((wide, high), halved): ((usize, usize), u32),
+    planes: impl Iterator<Item = (&'a mut Plane, Whole<'a>)> + Send,
     depth: u8,
+    threads: usize,
 ) -> Result<(), Error> {
-    let mends = map.mends.get(number).map_or(&[][..], |own| &own[..]);
-    let across = size(at(&map.mends_across, number)).max(1);
-    let down = mends.len().checked_div(across).unwrap_or(0);
-    let shift = at(&frame.mending_size, number);
-    let early = EARLY.wrapping_shr(halved);
-    let step = HIGH.wrapping_shr(halved);
-    let mut part = Part::new()?;
-    let mut top = 0usize;
-    let mut strip = 0usize;
-    while top < high {
-        let end = strip.wrapping_add(1).wrapping_mul(step).wrapping_sub(early).min(high);
-        let unit_row = top.wrapping_add(early).wrapping_shr(shift).min(down.wrapping_sub(1));
-        let wide_step = WIDE.min(1usize.wrapping_shl(shift));
-        part.last = None;
-        for left in (0..wide).step_by(wide_step.max(1)) {
-            let unit = left.wrapping_shr(shift).min(across.wrapping_sub(1));
-            let own: Mend = at(mends, unit_row.wrapping_mul(across).wrapping_add(unit));
-            if own == Mend::None {
-                continue;
-            }
-            part.high = end.wrapping_sub(top);
-            part.take((plane, kept), (left, wide, wide_step), (top, strip, end, high));
-            match own {
-                Mend::Wiener(taps) => part.wiener(plane, (left, top), taps, depth),
-                Mend::Guided(set, much) => part.guided(plane, (left, top), (set, much), depth),
-                Mend::None => {}
-            }
+    let strips = planes.flat_map(|(plane, whole)| {
+        let step = HIGH.wrapping_shr(whole.halved);
+        let early = EARLY.wrapping_shr(whole.halved);
+        let stride = plane.stride;
+        let first = stride.wrapping_mul(step.wrapping_sub(early)).min(plane.samples.len());
+        let (first, rest) = plane.samples.split_at_mut_checked(first).unwrap_or_default();
+        let all = std::iter::once(first).chain(rest.chunks_mut(stride.wrapping_mul(step).max(1)));
+        let count = whole.size.1.wrapping_add(early).div_ceil(step.max(1));
+        all.zip(0..count).map(move |(samples, strip)| (Rows { samples, stride }, strip, whole))
+    });
+    let mut rooms = rooms(worth(frame, threads), Part::new)?;
+    let left = Mutex::new(strips);
+    let work = |part: &mut Part| {
+        while let Some((mut rows, strip, whole)) = next(&left) {
+            part.strip((frame, map), &mut rows, strip, &whole, depth);
         }
-        top = end;
-        strip = strip.wrapping_add(1);
-    }
+    };
+    crate::parallel::run(&mut rooms, work);
+    // (All of it, if there was no room for threads.)
+    rooms.first_mut().into_iter().for_each(work);
     Ok(())
 }
 
@@ -197,12 +207,49 @@ fn add_line(sums: &mut [i32; WIDE], line: &[i16; WIDE], much: i16) {
 }
 
 impl Part {
-    /// §7.17.6: samples as they are to be seen by the filters.
+    /// One strip of a plane; the first is less high.
+    fn strip(
+        &mut self,
+        (frame, map): (&Frame, &Map),
+        rows: &mut Rows<'_>,
+        strip: usize,
+        whole: &Whole<'_>,
+        depth: u8,
+    ) {
+        let Whole { number, kept, size: (wide, high), halved } = *whole;
+        let mends = map.mends.get(number).map_or(&[][..], |own| &own[..]);
+        let across = size(at(&map.mends_across, number)).max(1);
+        let down = mends.len().checked_div(across).unwrap_or(0);
+        let shift = at(&frame.mending_size, number);
+        let early = EARLY.wrapping_shr(halved);
+        let step = HIGH.wrapping_shr(halved);
+        let top = strip.wrapping_mul(step).saturating_sub(early);
+        let end = strip.wrapping_add(1).wrapping_mul(step).wrapping_sub(early).min(high);
+        let unit_row = top.wrapping_add(early).wrapping_shr(shift).min(down.wrapping_sub(1));
+        let wide_step = WIDE.min(1usize.wrapping_shl(shift));
+        self.last = None;
+        for left in (0..wide).step_by(wide_step.max(1)) {
+            let unit = left.wrapping_shr(shift).min(across.wrapping_sub(1));
+            let own: Mend = at(mends, unit_row.wrapping_mul(across).wrapping_add(unit));
+            if own == Mend::None {
+                continue;
+            }
+            self.high = end.wrapping_sub(top);
+            self.take((rows, kept), (left, wide, wide_step), (strip, end < high));
+            match own {
+                Mend::Wiener(taps) => self.wiener(rows, left, taps, depth),
+                Mend::Guided(set, much) => self.guided(rows, left, (set, much), depth),
+                Mend::None => {}
+            }
+        }
+    }
+
+    /// §7.17.6: samples as they are to be seen by the filters. `more`: there is another strip after this one.
     fn take(
         &mut self,
-        (plane, kept): (&Plane, &Kept),
+        (rows, kept): (&Rows<'_>, &Kept),
         (left, wide, step): (usize, usize, usize),
-        (top, strip, end, high): (usize, usize, usize, usize),
+        (strip, more): (usize, bool),
     ) {
         let last = wide.wrapping_sub(1);
         let before = self.last == left.checked_sub(step) && left > 0;
@@ -211,12 +258,12 @@ impl Part {
         for (i, row) in self.all.iter_mut().enumerate().take(self.high.wrapping_add(AROUND * 2)) {
             // Which row it is, no more than two before the strip or after it, and in the picture.
             let own = if i < AROUND {
-                if top == 0 {
+                if strip == 0 {
                     None
                 } else {
                     Some(strip.wrapping_sub(1).wrapping_mul(4).wrapping_add(i.saturating_sub(1)))
                 }
-            } else if i >= self.high.wrapping_add(AROUND) && end < high {
+            } else if i >= self.high.wrapping_add(AROUND) && more {
                 let far = i.wrapping_sub(self.high).wrapping_sub(AROUND).min(1);
                 Some(strip.wrapping_mul(4).wrapping_add(2).wrapping_add(far))
             } else {
@@ -225,9 +272,8 @@ impl Part {
             let from = if let Some(which) = own {
                 kept.row(which)
             } else {
-                let y =
-                    top.wrapping_add(i).saturating_sub(AROUND).max(top).min(end.wrapping_sub(1));
-                plane.samples.get(y.wrapping_mul(plane.stride)..).unwrap_or_default()
+                let y = i.saturating_sub(AROUND).min(self.high.wrapping_sub(1));
+                rows.samples.get(y.wrapping_mul(rows.stride)..).unwrap_or_default()
             };
             if before && let Some((first, rest)) = row.split_at_mut_checked(step) {
                 // (Its last three are the first three of this one.)
@@ -248,13 +294,7 @@ impl Part {
     }
 
     /// §7.17.4.
-    fn wiener(
-        &mut self,
-        plane: &mut Plane,
-        (x, y): (usize, usize),
-        [down, across]: [[i8; 3]; 2],
-        depth: u8,
-    ) {
+    fn wiener(&mut self, rows: &mut Rows<'_>, x: usize, [down, across]: [[i8; 3]; 2], depth: u8) {
         let taps = |own: [i8; 3]| {
             let [a, b, c] = own.map(i16::from);
             let middle = 128i16.wrapping_sub(a.wrapping_add(b).wrapping_add(c).wrapping_mul(2));
@@ -271,8 +311,8 @@ impl Part {
             .wrapping_sub(1)
             .wrapping_sub(offset);
         let white = 1i32.wrapping_shl(depth).wrapping_sub(1);
-        let rows = self.high.wrapping_add(AROUND * 2);
-        for (line, row) in self.rows.iter_mut().zip(&self.all).take(rows) {
+        let high = self.high.wrapping_add(AROUND * 2);
+        for (line, row) in self.rows.iter_mut().zip(&self.all).take(high) {
             let mut sums = [1i32.wrapping_shl(first) / 2; WIDE];
             for (j, much) in (0..7usize).zip(across) {
                 if let Some(own) = row.get(j..).and_then(<[i16]>::first_chunk) {
@@ -284,7 +324,7 @@ impl Part {
                 *slot = i16::try_from(v).unwrap_or(0);
             }
         }
-        for (row, own) in plane.rows(x, y, self.wide).zip(self.rows.windows(7)).take(self.high) {
+        for (row, own) in rows.from(x, self.wide).zip(self.rows.windows(7)).take(self.high) {
             let mut sums = [1i32.wrapping_shl(second) / 2; WIDE];
             for (line, much) in own.iter().zip(down) {
                 add_line(&mut sums, line, much);
@@ -296,13 +336,7 @@ impl Part {
     }
 
     /// §7.17.2.
-    fn guided(
-        &mut self,
-        plane: &mut Plane,
-        place: (usize, usize),
-        (set, much): (u8, [i8; 2]),
-        depth: u8,
-    ) {
+    fn guided(&mut self, rows: &mut Rows<'_>, x: usize, (set, much): (u8, [i8; 2]), depth: u8) {
         let [first, first_strength, second, second_strength] = at::<[u16; 4]>(&SGR_PARAMS, set);
         if first > 0 {
             self.boxes(0, (first.into(), first_strength.into(), true), depth);
@@ -314,7 +348,7 @@ impl Part {
         let [w0, w1] = much.map(i32::from);
         let w2 = 128i32.wrapping_sub(w0).wrapping_sub(w1);
         let white = 1i32.wrapping_shl(depth.into()).wrapping_sub(1);
-        let rows = plane.rows(place.0, place.1, self.wide).zip(one.iter().zip(two.iter()));
+        let rows = rows.from(x, self.wide).zip(one.iter().zip(two.iter()));
         for (row, (one, two)) in rows.take(self.high) {
             for ((slot, &one), &two) in row.iter_mut().zip(one).zip(two) {
                 let own = i32::from(*slot).wrapping_shl(4);

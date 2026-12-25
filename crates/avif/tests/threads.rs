@@ -1,5 +1,5 @@
 //! Reading on threads (the `threads` feature) gives exactly what reading on one gives: the same pictures or errors, the same
-//! said to be missing and the same work, for grids of all kinds, damaged ones included, whatever the limits.
+//! said to be missing and the same work, for grids of all kinds and for films, damaged ones included, whatever the limits.
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
@@ -10,7 +10,9 @@ mod build;
 mod enc;
 
 use build::{Item, file, frame};
-use paranoid_avif::{Error, Image, Limits, Way, decode_metered, decode_metered_threads};
+use paranoid_avif::{
+    Error, Frame, Frames, Image, Limits, Way, decode_metered, decode_metered_threads,
+};
 use std::num::NonZeroUsize;
 
 fn av1(data: &[u8]) -> Item {
@@ -90,5 +92,50 @@ fn threads_leave_the_same_out() {
         };
         let data = file(&[grid, av1(&one), av1(b"nothing"), av1(&other)], 1);
         let _found = agrees(&format!("{cells:?}"), &data, Limits::default());
+    }
+}
+
+/// All that comes of a film, and the work after each picture.
+fn shown(data: &[u8], limits: Limits, threads: usize) -> Vec<(Result<Option<Frame>, Error>, u64)> {
+    let frames = Frames::new(data, Way::Stored, limits).unwrap();
+    let mut frames = frames.on_threads(NonZeroUsize::new(threads).unwrap());
+    let mut all = Vec::new();
+    // (After an error there may be more, and after the last there is none.)
+    while all.last().is_none_or(|(own, _)| *own != Ok(None)) {
+        let own = frames.next_frame();
+        all.push((own, frames.spent()));
+    }
+    all
+}
+
+#[test]
+fn films_are_the_same() {
+    let limits = Limits::default();
+    for (kind, size, depth, more) in [
+        ("420jpeg", (260, 256), 8, "--cicp 1/13/6 -r full"),
+        ("444alpha", (200, 180), 8, "--cicp 1/13/6 -r full --tilecolslog2 1"),
+    ] {
+        let film = enc::film(kind, size, depth, more, 5);
+        let alone = shown(&film, limits, 1);
+        assert_eq!(alone.iter().filter(|(own, _)| matches!(own, Ok(Some(_)))).count(), 5);
+        let work = alone[4].1;
+        let mut damaged = film.clone();
+        // (In what the first picture has, of which the others are made.)
+        let at = film.len() - film.len() * 3 / 4;
+        damaged[at] ^= 0x55;
+        for (name, data, max_work) in [
+            ("whole", &film[..], limits.max_work),
+            ("cut short", &film[..film.len() * 3 / 4], limits.max_work),
+            ("damaged", &damaged[..], limits.max_work),
+            ("half of the work", &film[..], work / 2),
+            ("all of the work but one", &film[..], work - 1),
+        ] {
+            let limits = Limits { max_work, ..limits };
+            let alone = shown(data, limits, 1);
+            for threads in [2, 5] {
+                let found = shown(data, limits, threads);
+                assert!(found == alone, "{kind} {name} on {threads} threads");
+            }
+        }
     }
 }

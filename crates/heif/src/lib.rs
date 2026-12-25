@@ -67,7 +67,7 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Truncated => f.write_str("the file of pictures data is truncated"),
+            Self::Truncated => f.write_str("the file of pictures is truncated"),
             Self::Unsupported(what) => write!(f, "unsupported file of pictures: {what}"),
             Self::Corrupt(what) => write!(f, "corrupt file of pictures: {what}"),
             Self::TooLarge { width, height } => {
@@ -227,10 +227,16 @@ impl<'w> Meter<'w> {
         Self { spent, limits, threads }
     }
 
-    /// One that goes on from what was spent before, for one thread.
+    /// One that goes on from what was spent before.
     #[must_use]
-    pub fn from(spent: &'w mut u64, limits: Limits) -> Self {
-        Self { spent, limits, threads: 1 }
+    pub fn from(spent: &'w mut u64, limits: Limits, threads: usize) -> Self {
+        Self { spent, limits, threads }
+    }
+
+    /// For how many threads it is.
+    #[must_use]
+    pub fn threads(&self) -> usize {
+        self.threads
     }
 
     /// Pays for work that is about to be done.
@@ -523,4 +529,51 @@ impl Found {
 fn apart(v: i32, alpha: i32) -> i32 {
     let whole = i64::from(v.max(0)).wrapping_mul(ONE.into()).checked_div(alpha.into()).unwrap_or(0);
     i32::try_from(whole).unwrap_or(ONE).min(ONE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Error, Limits, Meter, ONE, share};
+
+    #[test]
+    fn a_share_is_from_none_to_all() {
+        for (v, wanted) in [(0, 0.0), (ONE, 1.0), (ONE / 4 + 1, 0.25), (-5, 0.0), (i32::MAX, 1.0)] {
+            assert!((share(v) - wanted).abs() < 1e-6, "{v}: {}", share(v));
+        }
+    }
+
+    #[test]
+    fn a_picture_is_as_large_as_it_may_be_and_no_larger() {
+        let limits = Limits { max_side: 10, max_pixels: 60, ..Limits::default() };
+        let mut spent = 0;
+        let meter = Meter::from(&mut spent, limits, 1);
+        for (width, height, may) in [
+            (10, 6, true),
+            (6, 10, true),
+            (10, 7, false),
+            (8, 8, false),
+            (11, 1, false),
+            (1, 11, false),
+        ] {
+            let wanted = if may { Ok(()) } else { Err(Error::TooLarge { width, height }) };
+            assert_eq!(meter.allow(width, height), wanted);
+        }
+    }
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        for (error, wanted) in [
+            (Error::Truncated, "the file of pictures is truncated"),
+            (Error::Unsupported("x"), "unsupported file of pictures: x"),
+            (Error::Corrupt("x"), "corrupt file of pictures: x"),
+            (
+                Error::TooLarge { width: 7, height: 8 },
+                "a 7×8 file of pictures is larger than the limits allow",
+            ),
+            (Error::WorkLimit, "the file of pictures needs more work than the limits allow"),
+            (Error::OutOfMemory, "no memory for the file of pictures"),
+        ] {
+            assert_eq!(error.to_string(), wanted);
+        }
+    }
 }

@@ -298,7 +298,7 @@ fn finish(
             *slot = Some(Kept::new(plane, (plane.wide, high), u32::from(number > 0 && halved.1))?);
         }
     }
-    lines::filter(frame, map, planes, halved, depth)?;
+    lines::filter(frame, map, planes, (halved, depth), threads)?;
     for (number, (plane, kept)) in (0..3).zip(planes.iter_mut().zip(&mut kept)) {
         if plane.samples.is_empty() {
             continue;
@@ -314,12 +314,13 @@ fn finish(
                 mend::stretched((&plane.samples, plane.stride), high, (from, last, wide), depth)?;
             *plane = Plane { samples, stride: wide, before: 0, wide, high };
         }
-        if let Some(kept) = kept {
-            let halved = u32::from(number > 0 && halved.1);
-            mend::mend(frame, map, (plane, number), kept, ((wide, high), halved), depth)?;
-        }
     }
-    Ok(())
+    let all = (0..3).zip(planes.iter_mut().zip(&kept)).filter_map(|(number, (plane, kept))| {
+        let size = shown((frame.full_width, frame.size.1), format, number);
+        let halved = u32::from(number > 0 && halved.1);
+        Some((plane, mend::Whole { number, kept: kept.as_ref()?, size, halved }))
+    });
+    mend::mend(frame, map, all, depth, threads)
 }
 
 /// What is done to a frame only where it is shown (§7.18.3).

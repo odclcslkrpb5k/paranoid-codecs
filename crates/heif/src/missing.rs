@@ -58,3 +58,30 @@ impl Missing {
         self.add(Self::LEFT_OUT, so);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Error, Missing};
+
+    #[test]
+    fn what_is_missing_is_added_up() {
+        let mut all = Missing::default();
+        assert!(all.is_nothing());
+        for (why, wanted) in [
+            (Error::WorkLimit, (false, true, false)),
+            (Error::Truncated, (true, true, false)),
+            (Error::Unsupported(""), (true, true, true)),
+        ] {
+            let mut own = Missing::default();
+            own.unread(why);
+            assert!(!own.is_nothing());
+            all.join(own);
+            all.join(Missing::default());
+            assert_eq!((all.damaged, all.limited, all.left_out), wanted);
+        }
+        let mut own = Missing::default();
+        own.damage(false);
+        own.leave_out(false);
+        assert!(own.is_nothing());
+    }
+}

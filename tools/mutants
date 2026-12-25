@@ -49,7 +49,9 @@ rm -rf .cache/mutants
 # failure of the run. A run that produced no outcomes is a failure.
 # --gitignore: each of the -j copies would otherwise carry .cache (corpora, renders, build
 # output: tens of GB), enough to fill the disk.
-cargo mutants "${args[@]}" "${options[@]}" --gitignore=true -j 3 --test-tool=nextest --timeout-multiplier 3 --output .cache/mutants || true
+# Ten times what the tests take by themselves: here they run beside two other copies and whatever else the machine
+# does. With three times, 33 of 34 "timeouts" of 2026-12-25 ended when they were given more time, and tell nothing.
+cargo mutants "${args[@]}" "${options[@]}" --gitignore=true -j 3 --test-tool=nextest --timeout-multiplier 10 --output .cache/mutants || true
 out=.cache/mutants/mutants.out
 [[ -s "$out/outcomes.json" ]] || { printf 'mutants: the run produced no outcomes\n' >&2; exit 1; }
 printf 'mutants: %s caught, %s missed, %s timeouts, %s unviable (see %s/missed.txt)\n' \

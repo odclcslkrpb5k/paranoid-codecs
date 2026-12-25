@@ -68,6 +68,10 @@ fn alpha_is_found_however_it_is_linked() {
     // One that is smaller is seen as large.
     let found = stored(&with(&small, ALPHA, &[]));
     assert!(found.missing.is_nothing() && found.raster.channels().alpha());
+    let level = stored(&file(&[av1(&small)], 1)).raster;
+    for (own, i) in found.raster.samples().chunks(4).zip(0..) {
+        assert_eq!(own[3], level.samples()[i / 80 * 20 + i % 40 / 2], "{i}");
+    }
     // What is no alpha is left out; and one that cannot be read, which is said.
     let found = stored(&with(&grey, b"\0\0\0\0urn:mpeg:mpegB:cicp:systems:auxiliary:depth\0", &[]));
     assert!(found.missing.is_nothing() && !found.raster.channels().alpha());
@@ -142,6 +146,12 @@ fn a_grid_shows_the_frames_it_has() {
     assert_eq!((found.missing, found.raster.size().width(), info.width), (DAMAGED, 128, 128));
     assert_eq!(corner(&found, 0, 0), own);
     assert!(decode(&with(vec![3, 9], (128, 128), &more[..1]), Limits::default()).is_err());
+    // A limit that is met is told, and not what is wrong with those after it.
+    let data = with(vec![2, 3], (8, 8), &more);
+    let limits = Limits { max_side: 32, ..Limits::default() };
+    let too_large = Error::TooLarge { width: 64, height: 64 };
+    assert_eq!(probe(&data, limits), Err(too_large));
+    assert_eq!(decode(&data, limits), Err(too_large));
 }
 
 #[test]
@@ -263,6 +273,20 @@ fn a_film_is_shown_as_far_as_it_goes() {
     only[at..at + 4].copy_from_slice(b"free");
     assert_eq!(&stored(&only), first);
     assert_eq!(frames(&only), whole);
+    // How large it is to be shown is said of the film, and need not be how large its first picture is.
+    let size = |data: &[u8], max_side: u32| {
+        probe(data, Limits { max_side, ..Limits::default() }).unwrap().film_size
+    };
+    let at = data.windows(4).position(|own| own == b"tkhd").unwrap();
+    let long = u32::from_be_bytes([data[at - 4], data[at - 3], data[at - 2], data[at - 1]]);
+    let end = at - 4 + usize::try_from(long).unwrap();
+    for mut own in [only.clone(), data.clone()] {
+        assert_eq!(size(&own, 100), Some((90, 60)));
+        own[end - 8..end].copy_from_slice(&[0, 120, 255, 255, 0, 80, 0, 0]);
+        assert_eq!((size(&own, 120), size(&own, 119)), (Some((120, 80)), None));
+        own[end - 3] = 0;
+        assert_eq!(size(&own, 120), None);
+    }
     let info = |data: &[u8]| probe(data, Limits::default()).unwrap();
     assert_eq!(info(&only), info(&data));
     // A picture that is no film is one, once.
@@ -379,6 +403,13 @@ fn colours_are_made_srgb() {
     assert_eq!(shown(&own), as_stored);
     assert_eq!(profile(&own, Limits::default()).unwrap(), Some(&b"THE PROFILE"[..]));
     assert_eq!(profile(&plain, Limits::default()), Ok(None));
+    // A look is for what may be brighter than white, and for nothing else.
+    let look = Way::Shown(Look { exposure: 1.0, soft: false });
+    let looked = |data: &[u8]| decode_metered(data, look, Limits::default(), &mut 0).unwrap();
+    for (transfer, bright) in [(8, false), (13, false), (16, true), (18, true)] {
+        let own = with(vec![nclx(9, transfer, 6)]);
+        assert_eq!(looked(&own) != shown(&own), bright, "{transfer}");
+    }
     // Light, and what is shown of it: the same bytes for what is sRGB.
     let (light, missing) = decode_light(&plain, Limits::default()).unwrap();
     let again = light.raster(Look::default()).unwrap();
@@ -481,7 +512,10 @@ fn limits_are_kept() {
     decode_metered(&data, Way::default(), Limits::default(), &mut work).unwrap();
     let with = |max_work| decode(&data, Limits { max_work, ..Limits::default() });
     assert!(with(work).is_ok());
-    assert_eq!(with(work - 1).unwrap_err(), Error::WorkLimit);
+    // (Wherever it ends: alpha that is not paid for is not alpha that cannot be read.)
+    for max_work in [work - 1].into_iter().chain((1..40).map(|part| work * part / 40)) {
+        assert_eq!(with(max_work).unwrap_err(), Error::WorkLimit, "{max_work} of {work}");
+    }
     // A grid that says it is as large as there may be is refused before there is room made for it.
     let grid = Item {
         kind: "grid",

@@ -84,6 +84,10 @@ fn units_may_be_said_once_or_be_with_the_frame() {
     let twice = [all, vec![Vec::new()]].concat();
     let both = Item { data: with_lengths(&twice, 4), ..one.clone() };
     assert_eq!(stored(&file(&[both], 1)), whole);
+    // One more that is cut short: all of the picture is there, but not all of the frame.
+    let cut = Item { data: [&one.data[..], &[0, 0, 0, 9, 1]].concat(), ..one.clone() };
+    let found = stored(&file(&[cut], 1));
+    assert!(found.missing.damaged && found.raster == whole.raster);
     // Said nowhere.
     let nowhere = Item { said: Vec::new(), ..one };
     assert!(matches!(decode(&file(&[nowhere], 1), Limits::default()), Err(Error::Corrupt(_))));

@@ -472,3 +472,30 @@ impl<'a> Document<'a> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Keep, Space, space, ways};
+
+    #[test]
+    fn a_layer_is_put_as_its_mode_is_unless_it_says_how() {
+        // Those from before 2.10 are all in colours as they are stored; the same modes of today are put together in light.
+        for mode in 3..=22 {
+            assert_eq!(ways(mode), (Space::Seen, Space::Seen, Keep::Under), "{mode}");
+        }
+        assert_eq!(ways(23), (Space::Seen, Space::Linear, Keep::Under));
+        // (Less than nothing is what GIMP chose by itself.)
+        for (said, wanted) in [
+            (None, Space::Linear),
+            (Some(0), Space::Linear),
+            (Some(2), Space::Seen),
+            (Some(-2), Space::Seen),
+            (Some(3), Space::Lab),
+            (Some(4), Space::Seen),
+            (Some(5), Space::Linear),
+        ] {
+            assert_eq!(space(said, Space::Linear), wanted, "{said:?}");
+        }
+        assert_eq!(space(Some(-1), Space::Lab), Space::Linear);
+    }
+}

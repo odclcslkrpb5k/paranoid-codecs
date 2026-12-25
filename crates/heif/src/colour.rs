@@ -299,3 +299,92 @@ impl Lamp {
         own
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Colours;
+    use paranoid_pixels::Primaries;
+
+    fn with(primaries: u8, transfer: u8) -> Colours {
+        Colours { primaries, transfer, matrix: 6, full: true }
+    }
+
+    #[test]
+    fn colours_are_those_of_the_standard() {
+        // ITU-T H.273, table 2, in its order: green, blue, red, white.
+        let (day, old) = ([0.3127, 0.329], [0.31, 0.316]);
+        for (names, green, blue, red, white) in [
+            (&[4][..], [0.21, 0.71], [0.14, 0.08], [0.67, 0.33], old),
+            (&[5], [0.29, 0.6], [0.15, 0.06], [0.64, 0.33], day),
+            (&[6, 7], [0.31, 0.595], [0.155, 0.07], [0.63, 0.34], day),
+            (&[8], [0.243, 0.692], [0.145, 0.049], [0.681, 0.319], old),
+            (&[9], [0.17, 0.797], [0.131, 0.046], [0.708, 0.292], day),
+            (&[10], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [0.333_333_34, 0.333_333_34]),
+            (&[11], [0.265, 0.69], [0.15, 0.06], [0.68, 0.32], [0.314, 0.351]),
+            (&[12], [0.265, 0.69], [0.15, 0.06], [0.68, 0.32], day),
+            (&[22], [0.295, 0.605], [0.155, 0.077], [0.63, 0.34], day),
+            // (sRGB's, and all that say nothing known.)
+            (&[1, 0, 2, 3, 13, 21, 23, 255], [0.3, 0.6], [0.15, 0.06], [0.64, 0.33], day),
+        ] {
+            for &name in names {
+                assert_eq!(
+                    with(name, 13).primaries(),
+                    Primaries([red, green, blue, white]),
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn light_is_that_of_the_standard() {
+        // Worked out from the formulas of H.273, table 3, apart from this code. White of a page is 203 candelas for PQ, and
+        // 48 of the 52.37 there are for 17.
+        for (transfer, stored, light) in [
+            (4, 0.5, 0.217_638),
+            (5, 0.5, 0.143_587),
+            (8, 0.5, 0.5),
+            (9, 0.0, 0.0),
+            (9, 0.5, 0.1),
+            (10, 0.0, 0.0),
+            (10, 0.5, 0.056_234),
+            (13, 0.5, 0.214_041),
+            (16, 0.0, 0.0),
+            (16, 0.5, 0.454_412),
+            (16, 1.0, 49.261_08),
+            (17, 0.5, 0.179_954),
+            (18, 0.25, 0.020_833),
+            (18, 0.5, 0.083_333),
+            (18, 0.75, 0.264_963),
+            (18, 1.0, 1.0),
+        ] {
+            let found = with(9, transfer).light(stored);
+            assert!(
+                (found - light).abs() <= light * 1e-4,
+                "{transfer}: {stored} is {found}, not {light}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_lamp_makes_light_of_all_three() {
+        // White is white whatever it is made with. HLG's is 1000 candelas a square metre, where that of a page is 203, and
+        // what is darker is made darker still (BT.2100: by the fifth root of how bright it is).
+        for (own, stored, light) in [
+            (with(9, 8), crate::ONE, 1.0),
+            (with(1, 8), crate::ONE / 2, 0.5),
+            (with(9, 18), crate::ONE, 4.926_108),
+            (with(1, 18), crate::ONE / 2, 0.249_738),
+        ] {
+            for found in super::Lamp::new(own).unwrap().light([stored; 3]) {
+                assert!((found - light).abs() < 2e-3 * light, "{own:?}: {found}, not {light}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_two_ways_have_light_brighter_than_white() {
+        let bright: Vec<u8> = (0..=255).filter(|&own| with(9, own).is_bright()).collect();
+        assert_eq!(bright, [16, 18]);
+    }
+}

@@ -443,3 +443,31 @@ impl Noise {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{LITTLE, ratio, today};
+
+    #[test]
+    fn a_ratio_has_bounds() {
+        for (a, b, wanted) in [
+            (1.0, 4.0, 0.25),
+            (1.0, 0.0, 1.0 / LITTLE),
+            (-1.0, 0.0, -1.0 / LITTLE),
+            (1.0, LITTLE / 8.0, 1.0 / LITTLE),
+            (0.0, 0.0, 0.0),
+        ] {
+            assert!((ratio(a, b) - wanted).abs() <= wanted.abs() * 1e-6, "{a} by {b}");
+        }
+    }
+
+    #[test]
+    fn old_modes_are_today_s() {
+        // (By their names. Overlay was soft light, as it is said above.)
+        for (old, new) in
+            [(3, 30), (4, 31), (5, 45), (6, 32), (7, 33), (8, 34), (15, 41), (19, 45), (21, 47)]
+        {
+            assert_eq!(today(old), new, "{old}");
+        }
+    }
+}

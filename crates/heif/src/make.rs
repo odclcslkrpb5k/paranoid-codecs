@@ -347,6 +347,39 @@ fn copy(to: &mut Layer, from: &Layer, (x, y): (usize, usize)) {
 
 #[cfg(test)]
 mod tests {
+    use crate::{Colours, Format, Layer, Limits, Meter, Picture};
+
+    #[test]
+    fn a_grid_has_a_size() {
+        let size = |data| super::grid(data).map(|own| (own.across, own.down, own.size));
+        assert_eq!(size(b"\0\0\x01\x02\0\x05\0\x01"), Some((3, 2, (5, 1))));
+        assert_eq!(size(b"\0\x01\0\0\0\0\0\x01\0\x01\0\0"), Some((1, 1, (1, 0x1_0000))));
+        for none in [&b"\0\0\0\0\0\0\0\x01"[..], b"\0\0\0\0\0\x01\0\0", b"\0\0\0\0\0\x01"] {
+            assert_eq!(size(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn a_smaller_layer_is_made_as_large_as_the_others() {
+        let colours = Colours { primaries: 1, transfer: 13, matrix: 6, full: true };
+        let format = Format { depth: 8, grey: true, halved: (false, false), colours };
+        let planes = vec![Layer { width: 2, height: 1, samples: vec![7, 9] }];
+        let own = Picture { width: 2, height: 1, format, planes, complete: true, more: None };
+        for (size, wanted) in [
+            ((4, 2), &[7, 7, 9, 9, 7, 7, 9, 9][..]),
+            ((3, 2), &[7, 7, 9, 7, 7, 9]),
+            // (One that is as wide or as high is no smaller layer of it.)
+            ((2, 2), &[7, 9]),
+            ((4, 1), &[7, 9]),
+            ((1, 1), &[7, 9]),
+        ] {
+            let mut spent = 0;
+            let mut meter = Meter::new(&mut spent, Limits::default(), 1);
+            let found = super::stretched(own.clone(), size, &mut meter).unwrap();
+            assert_eq!(found.planes[0].samples, wanted, "{size:?}");
+        }
+    }
+
     #[test]
     fn no_thread_is_begun_for_each_of_many_frames() {
         // (It shows in no picture, only in how long a file of nothing takes.)

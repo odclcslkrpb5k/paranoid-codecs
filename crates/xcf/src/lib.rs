@@ -223,3 +223,22 @@ fn picture(data: &[u8], limits: Limits, meter: &mut Meter, threads: usize) -> Re
     let raster = Raster::new(size, Channels::RGBA, samples).map_err(|_e| Error::OutOfMemory)?;
     Ok(Image { raster, missing })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Error;
+
+    #[test]
+    fn errors_say_what_is_wrong() {
+        for (error, wanted) in [
+            (Error::Truncated, "the XCF data is truncated"),
+            (Error::Unsupported("x"), "unsupported XCF: x"),
+            (Error::Corrupt("x"), "corrupt XCF: x"),
+            (Error::TooLarge { width: 7, height: 8 }, "a 7×8 XCF is larger than the limits allow"),
+            (Error::WorkLimit, "the XCF needs more work than the limits allow"),
+            (Error::OutOfMemory, "no memory for the XCF"),
+        ] {
+            assert_eq!(error.to_string(), wanted);
+        }
+    }
+}

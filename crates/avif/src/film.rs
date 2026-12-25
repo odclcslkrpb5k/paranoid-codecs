@@ -38,8 +38,10 @@ pub(crate) struct Track<'a> {
     /// How many ticks a second has.
     clock: u32,
     /// How often it plays: 0 is for ever.
-    pub(crate) plays: u32,
+    plays: u32,
     pub(crate) said: Said<'a>,
+    /// How large its pictures are to be shown, if it says so.
+    size: Option<(u32, u32)>,
     /// How many samples there are, how long each is if all are the same, and else a table of that.
     count: u32,
     each: u32,
@@ -49,6 +51,13 @@ pub(crate) struct Track<'a> {
     wide: usize,
     in_parts: &'a [u8],
     times: &'a [u8],
+}
+
+/// What is said of a film.
+#[derive(Clone, Copy)]
+pub(crate) struct Film {
+    pub(crate) plays: u32,
+    pub(crate) size: Option<(u32, u32)>,
 }
 
 /// A table's row of so many numbers of four bytes.
@@ -97,6 +106,12 @@ impl<'a> Track<'a> {
         Ok(Some((found, None)))
     }
 
+    /// What there is to say of it as a film; its size only if the limits allow a picture of that.
+    pub(crate) fn film(&self, meter: &Meter<'_>) -> Film {
+        let size = self.size.filter(|own| meter.allow(own.0, own.1).is_ok());
+        Film { plays: self.plays, size }
+    }
+
     /// `None`: it has no AV1 frames.
     fn read(data: &'a [u8], meter: &mut Meter<'_>) -> Result<Option<Self>, Error> {
         let media = inside(data, *b"mdia", meter)?;
@@ -136,6 +151,11 @@ impl<'a> Track<'a> {
         let _reserved = head.take(4);
         let ticks = head.number(long).unwrap_or(0);
         let for_ever = u64::MAX.wrapping_shr(if long == 8 { 0 } else { 32 });
+        // (After what is of no use here: layers, sound, and how it is turned.)
+        let _more = head.take(52);
+        // Pixels, with 16 bits after the point.
+        let mut side = || head.small(4).map(|own| own.wrapping_shr(16)).filter(|own| *own > 0);
+        own.size = side().zip(side());
         let edits = inside(inside(data, *b"edts", meter)?, *b"elst", meter)?;
         own.plays = plays(edits, Some(ticks).filter(|own| *own != for_ever)).unwrap_or(0);
         let mut head = Bytes(inside(media, *b"mdhd", meter)?);
@@ -258,6 +278,18 @@ struct Came {
     whole: bool,
 }
 
+/// The same, on up to so many threads; without the feature on one.
+fn on_threads(decoder: Decoder, threads: usize) -> Decoder {
+    #[cfg(feature = "threads")]
+    let decoder = match std::num::NonZeroUsize::new(threads) {
+        Some(threads) => decoder.on_threads(threads),
+        None => decoder,
+    };
+    #[cfg(not(feature = "threads"))]
+    let _: usize = threads;
+    decoder
+}
+
 /// What reads the pictures of one track.
 #[derive(Debug)]
 struct Own {
@@ -267,7 +299,8 @@ struct Own {
 
 impl Own {
     fn new(meter: &Meter<'_>) -> Self {
-        Self { place: Place::default(), decoder: Decoder::new(as_av1(meter.frame_limits())) }
+        let decoder = Decoder::new(as_av1(meter.frame_limits()));
+        Self { place: Place::default(), decoder: on_threads(decoder, meter.threads()) }
     }
 
     /// The next picture; `None` after the last.
@@ -306,6 +339,13 @@ pub(crate) type Shown = (Result<Found, Error>, u32);
 impl Reel {
     pub(crate) fn new(meter: &Meter<'_>) -> Self {
         Self { colours: Own::new(meter), alpha: Own::new(meter) }
+    }
+
+    /// The same, on up to so many threads from now on.
+    #[cfg(feature = "threads")]
+    pub(crate) fn on_threads(self, threads: usize) -> Self {
+        let on = |own: Own| Own { decoder: on_threads(own.decoder, threads), ..own };
+        Self { colours: on(self.colours), alpha: on(self.alpha) }
     }
 
     /// The next picture; `None` after the last there is. An error is one after which there are no more.
@@ -395,4 +435,23 @@ pub(crate) fn count(whole: &[u8], meter: &mut Meter<'_>) -> Result<u32, Error> {
         }
     }
     Ok(place.sample)
+}
+
+#[cfg(all(test, feature = "threads"))]
+mod tests {
+    use super::{Meter, Reel};
+
+    #[test]
+    fn threads_reach_what_reads_a_film() {
+        // (Did they not, no picture would tell: only how long it takes.)
+        let mut spent = 0;
+        let limits = paranoid_heif::Limits::default();
+        let reel = Reel::new(&Meter::new(&mut spent, limits, 2));
+        for (reel, wanted) in [
+            (format!("{reel:?}"), "threads: 2,"),
+            (format!("{:?}", reel.on_threads(3)), "threads: 3,"),
+        ] {
+            assert_eq!(reel.matches(wanted).count(), 2, "{reel}");
+        }
+    }
 }

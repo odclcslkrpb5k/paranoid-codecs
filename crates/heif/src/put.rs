@@ -99,3 +99,42 @@ impl Put {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Put, Said, side};
+
+    #[test]
+    fn a_side_is_cut_as_is_said() {
+        let less = |v: i32| v.cast_unsigned();
+        for (whole, len, far, wanted) in [
+            (40, [40, 1], [0, 1], Some((0, 40))),
+            (40, [60, 2], [0, 1], Some((5, 30))),
+            (40, [30, 1], [4, 2], Some((7, 30))),
+            (40, [30, 1], [less(-10), 2], Some((0, 30))),
+            (40, [30, 1], [6, 1], None),
+            // (Half a pixel outside is outside, and less than that is not.)
+            (40, [40, 1], [less(-1), 2], None),
+            (40, [40, 1], [less(-1), 3], Some((0, 40))),
+            (40, [0, 1], [0, 1], None),
+            (40, [40, 0], [0, 1], None),
+            (40, [40, 1], [0, 0], None),
+        ] {
+            assert_eq!(side(whole, len, far), wanted, "{len:?} {far:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_done_only_where_nothing_is_said() {
+        let plain = Said::default();
+        let crop = Some([2, 1, 4, 1, 0, 1, 0, 1]);
+        for (said, wanted) in [
+            (plain, true),
+            (Said { turns: 2, ..plain }, false),
+            (Said { mirror: Some(false), ..plain }, false),
+            (Said { crop, ..plain }, false),
+        ] {
+            assert_eq!(Put::new((4, 4), &said).0.is_nothing(), wanted, "{said:?}");
+        }
+    }
+}

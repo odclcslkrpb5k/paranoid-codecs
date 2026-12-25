@@ -7,7 +7,7 @@ use crate::obu::count_of;
 use crate::predict::Plane;
 use crate::sequence::Sequence;
 use crate::tile::{Map, Past, Tile, place_of, size};
-use crate::{blank, many, part};
+use crate::{Error, blank, many, part};
 use std::sync::{Mutex, PoisonError};
 
 /// The most tiles there may be for that: with each goes a list of all squares that are mended in the frame.
@@ -27,6 +27,38 @@ pub(crate) struct Read {
 /// How many threads a frame is worth, of those there may be.
 pub(crate) fn worth(frame: &Frame, threads: usize) -> usize {
     threads.min(size(frame.size.0.saturating_mul(frame.size.1) / WORTH))
+}
+
+/// The next of what is left to do, for whoever asks first. (Whoever has it only takes the next, so nobody leaves it broken.)
+pub(crate) fn next<T>(left: &Mutex<impl Iterator<Item = T>>) -> Option<T> {
+    let next = left.lock().unwrap_or_else(PoisonError::into_inner).next();
+    #[cfg(test)]
+    tests::TURNS.fetch_add(next.is_some().into(), std::sync::atomic::Ordering::Relaxed);
+    next
+}
+
+/// Adds one, if there is room.
+pub(crate) fn add<T>(all: &mut Vec<T>, one: T) -> Result<(), Error> {
+    all.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+    all.push(one);
+    Ok(())
+}
+
+/// Room for each of so many threads: at least one, and as many more as there is memory for.
+pub(crate) fn rooms<T>(
+    threads: usize,
+    one: impl Fn() -> Result<T, Error>,
+) -> Result<Vec<T>, Error> {
+    let mut all = Vec::new();
+    add(&mut all, one()?)?;
+    for _ in 1..threads {
+        if one().and_then(|own| add(&mut all, own)).is_err() {
+            break;
+        }
+        #[cfg(test)]
+        tests::MORE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    Ok(all)
 }
 
 /// Reads what tiles it can. One that is not read is to be read in its turn, which also says why it cannot be.
@@ -49,10 +81,7 @@ pub(crate) fn tiles(
     let left = Mutex::new((0..usize::MAX).zip(tiles).zip(&mut read.whole));
     let to = Mutex::new((map, planes, &mut read.codes));
     crate::parallel::run(&mut jobs, |()| {
-        loop {
-            // (Whoever has it only takes the next.)
-            let next = left.lock().unwrap_or_else(PoisonError::into_inner).next();
-            let Some(((number, data), slot)) = next else { break };
+        while let Some(((number, data), slot)) = next(&left) {
             if data.is_empty() {
                 continue;
             }
@@ -94,6 +123,10 @@ mod tests {
     /// How many tiles were read apart.
     pub(super) static READ: AtomicUsize = AtomicUsize::new(0);
 
+    /// How many turns there were, at whatever; and how many rooms for more threads than one.
+    pub(super) static TURNS: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static MORE: AtomicUsize = AtomicUsize::new(0);
+
     /// A grey picture of 256 by 256 in four tiles, by `aomenc`.
     #[cfg(feature = "threads")]
     const FLAT: [u8; 69] = [
@@ -105,7 +138,7 @@ mod tests {
 
     #[cfg(feature = "threads")]
     #[test]
-    fn tiles_are_read_apart() {
+    fn threads_have_all_there_is_to_do() {
         // (Were they not, no picture would tell: each would be read in its turn.)
         let (limits, choice) = (crate::Limits::default(), crate::Choice::default());
         for (threads, read) in [(1, 0), (2, 4)] {
@@ -114,6 +147,18 @@ mod tests {
             let found = crate::decode_choice_threads(&FLAT, choice, limits, &mut 0, threads);
             assert!(found.is_ok_and(|own| own.complete));
             assert_eq!(READ.load(Ordering::Relaxed).wrapping_sub(before), read);
+        }
+        // Of a frame in one tile, grey too, all filters: edges in 2 strips of 128 rows, and in 1 of 256 columns for each
+        // plane (those of colours have nothing in them); lines in 4 of 64 rows; and it is mended in 5, as the first is 8 rows
+        // less high. On one thread edges take no turn, and lines one.
+        let data = include_bytes!("../tests/filtered.bin");
+        for (threads, turns, more) in [(1, 6, 0), (2, 14, 2)] {
+            let threads = std::num::NonZeroUsize::new(threads).unwrap();
+            let before = (TURNS.load(Ordering::Relaxed), MORE.load(Ordering::Relaxed));
+            let found = crate::decode_choice_threads(data, choice, limits, &mut 0, threads);
+            assert!(found.is_ok_and(|own| own.complete));
+            assert_eq!(TURNS.load(Ordering::Relaxed).wrapping_sub(before.0), turns);
+            assert_eq!(MORE.load(Ordering::Relaxed).wrapping_sub(before.1), more);
         }
     }
 }

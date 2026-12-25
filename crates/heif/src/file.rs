@@ -379,3 +379,122 @@ fn is_picture<C: Codec>(kind: [u8; 4]) -> bool {
 pub fn length(data: &[u8]) -> u64 {
     u64::try_from(data.len()).unwrap_or(u64::MAX)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{File, check_begin};
+    use crate::{Error, Limits, Meter};
+
+    const EMPTY: File<'_> = File {
+        whole: b"0123456789",
+        places: &[],
+        items: &[],
+        links: &[],
+        properties: &[],
+        owners: &[],
+        near: b"abcdef",
+        main: 0,
+        other: false,
+    };
+
+    fn with<T>(ask: impl FnOnce(&mut Meter<'_>) -> T) -> T {
+        ask(&mut Meter::new(&mut 0, Limits::default(), 1))
+    }
+
+    #[test]
+    fn a_file_begins_with_one_of_four_boxes() {
+        for whole in [&b"\0\0\0\x18ftypavif"[..], b"\0\0\0\x08meta", b"\0\0\0\x08free", b"1234skip"]
+        {
+            assert_eq!(check_begin(whole), Ok(()));
+        }
+        // (Of less than 8 bytes it is not known, unless they are wrong already.)
+        for whole in [&b""[..], b"\0\0\0", b"\0\0\0\x18f", b"\0\0\0\x18fty"] {
+            assert_eq!(check_begin(whole), Err(Error::Truncated), "{whole:?}");
+        }
+        for whole in
+            [&b"\0\0\0\x18fta"[..], b"\0\0\0\x18x", b"\0\0\0\x18mdat", b"\0\0\0\x18ftyq1234"]
+        {
+            let wanted = Err(Error::Corrupt("no box a file begins with"));
+            assert_eq!(check_begin(whole), wanted, "{whole:?}");
+        }
+    }
+
+    #[test]
+    fn items_may_have_long_numbers() {
+        // Of a list of the second kind, whose count has 4 bytes: an item with a number of 2, one of 4, and one of no kind.
+        let items = b"\x01\0\0\0\0\0\0\x03\
+            \0\0\0\x14infe\x02\0\0\0\0\x07\0\0one \
+            \0\0\0\x16infe\x03\0\0\0\0\x01\0\x07\0\0two \
+            \0\0\0\x14infe\x01\0\0\0\0\x09\0\0four";
+        let file = File { items, ..EMPTY };
+        for (id, wanted) in [(7, Some(*b"one ")), (0x1_0007, Some(*b"two ")), (9, None)] {
+            assert_eq!(with(|meter| file.kind(id, meter)), Ok(wanted), "{id}");
+        }
+    }
+
+    #[test]
+    fn data_is_where_it_is_said_to_be() {
+        // Places of one byte, lengths of one, and so is what is added. The kinds: 0 has numbers of 2 bytes for items; 1 says
+        // too where to look; 2 has numbers of 4 bytes.
+        let first = &b"\0\0\0\0\x11\x10\0\x03\
+            \0\x01\0\0\x02\0\x02\x01\x02\x04\x03\
+            \0\x02\0\x01\0\0\x01\x01\x02\
+            \0\x03\0\0\0\0\x02\x08\x05\x01\x01"[..];
+        let second = b"\x01\0\0\0\x11\x10\0\x03\
+            \0\x01\0\x01\0\0\x01\0\x01\x01\x02\
+            \0\x02\0\x02\0\0\0\0\x01\x01\x02\
+            \0\x03\0\0\0\0\0\0\x01\x01\0";
+        let third = b"\x02\0\0\0\x11\0\0\0\0\x01\0\x01\0\x07\0\x01\0\0\0\x01\x01\x02";
+        for (places, id, wanted) in [
+            (first, 1, (&b"34678"[..], true)),
+            // (In another file.)
+            (first, 2, (b"", false)),
+            // (The first of its parts is cut short, the second is all there.)
+            (first, 3, (b"891", false)),
+            (first, 4, (b"", false)),
+            (second, 1, (b"cd", true)),
+            // (In another item.)
+            (second, 2, (b"", false)),
+            // (Of no length is all there is.)
+            (second, 3, (b"123456789", true)),
+            (third, 0x1_0007, (b"bc", true)),
+        ] {
+            let file = File { places, ..EMPTY };
+            let (data, whole) = with(|meter| file.data(id, meter)).unwrap();
+            assert_eq!((&data[..], whole), wanted, "item {id} of kind {}", places[0]);
+        }
+    }
+
+    #[test]
+    fn only_what_has_to_be_known_is_missed() {
+        // One that is known, and one that is not.
+        let properties = b"\0\0\0\x09irot\x01\0\0\0\x08what";
+        let short =
+            |own: [u8; 2]| [&b"\0\0\0\x12ipma\0\0\0\0\0\0\0\x01\0\x05\x02"[..], &own].concat();
+        let long =
+            [&b"\0\0\0\x14ipma\0\0\0\x01\0\0\0\x01\0\x05\x02"[..], &[0, 1, 0x80, 2]].concat();
+        for (mut owners, unknown) in [
+            (short([1, 2]), false),
+            (short([0x81, 2]), false),
+            (short([1, 0x82]), true),
+            (long, true),
+        ] {
+            let len = u8::try_from(owners.len()).unwrap();
+            owners[3] = len;
+            let file = File { properties, owners: &owners, ..EMPTY };
+            let said = with(|meter| file.said(5, meter)).unwrap();
+            assert_eq!((said.turns, said.unknown), (1, unknown), "{owners:?}");
+        }
+    }
+
+    #[test]
+    fn a_layer_is_one_of_four() {
+        for (own, wanted) in [([0, 0], Some(0)), ([0, 3], Some(3)), ([255, 255], None)] {
+            let mut said = super::Said::default();
+            assert!(said.take(*b"lsel", &own).is_some() && said.layer == wanted, "{own:?}");
+        }
+        for own in [[0, 4], [1, 0]] {
+            assert!(super::Said::default().take(*b"lsel", &own).is_none(), "{own:?}");
+        }
+    }
+}

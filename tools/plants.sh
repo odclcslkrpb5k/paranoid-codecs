@@ -385,6 +385,22 @@ plant_av1_filter_strips_shifted() {
   # Columns filtered in a place of their own begin with the sample after their first.
   sed -i 's/^            let before = part(cols\.0, \*number > 0 \&\& whole\.halved\.0);$/            let before = part(cols.0, *number > 0 \&\& whole.halved.0).saturating_sub(1);/' crates/av1/src/edges.rs
 }
+plant_av1_lines_all_at_once() {
+  # The filter along lines is one turn for all rows, whatever threads there are.
+  sed -i 's/^            Ok(own) if rooms\.len() > 1 => \*slot = own,$/            Ok(own) if rooms.len() > 99 => *slot = own,/' crates/av1/src/lines.rs
+}
+plant_av1_lines_next_to_nothing() {
+  # What comes after a band of rows is taken for the end of the frame.
+  sed -i 's/^                after: at(i, 1),$/                after: \&[],/' crates/av1/src/lines.rs
+}
+plant_av1_mended_on_one() {
+  # There is never room to mend on more than one thread.
+  sed -i 's/^    let mut rooms = rooms(worth(frame, threads), Part::new)?;$/    let mut rooms = rooms(worth(frame, threads).min(1), Part::new)?;/' crates/av1/src/mend.rs
+}
+plant_avif_film_threads_forgotten() {
+  # A film asked for on threads is read on one, and only its colours are made on more.
+  sed -i 's/^        let on = |own: Own| Own { decoder: on_threads(own\.decoder, threads), \.\.own };$/        let on = |own: Own| Own { decoder: on_threads(own.decoder, threads.min(1)), ..own };/' crates/avif/src/film.rs
+}
 plant_avif_threads_never_begun() {
   # There is never room for a thread: all is as it was, and takes as long as with one.
   sed -i 's/^    if !room(others\.len()) {$/    if !room(others.len()) || others.len() < 99 {/' crates/heif/src/parallel.rs

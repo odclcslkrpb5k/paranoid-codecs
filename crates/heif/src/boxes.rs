@@ -59,3 +59,16 @@ impl<'a> Bytes<'a> {
         Some((u8::try_from(all.wrapping_shr(24)).ok()?, all & 0x00FF_FFFF))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Boxes;
+
+    #[test]
+    fn a_box_of_nothing_is_one_too() {
+        let data = b"\0\0\0\x08one \0\0\0\x01two \0\0\0\0\0\0\0\x10\0\0\0\x09thr3!\0\0\0\x07four";
+        let all: Vec<_> = Boxes(data).collect();
+        // (The last says it is shorter than what it says that with.)
+        assert_eq!(all, [(*b"one ", &b""[..]), (*b"two ", b""), (*b"thr3", b"!")]);
+    }
+}
