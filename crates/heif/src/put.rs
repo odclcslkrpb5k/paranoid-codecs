@@ -6,7 +6,7 @@ use crate::{Error, many};
 
 /// A part of a picture, turned and mirrored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Put {
+pub struct Put {
     /// How large the picture is.
     from: (u32, u32),
     /// What is taken of it: where it begins, and how large it is.
@@ -41,7 +41,8 @@ fn side(whole: u32, len: [u32; 2], far: [u32; 2]) -> Option<(u32, u32)> {
 
 impl Put {
     /// As is said of a picture of a size; and whether that can be.
-    pub(crate) fn new(from: (u32, u32), said: &Said<'_>) -> (Self, bool) {
+    #[must_use]
+    pub fn new(from: (u32, u32), said: &Said<'_>) -> (Self, bool) {
         let mut own = Self { from, at: (0, 0), part: from, turns: said.turns, mirror: said.mirror };
         let Some([w, w_by, h, h_by, x, x_by, y, y_by]) = said.crop else { return (own, true) };
         let across = side(from.0, [w, w_by], [x, x_by]);

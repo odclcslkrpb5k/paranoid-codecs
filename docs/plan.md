@@ -44,7 +44,7 @@ given; its consumers run it in sandboxes where those calls are refused.
 **Threads, only when the caller asks (owner, 2026-12-20).** A codec creates no thread unless its
 caller enables the `threads` cargo feature (off by default) and calls a `_threads` entry point.
 Then only `std::thread::scope`, only in `src/parallel.rs` of `crates/jpeg` and, since 2026-12-24,
-`crates/avif` (frames of a grid, and bands of rows; its README says how) (clippy refuses it
+`crates/heif` for AVIF (frames of a grid, and bands of rows; AVIF's README says how) (clippy refuses it
 anywhere else), splitting work that is independent by construction: bands of output rows
 (upsampling, colour conversion) and of a progressive image's blocks (inverse DCTs). And a
 sequential image's output buffer is cleared on one while its scans are read. Entropy
@@ -220,6 +220,11 @@ source is not in the image. Decisions: crates/jxl/README.md.
 HEVC pictures that are made of no others, for HEIC. Held to libde265 1.0.16 (in the image, `libde265-dev`, through
 `tools/reference/hevc.c`) to the last bit, on pictures `x265` makes as the tests run and on streams made by chance from what the
 decoder asks for (`crates/hevc/src/made.rs`). Decisions: crates/hevc/README.md.
+
+### 4.1x paranoid-heif (C14, 2026-12-24)
+
+What AVIF and HEIC have in common: boxes, items, grids, alpha, cuts and turns, colours. Taken out of paranoid-avif. Who uses it brings the
+decoder of the frames. Decisions: crates/heif/README.md.
 
 ### 4.1e paranoid-ccitt (C7, 2026-12-21)
 

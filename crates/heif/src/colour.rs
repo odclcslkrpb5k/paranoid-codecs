@@ -1,7 +1,6 @@
 //! From light and two colours to red, green and blue: as they are stored, or as light.
 
-use crate::{Error, many};
-use paranoid_av1::{Layer, Picture};
+use crate::{Error, Layer, Picture, many};
 use paranoid_pixels::{Primaries, to_light};
 
 /// What the numbers of a picture mean (ITU-T H.273).

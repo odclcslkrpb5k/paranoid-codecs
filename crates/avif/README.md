@@ -1,8 +1,8 @@
 # paranoid-avif
 
 AVIF pictures and films, for untrusted files, held to the Paranoid standard. The crate has no `unsafe` code and no panic sites of its own.
-It charges all work before doing it. It depends on `paranoid-av1`, which reads the frames, and `paranoid-pixels`, both of this
-workspace.
+It charges all work before doing it. It depends on `paranoid-av1`, which reads the frames, and `paranoid-heif`, which reads the boxes and
+makes the picture, both of this workspace.
 
 ```rust
 use paranoid_avif::{Frames, Limits, Look, Way, decode, decode_light, decode_metered, probe, profile};
@@ -39,8 +39,8 @@ or many. It cuts, turns and mirrors a picture as the file says, so an Exif orien
   in browsers. One cut short ends where its data does.
 - **A file with no picture named, or none that can be read,** shows the first item that is one.
 - **Not used:** gain maps, depth, thumbnails, sound, and how a film's track is turned or cut.
-- **Threads only when the caller asks,** as in `paranoid-jpeg`: the `threads` feature is off by default, and only `src/parallel.rs` can
-  make any. So many frames of a grid are read at once, and of every picture so many bands of rows are made RGB. A frame is not
+- **Threads only when the caller asks,** as in `paranoid-jpeg`: the `threads` feature is off by default, and only `src/parallel.rs` of
+  `paranoid-heif` can make any. So many frames of a grid are read at once, and of every picture so many bands of rows are made RGB. A frame is not
   divided. The picture, what is missing and the work reported are those of one thread (`tests/threads.rs`): a frame read before
   its turn is only taken if no limit was met and there is still as much work left as it was, and else read again. All frames held
   at once are no larger than one may be; a file over the limit of work may have cost as many times that as there are threads.

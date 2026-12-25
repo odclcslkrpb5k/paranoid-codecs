@@ -2,7 +2,8 @@
 
 /// The boxes of some data, one after the other: what kind each is and what is in it. One that says it is longer
 /// than there is data has what there is.
-pub(crate) struct Boxes<'a>(pub(crate) &'a [u8]);
+#[derive(Clone, Debug)]
+pub struct Boxes<'a>(pub &'a [u8]);
 
 impl<'a> Iterator for Boxes<'a> {
     type Item = ([u8; 4], &'a [u8]);
@@ -33,27 +34,27 @@ pub(crate) fn first(data: &[u8], kind: [u8; 4]) -> Option<&[u8]> {
 }
 
 /// Bytes that are taken from the front.
-#[derive(Clone, Copy)]
-pub(crate) struct Bytes<'a>(pub(crate) &'a [u8]);
+#[derive(Clone, Copy, Debug)]
+pub struct Bytes<'a>(pub &'a [u8]);
 
 impl<'a> Bytes<'a> {
-    pub(crate) fn take(&mut self, len: usize) -> Option<&'a [u8]> {
+    pub fn take(&mut self, len: usize) -> Option<&'a [u8]> {
         let (own, rest) = self.0.split_at_checked(len)?;
         self.0 = rest;
         Some(own)
     }
 
     /// A number of so many bytes, 8 at most; of none it is 0.
-    pub(crate) fn number(&mut self, len: usize) -> Option<u64> {
+    pub fn number(&mut self, len: usize) -> Option<u64> {
         Some(self.take(len)?.iter().fold(0, |v, &byte| v.wrapping_shl(8) | u64::from(byte)))
     }
 
-    pub(crate) fn small(&mut self, len: usize) -> Option<u32> {
+    pub fn small(&mut self, len: usize) -> Option<u32> {
         u32::try_from(self.number(len)?).ok()
     }
 
     /// The version and the flags many boxes begin with.
-    pub(crate) fn version(&mut self) -> Option<(u8, u32)> {
+    pub fn version(&mut self) -> Option<(u8, u32)> {
         let all = self.small(4)?;
         Some((u8::try_from(all.wrapping_shr(24)).ok()?, all & 0x00FF_FFFF))
     }

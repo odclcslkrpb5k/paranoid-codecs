@@ -18,7 +18,6 @@ places: webp_pixels_unpaid > 2
 places: tiff_missing_strip_unnoticed > 2
 places: font_components_free > 3
 places: jxl_colours_smaller_twice > 3
-places: avif_layers_unasked > 2
 
 # With the first in place, the second's pattern is gone.
 strand: misspelled_lint > lint_without_canary
@@ -81,7 +80,7 @@ inflate_distance_unchecked|tests|a_reference_before_the_start_is_refused
 inflate_limit_ignored|tests|the_limit_stops_output_exactly_there|a_bomb_is_stopped_at_the_limit
 lzw_early_change_flipped|tests|early_change_decides_when_codes_widen
 lzw_bit_order_flipped|tests|gif_decodes_a_tutorials_frame
-threads_outside_their_module|clippy|threads only in src/parallel.rs of jpeg and avif
+threads_outside_their_module|clippy|threads only in src/parallel.rs of jpeg and heif
 alpha_bleeds|tests|a_transparent_pixels_colour_never_bleeds
 png_paeth_tie|tests|Paeth differs at row
 png_key_ignored|tests|samples differ

@@ -3,11 +3,12 @@
 //! As with items nothing is kept of the boxes: they are gone through again for each picture, but where in the tables it
 //! was is.
 
-use crate::boxes::{Boxes, Bytes};
-use crate::file::{ALPHA, FRAME, Said, length};
-use crate::put::Put;
-use crate::{Error, Found, Meter, Missing, colours};
-use paranoid_av1::{Decoder, Picture};
+use crate::frames::{self, FRAME, as_av1};
+use paranoid_av1::Decoder;
+use paranoid_heif::boxes::{Boxes, Bytes};
+use paranoid_heif::{
+    ALPHA, Error, Found, FrameInfo, Meter, Missing, Picture, Put, Said, colours, length,
+};
 
 /// Units of work for each box that is looked at, and each step in a table.
 const STEP_WORK: u64 = 16;
@@ -266,7 +267,7 @@ struct Own {
 
 impl Own {
     fn new(meter: &Meter<'_>) -> Self {
-        Self { place: Place::default(), decoder: Decoder::new(meter.frame_limits()) }
+        Self { place: Place::default(), decoder: Decoder::new(as_av1(meter.frame_limits())) }
     }
 
     /// The next picture; `None` after the last.
@@ -283,8 +284,10 @@ impl Own {
         let own = self.decoder.picture(data);
         meter.spend(self.decoder.spent().saturating_sub(before))?;
         let picture = match own {
-            Ok(own) => own.ok_or(Error::Corrupt("a time at which nothing is shown")),
-            Err(why) => Err(why.into()),
+            Ok(own) => own
+                .ok_or(Error::Corrupt("a time at which nothing is shown"))
+                .and_then(frames::picture),
+            Err(why) => Err(frames::why(why)),
         };
         Ok(Some(Came { picture, ticks: sample.ticks, whole }))
     }
@@ -337,7 +340,7 @@ impl Reel {
         let mut less = |own: &Picture, all: bool| {
             missing.damage(!own.complete || !all);
             if let Some(why) = own.more {
-                missing.unread(why.into());
+                missing.unread(why);
             }
         };
         less(&picture, came.whole);
@@ -368,7 +371,7 @@ pub(crate) struct Begun<'a> {
     pub(crate) track: Track<'a>,
     pub(crate) alpha: bool,
     /// How large the first is, and how it is stored.
-    pub(crate) first: paranoid_av1::Info,
+    pub(crate) first: FrameInfo,
 }
 
 pub(crate) fn probe<'a>(whole: &'a [u8], meter: &mut Meter<'_>) -> Result<Begun<'a>, Error> {
@@ -377,7 +380,8 @@ pub(crate) fn probe<'a>(whole: &'a [u8], meter: &mut Meter<'_>) -> Result<Begun<
     let sample = Place::default().next(&track, meter)?;
     let (data, _) = sample.and_then(|own| own.data(whole)).ok_or(Error::Truncated)?;
     meter.spend(length(data).saturating_mul(paranoid_av1::PROBE_WORK))?;
-    let first = paranoid_av1::probe(data, meter.frame_limits())?;
+    let first =
+        frames::info(paranoid_av1::probe(data, as_av1(meter.frame_limits())).map_err(frames::why)?);
     Ok(Begun { track, alpha: alpha.is_some(), first })
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A quick try of planted bugs (tools/plants.sh) before prove-checks, which takes minutes to begin and has
 # the last word: each is put into a copy of the tree, and then format, clippy and the tests of the first
-# crate it changes are run. It finds the plants that fail before any test is run, and prove nothing.
+# crate it changes are run, with threads too if it has them; and if none fails, those of the crates that use it. It finds the plants that fail before any test is run, and prove nothing.
 #   ./dev tools/plant-try NAME...
 # Exit status 1 if one is not caught by a test.
 set -euo pipefail
@@ -44,15 +44,34 @@ try() {
     printf 'CLIPPY   %s: %s\n' "$name" "$(grep -m1 '^error' try.log)"
     return 1
   fi
-  if cargo nextest run --no-fail-fast --package "$crate" >try.log 2>&1; then
+  local way caught=''
+  while IFS= read -r way; do
+    # (Two words or more: a package, and its features.)
+    # shellcheck disable=SC2086
+    if ! cargo nextest run --no-fail-fast --package $way >try.log 2>&1; then
+      caught=$way
+      break
+    fi
+  done < <(ways "$crate")
+  if [[ -z "$caught" ]]; then
     printf 'MISSED   %s\n' "$name"
     return 1
   fi
-  if ! is_green "$crate"; then
-    printf 'RED      %s: the tests of %s fail with nothing planted\n' "$name" "$crate"
+  if ! is_green "$caught"; then
+    printf 'RED      %s: the tests of %s fail with nothing planted\n' "$name" "$caught"
     return 1
   fi
   printf 'caught   %s: %s\n' "$name" "$(grep -E '^ *FAIL ' try.log | grep -oE '[a-z_0-9]+$' | sort -u | tr '\n' ' ')"
+}
+
+# How to run the tests that may see what is wrong in a crate: its own, and those of the crates that use it.
+ways() {
+  local name own
+  for name in "$1" $(grep -lE "^$1[. ]" crates/*/Cargo.toml | cut -d/ -f2 | sed 's/^/paranoid-/'); do
+    own=crates/${name#paranoid-}/Cargo.toml
+    printf '%s\n' "$name"
+    if grep -q '^threads = ' "$own"; then printf '%s --features threads\n' "$name"; fi
+  done
 }
 
 # Whether the tests of a crate pass with nothing planted: if not, that they fail with a bug proves nothing.
@@ -65,7 +84,8 @@ is_green() {
     mkdir -p "$copy-whole"
     tar c --exclude=./.cache --exclude=./.git . | tar xm -C "$copy-whole"
     cd "$copy-whole"
-    cargo nextest run --no-fail-fast --package "$1" >try.log 2>&1
+    # shellcheck disable=SC2086
+    cargo nextest run --no-fail-fast --package $1 >try.log 2>&1
   ) || return 1
   touch "../plant-try-green/$1"
 }

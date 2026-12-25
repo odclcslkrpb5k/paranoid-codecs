@@ -29,8 +29,8 @@ disallowed-methods = [
     { path = "std::fs::File::open", reason = "a codec reads only the bytes it is given" },
     { path = "std::fs::OpenOptions::open", reason = "a codec reads only the bytes it is given" },
     { path = "std::thread::spawn", reason = "a codec runs on its caller's thread" },
-    { path = "std::thread::scope", reason = "threads only in src/parallel.rs of jpeg and avif, behind the threads feature" },
+    { path = "std::thread::scope", reason = "threads only in src/parallel.rs of jpeg and heif, behind the threads feature" },
     { path = "std::thread::Builder::spawn", reason = "a codec runs on its caller's thread" },
-    { path = "std::thread::Builder::spawn_scoped", reason = "threads only in src/parallel.rs of jpeg and avif, behind the threads feature" },
-    { path = "std::thread::Scope::spawn", reason = "threads only in src/parallel.rs of jpeg and avif, behind the threads feature" },
+    { path = "std::thread::Builder::spawn_scoped", reason = "threads only in src/parallel.rs of jpeg and heif, behind the threads feature" },
+    { path = "std::thread::Scope::spawn", reason = "threads only in src/parallel.rs of jpeg and heif, behind the threads feature" },
 ]

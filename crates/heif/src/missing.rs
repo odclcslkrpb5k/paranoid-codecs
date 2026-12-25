@@ -35,7 +35,7 @@ impl Missing {
     }
 
     /// What is missing for not having been read.
-    pub(crate) fn unread(&mut self, why: Error) {
+    pub fn unread(&mut self, why: Error) {
         match why {
             Error::Unsupported(_) => self.leave_out(true),
             Error::TooLarge { .. } | Error::WorkLimit | Error::OutOfMemory => {
@@ -46,15 +46,15 @@ impl Missing {
     }
 
     /// Both what is missing here and what is there.
-    pub(crate) fn join(&mut self, other: Self) {
+    pub fn join(&mut self, other: Self) {
         self.add(other, true);
     }
 
-    pub(crate) fn damage(&mut self, so: bool) {
+    pub fn damage(&mut self, so: bool) {
         self.add(Self::DAMAGED, so);
     }
 
-    pub(crate) fn leave_out(&mut self, so: bool) {
+    pub fn leave_out(&mut self, so: bool) {
         self.add(Self::LEFT_OUT, so);
     }
 }

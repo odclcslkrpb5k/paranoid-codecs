@@ -1,16 +1,15 @@
 //! Pictures from items: a frame, or a grid of them.
 
-use crate::file::{FRAME, File, GRID};
-use crate::{Error, Meter, Missing, many};
-use paranoid_av1::{Layer, Picture};
+use crate::file::{File, GRID};
+use crate::{Codec, Error, FrameInfo, Layer, Meter, Missing, Picture, many};
 
 /// What a frame says it is.
-fn said_by(file: &File<'_>, id: u32, meter: &mut Meter<'_>) -> Result<paranoid_av1::Info, Error> {
+fn said_by<C: Codec>(file: &File<'_>, id: u32, meter: &mut Meter<'_>) -> Result<FrameInfo, Error> {
     let (data, _) = file.data(id, meter)?;
-    let work = crate::file::length(&data).saturating_mul(paranoid_av1::PROBE_WORK);
+    let work = crate::file::length(&data).saturating_mul(C::PROBE_WORK);
     meter.spend(work)?;
-    let choice = file.said(id, meter)?.choice;
-    Ok(paranoid_av1::probe_choice(&data, choice, meter.frame_limits())?)
+    let said = file.said(id, meter)?;
+    C::probe(&data, &said, meter.frame_limits())
 }
 
 /// A grid: so many frames in rows, the first ones of all of the same size.
@@ -52,9 +51,13 @@ pub(crate) struct Cells {
 }
 
 impl Made {
-    pub(crate) fn find(file: &File<'_>, id: u32, meter: &mut Meter<'_>) -> Result<Self, Error> {
+    pub(crate) fn find<C: Codec>(
+        file: &File<'_>,
+        id: u32,
+        meter: &mut Meter<'_>,
+    ) -> Result<Self, Error> {
         match file.kind(id, meter)? {
-            Some(FRAME) => return Ok(Self::Frame(id)),
+            Some(kind) if C::FRAMES.contains(&kind) => return Ok(Self::Frame(id)),
             Some(GRID) => {}
             _ => return Err(Error::Unsupported("an item that is neither a frame nor a grid")),
         }
@@ -69,14 +72,14 @@ impl Made {
     }
 
     /// The picture of how much of this one is to be seen: one for all, or one for each frame of a grid.
-    pub(crate) fn alpha(
+    pub(crate) fn alpha<C: Codec>(
         &self,
         file: &File<'_>,
         id: u32,
         meter: &mut Meter<'_>,
     ) -> Result<Option<(Self, u32)>, Error> {
         if let Some(own) = file.alpha_of(id, meter)? {
-            return Ok(Some((Self::find(file, own, meter)?, own)));
+            return Ok(Some((Self::find::<C>(file, own, meter)?, own)));
         }
         let Self::Grid(cells) = self else { return Ok(None) };
         let mut items = many(cells.items.len(), None)?;
@@ -90,22 +93,22 @@ impl Made {
     }
 
     /// The first frame of it that says what it is; and how large all of it is.
-    pub(crate) fn probe(
+    pub(crate) fn probe<C: Codec>(
         &self,
         file: &File<'_>,
         meter: &mut Meter<'_>,
-    ) -> Result<paranoid_av1::Info, Error> {
+    ) -> Result<FrameInfo, Error> {
         match self {
-            Self::Frame(id) => said_by(file, *id, meter),
+            Self::Frame(id) => said_by::<C>(file, *id, meter),
             Self::Grid(cells) => {
                 let mut last = Error::Corrupt("a grid of nothing");
                 for id in cells.items.iter().flatten() {
-                    match said_by(file, *id, meter) {
+                    match said_by::<C>(file, *id, meter) {
                         Ok(info) => {
                             let (width, height) = cells.grid.size;
                             meter.allow(width, height)?;
                             let (width, height) = cells.grid.filled((info.width, info.height));
-                            return Ok(paranoid_av1::Info { width, height, ..info });
+                            return Ok(FrameInfo { width, height, ..info });
                         }
                         Err(why) if why.is_limit() => return Err(why),
                         Err(why) => last = why,
@@ -117,14 +120,14 @@ impl Made {
     }
 
     /// The picture, and what of it is missing.
-    pub(crate) fn picture(
+    pub(crate) fn picture<C: Codec>(
         &self,
         file: &File<'_>,
         meter: &mut Meter<'_>,
     ) -> Result<(Picture, Missing), Error> {
         match self {
-            Self::Frame(id) => frame(file, *id, None, meter),
-            Self::Grid(cells) => cells.picture(file, meter),
+            Self::Frame(id) => frame::<C>(file, *id, None, meter),
+            Self::Grid(cells) => cells.picture::<C>(file, meter),
         }
     }
 }
@@ -141,11 +144,11 @@ fn at_once(all: usize, threads: usize) -> usize {
 }
 
 /// A frame read before its turn: what came of it, and the work it was.
-type Early = (Result<Picture, paranoid_av1::Error>, u64);
+type Early = (Result<Picture, Error>, u64);
 
 /// Reads frames at once, each on a thread. What cannot be read so, for want of room or whatever it is, is left to be read in
 /// its turn, which then says why.
-fn early(file: &File<'_>, ids: &[Option<u32>], meter: &Meter<'_>) -> Vec<Option<Early>> {
+fn early<C: Codec>(file: &File<'_>, ids: &[Option<u32>], meter: &Meter<'_>) -> Vec<Option<Early>> {
     let (mut found, mut jobs) = (Vec::new(), Vec::new());
     let count = ids.len();
     if count < 2
@@ -165,14 +168,14 @@ fn early(file: &File<'_>, ids: &[Option<u32>], meter: &Meter<'_>) -> Vec<Option<
         let mut trial = Meter { spent: &mut spent, limits: meter.limits, threads: 1 };
         let data = id.and_then(|id| {
             let (data, _) = file.data(id, &mut trial).ok()?;
-            Some((data, file.said(id, &mut trial).ok()?.choice))
+            Some((data, file.said(id, &mut trial).ok()?))
         });
         jobs.push((data, slot));
     }
     crate::parallel::run(&mut jobs, |(data, slot)| {
-        if let Some((data, choice)) = data {
+        if let Some((data, said)) = data {
             let mut work = 0;
-            let own = paranoid_av1::decode_choice(data, *choice, limits, &mut work);
+            let own = C::decode(data, said, limits, &mut work);
             **slot = Some((own, work));
         }
     });
@@ -180,31 +183,31 @@ fn early(file: &File<'_>, ids: &[Option<u32>], meter: &Meter<'_>) -> Vec<Option<
     found
 }
 
-fn frame(
+fn frame<C: Codec>(
     file: &File<'_>,
     id: u32,
     early: Option<Early>,
     meter: &mut Meter<'_>,
 ) -> Result<(Picture, Missing), Error> {
     let (data, whole) = file.data(id, meter)?;
-    let choice = file.said(id, meter)?.choice;
+    let said = file.said(id, meter)?;
     let limits = meter.frame_limits();
     // (Read early, it had more work left to it, and less of all else. Work is paid for before it is done: if no limit was
     // met, and there is still as much left as it was, it would be the same now.)
     let early = early.filter(|(own, work)| {
         let why = own.as_ref().map_or_else(|why| Some(*why), |own| own.more);
-        *work <= limits.max_work && !why.is_some_and(|why| Error::from(why).is_limit())
+        *work <= limits.max_work && !why.is_some_and(Error::is_limit)
     });
     let (found, work) = early.unwrap_or_else(|| {
         let mut work = 0;
-        (paranoid_av1::decode_choice(&data, choice, limits, &mut work), work)
+        (C::decode(&data, &said, limits, &mut work), work)
     });
     meter.spend(work)?;
     let picture = found?;
     let mut missing = Missing::default();
     missing.damage(!picture.complete || !whole);
     if let Some(why) = picture.more {
-        missing.unread(why.into());
+        missing.unread(why);
     }
     Ok((picture, missing))
 }
@@ -214,9 +217,9 @@ const STRETCH_WORK: u64 = 12;
 
 impl Cells {
     /// How large each frame is, by the first that says so; if none does, as large as nothing.
-    fn each(&self, file: &File<'_>, meter: &mut Meter<'_>) -> Result<(u32, u32), Error> {
+    fn each<C: Codec>(&self, file: &File<'_>, meter: &mut Meter<'_>) -> Result<(u32, u32), Error> {
         for id in self.items.iter().flatten() {
-            match said_by(file, *id, meter) {
+            match said_by::<C>(file, *id, meter) {
                 Ok(info) => return Ok((info.width, info.height)),
                 Err(why) if why.is_limit() => return Err(why),
                 Err(_) => {}
@@ -225,22 +228,26 @@ impl Cells {
         Ok((0, 0))
     }
 
-    fn picture(&self, file: &File<'_>, meter: &mut Meter<'_>) -> Result<(Picture, Missing), Error> {
+    fn picture<C: Codec>(
+        &self,
+        file: &File<'_>,
+        meter: &mut Meter<'_>,
+    ) -> Result<(Picture, Missing), Error> {
         let (width, height) = self.grid.size;
         meter.allow(width, height)?;
         let mut all: Option<Picture> = None;
         // (The first may be one of those whose sharper layers cannot be read.)
-        let size = self.each(file, meter)?;
+        let size = self.each::<C>(file, meter)?;
         let mut missing = Missing::default();
         let mut why = Error::Corrupt("a grid of nothing");
         let mut places = 0..u32::MAX;
-        for ids in self.items.chunks(at_once(self.items.len(), meter.threads)) {
-            let mut early = early(file, ids, meter).into_iter();
+        for ids in self.items.chunks(at_once(self.items.len(), meter.threads).max(1)) {
+            let mut early = early::<C>(file, ids, meter).into_iter();
             for (id, which) in ids.iter().zip(&mut places) {
                 let early = early.next().flatten();
                 let own = id.map(|id| {
                     // (The same frame may be in many places.)
-                    frame(file, id, early, meter)
+                    frame::<C>(file, id, early, meter)
                 });
                 let own = match own.unwrap_or(Err(Error::Corrupt("a frame that is not there"))) {
                     Ok((own, less)) => {

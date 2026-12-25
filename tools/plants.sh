@@ -339,43 +339,43 @@ plant_jxl_alpha_whole_among_eighths() {
 }
 plant_avif_first_owners_only() {
   # Of the boxes that say what is said of items only the first is read, though some files have one for each.
-  sed -i 's/^        all\.into_iter()\.find_map(|(_, data)| {$/        all.into_iter().take(1).find_map(|(_, data)| {/' crates/avif/src/file.rs
+  sed -i 's/^        all\.into_iter()\.find_map(|(_, data)| {$/        all.into_iter().take(1).find_map(|(_, data)| {/' crates/heif/src/file.rs
 }
 plant_avif_unknown_unsaid() {
   # What has to be known to show a picture, and is not, is not told.
-  sed -i 's/^                said\.unknown |= which \& top > 0;$/                said.unknown |= which \& top > u32::from(u16::MAX);/' crates/avif/src/file.rs
+  sed -i 's/^                said\.unknown |= which \& top > 0;$/                said.unknown |= which \& top > u32::from(u16::MAX);/' crates/heif/src/file.rs
 }
 plant_avif_turned_the_other_way() {
   # A quarter of a turn is with the clock.
-  sed -i 's/^            b"irot" => self\.turns = u8::try_from(from\.small(1)? \& 3)\.ok()?,$/            b"irot" => self.turns = u8::try_from(from.small(1)?.wrapping_neg() \& 3).ok()?,/' crates/avif/src/file.rs
+  sed -i 's/^            b"irot" => self\.turns = u8::try_from(from\.small(1)? \& 3)\.ok()?,$/            b"irot" => self.turns = u8::try_from(from.small(1)?.wrapping_neg() \& 3).ok()?,/' crates/heif/src/file.rs
 }
 plant_threads_nobody_tests() {
   # A crate has the feature, and the gate builds and tests it without.
-  sed -i 's/^threaded=(paranoid-jpeg paranoid-avif)$/threaded=(paranoid-jpeg)/' check
+  sed -i 's/^threaded=(paranoid-jpeg paranoid-heif paranoid-avif)$/threaded=(paranoid-jpeg paranoid-heif)/' check
 }
 plant_avif_missing_cell_unsaid() {
   # A frame of a grid that cannot be read is left out, and nothing says so.
-  sed -i 's/^\( *\)missing\.unread(error);$/\1missing.damage(width == 0);/' crates/avif/src/make.rs
+  sed -i 's/^\( *\)missing\.unread(error);$/\1missing.damage(width == 0);/' crates/heif/src/make.rs
 }
 plant_avif_early_whatever_it_cost() {
   # A frame read on a thread is taken though there is less work left than it was.
-  sed -i 's/^        \*work <= limits\.max_work \&\& !why/        *work < u64::MAX \&\& !why/' crates/avif/src/make.rs
+  sed -i 's/^        \*work <= limits\.max_work \&\& !why/        *work < u64::MAX \&\& !why/' crates/heif/src/make.rs
 }
 plant_avif_bands_one_row_off() {
   # Each band of rows but the first begins with the row after its own.
-  sed -i 's/^            bands\.push((i\.saturating_mul(rows), out, false));$/            bands.push((i.saturating_mul(rows).saturating_add(i.min(1)), out, false));/' crates/avif/src/lib.rs
+  sed -i 's/^            bands\.push((i\.saturating_mul(rows), out, false));$/            bands.push((i.saturating_mul(rows).saturating_add(i.min(1)), out, false));/' crates/heif/src/lib.rs
 }
 plant_avif_threads_for_frames_without_end() {
   # Threads are begun for every frame a grid says it has, be they 65,536.
-  sed -i 's/^    if all > MOST_EARLY { 1 } else { threads\.max(1) }$/    if all \/ 99 > MOST_EARLY { 1 } else { threads.max(1) }/' crates/avif/src/make.rs
+  sed -i 's/^    if all > MOST_EARLY { 1 } else { threads\.max(1) }$/    if all \/ 99 > MOST_EARLY { 1 } else { threads.max(1) }/' crates/heif/src/make.rs
 }
 plant_avif_threads_never_begun() {
   # There is never room for a thread: all is as it was, and takes as long as with one.
-  sed -i 's/^    if !room(others\.len()) {$/    if !room(others.len()) || others.len() < 99 {/' crates/avif/src/parallel.rs
+  sed -i 's/^    if !room(others\.len()) {$/    if !room(others.len()) || others.len() < 99 {/' crates/heif/src/parallel.rs
 }
 plant_avif_layers_unasked() {
   # The sharpest layer is shown whichever the file means.
-  sed -i 's/^    let choice = file\.said(id, meter)?\.choice;$/    let choice = paranoid_av1::Choice { layer: None, ..file.said(id, meter)?.choice };/' crates/avif/src/make.rs
+  sed -i 's/^    Choice { point: said\.point, layer: said\.layer }$/    Choice { point: said.point, layer: None }/' crates/avif/src/frames.rs
 }
 plant_avif_film_parts_uneven() {
   # Each row of the table of parts is for one part too many.

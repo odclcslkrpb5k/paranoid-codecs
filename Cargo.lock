@@ -173,7 +173,7 @@ name = "paranoid-avif"
 version = "0.1.0"
 dependencies = [
  "paranoid-av1",
- "paranoid-pixels",
+ "paranoid-heif",
  "proptest",
 ]
 
@@ -252,6 +252,13 @@ version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
  "proptest",
+]
+
+[[package]]
+name = "paranoid-heif"
+version = "0.1.0"
+dependencies = [
+ "paranoid-pixels",
 ]
 
 [[package]]

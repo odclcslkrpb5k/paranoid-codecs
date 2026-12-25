@@ -4,18 +4,18 @@
 //! that is.
 
 use crate::boxes::{Boxes, Bytes, first};
-use crate::{Error, Meter};
-use paranoid_av1::Choice;
+use crate::{Codec, Error, Meter};
 use std::borrow::Cow;
 
-/// The kinds of items that are pictures here.
-pub(crate) const FRAME: [u8; 4] = *b"av01";
+/// The kind of item that is a grid of frames.
 pub(crate) const GRID: [u8; 4] = *b"grid";
 /// What a picture is called that says how much of another is to be seen.
-pub(crate) const ALPHA: [&[u8]; 2] =
+pub const ALPHA: [&[u8]; 2] =
     [b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha", b"urn:mpeg:hevc:2015:auxid:1"];
 
-pub(crate) struct File<'a> {
+/// A file whose picture is an item, or many.
+#[derive(Debug)]
+pub struct File<'a> {
     whole: &'a [u8],
     places: &'a [u8],
     items: &'a [u8],
@@ -26,30 +26,34 @@ pub(crate) struct File<'a> {
     /// Data that is with what is said of it.
     near: &'a [u8],
     /// The picture to show.
-    pub(crate) main: u32,
+    pub main: u32,
 }
 
 /// What is said of an item that is a picture.
-#[derive(Default, Clone, Copy)]
-pub(crate) struct Said<'a> {
+#[derive(Default, Clone, Copy, Debug)]
+pub struct Said<'a> {
     /// Colours by number: primaries, how light is stored, how colours are, and whether samples are of all levels.
-    pub(crate) colours: Option<(u8, u8, u8, bool)>,
-    pub(crate) profile: Option<&'a [u8]>,
-    pub(crate) crop: Option<[u32; 8]>,
+    pub colours: Option<(u8, u8, u8, bool)>,
+    pub profile: Option<&'a [u8]>,
+    pub crop: Option<[u32; 8]>,
     /// Quarters of a turn against the clock.
-    pub(crate) turns: u8,
+    pub turns: u8,
     /// Whether left and right change places, or else top and bottom.
-    pub(crate) mirror: Option<bool>,
+    pub mirror: Option<bool>,
     /// What another picture is to this.
-    pub(crate) role: Option<&'a [u8]>,
+    pub role: Option<&'a [u8]>,
     /// Whether something is said that has to be known to show it, and is not.
-    pub(crate) unknown: bool,
-    /// Which of its layers is meant.
-    pub(crate) choice: Choice,
+    pub unknown: bool,
+    /// Which of the choices its layers offer, and which of these is meant (`a1op`, `lsel`).
+    pub point: u8,
+    pub layer: Option<u8>,
 }
 
 /// Whether a file begins as one of this family does.
-pub(crate) fn check_begin(whole: &[u8]) -> Result<(), Error> {
+///
+/// # Errors
+/// Where it does not, or ends before that is known.
+pub fn check_begin(whole: &[u8]) -> Result<(), Error> {
     if !matches!(whole.get(4..8), Some(b"ftyp" | b"meta" | b"free" | b"skip")) {
         let short =
             whole.len() < 8 && b"\0\0\0\0ftyp".iter().zip(whole).skip(4).all(|(a, b)| a == b);
@@ -64,7 +68,10 @@ pub(crate) fn check_begin(whole: &[u8]) -> Result<(), Error> {
 
 impl<'a> File<'a> {
     /// `None`: it has no pictures by themselves, but may have a film.
-    pub(crate) fn read(whole: &'a [u8], meter: &mut Meter<'_>) -> Result<Option<Self>, Error> {
+    ///
+    /// # Errors
+    /// Where it is no file of this family, or has no picture that `C` reads.
+    pub fn read<C: Codec>(whole: &'a [u8], meter: &mut Meter<'_>) -> Result<Option<Self>, Error> {
         check_begin(whole)?;
         // (Each box is at least 8 bytes.)
         meter.spend(length(whole))?;
@@ -102,10 +109,10 @@ impl<'a> File<'a> {
         }
         // The one that is said to be the picture; or, if there is none, the first that is a picture at all.
         own.main = match main {
-            Some(id) if own.kind(id, meter)?.is_some_and(is_picture) => id,
+            Some(id) if own.kind(id, meter)?.is_some_and(is_picture::<C>) => id,
             _ => {
-                let found = own.all_items().find(|own| is_picture(own.1));
-                found.ok_or(Error::Unsupported("no picture of AV1 frames"))?.0
+                let found = own.all_items().find(|own| is_picture::<C>(own.1));
+                found.ok_or(Error::Unsupported(C::NONE))?.0
             }
         };
         Ok(Some(own))
@@ -250,7 +257,10 @@ impl<'a> File<'a> {
     }
 
     /// All that is said of an item.
-    pub(crate) fn said(&self, id: u32, meter: &mut Meter<'_>) -> Result<Said<'a>, Error> {
+    ///
+    /// # Errors
+    /// Where to look for it is more work than is left.
+    pub fn said(&self, id: u32, meter: &mut Meter<'_>) -> Result<Said<'a>, Error> {
         meter.spend(length(self.owners))?;
         let mut said = Said::default();
         let Some((mut from, count, long)) = self.owned(id) else { return Ok(said) };
@@ -294,7 +304,7 @@ impl<'a> File<'a> {
 
 impl<'a> Said<'a> {
     /// Takes one thing that is said; `None` if it is not known.
-    pub(crate) fn take(&mut self, kind: [u8; 4], data: &'a [u8]) -> Option<()> {
+    pub fn take(&mut self, kind: [u8; 4], data: &'a [u8]) -> Option<()> {
         let mut from = Bytes(data);
         match &kind {
             b"colr" => match from.take(4)? {
@@ -322,10 +332,10 @@ impl<'a> Said<'a> {
             }
             // How large it is and what it is made of: a frame says so too.
             b"av1C" | b"ispe" | b"pixi" | b"pasp" | b"a1lx" | b"clli" | b"mdcv" => {}
-            b"a1op" => self.choice.point = u8::try_from(from.small(1)?).ok()?,
+            b"a1op" => self.point = u8::try_from(from.small(1)?).ok()?,
             b"lsel" => match from.small(2)? {
                 0xFFFF => {}
-                own => self.choice.layer = Some(u8::try_from(own).ok().filter(|own| *own < 4)?),
+                own => self.layer = Some(u8::try_from(own).ok().filter(|own| *own < 4)?),
             },
             _ => return None,
         }
@@ -352,10 +362,12 @@ impl Sizes {
     }
 }
 
-fn is_picture(kind: [u8; 4]) -> bool {
-    kind == FRAME || kind == GRID
+fn is_picture<C: Codec>(kind: [u8; 4]) -> bool {
+    kind == GRID || C::FRAMES.contains(&kind)
 }
 
-pub(crate) fn length(data: &[u8]) -> u64 {
+/// How long some data is, for its work.
+#[must_use]
+pub fn length(data: &[u8]) -> u64 {
     u64::try_from(data.len()).unwrap_or(u64::MAX)
 }
