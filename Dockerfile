@@ -195,6 +195,14 @@ RUN : paranoid-codecs-dev \
  && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" libdav1d-dev libavif-bin libavif-dev aom-tools \
  && rm -rf /var/lib/apt/lists/*
 
+# For HEVC and HEIC: x265 (GPL), which makes streams, libde265 (LGPL), the reference of what is in them, and libheif's tools
+# (LGPL), which make files with both and read them. Tests run them; nothing of them is copied or linked into a crate.
+RUN : paranoid-codecs-dev \
+ && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
+ && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" x265 libde265-dev libheif-examples \
+      libheif-plugin-x265 libheif-plugin-libde265 \
+ && rm -rf /var/lib/apt/lists/*
+
 # libjxl (BSD), the reference of paranoid-jxl's tests, and its cjxl, which makes most of their files.
 RUN : paranoid-codecs-dev \
  && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \

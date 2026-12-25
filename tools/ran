@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Runs tests and says how many ran and how many failed, for scripts that try something out:
+#   tools/ran PACKAGE [NEXTEST ARGUMENTS...]     in the container; as `tools/ran paranoid-av1 --test decode without_any`
+# It ends with one line, "N ran, M failed", which is there only if the tests were built and at least one ran: a script that
+# counts failures in the output of a build that failed counts none (it happened twice on 2026-12-24).
+# Exit status: 0 all passed; 1 some failed; 2 nothing is known, as they were not built or none ran.
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit 2
+(($# > 0)) || { printf 'usage: tools/ran PACKAGE [NEXTEST ARGUMENTS...]\n' >&2; exit 2; }
+package=$1
+shift
+# (Built from where the script is, in the caller's CARGO_TARGET_DIR, so that a copy of the tree tests itself.)
+if ! built=$(cargo nextest run --offline --release --no-run -p "$package" "$@" 2>&1); then
+  printf '%s\nran: NOT BUILT, so nothing is known\n' "$built" >&2
+  exit 2
+fi
+out=$(cargo nextest run --offline --release --no-fail-fast --color never -p "$package" "$@" 2>&1)
+code=$?
+line=$(grep -E '^ *Summary \[' <<<"$out")
+if [[ $line =~ \]\ +([0-9]+)/([0-9]+)\ tests?\ run ]]; then
+  printf '%s\nran: CUT SHORT after %s of %s, so nothing is known\n' "$out" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" >&2
+  exit 2
+fi
+if [[ ! $line =~ \]\ +([1-9][0-9]*)\ tests?\ run:\ ([0-9]+)\ passed ]]; then
+  printf '%s\nran: NO TEST RAN, so nothing is known\n' "$out" >&2
+  exit 2
+fi
+summary=${BASH_REMATCH[1]}
+# (What did not pass failed, by whatever word: failed, timed out, or one that nextest has later.)
+failed=$((summary - BASH_REMATCH[2]))
+# The runner's word and the count have to agree.
+if (((code == 0) != (failed == 0))); then
+  printf '%s\nran: the runner ended with %s and %s failed, so nothing is known\n' "$out" "$code" "$failed" >&2
+  exit 2
+fi
+((failed == 0)) || printf '%s\n' "$out"
+flaky=
+[[ $line =~ ([0-9]+)\ flaky ]] && flaky=" (${BASH_REMATCH[1]} only when tried again)"
+printf '%s ran, %s failed%s\n' "$summary" "$failed" "$flaky"
+((failed == 0))
