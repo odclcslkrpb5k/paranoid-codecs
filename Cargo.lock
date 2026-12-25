@@ -255,6 +255,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-hevc"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-ico"
 version = "0.1.0"
 dependencies = [

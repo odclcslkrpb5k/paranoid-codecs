@@ -20,6 +20,7 @@ default-members = [
     "crates/jxl",
     "crates/avif",
     "crates/av1",
+    "crates/hevc",
     "crates/dds",
     "crates/exr",
     "crates/hdr",
@@ -66,6 +67,7 @@ paranoid-hdr = { path = "crates/hdr" }
 paranoid-exr = { path = "crates/exr" }
 paranoid-dds = { path = "crates/dds" }
 paranoid-av1 = { path = "crates/av1" }
+paranoid-hevc = { path = "crates/hevc" }
 paranoid-avif = { path = "crates/avif" }
 paranoid-jxl = { path = "crates/jxl" }
 paranoid-ccitt = { path = "crates/ccitt" }

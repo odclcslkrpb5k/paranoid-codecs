@@ -23,6 +23,7 @@ paranoid-png = { path = "../crates/png" }
 paranoid-jxl = { path = "../crates/jxl" }
 paranoid-avif = { path = "../crates/avif", features = ["threads"] }
 paranoid-av1 = { path = "../crates/av1" }
+paranoid-hevc = { path = "../crates/hevc" }
 paranoid-dds = { path = "../crates/dds" }
 paranoid-exr = { path = "../crates/exr" }
 paranoid-hdr = { path = "../crates/hdr" }
@@ -88,6 +89,13 @@ bench = false
 [[bin]]
 name = "av1"
 path = "fuzz_targets/av1.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hevc"
+path = "fuzz_targets/hevc.rs"
 test = false
 doc = false
 bench = false

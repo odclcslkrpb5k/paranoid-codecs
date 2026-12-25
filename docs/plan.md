@@ -215,6 +215,12 @@ JPEG XL for Cartouche: all of the format, films one picture at a time. Held to l
 makes as the tests run. Its tables are compared with libjxl's source by `tools/reference/jxl-tables.py`, by hand when they change: the
 source is not in the image. Decisions: crates/jxl/README.md.
 
+### 4.1w paranoid-hevc (C14, 2026-12-24)
+
+HEVC pictures that are made of no others, for HEIC. Held to libde265 1.0.16 (in the image, `libde265-dev`, through
+`tools/reference/hevc.c`) to the last bit, on pictures `x265` makes as the tests run and on streams made by chance from what the
+decoder asks for (`crates/hevc/src/made.rs`). Decisions: crates/hevc/README.md.
+
 ### 4.1e paranoid-ccitt (C7, 2026-12-21)
 
 Group 3, one- and two-dimensional, and Group 4 fax data to packed rows, 1 for black, for Mainsheet's

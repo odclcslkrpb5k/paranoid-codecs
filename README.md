@@ -38,6 +38,7 @@ Each crate's folder has a README describing the crate and justifying the decisio
   light brighter than white; cut-short files are shown as far as they go.
 - **[`paranoid-avif`](crates/avif/README.md)**: AVIF: pictures and films of AV1 frames, with their colours, alpha, grids, layers and turns.
 - **[`paranoid-av1`](crates/av1/README.md)**: AV1 frames: the pictures and films of AVIF.
+- **[`paranoid-hevc`](crates/hevc/README.md)**: HEVC pictures: those of HEIC. (Patents: see there.)
 - **[`paranoid-dds`](crates/dds/README.md)**: DirectDraw surfaces (DDS): BC1 to BC7 and all plain kinds, in any of the sizes a file has.
 - **[`paranoid-exr`](crates/exr/README.md)**: OpenEXR pictures (EXR), as light or as pictures to show.
 - **[`paranoid-hdr`](crates/hdr/README.md)**: Radiance pictures (HDR, RGBE), as light or as pictures to show.

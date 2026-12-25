@@ -389,6 +389,34 @@ plant_avif_film_plays_for_ever() {
   # A film that is to play once does not say so.
   sed -i 's/^        return Some(1);$/        return Some(0);/' crates/avif/src/film.rs
 }
+plant_hevc_damage_unsaid() {
+  # A picture whose squares are all there is called whole, though one of its slices was damaged.
+  sed -i 's/^    let complete = !damaged \&\& /    let complete = /' crates/hevc/src/lib.rs
+}
+plant_hevc_older_sequence_used() {
+  # A sequence that cannot be read leaves the one before it as it is.
+  sed -i '/^                    for slot in &mut sequences {$/,/^                    }$/d' crates/hevc/src/lib.rs
+}
+plant_hevc_colours_too_coarse() {
+  # Steps of whole colours are not kept to 51, as in libde265 1.0.16, which therefore does not show it.
+  sed -i 's/^        _ if !halved => step\.min(51),$/        _ if !halved => step,/' crates/hevc/src/edges.rs
+}
+plant_hevc_sizes_a_step_late() {
+  # How large numbers are is taken for larger one too late.
+  sed -i 's/if rest >= 3i32\.wrapping_shl(kept_rice)/if rest > 3i32.wrapping_shl(kept_rice)/' crates/hevc/src/residual.rs
+}
+plant_hevc_offsets_over_slices() {
+  # Offsets look at the other side of an edge of slices that filters stop at.
+  sed -i 's/later\.is_none_or(|own| own\.across)/later.is_none_or(|own| own.across || own.from > 0)/' crates/hevc/src/offsets.rs
+}
+plant_hevc_strong_edges_everywhere() {
+  # A side counts as flat only when it is flatter than it has to be.
+  sed -i 's/< flat\.wrapping_shr(2)$/< flat.wrapping_shr(3)/' crates/hevc/src/edges.rs
+}
+plant_hevc_samples_too_cheap() {
+  # Work for the samples of a picture is not paid.
+  sed -i 's/^const SAMPLE_WORK: u64 = 50;/const SAMPLE_WORK: u64 = 5;/' crates/hevc/src/lib.rs
+}
 plant_av1_two_colours_wide() {
   # Two columns or rows of colours of a palette are kept as two, not four: what comes after them is read wrong.
   sed -i 's/^                let more = if side < 4 { 2 } else { 0 };$/                let more = if side < 2 { 2 } else { 0 };/' crates/av1/src/tile.rs

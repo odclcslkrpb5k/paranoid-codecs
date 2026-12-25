@@ -29,6 +29,9 @@
 # Reviewed 2026-12-24, films and layers in av1 and avif: av1's obu::picture pushes three planes, room for which is tried on the
 #   line before. All other lines are as they were, with functions of other names. Found and eliminated on the way: `Arc::new`
 #   and `Box::new` of frames (which end the program where there is no memory), clones of grain's lists, and ranges without end.
+#
+# Reviewed 2026-12-24, hevc: pushes and one extend_from_slice, each after a try_reserve_exact for all of them in the same function.
+#   Found and eliminated on the way: enumerate's and open ranges' overflow checks, std's sort, and abs of a number read.
 paranoid-av1: <paranoid_av1::obu::Stored>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-av1: <paranoid_av1::obu::Stored>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-av1: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#4}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -145,6 +148,12 @@ paranoid-font: paranoid_font::vary::changes -> alloc::raw_vec::handle_error (thr
 paranoid-font: paranoid_font::vary::numbers -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-gif: <paranoid_gif::State>::image -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-gif: <paranoid_gif::State>::image -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-hevc: <paranoid_hevc::grid::Grid>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: paranoid_hevc::bits::plain -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: paranoid_hevc::cut -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-hevc: paranoid_hevc::decode_metered -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: paranoid_hevc::grid::bounds -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: paranoid_hevc::sets::sets -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-ico: paranoid_ico::decode_metered -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-ico: paranoid_ico::list -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-inflate: <paranoid_inflate::Output>::grow_to -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)

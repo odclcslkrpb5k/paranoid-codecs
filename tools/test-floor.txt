@@ -35,6 +35,7 @@ paranoid-gif::conformance 2
 paranoid-gif::decode 15
 paranoid-gif::meter 1
 paranoid-av1 1
+paranoid-hevc 4
 paranoid-avif 1
 paranoid-jxl 7
 paranoid-jxl::conformance 6
@@ -47,6 +48,9 @@ paranoid-avif::meter 1
 paranoid-av1::conformance 4
 paranoid-av1::decode 13
 paranoid-av1::meter 1
+paranoid-hevc::conformance 2
+paranoid-hevc::decode 9
+paranoid-hevc::meter 1
 paranoid-dds::conformance 4
 paranoid-dds::decode 8
 paranoid-dds::meter 1

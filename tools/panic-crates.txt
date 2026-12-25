@@ -21,6 +21,7 @@ paranoid-hdr
 paranoid-exr
 paranoid-dds
 paranoid-av1
+paranoid-hevc
 paranoid-avif
 paranoid-avif features=threads
 paranoid-jxl
