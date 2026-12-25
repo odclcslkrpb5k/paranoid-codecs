@@ -199,6 +199,18 @@ impl<'a> Document<'a> {
         self.version >= WIDE
     }
 
+    /// Whether a layer that is seen has to do with sRGB's curve pixel by pixel. (Bytes have a table of their own.)
+    pub(crate) fn needs_curves(&self) -> bool {
+        let words = self.seen && self.number != Number::Byte;
+        let both = |own: &Layer| own.blend == Space::Seen || own.composite == Space::Seen;
+        self.layers.iter().any(|own| own.opacity > 0.0 && (words || both(own)))
+    }
+
+    /// How many groups a layer is in, at most.
+    pub(crate) fn depth(&self) -> usize {
+        self.layers.iter().map(|layer| layer.level).max().unwrap_or(0)
+    }
+
     /// Whether numbers of several bytes have the first first.
     pub(crate) fn ordered(&self) -> bool {
         self.version >= ORDERED

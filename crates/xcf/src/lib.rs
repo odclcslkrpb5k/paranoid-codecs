@@ -18,9 +18,12 @@
 //! [`Image::missing`] says so; as it does, by another name, when a layer has an effect on it, which is not done here.
 
 mod blend;
+mod curve;
 mod file;
 mod missing;
 mod paint;
+mod parallel;
+mod profile;
 mod tiles;
 
 use file::Document;
@@ -90,6 +93,8 @@ pub struct Info {
     pub layers: usize,
     /// Bits a sample: 8, 16, 32 or 64.
     pub depth: u8,
+    /// The profile that goes with what [`decode`] gives: the file's own; if the file stores light, with sRGB's curve in
+    /// place of its own, as the picture has.
     pub icc: Option<Vec<u8>>,
 }
 
@@ -102,6 +107,7 @@ pub struct Image {
 }
 
 /// Work done, and the most there may be.
+#[derive(Clone, Copy)]
 pub(crate) struct Meter {
     pub(crate) spent: u64,
     pub(crate) max: u64,
@@ -154,10 +160,14 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
     allow(limits, document.size)?;
     let mut icc = None;
     if let Some(own) = document.icc {
-        let mut profile = Vec::new();
-        profile.try_reserve_exact(own.len()).map_err(|_e| Error::OutOfMemory)?;
-        profile.extend_from_slice(own);
-        icc = Some(profile);
+        icc = Some(if document.seen {
+            let mut profile = Vec::new();
+            profile.try_reserve_exact(own.len()).map_err(|_e| Error::OutOfMemory)?;
+            profile.extend_from_slice(own);
+            profile
+        } else {
+            profile::curved(own)?
+        });
     }
     let (width, height) = document.size;
     let depth = u8::try_from(document.number.bytes().saturating_mul(8)).unwrap_or(0);
@@ -177,17 +187,39 @@ pub fn decode(data: &[u8], limits: Limits) -> Result<Image, Error> {
 /// # Errors
 /// As [`decode`].
 pub fn decode_metered(data: &[u8], limits: Limits, work: &mut u64) -> Result<Image, Error> {
+    metered(data, limits, work, 1)
+}
+
+/// [`decode_metered`] on up to `threads` threads (the `threads` feature), each of which makes bands of the picture. The
+/// picture, what is missing, the error and the work are what one thread gives; so they are if there is no room for threads.
+///
+/// `max_work` is of all threads together, as on one; a file over the limit may have cost up to `threads` times as much
+/// before that is known.
+///
+/// # Errors
+/// As [`decode`].
+#[cfg(feature = "threads")]
+pub fn decode_metered_threads(
+    data: &[u8],
+    limits: Limits,
+    work: &mut u64,
+    threads: std::num::NonZeroUsize,
+) -> Result<Image, Error> {
+    metered(data, limits, work, threads.get())
+}
+
+fn metered(data: &[u8], limits: Limits, work: &mut u64, threads: usize) -> Result<Image, Error> {
     let mut meter = Meter { spent: 0, max: limits.max_work };
-    let result = picture(data, limits, &mut meter);
+    let result = picture(data, limits, &mut meter, threads);
     *work = meter.spent;
     result
 }
 
-fn picture(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Image, Error> {
+fn picture(data: &[u8], limits: Limits, meter: &mut Meter, threads: usize) -> Result<Image, Error> {
     let document = Document::read(data, meter)?;
     let size = allow(limits, document.size)?;
     meter.spend(size.pixels().saturating_mul(PIXEL_WORK))?;
-    let (samples, missing) = paint::picture(&document, meter)?;
+    let (samples, missing) = paint::picture(&document, meter, threads)?;
     let raster = Raster::new(size, Channels::RGBA, samples).map_err(|_e| Error::OutOfMemory)?;
     Ok(Image { raster, missing })
 }

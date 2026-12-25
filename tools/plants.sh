@@ -351,7 +351,7 @@ plant_avif_turned_the_other_way() {
 }
 plant_threads_nobody_tests() {
   # A crate has the feature, and the gate builds and tests it without.
-  sed -i 's/^threaded=(paranoid-jpeg paranoid-heif paranoid-avif paranoid-heic)$/threaded=(paranoid-jpeg paranoid-heif paranoid-heic)/' check
+  sed -i '/^threaded=(/s/ paranoid-avif / /' check
 }
 plant_avif_missing_cell_unsaid() {
   # A frame of a grid that cannot be read is left out, and nothing says so.
@@ -553,6 +553,22 @@ plant_xcf_effects_not_said() {
 plant_xcf_groups_without_end() {
   # A small file may ask for gigabytes to work in.
   sed -i 's/^const MAX_ROOM: usize = 1 << 24;$/const MAX_ROOM: usize = 1 << 40;/' crates/xcf/src/paint.rs
+}
+plant_xcf_early_bands_unpaid() {
+  # A band made on a thread is taken without its work being counted.
+  sed -i 's/^            && painter\.meter\.spend(spent)\.is_ok()$/            \&\& spent > 0/' crates/xcf/src/paint.rs
+}
+plant_xcf_half_a_band_shown() {
+  # Where the work ends, what threads made beyond it stays.
+  sed -i 's/^                out\.get_mut(done\.\.)\.unwrap_or_default()\.fill(0);$/                out.get_mut(done..).unwrap_or_default();/' crates/xcf/src/paint.rs
+}
+plant_xcf_alone_whatever_its_mode() {
+  # A layer that is dissolved is shown as if it were not, if it is alone.
+  sed -i 's/^            DISSOLVE => false,$/            DISSOLVE => true,/' crates/xcf/src/paint.rs
+}
+plant_xcf_profile_with_its_own_curve() {
+  # The profile of a file that stores light says another curve than the picture has.
+  sed -i 's/^        icc = Some(if document\.seen {$/        icc = Some(if document.seen || !own.is_empty() {/' crates/xcf/src/lib.rs
 }
 plant_psd_selection_taken_for_alpha() {
   # A selection someone kept beside the colours is taken for what the picture lets through.

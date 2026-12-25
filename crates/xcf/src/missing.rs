@@ -32,6 +32,10 @@ impl Missing {
         }
     }
 
+    pub(crate) fn join(&mut self, other: Self) {
+        self.add(other, true);
+    }
+
     pub(crate) fn damage(&mut self, so: bool) {
         self.add(Self::DAMAGED, so);
     }

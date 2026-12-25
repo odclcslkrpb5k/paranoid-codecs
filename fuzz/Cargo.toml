@@ -28,7 +28,7 @@ paranoid-heic = { path = "../crates/heic", features = ["threads"] }
 paranoid-dds = { path = "../crates/dds" }
 paranoid-exr = { path = "../crates/exr" }
 paranoid-hdr = { path = "../crates/hdr" }
-paranoid-xcf = { path = "../crates/xcf" }
+paranoid-xcf = { path = "../crates/xcf", features = ["threads"] }
 paranoid-psd = { path = "../crates/psd" }
 paranoid-raw = { path = "../crates/raw" }
 paranoid-ico = { path = "../crates/ico" }

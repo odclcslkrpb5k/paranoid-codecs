@@ -101,7 +101,7 @@ shell_scripts() {
 }
 
 # The crates with the `threads` feature.
-threaded=(paranoid-jpeg paranoid-heif paranoid-avif paranoid-heic)
+threaded=(paranoid-jpeg paranoid-xcf paranoid-heif paranoid-avif paranoid-heic)
 
 # -D warnings does not cover clippy's own configuration warnings, nor cargo's manifest warnings,
 # so any warning in the output fails the step.

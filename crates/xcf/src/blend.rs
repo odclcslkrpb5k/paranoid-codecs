@@ -1,8 +1,9 @@
 //! What a layer does to what is under it, as GIMP has it, each formula found by comparing with GIMP 3.2's own
 //! pictures. Colours are light (sRGB's, as single numbers) and not mixed with alpha.
 
+use crate::curve::Curves;
 use crate::file::{Keep, Space};
-use crate::tiles::{Pixel, to_light};
+use crate::tiles::Pixel;
 
 type Rgb = [f32; 3];
 
@@ -10,11 +11,6 @@ type Rgb = [f32; 3];
 const LITTLE: f32 = 1e-6;
 /// How much each colour has to do with how light it is, with white as a light of 5000 K has it.
 const LUMA: Rgb = [0.222_488_4, 0.716_903_7, 0.060_607_91];
-
-/// As it is stored in sRGB, from light.
-pub(crate) fn to_seen(v: f32) -> f32 {
-    if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
-}
 
 /// How a layer goes on what is under it.
 #[derive(Debug, Clone, Copy)]
@@ -258,7 +254,8 @@ fn or_nothing(a: f32, b: f32) -> f32 {
     if b > 0.0 { a / b } else { 0.0 }
 }
 
-fn old(how: How, [r, g, b, alpha]: Pixel, [r2, g2, b2, much]: Pixel) -> Pixel {
+fn old(how: How, curves: &Curves, [r, g, b, alpha]: Pixel, [r2, g2, b2, much]: Pixel) -> Pixel {
+    let to_seen = |v| curves.to_seen(v);
     let (under, layer) = ([r, g, b].map(to_seen), [r2, g2, b2].map(to_seen));
     let made = match how.mode {
         12 if most(under) - least(under) <= LITTLE => reddened(most(under), layer),
@@ -267,11 +264,12 @@ fn old(how: How, [r, g, b, alpha]: Pixel, [r2, g2, b2, much]: Pixel) -> Pixel {
     let made = made.map(|v| v.clamp(0.0, 1.0));
     let much = alpha.min(much) * how.opacity;
     let much = or_nothing(much, alpha + (1.0 - alpha) * much);
-    let [r, g, b] = between(under, made, much).map(to_light);
+    let [r, g, b] = between(under, made, much).map(|v| curves.to_light(v));
     [r, g, b, alpha]
 }
 
-fn new(how: How, under: Pixel, over: Pixel) -> Pixel {
+fn new(how: How, curves: &Curves, under: Pixel, over: Pixel) -> Pixel {
+    let (to_seen, to_light) = (|v| curves.to_seen(v), |v| curves.to_light(v));
     let ([r, g, b, alpha], [r2, g2, b2, much]) = (under, over);
     let (under, layer, much) = ([r, g, b], [r2, g2, b2], much * how.opacity);
     let with = |[r, g, b]: Rgb, alpha: f32| [r, g, b, alpha];
@@ -318,8 +316,11 @@ fn new(how: How, under: Pixel, over: Pixel) -> Pixel {
 }
 
 /// Puts a layer's pixels on those under them.
-pub(crate) fn put(how: How, under: &mut [Pixel], layer: &[Pixel]) {
+pub(crate) fn put(how: How, curves: &Curves, under: &mut [Pixel], layer: &[Pixel]) {
     let plain = matches!(how.mode, 0 | 28) && how.keep == Keep::Both;
+    if plain && how.composite == Space::Linear {
+        return cover(how.opacity, under, layer);
+    }
     let clear_does_nothing = matches!(how.keep, Keep::Both | Keep::Under);
     for (under, &over) in under.iter_mut().zip(layer) {
         let alpha = over[3];
@@ -329,10 +330,26 @@ pub(crate) fn put(how: How, under: &mut [Pixel], layer: &[Pixel]) {
         *under = if plain && alpha * how.opacity >= 1.0 {
             over
         } else if is_old(how.mode) {
-            old(how, *under, over)
+            old(how, curves, *under, over)
         } else {
-            new(how, *under, over)
+            new(how, curves, *under, over)
         };
+    }
+}
+
+/// What [`new`] does for a layer that hides what is under it, as most do.
+fn cover(opacity: f32, under: &mut [Pixel], layer: &[Pixel]) {
+    for (under, &[r2, g2, b2, alpha]) in under.iter_mut().zip(layer) {
+        let much = alpha * opacity;
+        if much >= 1.0 {
+            *under = [r2, g2, b2, alpha];
+        } else if alpha > 0.0 {
+            let [r, g, b, below] = *under;
+            let all = much + (1.0 - much) * below;
+            let part = if below > 0.0 { or_nothing(much, all) } else { 1.0 };
+            let [r, g, b] = between([r, g, b], [r2, g2, b2], part);
+            *under = [r, g, b, all];
+        }
     }
 }
 

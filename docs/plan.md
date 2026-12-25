@@ -176,7 +176,8 @@ Decisions: crates/psd/README.md.
 GIMP's XCF, versions 0 to 23. There is no picture of all layers in one, so they are put together: groups, masks, opacity, all
 modes, dissolve's noise too. Formulas were found by comparing with GIMP 3.2.2's own pictures: 243 made files, kept in
 `tests/gimp.bin` (made by tools/reference/xcf.py), and 30 real ones (KDE's tests, GIMP's own) looked at on 2026-12-24, all
-within 1 of 255. Decisions: crates/xcf/README.md.
+within 1 of 255. Since 2026-12-25 with the `threads` feature, and the profile `probe` gives is that of the picture given.
+Decisions and times: crates/xcf/README.md.
 
 ### 4.1q paranoid-hdr, and light in paranoid-pixels (C13, 2026-12-24)
 

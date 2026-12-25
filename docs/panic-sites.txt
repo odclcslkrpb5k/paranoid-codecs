@@ -39,6 +39,10 @@
 #
 # Reviewed 2026-12-25, heic: the push of each plane in frames::decode, after a try_reserve_exact for all in the same function; all others
 #   are heif's, the same as avif has with threads and without (compared by a script).
+#
+# Reviewed 2026-12-25, xcf with threads and tables: every push is through crate::push, which tries to reserve on the line before.
+#   With threads: the fifteen kinds jpeg has with threads, compared by a script; a thread that is refused leaves its bands to the others.
+#   Found and eliminated on the way: chunk sizes not seen to be above 0, next_multiple_of, count, and the length of ChunksMut.
 paranoid-av1: <paranoid_av1::obu::Stored>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-av1: <paranoid_av1::obu::Stored>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-av1: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#4}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -341,7 +345,28 @@ paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handl
 paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-webp: <paranoid_webp::lossy::Header>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-webp: paranoid_webp::lossless::decode -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-xcf features=threads: <alloc::raw_vec::RawVec<(usize, &paranoid_xcf::file::Layer)>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-xcf features=threads: <alloc::raw_vec::RawVec<paranoid_xcf::paint::Painter>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-xcf features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_xcf::parallel::run<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-xcf features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_xcf::parallel::run<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-xcf features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_xcf::parallel::run<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-xcf features=threads: paranoid_xcf::parallel::run::<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-xcf features=threads: paranoid_xcf::push::<alloc::vec::Vec<[f32; 4]>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-xcf features=threads: paranoid_xcf::push::<paranoid_xcf::file::Layer> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xcf: <alloc::raw_vec::RawVec<(usize, &paranoid_xcf::file::Layer)>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-xcf: <alloc::raw_vec::RawVec<paranoid_xcf::paint::Painter>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-xcf: paranoid_xcf::push::<alloc::vec::Vec<[f32; 4]>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xcf: paranoid_xcf::push::<paranoid_xcf::file::Layer> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::attribute -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: <paranoid_xml::reader::Reader>::bind -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

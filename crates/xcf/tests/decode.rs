@@ -1,6 +1,8 @@
 //! GIMP's files made here: every version and packing, what else a file says, damage and limits.
 #![expect(
     clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
     reason = "a test: small files made here, where a failure is a test failure"
 )]
 
@@ -265,4 +267,122 @@ fn limits_are_kept() {
     decode_metered(&tall.bytes(), Limits::default(), &mut work).unwrap();
     let image = decode(&tall.bytes(), with(work - 1)).unwrap();
     assert!(image.missing.limited && !image.missing.damaged && image.raster.samples()[0] == 5);
+}
+
+/// A profile of nothing but its list and what that says: marks, and what is there.
+fn icc(parts: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+    let mut out = vec![0u8; 128];
+    out[84..100].fill(7);
+    out.extend(long(u32::try_from(parts.len()).unwrap()));
+    let mut at = 132 + 12 * parts.len();
+    for (mark, inside) in parts {
+        let place = [at, inside.len()].map(|v| long(u32::try_from(v).unwrap()));
+        out.extend([&mark[..], &place.concat()].concat());
+        at += inside.len();
+    }
+    for (_, inside) in parts {
+        out.extend(*inside);
+    }
+    let len = long(u32::try_from(out.len()).unwrap());
+    out.splice(..4, len);
+    out
+}
+
+/// What a curve of numbers makes of one from 0 to 1, by a line from one to the next.
+fn seen_as(curve: &[f64], v: f64) -> f64 {
+    let last = u32::try_from(curve.len() - 1).unwrap();
+    let place = v.clamp(0.0, 1.0) * f64::from(last);
+    let before = (0..last).rev().find(|&i| f64::from(i) <= place).unwrap();
+    let at = usize::try_from(before).unwrap();
+    curve[at] + (curve[at + 1] - curve[at]) * (place - f64::from(before))
+}
+
+/// What a file with a profile is said to have.
+fn said(precision: u32, profile: &[u8]) -> Vec<u8> {
+    let name = b"icc-profile\0";
+    let lens = [name.len(), profile.len()].map(|v| long(u32::try_from(v).unwrap()));
+    let inside = [&lens[0], &name[..], &long(1), &lens[1], profile].concat();
+    let file = File { version: 12, precision, properties: vec![(21, inside)], ..of(vec![]) };
+    probe(&file.bytes(), Limits::default()).unwrap().icc.unwrap()
+}
+
+#[test]
+fn a_profile_has_the_curve_the_picture_has() {
+    let line = b"curv\0\0\0\0\0\0\0\0";
+    let own = icc(&[(b"rXYZ", b"red."), (b"rTRC", line), (b"gTRC", line), (b"bTRC", line)]);
+    // As it is where colours are stored as they are seen.
+    assert_eq!(said(250, &own), own);
+    let made = said(200, &own);
+    let number = |at: usize| {
+        usize::try_from(u32::from_be_bytes(*made[at..].first_chunk().unwrap())).unwrap()
+    };
+    assert_eq!((number(0), made.len() % 4, &made[84..100]), (made.len(), 0, &[0; 16][..]));
+    assert_eq!(made[132..144], own[132..144], "its red is where it was");
+    assert_eq!(made[180..own.len()], own[180..]);
+    // Light of any strength, stored, is by the profile what the picture's byte is.
+    for line in [144, 156, 168] {
+        let (at, len) = (number(line + 4), number(line + 8));
+        let curve = &made[at..at + len];
+        assert_eq!((&curve[..8], number(at + 8)), (&b"curv\0\0\0\0"[..], (len - 12) / 2));
+        let curve: Vec<f64> = curve[12..]
+            .chunks(2)
+            .map(|v| f64::from(u16::from_be_bytes([v[0], v[1]])) / 65_535.0)
+            .collect();
+        for light in (0..=65_535u16).step_by(257) {
+            let pixel = [light; 3].map(u16::to_be_bytes).concat();
+            let layers = vec![layer((1, 1), 0, pixel)];
+            let file = File { version: 12, precision: 200, size: (1, 1), layers, ..PLAIN };
+            let byte = samples(&file)[0];
+            // Light of half a byte less, and of half a byte more.
+            let least = seen_as(&curve, (f64::from(byte) - 0.5) / 255.0);
+            let most = seen_as(&curve, (f64::from(byte) + 0.5) / 255.0);
+            let wanted = f64::from(light) / 65_535.0;
+            assert!((least - 1e-5..=most + 1e-5).contains(&wanted), "{light}: {least} to {most}");
+        }
+    }
+}
+
+#[test]
+fn a_profile_without_curves_or_no_profile_at_all_is_left_as_it_is() {
+    let line = b"curv\0\0\0\0\0\0\0\0";
+    let tables = icc(&[(b"rTRC", line), (b"A2B0", b"mft2")]);
+    let none = icc(&[(b"wtpt", b"white")]);
+    let many = [&vec![0; 128][..], &[0xFF; 4]].concat();
+    for own in [&tables[..], &none, &many, b"abc", &tables[..150]] {
+        assert_eq!(said(600, own), own);
+    }
+}
+
+#[test]
+fn a_layer_alone_is_as_it_is_among_others() {
+    // Under one that is clear it is put together with it, and alone it is not: the picture is the same.
+    let size = (90, 80);
+    let clear = Layer { properties: vec![(7, long(28))], ..layer(size, 1, vec![0; 90 * 80 * 4]) };
+    for (version, precision, bytes) in [(11, 150, 1), (12, 250, 2), (12, 650, 4), (12, 100, 1)] {
+        for (kind, each) in [(0, 3), (1, 4), (2, 1), (3, 2)] {
+            for mode in [0, 1, 3, 28, 30, 58] {
+                for keep in 1..=4 {
+                    let said =
+                        vec![(7, long(mode)), (35, long(keep)), (15, [long(9), long(5)].concat())];
+                    let pixels = noise(90 * 80 * each * bytes, mode + 1);
+                    let own = Layer { properties: said, ..layer(size, kind, pixels) };
+                    let clear = Layer { pixels: vec![0; 90 * 80 * 4 * bytes], ..clear.clone() };
+                    let file =
+                        |layers| File { version, precision, size: (95, 82), layers, ..PLAIN };
+                    let (alone, among) = (file(vec![own.clone()]), file(vec![clear, own]));
+                    let far = samples(&alone)
+                        .iter()
+                        .zip(samples(&among))
+                        .map(|(&a, b)| a.abs_diff(b))
+                        .max();
+                    // (Samples of 16 bits and more may be rounded the other way on their way through light.)
+                    let near = u8::from(bytes > 1);
+                    assert!(
+                        far <= Some(near),
+                        "{precision}, {kind}, mode {mode}, keeping {keep}: {far:?}"
+                    );
+                }
+            }
+        }
+    }
 }
