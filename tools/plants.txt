@@ -2,7 +2,8 @@
 # each: name|gate step|reason, an extended regular expression that a line of that step must match.
 # Lines of tests that passed are not read.
 
-quick-step: format > *.rs rustfmt.toml > cargo fmt --all --check
+quick-step: format > *.rs :!crates/unicode/src/tables.rs > rustfmt --check --edition 2024 {changed}
+quick-step: format > rustfmt.toml > cargo fmt --all --check
 named-in: tests > crates/*.rs
 uncounted: Cargo.lock
 # Those that need more than one edit: the same line for each way through the code, or a check and its second.

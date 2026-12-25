@@ -4,6 +4,17 @@ The tools this gate takes from the standard (paranoid-typescript, tools/rust), a
 Dockerfile pins, each reviewed before adoption (AD-7). `rust-checks tool-reviews` refuses a pin with
 no review here. What each replaced, and any verdict that differs, is explained.
 
+## f31d654d15c6448bcf231029877a9b433fef4e81
+
+From: 465162c272e82bea3792550a0972091193eecafc
+Ran: the whole difference read, its tests too; `prove-checks --applies-only` on this tree with 248 plants, 2026-12-25; a line taken out
+of the panic inventory and recorded again came back marked, and `--check` failed.
+Found: nothing.
+
+What changed here: `panic-sites --record` marks each line it adds, and the gate fails until who reviewed it takes the mark away. (On
+2026-12-24 sixteen lines were recorded here unread; ten of them could go.) The formatter is given only the files a plant changed: the
+step "plants still apply" takes 29 seconds and not 345.
+
 ## 465162c272e82bea3792550a0972091193eecafc
 
 From: ffae2faebb04f066c1b4bc926e34b473a8d748bf

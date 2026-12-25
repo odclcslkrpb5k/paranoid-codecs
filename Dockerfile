@@ -128,7 +128,7 @@ RUN : paranoid-codecs-dev \
 # The standard's own gate tools (docs/tool-reviews.md), built from a reviewed commit: the
 # planted-bug runner, the panic inventory and the small checks. The gate refuses a commit here with
 # no review on record.
-ARG PARANOID_TOOLS_REV=465162c272e82bea3792550a0972091193eecafc
+ARG PARANOID_TOOLS_REV=f31d654d15c6448bcf231029877a9b433fef4e81
 RUN : paranoid-codecs-dev \
  && cargo install --quiet --locked --root /usr/local \
       --git https://github.com/odclcslkrpb5k/paranoid-typescript --rev "${PARANOID_TOOLS_REV}" \
