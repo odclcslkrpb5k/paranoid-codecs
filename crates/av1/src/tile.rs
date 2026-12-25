@@ -158,9 +158,11 @@ pub(crate) enum Mend {
 
 /// All that is said of a frame block by block.
 pub(crate) struct Map {
-    /// How many fours of samples there are across and down.
+    /// How many fours of samples there are across and down in the frame.
     pub(crate) across: u32,
     pub(crate) down: u32,
+    /// Which part of the frame is here: its first row and column, and how many columns.
+    pub(crate) part: (u32, u32, u32),
     pub(crate) cells: Vec<Cell>,
     /// Where from copied blocks are, if there are any.
     vectors: Vec<(i16, i16)>,
@@ -180,9 +182,23 @@ pub(crate) fn units(square: u32, side: u32) -> u32 {
 
 impl Map {
     pub(crate) fn new(frame: &Frame, sequence: &Sequence) -> Result<Self, Error> {
+        let last = |all: &[u32]| all.last().copied().unwrap_or(0);
+        Self::of(frame, sequence, (0, last(&frame.rows)), (0, last(&frame.columns)))
+    }
+
+    /// Of a part of the frame: from a row and a column, which are where a tile begins, up to others.
+    pub(crate) fn of(
+        frame: &Frame,
+        sequence: &Sequence,
+        (top, bottom): (u32, u32),
+        (left, right): (u32, u32),
+    ) -> Result<Self, Error> {
         let across = frame.columns.last().copied().unwrap_or(0);
         let down = frame.rows.last().copied().unwrap_or(0);
-        let lines_across = across.div_ceil(16);
+        let wide = right.saturating_sub(left);
+        let high = bottom.saturating_sub(top);
+        let count = size(wide.saturating_mul(high));
+        let lines_across = wide.div_ceil(16);
         let mut mends = [const { Vec::new() }; 3];
         let mut mends_across = [0; 3];
         for (plane, (own, count)) in (0..3).zip(mends.iter_mut().zip(&mut mends_across)) {
@@ -200,33 +216,58 @@ impl Map {
         Ok(Self {
             across,
             down,
-            cells: many(size(across.saturating_mul(down)), Cell::default())?,
-            vectors: many(
-                if frame.copies { size(across.saturating_mul(down)) } else { 0 },
-                (0, 0),
-            )?,
-            moves: many(
-                if frame.uses.is_some() { size(across.saturating_mul(down)) } else { 0 },
-                Moves::default(),
-            )?,
-            lines: many(size(lines_across.saturating_mul(down.div_ceil(16))), -1)?,
+            part: (top, left, wide),
+            cells: many(count, Cell::default())?,
+            vectors: many(if frame.copies { count } else { 0 }, (0, 0))?,
+            moves: many(if frame.uses.is_some() { count } else { 0 }, Moves::default())?,
+            lines: many(size(lines_across.saturating_mul(high.div_ceil(16))), -1)?,
             lines_across,
             mends,
             mends_across,
         })
     }
 
+    /// How many rows are here.
+    pub(crate) fn high(&self) -> u32 {
+        let count = u32::try_from(self.cells.len()).unwrap_or(0);
+        count.checked_div(self.part.2).unwrap_or(0)
+    }
+
+    /// Takes what is said of a part of the frame.
+    pub(crate) fn take(&mut self, part: &Self) {
+        let (top, left, wide) = part.part;
+        let from = self.place(top, left);
+        let across = (size(self.part.2), size(wide));
+        put((&mut self.cells, from), &part.cells, across);
+        put((&mut self.vectors, from), &part.vectors, across);
+        put((&mut self.moves, from), &part.moves, across);
+        let from = size((top / 16).saturating_mul(self.lines_across).saturating_add(left / 16));
+        let across = (size(self.lines_across), size(part.lines_across));
+        put((&mut self.lines, from), &part.lines, across);
+        // (Of these a part has all there are, and those of other tiles are as nothing.)
+        for (to, from) in self.mends.iter_mut().flatten().zip(part.mends.iter().flatten()) {
+            if *from != Mend::None {
+                *to = *from;
+            }
+        }
+    }
+
+    /// Where a cell is, by its place in the frame.
+    pub(crate) fn place(&self, row: u32, col: u32) -> usize {
+        let (top, left, wide) = self.part;
+        size(row.wrapping_sub(top).saturating_mul(wide).saturating_add(col.wrapping_sub(left)))
+    }
+
     pub(crate) fn cell(&self, row: u32, col: u32) -> Cell {
-        at(&self.cells, size(row.saturating_mul(self.across).saturating_add(col)))
+        at(&self.cells, self.place(row, col))
     }
 
     pub(crate) fn moves(&self, row: u32, col: u32) -> Moves {
-        at(&self.moves, size(row.saturating_mul(self.across).saturating_add(col)))
+        at(&self.moves, self.place(row, col))
     }
 
     pub(crate) fn vector(&self, row: u32, col: u32) -> (i32, i32) {
-        let own: (i16, i16) =
-            at(&self.vectors, size(row.saturating_mul(self.across).saturating_add(col)));
+        let own: (i16, i16) = at(&self.vectors, self.place(row, col));
         (own.0.into(), own.1.into())
     }
 
@@ -234,11 +275,32 @@ impl Map {
     fn each(&mut self, (row, col): (u32, u32), (wide, high): (u32, u32), act: impl Fn(&mut Cell)) {
         let wide = size(wide.min(self.across.saturating_sub(col)));
         for y in row..row.saturating_add(high).min(self.down) {
-            let from = size(y.saturating_mul(self.across).saturating_add(col));
+            let from = self.place(y, col);
             let cells = self.cells.get_mut(from..from.saturating_add(wide)).unwrap_or_default();
             cells.iter_mut().for_each(&act);
         }
     }
+}
+
+/// Puts rows of one length in rows of another, from a place on.
+pub(crate) fn put<T: Copy>(
+    (to, place): (&mut [T], usize),
+    from: &[T],
+    (across, wide): (usize, usize),
+) {
+    let rows = to.get_mut(place..).unwrap_or_default().chunks_mut(across.max(1));
+    for (row, own) in rows.zip(from.chunks_exact(wide.max(1))) {
+        row.iter_mut().zip(own).for_each(|(slot, v)| *slot = *v);
+    }
+}
+
+/// Where a tile begins and ends: rows, and columns.
+pub(crate) fn place_of(frame: &Frame, number: usize) -> ((u32, u32), (u32, u32)) {
+    let across = frame.columns.len().saturating_sub(1).max(1);
+    let (col, row) =
+        (number.checked_rem(across).unwrap_or(0), number.checked_div(across).unwrap_or(0));
+    let two = |all: &[u32], which: usize| (at(all, which), at(all, which.saturating_add(1)));
+    (two(&frame.rows, row), two(&frame.columns, col))
 }
 
 fn at_mending(frame: &Frame, plane: usize) -> Mending {
@@ -403,11 +465,7 @@ impl<'t> Tile<'t> {
         (data, number): (&'t [u8], usize),
         past: &'t Past<'t>,
     ) -> Result<Self, Error> {
-        let across = frame.columns.len().saturating_sub(1).max(1);
-        let (col, row) =
-            (number.checked_rem(across).unwrap_or(0), number.checked_div(across).unwrap_or(0));
-        let two = |all: &[u32], which: usize| (at(all, which), at(all, which.saturating_add(1)));
-        let (rows, cols) = (two(&frame.rows, row), two(&frame.columns, col));
+        let (rows, cols) = place_of(frame, number);
         let wide = size(cols.1.saturating_sub(cols.0)).saturating_add(32);
         let above = [
             many(wide, Trace::default())?,
@@ -678,7 +736,7 @@ impl<'t> Tile<'t> {
             let across = self.map.across;
             let wide = size(wide.min(across.saturating_sub(col)));
             for row in row..row.saturating_add(high).min(self.map.down) {
-                let from = size(row.saturating_mul(across).saturating_add(col));
+                let from = self.map.place(row, col);
                 let to = from.saturating_add(wide);
                 self.map.moves.get_mut(from..to).unwrap_or_default().fill(moves);
             }
@@ -738,7 +796,7 @@ impl<'t> Tile<'t> {
             let map = &mut *self.map;
             let wide = size(own.wide.min(map.across.saturating_sub(own.col)));
             for row in own.row..own.row.saturating_add(own.high).min(map.down) {
-                let from = size(row.saturating_mul(map.across).saturating_add(own.col));
+                let from = map.place(row, own.col);
                 map.vectors.get_mut(from..from.saturating_add(wide)).unwrap_or_default().fill(v);
             }
             return;
@@ -884,7 +942,9 @@ impl<'t> Tile<'t> {
         if own.skip || self.frame.all_exact || !self.sequence.cdef || self.frame.copies {
             return;
         }
-        let (row, col) = (own.row / 16, own.col / 16);
+        // (A tile begins where such a square does.)
+        let (top, left, _) = self.map.part;
+        let (row, col) = (own.row.wrapping_sub(top) / 16, own.col.wrapping_sub(left) / 16);
         let place =
             |row: u32, col: u32, across: u32| size(row.wrapping_mul(across).wrapping_add(col));
         let across = self.map.lines_across;

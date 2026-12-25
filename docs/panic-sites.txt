@@ -43,6 +43,64 @@
 # Reviewed 2026-12-25, xcf with threads and tables: every push is through crate::push, which tries to reserve on the line before.
 #   With threads: the fifteen kinds jpeg has with threads, compared by a script; a thread that is refused leaves its bands to the others.
 #   Found and eliminated on the way: chunk sizes not seen to be above 0, next_multiple_of, count, and the length of ChunksMut.
+#
+# Reviewed 2026-12-25, av1 with threads: for each of its three uses the fifteen kinds xcf has with threads, compared by a script; the
+#   others are the same as without. What a thread that is refused leaves is done in its turn. Found and eliminated on the way: pushes
+#   whose room was tried in another loop, and a strip's place that grew (now made once, as large as the largest).
+paranoid-av1 features=threads: <paranoid_av1::obu::Stored>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1 features=threads: <paranoid_av1::obu::Stored>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-av1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_av1::parallel::run<(), paranoid_av1::apart::tiles::{closure#0}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-av1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_av1::parallel::run<(), paranoid_av1::apart::tiles::{closure#0}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-av1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_av1::parallel::run<(), paranoid_av1::apart::tiles::{closure#0}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-av1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_av1::parallel::run<(), paranoid_av1::edges::across::{closure#1}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-av1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_av1::parallel::run<(), paranoid_av1::edges::across::{closure#1}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-av1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_av1::parallel::run<(), paranoid_av1::edges::across::{closure#1}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-av1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_av1::parallel::run<(), paranoid_av1::edges::downwards::{closure#4}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-av1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_av1::parallel::run<(), paranoid_av1::edges::downwards::{closure#4}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-av1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_av1::parallel::run<(), paranoid_av1::edges::downwards::{closure#4}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-av1 features=threads: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#4}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1 features=threads: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#5}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1 features=threads: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#6}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1 features=threads: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#7}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1 features=threads: paranoid_av1::grain::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1 features=threads: paranoid_av1::lines::filter -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1 features=threads: paranoid_av1::obu::picture -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::apart::tiles::{closure#0}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::across::{closure#1}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-av1 features=threads: paranoid_av1::parallel::run::<(), paranoid_av1::edges::downwards::{closure#4}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
 paranoid-av1: <paranoid_av1::obu::Stored>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-av1: <paranoid_av1::obu::Stored>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-av1: paranoid_av1::frame::starts::<<paranoid_av1::frame::Frame>::tiles::{closure#4}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

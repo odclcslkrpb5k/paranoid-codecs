@@ -1,9 +1,12 @@
 //! AV1 frames on arbitrary bytes, under small limits: as one picture, and as a film, whose times end where a unit that
-//! begins one is. Never a panic; the planes are as large as the picture says, and no sample has more bits than there are.
+//! begins one is. Never a panic; on threads the first is the same (tried with one input in 8, as beginning them takes long); the planes are as large as the picture says, and no sample has more bits than there are.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_av1::{Decoder, Limits, Picture, decode_metered, probe};
+use paranoid_av1::{
+    Choice, Decoder, Limits, Picture, decode_choice_threads, decode_metered, probe,
+};
+use std::num::NonZeroUsize;
 
 fn check(picture: &Picture) {
     let (width, height) = (picture.width as usize, picture.height as usize);
@@ -27,6 +30,12 @@ fuzz_target!(|data: &[u8]| {
     let mut work = 0;
     let found = decode_metered(data, limits, &mut work);
     assert!(work <= limits.max_work);
+    if data.len() % 8 == 0 {
+        let mut own = 0;
+        let threads = NonZeroUsize::new(3).unwrap();
+        let other = decode_choice_threads(data, Choice::default(), limits, &mut own, threads);
+        assert!(other == found && own == work, "threads give another picture, error or work");
+    }
     if let Ok(picture) = found {
         // (Of more layers than one the last may be of another size.)
         assert!(info.is_ok());

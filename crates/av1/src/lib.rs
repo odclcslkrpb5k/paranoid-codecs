@@ -17,6 +17,7 @@
 //!
 //! Names are those of the AV1 specification where it has any that say something; sections (§) are its own.
 
+mod apart;
 mod between;
 mod bits;
 mod codes;
@@ -29,6 +30,7 @@ mod inter;
 mod lines;
 mod mend;
 mod obu;
+mod parallel;
 mod predict;
 mod refs;
 mod sequence;
@@ -213,8 +215,36 @@ pub fn decode_choice(
     limits: Limits,
     work: &mut u64,
 ) -> Result<Picture, Error> {
+    decode_on(data, choice, limits, work, 1)
+}
+
+/// [`decode_choice`] on up to `threads` threads (the `threads` feature): they read the tiles of a frame, and filter along edges.
+/// The picture, the error and the work are what one thread gives; so they are if there is no room for threads. With them up to
+/// twice the memory is needed.
+///
+/// # Errors
+/// As [`decode`].
+#[cfg(feature = "threads")]
+pub fn decode_choice_threads(
+    data: &[u8],
+    choice: Choice,
+    limits: Limits,
+    work: &mut u64,
+    threads: std::num::NonZeroUsize,
+) -> Result<Picture, Error> {
+    decode_on(data, choice, limits, work, threads.get())
+}
+
+fn decode_on(
+    data: &[u8],
+    choice: Choice,
+    limits: Limits,
+    work: &mut u64,
+    threads: usize,
+) -> Result<Picture, Error> {
     *work = 0;
     let mut decoder = Decoder::new(limits).choose(choice);
+    decoder.threads = threads;
     let picture = decoder.unit(data, true);
     *work = decoder.work;
     picture?.ok_or(Error::Truncated)
@@ -227,29 +257,40 @@ fn shown((width, height): (u32, u32), format: Format, number: usize) -> (usize, 
     (side(width, x), side(height, y))
 }
 
-/// Planes of nothing yet: the middle of all levels.
+/// How many samples of a plane so many fours of the frame's are.
+fn part(fours: u32, halved: bool) -> usize {
+    tile::size(fours).saturating_mul(if halved { 2 } else { 4 })
+}
+
+/// Planes of nothing yet, for all of the frame that the map has: the middle of all levels.
 fn blank(format: Format, map: &Map) -> Result<[Plane; 3], Error> {
     let middle = 1u16.wrapping_shl(u32::from(format.depth).wrapping_sub(1));
     let one = |number: usize| {
         if number > 0 && format.grey {
-            return Ok(Plane { samples: Vec::new(), stride: 0, wide: 0, high: 0 });
+            return Ok(Plane { samples: Vec::new(), stride: 0, before: 0, wide: 0, high: 0 });
         }
         let (x, y) = if number > 0 { format.halved } else { (false, false) };
-        let part =
-            |fours: u32, halved: bool| tile::size(fours).saturating_mul(if halved { 2 } else { 4 });
         // What goes past the frame's edge does so within a square of 128.
         let room = |fours: u32, halved: bool| part(fours.div_ceil(32).saturating_mul(32), halved);
-        let (stride, rows) = (room(map.across, x), room(map.down, y));
+        let (top, left, wide) = map.part;
+        let (stride, rows) = (room(wide, x), room(map.high(), y));
+        let before = part(top, y).saturating_mul(stride).saturating_add(part(left, x));
         let samples = many(stride.checked_mul(rows).ok_or(Error::OutOfMemory)?, middle)?;
-        Ok(Plane { samples, stride, wide: part(map.across, x), high: part(map.down, y) })
+        Ok(Plane { samples, stride, before, wide: part(map.across, x), high: part(map.down, y) })
     };
     Ok([one(0)?, one(1)?, one(2)?])
 }
 
 /// All that is done to a frame once its blocks are there (§7.4); it is then as others use it.
-fn finish(frame: &Frame, format: Format, map: &Map, planes: &mut [Plane; 3]) -> Result<(), Error> {
+fn finish(
+    frame: &Frame,
+    format: Format,
+    map: &Map,
+    planes: &mut [Plane; 3],
+    threads: usize,
+) -> Result<(), Error> {
     let (halved, depth) = (format.halved, format.depth);
-    edges::filter(frame, map, planes, halved, depth);
+    edges::filter(frame, map, planes, (halved, depth), threads);
     let mut kept = [None, None, None];
     for (number, (slot, plane)) in (0..3).zip(kept.iter_mut().zip(planes.iter())) {
         if frame.mending.get(number).is_some_and(|own| *own != Mending::None) {
@@ -271,7 +312,7 @@ fn finish(frame: &Frame, format: Format, map: &Map, planes: &mut [Plane; 3]) -> 
             }
             let samples =
                 mend::stretched((&plane.samples, plane.stride), high, (from, last, wide), depth)?;
-            *plane = Plane { samples, stride: wide, wide, high };
+            *plane = Plane { samples, stride: wide, before: 0, wide, high };
         }
         if let Some(kept) = kept {
             let halved = u32::from(number > 0 && halved.1);

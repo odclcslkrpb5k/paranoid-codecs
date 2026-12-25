@@ -44,11 +44,11 @@ given; its consumers run it in sandboxes where those calls are refused.
 **Threads, only when the caller asks (owner, 2026-12-20).** A codec creates no thread unless its
 caller enables the `threads` cargo feature (off by default) and calls a `_threads` entry point.
 Then only `std::thread::scope`, only in `src/parallel.rs` of `crates/jpeg` and, since 2026-12-24,
-`crates/heif` for AVIF and HEIC (frames of a grid, and bands of rows; AVIF's README says how) (clippy refuses it
-anywhere else), splitting work that is independent by construction: bands of output rows
+`crates/heif` for AVIF and HEIC (frames of a grid, and bands of rows; AVIF's README says how), `crates/xcf` and `crates/av1`
+(tiles of a frame, and strips of the filter along edges) (clippy refuses it anywhere else), splitting work that is independent by construction: bands of output rows
 (upsampling, colour conversion) and of a progressive image's blocks (inverse DCTs). And a
-sequential image's output buffer is cleared on one while its scans are read. Entropy
-decoding stays on the caller's thread. The output and the reported work must equal the
+sequential image's output buffer is cleared on one while its scans are read. A JPEG's entropy
+decoding stays on the caller's thread; AV1's tiles are each read whole on one. The output and the reported work must equal the
 single-threaded decode's: `tests/threads.rs` checks every kind of image at every scale on one
 to five threads, damaged data included, and the gate runs it. The reason for the old blanket
 ban, a sandboxed consumer, justifies "never unless asked", not "never": Mainsheet's render

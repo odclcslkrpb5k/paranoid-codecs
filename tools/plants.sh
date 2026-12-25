@@ -369,6 +369,22 @@ plant_avif_threads_for_frames_without_end() {
   # Threads are begun for every frame a grid says it has, be they 65,536.
   sed -i 's/^    if all > MOST_EARLY { 1 } else { threads\.max(1) }$/    if all \/ 99 > MOST_EARLY { 1 } else { threads.max(1) }/' crates/heif/src/make.rs
 }
+plant_av1_tiles_in_turn_only() {
+  # Tiles are never read at once: all is as it was, and takes as long as with one thread.
+  sed -i 's/^    if threads < 2 || count_of(frame) > MOST {$/    if threads < 99 || count_of(frame) > MOST {/' crates/av1/src/apart.rs
+}
+plant_av1_apart_mends_lost() {
+  # How a tile's squares are mended stays with the tile.
+  sed -i 's/^            if \*from != Mend::None {$/            if *from != Mend::None \&\& *to != Mend::None {/' crates/av1/src/tile.rs
+}
+plant_av1_apart_codes_lost() {
+  # The next frame begins as if the last tile had left nothing.
+  sed -i 's/^            let last = frame\.codes_last\.is_some_and(|own| size(own) == number);$/            let last = frame.codes_last.is_some_and(|own| size(own) == number.wrapping_add(1));/' crates/av1/src/apart.rs
+}
+plant_av1_filter_strips_shifted() {
+  # Columns filtered in a place of their own begin with the sample after their first.
+  sed -i 's/^            let before = part(cols\.0, \*number > 0 \&\& whole\.halved\.0);$/            let before = part(cols.0, *number > 0 \&\& whole.halved.0).saturating_sub(1);/' crates/av1/src/edges.rs
+}
 plant_avif_threads_never_begun() {
   # There is never room for a thread: all is as it was, and takes as long as with one.
   sed -i 's/^    if !room(others\.len()) {$/    if !room(others.len()) || others.len() < 99 {/' crates/heif/src/parallel.rs

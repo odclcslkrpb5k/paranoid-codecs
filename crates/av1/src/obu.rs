@@ -1,5 +1,6 @@
 //! Units one after the other (§5.3): the frames in them, what they leave for each other, and what is shown.
 
+use crate::apart;
 use crate::bits::Bits;
 use crate::codes::Codes;
 use crate::field::{Field, Left, left};
@@ -202,6 +203,7 @@ pub struct Decoder {
     limits: Limits,
     choice: Choice,
     pub(crate) work: u64,
+    pub(crate) threads: usize,
     sequence: Option<Sequence>,
     known: Known8,
     /// The frames that are held, and where each of the eight that others may use is among them.
@@ -222,6 +224,7 @@ impl Decoder {
             limits,
             choice: Choice::default(),
             work: 0,
+            threads: 1,
             sequence: None,
             known: Known8::default(),
             held: Vec::new(),
@@ -233,6 +236,14 @@ impl Decoder {
     #[must_use]
     pub fn choose(self, choice: Choice) -> Self {
         Self { choice, ..self }
+    }
+
+    /// On up to `threads` threads (the `threads` feature), as [`decode_choice_threads`](crate::decode_choice_threads): they
+    /// change nothing but time.
+    #[cfg(feature = "threads")]
+    #[must_use]
+    pub fn on_threads(self, threads: std::num::NonZeroUsize) -> Self {
+        Self { threads: threads.get(), ..self }
     }
 
     /// Sets how much more work it may do from now on.
@@ -490,10 +501,18 @@ impl Decoder {
         let used = self.used(&frame, &sequence)?;
         let past = self.past(&frame, &sequence, &used, (codes, segments, fours))?;
         let mut whole = tiles.len() == count_of(&frame);
-        let mut last_codes = None;
+        let read = (&frame, &sequence);
+        let read = apart::tiles(read, (&mut map, &mut planes), &tiles, &past, self.threads);
+        let mut last_codes = read.codes;
+        let mut early = read.whole.into_iter();
         for (number, data) in (0..usize::MAX).zip(&tiles) {
+            let early = early.next().flatten();
             if data.is_empty() {
                 whole = false;
+                continue;
+            }
+            if let Some(own) = early {
+                whole &= own;
                 continue;
             }
             let mut tile =
@@ -503,7 +522,7 @@ impl Decoder {
                 last_codes = Some(tile.codes);
             }
         }
-        finish(&frame, sequence.format, &map, &mut planes)?;
+        finish(&frame, sequence.format, &map, &mut planes, self.threads)?;
         let whole = whole && used.iter().flatten().all(|own| own.complete);
         let (mut vectors, mut parts) = (Vec::new(), Vec::new());
         let mut codes = Vec::new();
@@ -642,7 +661,7 @@ fn is_more(rest: &[u8]) -> bool {
 }
 
 /// How many tiles a frame has.
-fn count_of(frame: &Frame) -> usize {
+pub(crate) fn count_of(frame: &Frame) -> usize {
     let side = |all: &[u32]| all.len().saturating_sub(1);
     side(&frame.columns).saturating_mul(side(&frame.rows))
 }

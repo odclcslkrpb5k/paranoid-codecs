@@ -114,7 +114,7 @@ pub trait Codec {
     /// Why that cannot be read.
     fn probe(data: &[u8], said: &Said<'_>, limits: Limits) -> Result<FrameInfo, Error>;
 
-    /// The picture of a frame, and how much work it was.
+    /// The picture of a frame, and how much work it was; on up to `threads` threads, which change nothing but time.
     ///
     /// # Errors
     /// Why there is nothing to see of it.
@@ -123,6 +123,7 @@ pub trait Codec {
         said: &Said<'_>,
         limits: Limits,
         work: &mut u64,
+        threads: usize,
     ) -> Result<Picture, Error>;
 }
 

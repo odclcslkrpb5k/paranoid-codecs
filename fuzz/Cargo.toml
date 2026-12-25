@@ -22,7 +22,7 @@ paranoid-lzw = { path = "../crates/lzw" }
 paranoid-png = { path = "../crates/png" }
 paranoid-jxl = { path = "../crates/jxl" }
 paranoid-avif = { path = "../crates/avif", features = ["threads"] }
-paranoid-av1 = { path = "../crates/av1" }
+paranoid-av1 = { path = "../crates/av1", features = ["threads"] }
 paranoid-hevc = { path = "../crates/hevc" }
 paranoid-heic = { path = "../crates/heic", features = ["threads"] }
 paranoid-dds = { path = "../crates/dds" }

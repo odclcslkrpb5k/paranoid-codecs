@@ -12,6 +12,8 @@ let picture = decode_metered(&units, Limits::default(), &mut work)?;
 let mut film = Decoder::new(Limits::default());        // film.picture(&units_of_one_time)? for each, in order
 ```
 
+With the `threads` feature, `decode_choice_threads` and `Decoder::on_threads` do the same on as many threads as are asked for.
+
 It takes the units of a frame ("OBUs"), as they are in AVIF and in `.obu` files. It has all that AV1 has: 8, 10 and
 12 bits; colours at all places, half of them or a quarter, or none; frames without loss; palettes, copied blocks, light that
 colours follow; blocks of one or two other frames, of any size, moved, warped and mixed in every way there is; all filters,
@@ -26,6 +28,11 @@ frames that are stretched, and grain. Planes are given as they are stored: what 
 - **A frame that needs one that is not there is refused;** one made of damaged frames is shown, and `complete` is false.
 - **A tile that is damaged is shown as far as it goes,** and so are all others: each is read by itself. What is not there is
   grey, and `complete` is false. A tile that does not end as it has to is damaged somewhere, though nothing else tells.
+- **Threads only when the caller asks:** the `threads` feature is off by default, and only `src/parallel.rs` can make any. No tile needs
+  another of its frame, so each is read into a place of its own and then put in the frame; the filter along edges goes by strips of
+  rows and then of columns, which do not need each other either. All other filters are on one thread. The picture, the error and the
+  work are those of one thread (`tests/threads.rs`, and fuzzing); what there is no room for is done in its turn. There is one thread for
+  each 16,384 pixels at most, and over 1024 tiles are read in their turn. Up to twice the memory is needed.
 - **Checked against** dav1d 1.5.3 to the last bit: on frames of `aomenc` and `avifenc` with each tool they have
   (`tests/conformance.rs`); and on 2026-12-24 on 392 sample files of libavif, Netflix, Microsoft and others, 414 made ones, with
   the filters and without. One differs, which has a tile missing on purpose. On the same day 89 films and layered pictures

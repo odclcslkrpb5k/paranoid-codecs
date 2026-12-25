@@ -15,6 +15,10 @@ pub fn unknown_lint() {}
 // canary: rust:rust_2018_idioms -> elided_lifetimes_in_paths
 pub fn elided_lifetime(_formatter: &mut fmt::Formatter) {}
 
+// canary: rust:unexpected_cfgs -> unexpected_cfgs
+#[cfg(this_name_is_declared_nowhere)]
+pub fn unexpected_cfg() {}
+
 // canary: rust:unsafe_code -> unsafe_code
 pub fn unsafe_block(value: &u8) -> u8 {
     unsafe { std::ptr::read(value) }

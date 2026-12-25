@@ -102,6 +102,8 @@ tiff = { version = "=0.11.3", default-features = false, features = ["deflate", "
 # (tools/check-structure enforces it); crates/lint-canary proves each lint below still fires.
 # Exceptions are `#[expect(lint, reason = "...")]`, never `#[allow]`.
 [workspace.lints.rust]
+# (cargo-fuzz sets `fuzzing`: what only large pictures are worth is then done for small ones too.)
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(fuzzing)'] }
 # Clippy appends `-D warnings` after these flags, which leaves an unknown lint a warning that
 # passes. Denying it here, first, makes a misspelled or renamed lint fail the build.
 unknown_lints = { level = "deny", priority = -100 }

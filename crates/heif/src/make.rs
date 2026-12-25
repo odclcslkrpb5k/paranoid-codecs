@@ -176,7 +176,7 @@ fn early<C: Codec>(file: &File<'_>, ids: &[Option<u32>], meter: &Meter<'_>) -> V
     crate::parallel::run(&mut jobs, |(data, slot)| {
         if let Some((data, said)) = data {
             let mut work = 0;
-            let own = C::decode(data, said, limits, &mut work);
+            let own = C::decode(data, said, limits, &mut work, 1);
             **slot = Some((own, work));
         }
     });
@@ -201,7 +201,7 @@ fn frame<C: Codec>(
     });
     let (found, work) = early.unwrap_or_else(|| {
         let mut work = 0;
-        (C::decode(&data, &said, limits, &mut work), work)
+        (C::decode(&data, &said, limits, &mut work, meter.threads), work)
     });
     meter.spend(work)?;
     let picture = found?;

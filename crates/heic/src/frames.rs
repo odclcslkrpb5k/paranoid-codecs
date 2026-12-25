@@ -24,6 +24,8 @@ impl Codec for Hevc {
         said: &Said<'_>,
         limits: Limits,
         work: &mut u64,
+        // (A frame of HEVC is read on one.)
+        _threads: usize,
     ) -> Result<Picture, Error> {
         let (units, whole) = units(said.config, data)?;
         let own = paranoid_hevc::decode_metered(&units, as_hevc(limits), work).map_err(why)?;
@@ -136,7 +138,7 @@ mod tests {
             data.extend(u32::try_from(own.len()).unwrap().to_be_bytes());
             data.extend(own);
         }
-        let found = Hevc::decode(&data, &Said::default(), Limits::default(), &mut 0).unwrap();
+        let found = Hevc::decode(&data, &Said::default(), Limits::default(), &mut 0, 1).unwrap();
         assert_eq!((found.format.depth, found.planes.len(), found.complete), (9, 3, true));
         for ((own, wanted), by) in found.planes.iter().zip(&wanted.planes).zip([0, 1, 1]) {
             assert!(own.samples.iter().zip(&wanted.samples).all(|(a, b)| *a == *b << by));

@@ -81,7 +81,7 @@ inflate_distance_unchecked|tests|a_reference_before_the_start_is_refused
 inflate_limit_ignored|tests|the_limit_stops_output_exactly_there|a_bomb_is_stopped_at_the_limit
 lzw_early_change_flipped|tests|early_change_decides_when_codes_widen
 lzw_bit_order_flipped|tests|gif_decodes_a_tutorials_frame
-threads_outside_their_module|clippy|threads only in src/parallel.rs of jpeg and heif
+threads_outside_their_module|clippy|threads only in src/parallel.rs of a crate
 alpha_bleeds|tests|a_transparent_pixels_colour_never_bleeds
 png_paeth_tie|tests|Paeth differs at row
 png_key_ignored|tests|samples differ
@@ -150,6 +150,10 @@ av1_two_formats|tests|FAIL .* a_picture_is_of_one_format
 av1_lost_frame_unsaid|tests|FAIL .* without_any_one_frame_the_others_are_right
 av1_made_of_damage_unsaid|tests|FAIL .* a_film_goes_on_after_what_is_damaged
 av1_next_picture_instead|tests|FAIL .* what_comes_after_a_frame_does_not_change_it
+av1_tiles_in_turn_only|tests|FAIL .*::tiles_are_read_apart
+av1_apart_mends_lost|tests|FAIL .* paranoid-av1::threads threads_change_nothing_but_time
+av1_apart_codes_lost|tests|FAIL .* paranoid-av1::threads films_are_the_same
+av1_filter_strips_shifted|tests|FAIL .* paranoid-av1::threads threads_change_nothing_but_time
 dds_solid_squares_clear|tests|FAIL .* paranoid-dds::
 dds_ends_share_no_bit|tests|FAIL .* squares_to_be_seen
 dds_smaller_sizes_flat|tests|FAIL .* every_size_there_is

@@ -9,24 +9,45 @@ use crate::tile::{D67_PRED, DC_PRED, V_PRED, at};
 use crate::{Error, many};
 
 /// A plane's samples: rows of `stride`, as many as whole squares of 128 have, so that what goes past the frame's edge
-/// has room.
+/// has room. Or as much of them as a tile has; places are those of the frame all the same.
 pub(crate) struct Plane {
     pub(crate) samples: Vec<u16>,
     pub(crate) stride: usize,
-    /// How many of its columns and rows are in blocks of the frame.
+    /// How many samples before the first of these the first of the frame would be: 0 if all are here.
+    pub(crate) before: usize,
+    /// How many of the frame's columns and rows are in blocks.
     pub(crate) wide: usize,
     pub(crate) high: usize,
 }
 
 impl Plane {
+    /// Where a sample is.
+    fn place(&self, x: usize, y: usize) -> usize {
+        y.wrapping_mul(self.stride).wrapping_add(x).wrapping_sub(self.before)
+    }
+
     pub(crate) fn sample(&self, x: usize, y: usize) -> u16 {
-        at(&self.samples, y.wrapping_mul(self.stride).wrapping_add(x))
+        at(&self.samples, self.place(x, y))
     }
 
     pub(crate) fn copy(&self) -> Result<Self, Error> {
         let mut samples = many(self.samples.len(), 0)?;
         samples.iter_mut().zip(&self.samples).for_each(|(slot, v)| *slot = *v);
         Ok(Self { samples, ..*self })
+    }
+
+    /// Takes so many samples of a tile, from a place on. (Those past its end may be others' places.)
+    pub(crate) fn take(
+        &mut self,
+        part: &Self,
+        (x, y): (usize, usize),
+        (wide, high): (usize, usize),
+    ) {
+        let from = part.samples.get(part.place(x, y)..).unwrap_or_default();
+        let rows = self.rows(x, y, wide).take(high).zip(from.chunks(part.stride.max(1)));
+        for (row, own) in rows {
+            row.iter_mut().zip(own).for_each(|(slot, v)| *slot = *v);
+        }
     }
 
     /// Its first so many columns and rows, without what is after them.
@@ -55,7 +76,8 @@ impl Plane {
 
     /// From a sample on.
     pub(crate) fn from(&mut self, x: usize, y: usize) -> &mut [u16] {
-        self.samples.get_mut(y.wrapping_mul(self.stride).wrapping_add(x)..).unwrap_or_default()
+        let place = self.place(x, y);
+        self.samples.get_mut(place..).unwrap_or_default()
     }
 
     /// The rows of a square, `wide` long.
@@ -66,9 +88,7 @@ impl Plane {
         wide: usize,
     ) -> impl Iterator<Item = &mut [u16]> {
         let stride = self.stride.max(1);
-        self.from(0, y)
-            .chunks_mut(stride)
-            .map(move |row| row.get_mut(x..x.saturating_add(wide)).unwrap_or_default())
+        self.from(x, y).chunks_mut(stride).map(move |row| row.get_mut(..wide).unwrap_or_default())
     }
 }
 
@@ -248,8 +268,7 @@ pub(crate) fn intra(
     };
     let last = there(around.above_right, wide, x, plane.wide);
     if around.above {
-        let row = before_y.wrapping_mul(plane.stride).wrapping_add(x);
-        let row = plane.samples.get(row..).unwrap_or_default();
+        let row = plane.samples.get(plane.place(x, before_y)..).unwrap_or_default();
         above.take(sides, row.iter().copied().take(last.wrapping_add(1)));
     } else {
         let v = if around.left { lone } else { middle.wrapping_sub(1) };
@@ -257,8 +276,7 @@ pub(crate) fn intra(
     }
     let last = there(around.below_left, high, y, plane.high);
     if around.left {
-        let column = y.wrapping_mul(plane.stride).wrapping_add(before_x);
-        let column = plane.samples.get(column..).unwrap_or_default();
+        let column = plane.samples.get(plane.place(before_x, y)..).unwrap_or_default();
         let column = column.iter().step_by(plane.stride.max(1));
         left.take(sides, column.copied().take(last.wrapping_add(1)));
     } else {

@@ -25,8 +25,21 @@ impl Codec for Av1 {
         said: &Said<'_>,
         limits: Limits,
         work: &mut u64,
+        threads: usize,
     ) -> Result<Picture, Error> {
-        let own = paranoid_av1::decode_choice(data, choice(said), as_av1(limits), work);
+        let (choice, limits) = (choice(said), as_av1(limits));
+        #[cfg(feature = "threads")]
+        let own = match std::num::NonZeroUsize::new(threads) {
+            Some(threads) => {
+                paranoid_av1::decode_choice_threads(data, choice, limits, work, threads)
+            }
+            None => paranoid_av1::decode_choice(data, choice, limits, work),
+        };
+        #[cfg(not(feature = "threads"))]
+        let own = {
+            let _: usize = threads;
+            paranoid_av1::decode_choice(data, choice, limits, work)
+        };
         picture(own.map_err(why)?)
     }
 }

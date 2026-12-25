@@ -41,13 +41,14 @@ or many. It cuts, turns and mirrors a picture as the file says, so an Exif orien
   `missing.left_out` says so.
 - **Not used:** gain maps, depth, thumbnails, sound, and how a film's track is turned or cut.
 - **Threads only when the caller asks,** as in `paranoid-jpeg`: the `threads` feature is off by default, and only `src/parallel.rs` of
-  `paranoid-heif` can make any. So many frames of a grid are read at once, and of every picture so many bands of rows are made RGB. A frame is not
-  divided. The picture, what is missing and the work reported are those of one thread (`tests/threads.rs`): a frame read before
+  `paranoid-heif` can make any. So many frames of a grid are read at once, and of every picture so many bands of rows are made RGB. Of a
+  single frame so many tiles are read at once (`paranoid-av1`; `avifenc` makes 8 of 9 megapixels unless told otherwise). A film's
+  frames are read on one. The picture, what is missing and the work reported are those of one thread (`tests/threads.rs`): a frame read before
   its turn is only taken if no limit was met and there is still as much work left as it was, and else read again. All frames held
   at once are no larger than one may be; a file over the limit of work may have cost as many times that as there are threads.
   A grid of over 1024 frames is read on one
-  thread, as a small file may have 65,536 that are not there, and beginning threads is counted by no limit. Measured on 2026-12-24 with 9 megapixels in 12 frames, on 1 to 5 threads: 402, 240, 179, 144 and 191 ms; in one frame 401, 347,
-  329, 319 and 337.
+  thread, as a small file may have 65,536 that are not there, and beginning threads is counted by no limit. Measured on 2026-12-24 with 9 megapixels in 12 frames, on 1 to 5 threads: 402, 240, 179, 144 and 191 ms; and on
+  2026-12-25 in one frame of 8 tiles, on 1 to 4: 359, 229, 182 and 157 ms (368, 334, 322 and 315 before a frame was divided).
 - **BT.2020's constant luminance** (one sample file) is taken for the usual kind.
 - **Checked against** libavif 1.3.0 (`tests/conformance.rs`): within 1 of 255. On 2026-12-24 also on 392 sample files of libavif, Netflix,
   Microsoft and Link-U: all open, of those both read in full all are within 1, and 74 more open that libavif refuses. On the same day all 14 sample films: the
