@@ -1,0 +1,165 @@
+#![deny(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::string_slice,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented
+)]
+//! A HEIC decoder held to the Paranoid standard (docs/plan.md): no `unsafe`, no panics, every limit enforced and all
+//! work paid for before it is done.
+//!
+//! [`probe`] says what a file holds, [`decode`] gives the picture to show and [`decode_light`] the same as light, which
+//! may be brighter than white. `paranoid-heif` reads the boxes of a file and makes the picture; `paranoid-hevc` reads the frames.
+
+mod frames;
+
+use frames::Hevc;
+pub use paranoid_heif::{
+    Channels, Colours, Image, Info, Light, Limits, Look, Missing, Raster, Size, Way,
+};
+use paranoid_heif::{File, Found, Meter};
+use std::fmt;
+
+/// Why a HEIC file could not be read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The data ended before what is needed for any picture.
+    Truncated,
+    /// A valid HEIC file this decoder does not handle.
+    Unsupported(&'static str),
+    /// Not a valid HEIC file.
+    Corrupt(&'static str),
+    /// Larger than the [`Limits`] allow; refused before anything was allocated.
+    TooLarge { width: u32, height: u32 },
+    /// The work would pass [`Limits::max_work`]; what would is not begun.
+    WorkLimit,
+    /// Memory for the decode could not be had.
+    OutOfMemory,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Truncated => f.write_str("the HEIC file data is truncated"),
+            Self::Unsupported(what) => write!(f, "unsupported HEIC file: {what}"),
+            Self::Corrupt(what) => write!(f, "corrupt HEIC file: {what}"),
+            Self::TooLarge { width, height } => {
+                write!(f, "a {width}×{height} HEIC file is larger than the limits allow")
+            }
+            Self::WorkLimit => f.write_str("the HEIC file needs more work than the limits allow"),
+            Self::OutOfMemory => f.write_str("no memory for the HEIC file"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<paranoid_heif::Error> for Error {
+    fn from(own: paranoid_heif::Error) -> Self {
+        use paranoid_heif::Error as Own;
+        match own {
+            Own::Truncated => Self::Truncated,
+            Own::Unsupported(what) => Self::Unsupported(what),
+            Own::Corrupt(what) => Self::Corrupt(what),
+            Own::TooLarge { width, height } => Self::TooLarge { width, height },
+            Own::WorkLimit => Self::WorkLimit,
+            Own::OutOfMemory => Self::OutOfMemory,
+        }
+    }
+}
+
+/// Why a file with no items is not read.
+const FILM: Error = Error::Unsupported("a film, and no picture by itself");
+
+/// What the file says of its picture.
+///
+/// # Errors
+/// As [`Error`] says; the limits are applied as for [`decode`].
+pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
+    let mut spent = 0;
+    let mut meter = Meter::new(&mut spent, limits, 1);
+    Ok(paranoid_heif::probe::<Hevc>(data, &mut meter)?.ok_or(FILM)?.0)
+}
+
+/// The ICC profile of the picture's colours, if it has one. It is as the file has it, and not looked at.
+///
+/// # Errors
+/// As [`decode`], for what comes before the picture.
+pub fn profile(data: &[u8], limits: Limits) -> Result<Option<&[u8]>, Error> {
+    let mut spent = 0;
+    let mut meter = Meter::new(&mut spent, limits, 1);
+    let file = File::read::<Hevc>(data, &mut meter)?.ok_or(FILM)?;
+    Ok(file.said(file.main, &mut meter)?.profile)
+}
+
+/// The picture to show: grey or RGB, with straight alpha last where there is some.
+///
+/// # Errors
+/// As [`Error`] says. What of a picture is damaged or missing is grey, and [`Image::missing`] says so.
+pub fn decode(data: &[u8], limits: Limits) -> Result<Image, Error> {
+    decode_metered(data, Way::default(), limits, &mut 0)
+}
+
+/// [`decode`], with colours as they are asked for; it also says how much work it was.
+///
+/// # Errors
+/// As [`decode`].
+pub fn decode_metered(
+    data: &[u8],
+    way: Way,
+    limits: Limits,
+    work: &mut u64,
+) -> Result<Image, Error> {
+    metered(data, way, limits, work, 1)
+}
+
+/// [`decode_metered`] on up to `threads` threads (the `threads` feature): so many frames of a grid are read at once, and of any
+/// picture so many bands of rows are made the colours to show, each on a scoped thread. What it gives and the work it
+/// reports are exactly those of [`decode_metered`]. A frame by itself is read on the caller's thread, and where there is no
+/// room for threads so is all else.
+///
+/// It holds as many frames at once, which are together no larger than the limits allow for one. A file whose work goes over
+/// the limit may have cost up to `threads` times as much before that is known.
+///
+/// # Errors
+/// As [`decode`].
+#[cfg(feature = "threads")]
+pub fn decode_metered_threads(
+    data: &[u8],
+    way: Way,
+    limits: Limits,
+    work: &mut u64,
+    threads: std::num::NonZeroUsize,
+) -> Result<Image, Error> {
+    metered(data, way, limits, work, threads.get())
+}
+
+fn metered(
+    data: &[u8],
+    way: Way,
+    limits: Limits,
+    work: &mut u64,
+    threads: usize,
+) -> Result<Image, Error> {
+    let mut meter = Meter::new(work, limits, threads);
+    Ok(read(data, &mut meter)?.image(way, &mut meter)?)
+}
+
+fn read(data: &[u8], meter: &mut Meter<'_>) -> Result<Found, Error> {
+    Found::read::<Hevc>(data, meter)?.ok_or(FILM)
+}
+
+/// The picture as light, for sRGB's red, green and blue: 1 is the white of a page (203 candelas a square metre, where the
+/// file says how bright it is). And why it is not whole, as [`Image::missing`].
+///
+/// # Errors
+/// As [`decode`].
+pub fn decode_light(data: &[u8], limits: Limits) -> Result<(Light, Missing), Error> {
+    let mut spent = 0;
+    let mut meter = Meter::new(&mut spent, limits, 1);
+    Ok(read(data, &mut meter)?.light(&mut meter)?)
+}

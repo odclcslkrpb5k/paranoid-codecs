@@ -27,6 +27,8 @@ pub struct File<'a> {
     near: &'a [u8],
     /// The picture to show.
     pub main: u32,
+    /// Whether the file means another, of a kind that is not known here.
+    pub(crate) other: bool,
 }
 
 /// What is said of an item that is a picture.
@@ -47,6 +49,8 @@ pub struct Said<'a> {
     /// Which of the choices its layers offer, and which of these is meant (`a1op`, `lsel`).
     pub point: u8,
     pub layer: Option<u8>,
+    /// What HEVC frames need that is not with each of them (`hvcC`).
+    pub config: Option<&'a [u8]>,
 }
 
 /// Whether a file begins as one of this family does.
@@ -86,6 +90,7 @@ impl<'a> File<'a> {
             owners: &[],
             near: &[],
             main: 0,
+            other: false,
         };
         let mut main = None;
         for (kind, data) in Boxes(meta.get(4..).unwrap_or_default()) {
@@ -108,9 +113,11 @@ impl<'a> File<'a> {
             }
         }
         // The one that is said to be the picture; or, if there is none, the first that is a picture at all.
+        let kind = main.map_or(Ok(None), |id| own.kind(id, meter))?;
         own.main = match main {
-            Some(id) if own.kind(id, meter)?.is_some_and(is_picture::<C>) => id,
+            Some(id) if kind.is_some_and(is_picture::<C>) => id,
             _ => {
+                own.other = kind.is_some();
                 let found = own.all_items().find(|own| is_picture::<C>(own.1));
                 found.ok_or(Error::Unsupported(C::NONE))?.0
             }
@@ -332,6 +339,7 @@ impl<'a> Said<'a> {
             }
             // How large it is and what it is made of: a frame says so too.
             b"av1C" | b"ispe" | b"pixi" | b"pasp" | b"a1lx" | b"clli" | b"mdcv" => {}
+            b"hvcC" => self.config = Some(data),
             b"a1op" => self.point = u8::try_from(from.small(1)?).ok()?,
             b"lsel" => match from.small(2)? {
                 0xFFFF => {}

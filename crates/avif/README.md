@@ -37,7 +37,8 @@ or many. It cuts, turns and mirrors a picture as the file says, so an Exif orien
 - **Films: `Frames`,** one picture at a time, each with its milliseconds; `count` and `Info::plays` say how many and how often. `decode`
   gives the picture by itself, or the first of a film that has none. A film that does not say how often it plays does for ever, as
   in browsers. One cut short ends where its data does.
-- **A file with no picture named, or none that can be read,** shows the first item that is one.
+- **A file with no picture named, or none that can be read,** shows the first item that is one. If it names one of a kind that is not known here,
+  `missing.left_out` says so.
 - **Not used:** gain maps, depth, thumbnails, sound, and how a film's track is turned or cut.
 - **Threads only when the caller asks,** as in `paranoid-jpeg`: the `threads` feature is off by default, and only `src/parallel.rs` of
   `paranoid-heif` can make any. So many frames of a grid are read at once, and of every picture so many bands of rows are made RGB. A frame is not

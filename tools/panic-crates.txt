@@ -1,7 +1,7 @@
 # The builds whose panic sites are listed (panic-sites; the inventory is docs/panic-sites.txt).
 # tools/check-structure refuses a product crate missing here.
 paranoid-pixels
-# Twice: as Mainsheet builds it, and with the threads Cartouche asks for. (So are heif and avif.)
+# Twice: as Mainsheet builds it, and with the threads Cartouche asks for. (So are heif, avif and heic.)
 paranoid-jpeg
 paranoid-jpeg features=threads
 paranoid-inflate
@@ -26,6 +26,8 @@ paranoid-heif
 paranoid-heif features=threads
 paranoid-avif
 paranoid-avif features=threads
+paranoid-heic
+paranoid-heic features=threads
 paranoid-jxl
 paranoid-ccitt
 paranoid-tiff

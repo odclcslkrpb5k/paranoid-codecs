@@ -20,6 +20,7 @@ default-members = [
     "crates/jxl",
     "crates/avif",
     "crates/heif",
+    "crates/heic",
     "crates/av1",
     "crates/hevc",
     "crates/dds",
@@ -71,6 +72,7 @@ paranoid-av1 = { path = "crates/av1" }
 paranoid-hevc = { path = "crates/hevc" }
 paranoid-avif = { path = "crates/avif" }
 paranoid-heif = { path = "crates/heif" }
+paranoid-heic = { path = "crates/heic" }
 paranoid-jxl = { path = "crates/jxl" }
 paranoid-ccitt = { path = "crates/ccitt" }
 paranoid-tiff = { path = "crates/tiff" }

@@ -1,0 +1,28 @@
+[package]
+name = "paranoid-heic"
+description = "A HEIC decoder held to the Paranoid standard; metered work, no panics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Frames of a grid on scoped threads, when the caller asks (`decode_metered_threads`): off by default, so that a program
+# that never wants threads has no code that makes them.
+threads = ["paranoid-heif/threads"]
+
+[[test]]
+name = "threads"
+required-features = ["threads"]
+
+[dependencies]
+paranoid-hevc.workspace = true
+paranoid-heif.workspace = true
+
+[dev-dependencies]
+paranoid-png.workspace = true
+
+[lints]
+workspace = true

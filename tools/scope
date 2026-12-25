@@ -25,6 +25,7 @@ package() { sed -nE 's/^name = "([^"]+)"$/\1/p' "crates/$1/Cargo.toml" | head -n
 owner() { # path
   local crate
   case $1 in
+    crates/avif/tests/build/*) printf '%s\n' paranoid-avif paranoid-heic ;;
     crates/*/*)
       crate=${1#crates/}
       crate=${crate%%/*}
@@ -42,6 +43,7 @@ owner() { # path
     tools/reference/qoi.c) echo paranoid-qoi ;;
     tools/reference/xml.c) echo paranoid-xml ;;
     fuzz/seeds/inflate/*) echo paranoid-inflate ;;
+    fuzz/seeds/hevc/*) echo paranoid-heic ;;
     docs/speed.txt) echo paranoid-codecs-bench ;;
     docs/* | README.md | CLAUDE.md | LICENSE | THIRD-PARTY-NOTICES.md | .gitignore) ;;
     fuzz/* | .claude/* | .githooks/*) ;;
@@ -105,7 +107,7 @@ self_test() {
   local line file name got
   while IFS= read -r line; do
     file=${line%%:*}
-    path=$(grep -oE '(tools|fixtures|fuzz|docs)/.*' <<<"${line#*:}")
+    path=$(grep -oE '(tools|fixtures|fuzz|docs|crates)/.*' <<<"${line#*:}")
     [[ -d $path ]] && path=$path/any
     name=${file#crates/}
     name=$(package "${name%%/*}")
@@ -115,7 +117,8 @@ self_test() {
       bad=1
     fi
   done < <(grep -rnoE '"(\.\./)+[a-z][^"]*"' crates --include='*.rs' | grep -v '^crates/[a-z0-9-]*/target/' |
-    sed -E 's/^([^:]+):[0-9]+:"(.*)"$/\1:\2/' | grep -E ':(\.\./)+(tools|fixtures|fuzz|docs)/' | sort -u)
+    sed -E 's/^([^:]+):[0-9]+:"(.*)"$/\1:\2/; s#:(\.\./)+([a-z0-9-]+/(src|tests)/)#:../crates/\2#' |
+    grep -E ':(\.\./)+(tools|fixtures|fuzz|docs|crates)/' | sort -u)
   ((bad == 0)) || return 1
   printf 'scope: the rules hold\n'
 }

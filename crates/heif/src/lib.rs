@@ -369,7 +369,7 @@ impl Found {
         let said = file.said(file.main, meter)?;
         let (picture, mut missing) = made.picture::<C>(&file, meter)?;
         let (put, fits) = Put::new((picture.width, picture.height), &said);
-        missing.leave_out(said.unknown);
+        missing.leave_out(said.unknown || file.other);
         missing.damage(!fits);
         let (mut alpha, mut mixed) = (None, false);
         if let Some((made, id)) = made.alpha::<C>(&file, file.main, meter)? {

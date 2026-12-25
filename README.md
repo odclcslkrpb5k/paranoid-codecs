@@ -39,6 +39,7 @@ Each crate's folder has a README describing the crate and justifying the decisio
 - **[`paranoid-avif`](crates/avif/README.md)**: AVIF: pictures and films of AV1 frames, with their colours, alpha, grids, layers and turns.
 - **[`paranoid-heif`](crates/heif/README.md)**: what AVIF and HEIC have in common; not for use by itself.
 - **[`paranoid-av1`](crates/av1/README.md)**: AV1 frames: the pictures and films of AVIF.
+- **[`paranoid-heic`](crates/heic/README.md)**: HEIC, as phones make it: pictures of HEVC frames, with colours, alpha, grids and turns.
 - **[`paranoid-hevc`](crates/hevc/README.md)**: HEVC pictures: those of HEIC. (Patents: see there.)
 - **[`paranoid-dds`](crates/dds/README.md)**: DirectDraw surfaces (DDS): BC1 to BC7 and all plain kinds, in any of the sizes a file has.
 - **[`paranoid-exr`](crates/exr/README.md)**: OpenEXR pictures (EXR), as light or as pictures to show.

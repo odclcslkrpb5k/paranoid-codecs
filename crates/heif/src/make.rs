@@ -1,14 +1,15 @@
 //! Pictures from items: a frame, or a grid of them.
 
-use crate::file::{File, GRID};
+use crate::file::{File, GRID, length};
 use crate::{Codec, Error, FrameInfo, Layer, Meter, Missing, Picture, many};
 
 /// What a frame says it is.
 fn said_by<C: Codec>(file: &File<'_>, id: u32, meter: &mut Meter<'_>) -> Result<FrameInfo, Error> {
     let (data, _) = file.data(id, meter)?;
-    let work = crate::file::length(&data).saturating_mul(C::PROBE_WORK);
-    meter.spend(work)?;
     let said = file.said(id, meter)?;
+    // (What is said for many frames is read for each.)
+    let long = length(&data).saturating_add(length(said.config.unwrap_or_default()));
+    meter.spend(long.saturating_mul(C::PROBE_WORK))?;
     C::probe(&data, &said, meter.frame_limits())
 }
 

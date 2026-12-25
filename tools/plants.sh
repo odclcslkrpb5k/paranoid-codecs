@@ -351,7 +351,7 @@ plant_avif_turned_the_other_way() {
 }
 plant_threads_nobody_tests() {
   # A crate has the feature, and the gate builds and tests it without.
-  sed -i 's/^threaded=(paranoid-jpeg paranoid-heif paranoid-avif)$/threaded=(paranoid-jpeg paranoid-heif)/' check
+  sed -i 's/^threaded=(paranoid-jpeg paranoid-heif paranoid-avif paranoid-heic)$/threaded=(paranoid-jpeg paranoid-heif paranoid-heic)/' check
 }
 plant_avif_missing_cell_unsaid() {
   # A frame of a grid that cannot be read is left out, and nothing says so.
@@ -388,6 +388,22 @@ plant_avif_film_work_uncounted() {
 plant_avif_film_plays_for_ever() {
   # A film that is to play once does not say so.
   sed -i 's/^        return Some(1);$/        return Some(0);/' crates/avif/src/film.rs
+}
+plant_heic_lengths_of_two_bytes() {
+  # How many bytes are before each unit is taken for 1 or 2, never more.
+  sed -i 's/usize::try_from(own \& 3)/usize::try_from(own \& 1)/' crates/heic/src/frames.rs
+}
+plant_heic_colours_left_dark() {
+  # Colours with fewer bits than light stay as they are, and are taken for half as strong.
+  sed -i 's/^            if less > 0 {$/            if less > 7 {/' crates/heic/src/frames.rs
+}
+plant_heif_settings_unpaid() {
+  # What is said of a frame is read for nothing.
+  sed -i 's/^    let long = length(&data)\.saturating_add(length(said\.config\.unwrap_or_default()));$/    let long = length(\&data);/' crates/heif/src/make.rs
+}
+plant_heif_other_kind_unsaid() {
+  # Another picture than the one the file means is shown, and called whole.
+  sed -i 's/^                own\.other = kind\.is_some();$/                own.other = false;/' crates/heif/src/file.rs
 }
 plant_hevc_damage_unsaid() {
   # A picture whose squares are all there is called whole, though one of its slices was damaged.
@@ -711,6 +727,9 @@ plant_scope_passes_over_an_unknown_path() {
 }
 plant_scope_misses_what_a_test_reads() {
   sed -i 's/^    tools\/reference\/tiff\.c) echo paranoid-tiff ;;$/    tools\/reference\/tiff.c) ;;/' tools/scope
+}
+plant_scope_misses_another_crates_tests() {
+  sed -i '/^    crates\/avif\/tests\/build\/\*) /d' tools/scope
 }
 # XML (docs/plan.md §4.1g).
 plant_xml_entities_unasked() {

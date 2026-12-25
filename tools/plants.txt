@@ -125,6 +125,10 @@ avif_layers_unasked|tests|FAIL .* a_picture_in_layers_is_as_sharp
 avif_film_parts_uneven|tests|FAIL .* a_film_may_be_in_any_parts
 avif_film_plays_for_ever|tests|FAIL .* films
 avif_film_work_uncounted|tests|FAIL .* a_film_is_within_its_limits
+heic_lengths_of_two_bytes|tests|FAIL .* paranoid-heic
+heic_colours_left_dark|tests|FAIL .* colours_with_fewer_bits
+heif_settings_unpaid|tests|FAIL .* what_is_said_for_many_frames
+heif_other_kind_unsaid|tests|FAIL .* a_picture_of_a_kind_that_is_not_known
 hevc_damage_unsaid|tests|FAIL .* a_slice_that_is_not_there_is_grey
 hevc_older_sequence_used|tests|FAIL .* what_is_said_and_not_read
 hevc_colours_too_coarse|tests|FAIL .* made::all_tools_give
@@ -209,6 +213,7 @@ tiff_palette_in_planes|tests|FAIL .* every_depth_and_arrangement_of_samples
 scope_forgets_dependents|scope rules|scope: lzw affects
 scope_passes_over_an_unknown_path|scope rules|scope: something-new affects
 scope_misses_what_a_test_reads|scope rules|reads tools/reference/tiff.c, and a change there does not affect it
+scope_misses_another_crates_tests|scope rules|reads crates/avif/tests/build/mod.rs, and a change there does not affect it
 xml_entities_unasked|tests|FAIL .* entities_are_the_callers_or_asked_for
 xml_empty_entities_free|tests|FAIL .* each_limit_holds_at_its_value
 xml_scope_outlives_its_element|tests|FAIL .* written_documents_read_as_expat_reads_them

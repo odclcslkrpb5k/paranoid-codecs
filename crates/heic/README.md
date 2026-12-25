@@ -1,0 +1,37 @@
+# paranoid-heic
+
+HEIC pictures, as phones make them, for untrusted files, held to the Paranoid standard. The crate has no `unsafe` code and no panic sites of
+its own. It charges all work before doing it. It depends on `paranoid-hevc`, which reads the frames, and `paranoid-heif`, which reads
+the boxes and makes the picture, both of this workspace.
+
+```rust
+use paranoid_heic::{Limits, Way, decode, decode_light, decode_metered, probe, profile};
+
+let info = probe(&bytes, Limits::default())?;          // size as shown, depth, grey, alpha, colours, whether it is HDR
+let image = decode(&bytes, Limits::default())?;        // image.raster: grey or RGB, straight alpha last; image.missing
+let icc = profile(&bytes, Limits::default())?;         // if there is one, decode gives colours as they are stored
+let image = decode_metered(&bytes, Way::Stored, Limits::default(), &mut work)?;   // never made sRGB
+let (light, missing) =  decode_light(&bytes, Limits::default())?;                 // as floats: 1 is the white of a page
+```
+
+With the `threads` feature, `decode_metered_threads` is `decode_metered` on as many threads as are asked for.
+
+It reads frames and grids of them, with alpha; 8 to 12 bits; every layout of colours. It cuts, turns and mirrors a picture as the
+file says, so an Exif orientation is not to be applied again.
+
+HEVC is covered by patents in many countries, and this crate's licence gives no right to any of them. No other crate here depends on
+this one: a program that is not to have HEVC in it leaves it out, and still has AVIF.
+
+## Decisions
+
+- **Colours, HDR, alpha, grids, damage, `missing` and threads** are as in `paranoid-avif`, whose README says how: it is the same code.
+- **Not used:** gain maps (what a phone's HDR is made of: the picture without it is shown, as it is on screens that have no more light),
+  depth, thumbnails, sound, and pictures that move. A file with a film only is refused.
+- **A main picture made of another by a rule that is not known here** (`iden`, `iovl`) is not made: the first frame of the file is shown, and
+  `missing.left_out` says so. Of the conformance files 3 have one, and no other files known to us.
+- **Settings are read from what is said of a frame (`hvcC`) and from the frame itself,** whichever kind of item it is said to be.
+- **Colours with more or fewer bits than light** are brought to as many before they are mixed.
+- **Checked against** libheif 1.21.2 (`tests/conformance.rs`): within 1 of 255, or 2 where it rounds twice. At the outermost samples of pictures
+  with fewer colours both ways it is wrong by up to 69, measured against the original; ours is held to that there. On 2026-12-25 also on
+  the 63 files of Nokia's HEIF conformance suite: of the 50 that open 47 are within 2 inside the edges, two libheif refuses and of one it shows another
+  item; 11 are films, one is made of other frames, and one has no HEVC picture. No photo of a phone was at hand.

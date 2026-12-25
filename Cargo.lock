@@ -255,6 +255,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-heic"
+version = "0.1.0"
+dependencies = [
+ "paranoid-heif",
+ "paranoid-hevc",
+ "paranoid-png",
+]
+
+[[package]]
 name = "paranoid-heif"
 version = "0.1.0"
 dependencies = [

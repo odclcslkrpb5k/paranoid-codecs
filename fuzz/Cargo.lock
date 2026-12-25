@@ -125,6 +125,7 @@ dependencies = [
  "paranoid-font",
  "paranoid-gif",
  "paranoid-hdr",
+ "paranoid-heic",
  "paranoid-hevc",
  "paranoid-ico",
  "paranoid-inflate",
@@ -181,6 +182,14 @@ name = "paranoid-hdr"
 version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-heic"
+version = "0.1.0"
+dependencies = [
+ "paranoid-heif",
+ "paranoid-hevc",
 ]
 
 [[package]]
