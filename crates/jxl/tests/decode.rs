@@ -246,9 +246,10 @@ fn smaller(name: &str, data: &[u8], whole: &Raster, by: usize) -> u64 {
     let (across, down) = (real(w / by), real(h / by));
     let (light, line) = (light / across / down, worst / across);
     let colours = colours / across / down / real(each);
-    // (How bright it is, is stored whole always. A colour stored with fewer samples has a mean only of 128 or 256 pixels.)
+    // (How bright it is, is stored whole always. A colour stored with fewer samples has a mean only of 128 or 256 pixels,
+    // which is all an eighth is made of.)
     let halved = name.contains("-sample") && !name.contains("1x1");
-    let most = if halved { 4.5 } else { 1.0 };
+    let most = if halved && by == 8 { 4.5 } else { 0.6 };
     let said = format!("{name}, {by}: {light} off, {line} in a line, colours {colours}");
     assert!(light < 0.7 && line < 1.5 && colours < most, "{said}");
     work

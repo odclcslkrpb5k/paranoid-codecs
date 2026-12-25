@@ -216,15 +216,16 @@ fn top_len(rows: usize, cols: usize) -> usize {
     (rows / 2).saturating_mul(cols)
 }
 
-/// The means of squares of `by` by `by` (2 or 4) of eight by eight samples, in their place.
-pub(crate) fn means_of(v: &mut Square, by: usize) {
+/// The means of oblongs of `across` by `down` (1, 2 or 4) of eight by eight samples, in their place.
+pub(crate) fn means_of(v: &mut Square, (across, down): (usize, usize)) {
     let from = *v;
-    let side = 8usize.checked_div(by).unwrap_or(1);
-    let share = 1.0 / real_size(by.wrapping_mul(by));
-    for (i, slot) in (0..side.wrapping_mul(side)).zip(v) {
-        let (x, y) = (i.checked_rem(side).unwrap_or(0), i.checked_div(side).unwrap_or(0));
-        let rows = from.as_chunks::<8>().0.iter().skip(y.wrapping_mul(by)).take(by);
-        let own = rows.flat_map(|row| row.iter().skip(x.wrapping_mul(by)).take(by));
+    let side = |by: usize| 8usize.checked_div(by).unwrap_or(1);
+    let (wide, high) = (side(across), side(down));
+    let share = 1.0 / real_size(across.wrapping_mul(down));
+    for (i, slot) in (0..wide.wrapping_mul(high)).zip(v) {
+        let (x, y) = (i.checked_rem(wide).unwrap_or(0), i.checked_div(wide).unwrap_or(0));
+        let rows = from.as_chunks::<8>().0.iter().skip(y.wrapping_mul(down)).take(down);
+        let own = rows.flat_map(|row| row.iter().skip(x.wrapping_mul(across)).take(across));
         *slot = own.sum::<f32>() * share;
     }
 }

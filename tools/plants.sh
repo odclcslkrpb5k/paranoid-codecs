@@ -308,6 +308,11 @@ plant_jxl_waves_folded_wrong() {
   # In a picture half as wide the fast waves are added to the slow ones they look like, where they are to be taken away.
   sed -i 's/^                \*slot = own \* cosine - far \* sine;$/                *slot = own * cosine + far * sine;/' crates/jxl/src/dct.rs
 }
+plant_jxl_colours_smaller_twice() {
+  # In a smaller picture colours that have fewer samples lose as many again, and are doubled to be as large.
+  sed -i 's/^        let (across, down) = times(own, by);$/        let (across, down) = times((own.0 \/ 99, 0), by);/; s/^    let done = by\.trailing_zeros();$/    let done = by.trailing_zeros() \/ 99;/' crates/jxl/src/frame.rs
+  sed -i 's/^                let small_by = times(at(\&self\.halved, c), by);$/                let small_by = times((0, 0), by);/' crates/jxl/src/vardct.rs
+}
 plant_jxl_rows_seen_apart() {
   # Of a picture made some rows at a time, filters see nothing of the rows below.
   sed -i 's/^        let shown = if last { h } else { end\.saturating_sub(edge)\.saturating_mul(side) };$/        let shown = if last { h } else { end.saturating_mul(side) };/' crates/jxl/src/frame.rs

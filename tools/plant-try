@@ -10,6 +10,9 @@ export CARGO_TARGET_DIR="$PWD/.cache/plant-try-target"
 copy=.cache/plant-try
 missed=0
 
+# (All copies are built in one place. Files unpacked are as new as the copy, "m": with the times they had, cargo takes
+# what was built with the bug before for what is built of them.)
+
 # What each file of the crates holds.
 sums() {
   find crates -type f -print0 | sort -z | xargs -0 sha256sum
@@ -19,7 +22,7 @@ try() {
   local name=$1 crate
   rm -rf "$copy"
   mkdir -p "$copy"
-  tar c --exclude=./.cache --exclude=./.git . | tar x -C "$copy"
+  tar c --exclude=./.cache --exclude=./.git . | tar xm -C "$copy"
   cd "$copy"
   # (Compared with the copy as it was, not with the tree, which may have been changed since.)
   sums >sums.before
@@ -45,9 +48,30 @@ try() {
     printf 'MISSED   %s\n' "$name"
     return 1
   fi
+  if ! is_green "$crate"; then
+    printf 'RED      %s: the tests of %s fail with nothing planted\n' "$name" "$crate"
+    return 1
+  fi
   printf 'caught   %s: %s\n' "$name" "$(grep -E '^ *FAIL ' try.log | grep -oE '[a-z_0-9]+$' | sort -u | tr '\n' ' ')"
 }
 
+# Whether the tests of a crate pass with nothing planted: if not, that they fail with a bug proves nothing.
+# Asked once for each crate. (try.log stays that of the plant.)
+is_green() {
+  if [[ -e "../plant-try-green/$1" ]]; then return 0; fi
+  (
+    cd ../..
+    rm -rf "$copy-whole"
+    mkdir -p "$copy-whole"
+    tar c --exclude=./.cache --exclude=./.git . | tar xm -C "$copy-whole"
+    cd "$copy-whole"
+    cargo nextest run --no-fail-fast --package "$1" >try.log 2>&1
+  ) || return 1
+  touch "../plant-try-green/$1"
+}
+
+rm -rf .cache/plant-try-green
+mkdir -p .cache/plant-try-green
 for name in "$@"; do
   (try "$name") || missed=1
 done

@@ -9,7 +9,7 @@ use crate::modular::{Channel, Image, Tree};
 use crate::num::{at, real, real_size, set, size};
 use crate::render::{self, Plane, Samples, Strength};
 use crate::show::Out;
-use crate::vardct::{Area, Lossy, Room};
+use crate::vardct::{Area, Lossy, Room, times};
 use crate::{Error, Work, many, push};
 use std::ops::RangeInclusive;
 
@@ -136,7 +136,7 @@ fn means(
     let work = &mut parts.work;
     whole_colours(
         &mut layers.colours,
-        f,
+        f.halved,
         (grid.size.0.div_ceil(8), grid.size.1.div_ceil(8)),
         work,
     )?;
@@ -167,13 +167,22 @@ fn bands(
     // sample next to one is two away, so there are two rows of blocks.
     let edge = if f.halved.iter().any(|own| own.1 > 0) { 2usize } else { 1 };
     let more = edge.saturating_mul(2);
-    let side = 8usize.checked_div(by).unwrap_or(1);
+    let in_block = |by: usize| 8usize.checked_div(by).unwrap_or(1);
+    let side = in_block(by);
+    // Of each colour the samples a block has across and down, and how often it is still to be doubled.
+    let sides = f.halved.map(|own| {
+        let (across, down) = times(own, by);
+        (in_block(across), in_block(down))
+    });
+    let done = by.trailing_zeros();
+    let halved = f.halved.map(|(hs, vs)| (hs.saturating_sub(done), vs.saturating_sub(done)));
     let of_group = f.group / 8;
     let most = grid.blocks.1.min(of_group.saturating_add(more));
     let mut raw: [Plane; 3] = Default::default();
-    for ((plane, mean), (_, vs)) in raw.iter_mut().zip(&lossy.means).zip(f.halved) {
+    let each = raw.iter_mut().zip(&lossy.means).zip(f.halved).zip(sides);
+    for (((plane, mean), (_, vs)), side) in each {
         let rows = most.div_ceil(1usize.wrapping_shl(vs));
-        *plane = Plane::new(mean.w.saturating_mul(side), rows.saturating_mul(side))?;
+        *plane = Plane::new(mean.w.saturating_mul(side.0), rows.saturating_mul(side.1))?;
     }
     // The first row of blocks there is, and the first row of samples not shown yet.
     let (mut top, mut next) = (0usize, 0usize);
@@ -199,7 +208,7 @@ fn bands(
             *to = from.copy()?;
         }
         let work = &mut parts.work;
-        whole_colours(&mut layers.colours, f, (w, rows), work)?;
+        whole_colours(&mut layers.colours, halved, (w, rows), work)?;
         if let Some(weights) = f.filter.gaborish {
             render::soften(&mut layers.colours, &weights.map(|own| lighter(own, by)), work)?;
         }
@@ -217,8 +226,8 @@ fn bands(
         if !last {
             // What the next rows have above them goes to the top.
             let from = end.saturating_sub(more);
-            for (plane, (_, vs)) in raw.iter_mut().zip(f.halved) {
-                let first = from.saturating_sub(top).wrapping_shr(vs).saturating_mul(side);
+            for ((plane, (_, vs)), side) in raw.iter_mut().zip(f.halved).zip(sides) {
+                let first = from.saturating_sub(top).wrapping_shr(vs).saturating_mul(side.1);
                 let start = first.saturating_mul(plane.w).min(plane.data.len());
                 plane.data.copy_within(start.., 0);
             }
@@ -707,11 +716,11 @@ fn strengths(lossy: &Lossy, f: &Frame) -> Result<Vec<f32>, Error> {
 /// Cuts colours to a size, and makes those as large that were stored with fewer samples.
 fn whole_colours(
     colours: &mut [Plane; 3],
-    f: &Frame,
+    halved: [(u32, u32); 3],
     (w, h): (usize, usize),
     work: &mut Work,
 ) -> Result<(), Error> {
-    for (plane, (hs, vs)) in colours.iter_mut().zip(f.halved) {
+    for (plane, (hs, vs)) in colours.iter_mut().zip(halved) {
         plane.cut(render::part(w, hs), render::part(h, vs));
         if hs > 0 {
             *plane = render::double(plane, true, work)?;
@@ -737,7 +746,7 @@ fn shape(
     let Raw { mut layers, lossy, drawn } = raw;
     let grid = f.grid();
     let (w, h) = grid.size;
-    whole_colours(&mut layers.colours, f, (w, h), work)?;
+    whole_colours(&mut layers.colours, f.halved, (w, h), work)?;
     if let Some(weights) = &f.filter.gaborish {
         render::soften(&mut layers.colours, weights, work)?;
     }

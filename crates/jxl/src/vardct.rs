@@ -729,7 +729,6 @@ impl Lossy {
         out: &mut [Plane; 3],
         (by, top): (usize, usize),
     ) -> Result<(), Error> {
-        let side = 8usize.checked_div(by).unwrap_or(1);
         let count = area.w.saturating_mul(area.h).saturating_mul(BLOCK).saturating_mul(3);
         work.spend(long(count).saturating_mul(SAMPLE_WORK))?;
         let Room { values, blocks, means, waves, .. } = room;
@@ -780,23 +779,32 @@ impl Lossy {
                     let means = means.get(..form.blocks()).unwrap_or_default();
                     waves.lowest(means, sides, block);
                 }
-                let cols = sides.cols.wrapping_mul(side);
-                if let (Some(how), Some(square)) = (small(own.way), block.first_chunk_mut()) {
-                    waves.small(square, how);
-                    if by > 1 {
-                        means_of(square, by);
+                let small_by = times(at(&self.halved, c), by);
+                let side = |by: usize| 8usize.checked_div(by).unwrap_or(1);
+                let side = (side(small_by.0), side(small_by.1));
+                let cols = sides.cols.wrapping_mul(side.0);
+                let (rows, cols_whole) = (sides.rows.wrapping_mul(8), sides.cols.wrapping_mul(8));
+                let mut whole = Sides { rows, cols: cols_whole };
+                let how = small(own.way);
+                // (Those smaller in one way only are of colours with fewer samples, whose blocks are of eight by eight.)
+                let odd = how.is_some() || small_by.0 != small_by.1;
+                if let (true, Some(square)) = (odd, block.first_chunk_mut()) {
+                    match how {
+                        Some(how) => waves.small(square, how),
+                        None => waves.block(square, whole),
+                    }
+                    if small_by != (1, 1) {
+                        means_of(square, small_by);
                     }
                 } else {
-                    let (rows, cols) = (sides.rows.wrapping_mul(8), sides.cols.wrapping_mul(8));
-                    let mut whole = Sides { rows, cols };
-                    for _ in 0..by / 2 {
+                    for _ in 0..small_by.0 / 2 {
                         whole = waves.halve(block, whole);
                     }
                     waves.block(block, whole);
                 }
                 let above = top.wrapping_shr(at(&self.halved, c).1);
-                let (x, y) = (x.wrapping_mul(side), y.wrapping_sub(above).wrapping_mul(side));
-                let all = cols.wrapping_mul(sides.rows).wrapping_mul(side);
+                let (x, y) = (x.wrapping_mul(side.0), y.wrapping_sub(above).wrapping_mul(side.1));
+                let all = cols.wrapping_mul(sides.rows).wrapping_mul(side.1);
                 let lines = block.get(..all).unwrap_or_default().chunks_exact(cols.max(1));
                 for (row, line) in (y..usize::MAX).zip(lines) {
                     let out = plane.row_mut(row).get_mut(x..).unwrap_or_default();
@@ -830,6 +838,12 @@ struct Begin {
     way: u8,
     form: Form,
     values: usize,
+}
+
+/// How many times smaller across and down a colour is made of a picture `by` times smaller: one stored with fewer samples is
+/// smaller already.
+pub(crate) fn times((hs, vs): (u32, u32), by: usize) -> (usize, usize) {
+    (by.wrapping_shr(hs).max(1), by.wrapping_shr(vs).max(1))
 }
 
 /// Where a block is of a colour that is halved, if it has one there.

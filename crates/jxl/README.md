@@ -47,7 +47,8 @@ a picture as the file says, so an Exif orientation is not to be applied again.
 - **A smaller picture** is a half, a quarter or an eighth as wide and high, each pixel the mean of those it stands for. An eighth is
   ten times faster and more, as lossy files hold those means apart; a half and a quarter are two to seven times faster for a photo, as
   all its frequencies are still read. The filter that keeps edges is left out of them: they are
-  0.2 of a step of 255 off the true means for it at usual qualities, and 0.7 at the lowest. They are only given
+  0.2 of a step of 255 off the true means for it at usual qualities, and 0.7 at the lowest. An eighth of a JPEG's colours
+  that have a half of the samples is made of means of 16 by 16. They are only given
   where that is all there is to the picture: one lossy frame, without other channels, patches or splines; also one made from a JPEG whose colours have fewer samples. Noise is left out of it.
 - **The JPEG file** that one was made from is not made again; `jbrd` boxes are not read, nor Exif and other notes.
 - **Large, but not without end:** the limits are of pixels, and at most five samples for each are held for a frame.
