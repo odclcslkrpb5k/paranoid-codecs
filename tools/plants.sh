@@ -291,6 +291,21 @@ plant_brotli_words_not_counted() {
 plant_brotli_any_window() {
   sed -i 's/^                    1 => return Err(Error::BadWindow),$/                    1 => 9,/' crates/brotli/src/meta.rs
 }
+plant_film_not_yet_unsaid() {
+  # What is not known yet is said not to be there, or to be the last that is.
+  sed -i 's/^        if later == self\.all\.len() \&\& !whole {$/        if self.all.is_empty() \&\& !whole {/' crates/film/src/ivf.rs
+}
+plant_film_pieces_not_joined() {
+  # Only the frame that goes back is moved, and none after it.
+  sed -i 's/^            self\.piece = shown\.saturating_sub(time);$//' crates/film/src/ivf.rs
+}
+plant_film_past_the_end() {
+  # A frame that the file does not hold to its end is one like the others.
+  sed -i 's/^            if ends > length {$/            if begins > length {/' crates/film/src/ivf.rs
+}
+plant_film_index_unbounded() {
+  sed -i 's/^            let allowed = most\.checked_div(.*$/            let allowed = most.max(1 << 24);/' crates/film/src/ivf.rs
+}
 plant_lzw_string_shifted() {
   # A string's place in the output is one byte late.
   sed -i 's/^        start = out\.pos;$/        start = out.pos.wrapping_add(1);/' crates/lzw/src/lib.rs

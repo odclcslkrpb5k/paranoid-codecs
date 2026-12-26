@@ -7,6 +7,7 @@ default-members = [
     "crates/bench",
     "crates/brotli",
     "crates/ccitt",
+    "crates/film",
     "crates/font",
     "crates/gif",
     "crates/inflate",
@@ -56,6 +57,7 @@ paranoid-jpeg = { path = "crates/jpeg" }
 paranoid-inflate = { path = "crates/inflate" }
 paranoid-lzw = { path = "crates/lzw" }
 paranoid-brotli = { path = "crates/brotli" }
+paranoid-film = { path = "crates/film" }
 paranoid-png = { path = "crates/png" }
 paranoid-gif = { path = "crates/gif" }
 paranoid-webp = { path = "crates/webp" }

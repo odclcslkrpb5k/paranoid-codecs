@@ -238,6 +238,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-film"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-font"
 version = "0.1.0"
 dependencies = [

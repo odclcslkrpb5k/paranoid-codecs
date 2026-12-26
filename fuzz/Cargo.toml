@@ -20,6 +20,7 @@ paranoid-pixels = { path = "../crates/pixels" }
 paranoid-inflate = { path = "../crates/inflate" }
 paranoid-lzw = { path = "../crates/lzw" }
 paranoid-brotli = { path = "../crates/brotli" }
+paranoid-film = { path = "../crates/film" }
 paranoid-png = { path = "../crates/png" }
 paranoid-jxl = { path = "../crates/jxl" }
 paranoid-avif = { path = "../crates/avif", features = ["threads"] }
@@ -64,6 +65,12 @@ doc = false
 [[bin]]
 name = "brotli"
 path = "fuzz_targets/brotli.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "film"
+path = "fuzz_targets/film.rs"
 test = false
 doc = false
 

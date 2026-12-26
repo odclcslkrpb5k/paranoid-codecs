@@ -127,6 +127,7 @@ dependencies = [
  "paranoid-ccitt",
  "paranoid-dds",
  "paranoid-exr",
+ "paranoid-film",
  "paranoid-font",
  "paranoid-gif",
  "paranoid-hdr",
@@ -166,6 +167,10 @@ dependencies = [
  "paranoid-inflate",
  "paranoid-pixels",
 ]
+
+[[package]]
+name = "paranoid-film"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-font"

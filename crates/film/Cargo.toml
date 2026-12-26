@@ -1,0 +1,15 @@
+[package]
+name = "paranoid-film"
+description = "Where the pictures and sounds of a film lie in its file, held to the Paranoid standard: reads nothing itself, bounded memory, partial results kept, no panics, no dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

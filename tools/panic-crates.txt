@@ -7,6 +7,7 @@ paranoid-jpeg features=threads
 paranoid-inflate
 paranoid-lzw
 paranoid-brotli
+paranoid-film
 paranoid-png
 paranoid-gif
 paranoid-webp
