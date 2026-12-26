@@ -141,12 +141,8 @@ fn scan_header_checks_hold_at_their_bounds() {
     assert!(corrupt(&full(&patched(&sequential, sos, 1, &[0x77]))), "a component the frame lacks");
     let first = sequential[payload_at(&sequential, sos) + 1];
     assert!(corrupt(&full(&patched(&sequential, sos, 3, &[first]))), "a component twice");
-    // A sequential scan must be 0..63 with no successive approximation.
+    // (What a sequential scan says of its coefficients is not gone by: see the conformance tests.)
     let params = 1 + 3 * 2;
-    assert!(corrupt(&full(&patched(&sequential, sos, params, &[1]))), "Ss 1");
-    assert!(corrupt(&full(&patched(&sequential, sos, params + 1, &[62]))), "Se 62");
-    assert!(corrupt(&full(&patched(&sequential, sos, params + 2, &[0x01]))), "Al 1");
-    assert!(corrupt(&full(&patched(&sequential, sos, params + 2, &[0x10]))), "Ah 1");
     // A progressive file's first scan is DC (0..0) over all three components: its bounds.
     let progressive = cjpeg(16, 16, &["-progressive"]);
     assert!(full(&progressive).is_ok());

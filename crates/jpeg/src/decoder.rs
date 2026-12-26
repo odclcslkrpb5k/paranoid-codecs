@@ -193,10 +193,11 @@ fn read_scan(payload: &[u8], info: &Info, progressive: bool) -> Result<Scan, Err
         if !(dc || ac) || al > 13 || ah > 13 {
             return Err(Error::Corrupt("a progressive scan's parameters are out of range"));
         }
-    } else if ss != 0 || se != 63 || ah != 0 || al != 0 {
-        return Err(Error::Corrupt("a sequential scan's spectral selection is not 0..63"));
+        return Ok(Scan { components, ss, se, ah, al });
     }
-    Ok(Scan { components, ss, se, ah, al })
+    // Table B.3 has 0, 63 and 0 for a sequential scan. Some files say something else (0, 0 and 0, as of a DC scan), and
+    // have all 64 coefficients all the same: libjpeg does not go by them either (jdhuff.c), nor do browsers.
+    Ok(Scan { components, ss: 0, se: 63, ah: 0, al: 0 })
 }
 
 /// Each component's IDCT size at `min` (the scale's), libjpeg's rule (jdmaster.c,

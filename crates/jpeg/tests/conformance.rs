@@ -314,6 +314,39 @@ fn a_table_redefined_between_scans_changes_only_components_not_yet_begun() {
     }
 }
 
+/// A sequential scan has all coefficients, whatever its header says of them: a PDF of pdf.js's tests has a baseline JPEG whose
+/// scan says 0..0 (2026-12-26). The picture is whole. (`djpeg` warns of it, with status 2.)
+#[test]
+fn a_sequential_scan_has_all_coefficients_whatever_it_says() {
+    let ppm = pnm(77, 53, 3, &synthetic(77, 53, 3, 11));
+    let script = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("sequential-scans-{}", std::process::id()));
+    std::fs::write(&script, "0;\n1 2;\n").unwrap();
+    let separate = pipe("cjpeg", &["-sample", "2x2", "-scans", script.to_str().unwrap()], &ppm);
+    std::fs::remove_file(&script).unwrap();
+    for jpeg in [pipe("cjpeg", &["-sample", "2x2", "-restart", "2b"], &ppm), separate] {
+        let whole = decode(&jpeg, Scale::Full, Transform::Auto, false, Limits::default()).unwrap();
+        for said in [[0, 0, 0], [1, 63, 0], [0, 62, 0], [5, 5, 0], [0, 63, 0x21], [255; 3]] {
+            let mut altered = jpeg.clone();
+            for at in (0..jpeg.len() - 1).filter(|&i| jpeg[i..i + 2] == [0xFF, 0xDA]) {
+                let end = at + 2 + usize::from(jpeg[at + 3]);
+                altered[end - 3..end].copy_from_slice(&said);
+            }
+            assert_ne!(altered, jpeg);
+            for scale in [Scale::Eighth, Scale::Half, Scale::Full] {
+                let ratio = format!("{}/8", scale.eighths());
+                let args = ["-scale", &ratio, "-pnm"];
+                let (_, _, expected) = parse_pnm(&pipe_allowing("djpeg", &args, &altered, &[2]));
+                let ours =
+                    decode(&altered, scale, Transform::Auto, false, Limits::default()).unwrap();
+                assert!(ours.complete, "{said:?} at {ratio}");
+                assert!(ours.raster.samples() == expected, "{said:?} at {ratio}");
+                assert!(scale != Scale::Full || ours.raster == whole.raster, "{said:?}");
+            }
+        }
+    }
+}
+
 /// What three components are, by libjpeg's order of belief (jdapimin.c): JFIF, then Adobe's
 /// flag, then their names. Until 2026-12-21 Adobe's flag was believed before JFIF.
 #[test]

@@ -83,6 +83,8 @@ let image = decode_metered(&bytes, scale, Transform::Auto, false, Limits::defaul
   the few small records std makes for each thread, with `threads` only: room for them is tried
   before any thread is started.
 - **libjpeg's reading of markers that disagree.**
+  - A sequential scan has all 64 coefficients, whatever its header says of them (0..0 in a file of pdf.js's tests), and
+    the picture is whole.
   - A component keeps the quantisation table in force when its first scan began, whatever a later
     segment puts in that slot.
   - Three components are YCbCr if there is a JFIF segment (of 14 bytes or more), whatever Adobe's
