@@ -83,7 +83,7 @@ fn cut_long(v: i64, bits: u32) -> i64 {
 }
 
 fn short(v: i64) -> i32 {
-    i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX })
+    i32::try_from(v.clamp(i32::MIN.into(), i32::MAX.into())).unwrap_or(0)
 }
 
 fn signed(v: usize) -> i32 {
@@ -419,7 +419,7 @@ fn wedge(block: u8, (which, other): (u8, bool), (wide, high): (usize, usize), ou
     let count = wide.wrapping_add(high).wrapping_sub(1);
     let above = (0..wide).map(|col| usize::from(own(0, col))).fold(0, usize::wrapping_add);
     let before = (1..high).map(|row| usize::from(own(row, 0))).fold(0, usize::wrapping_add);
-    let mean = above.wrapping_add(before).wrapping_add(count / 2).checked_div(count).unwrap_or(0);
+    let mean = above.wrapping_add(before).checked_div(count).unwrap_or(0);
     let turned = (mean < 32) != other;
     for (slots, row) in out.chunks_exact_mut(wide.max(1)).take(high).zip(0..usize::MAX) {
         for (slot, col) in slots.iter_mut().zip(0..usize::MAX) {
@@ -640,7 +640,7 @@ impl<'t> Tile<'t> {
                 Mix::Wedge(which, other) => {
                     wedge(own.block, (which, other), (wide, high), &mut room.mask);
                 }
-                Mix::ByDifference(other) if two => {
+                Mix::ByDifference(other) => {
                     let bits = u32::from(depth).wrapping_sub(8).wrapping_add(cuts.last);
                     for (slot, (a, b)) in room.mask.iter_mut().zip(first.iter().zip(second)) {
                         let far = cut(a.wrapping_sub(*b).wrapping_abs(), bits);
@@ -649,7 +649,7 @@ impl<'t> Tile<'t> {
                         *slot = if other { 64u8.wrapping_sub(much) } else { much };
                     }
                 }
-                Mix::Mean | Mix::ByTime | Mix::ByDifference(_) => {}
+                Mix::Mean | Mix::ByTime => {}
             }
         }
         let mask = &room.mask;
@@ -789,7 +789,72 @@ impl<'t> Tile<'t> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Warp, by_time};
+    use super::{Block, Samples, Warp, by_time, divisor, wedge};
+
+    #[test]
+    fn a_divisor_is_a_number_and_a_shift() {
+        // To about one in 512, as of the 8 bits after the first only are looked at.
+        for d in [1i64, 2, 3, 5, 255, 256, 257, 511, 512, 513, 1023, 99_999, 1 << 40, (1 << 41) - 1]
+        {
+            let (own, shift) = divisor(d);
+            let (one, own_one) = (1i128 << shift, i128::from(own) * i128::from(d));
+            assert!((own_one - one).abs() * 500 < one, "{d}: {own} {shift}");
+            assert_eq!(divisor(-d), (-own, shift), "-{d}");
+        }
+    }
+
+    #[test]
+    fn neighbours_that_went_elsewhere_say_nothing_of_a_warp() {
+        // A block of 16 by 16 at 0 that stays, and three neighbours that do, or nearly.
+        let own = Block { wide: 4, high: 4, ..Block::default() };
+        let of = |more: &[[i32; 4]]| {
+            let mut samples = Samples::default();
+            for (slot, own) in
+                samples.all.iter_mut().zip([[-8, 40, -8, 40], [40, -8, 40, -8]].iter().chain(more))
+            {
+                *slot = *own;
+                samples.count += 1;
+            }
+            Warp::of(&samples, &own).map(|own| own.by)
+        };
+        let two = of(&[]);
+        assert!(two.is_some());
+        // Less than 32 samples more or less than the block, both down and across.
+        for (down, over, is_used) in [
+            (255, 0, true),
+            (0, -255, true),
+            (256, 0, false),
+            (0, 256, false),
+            (-256, 9, false),
+            (9, -256, false),
+            (300, 300, false),
+        ] {
+            let three = of(&[[-8, 90, -8 + down, 90 + over]]);
+            assert_eq!(three != two, is_used, "{down} {over}");
+        }
+    }
+
+    #[test]
+    fn a_wedge_begins_with_the_side_that_counts_more_along_its_edges() {
+        // (None is within a half of 32, so how the mean is rounded is of no matter.)
+        for block in 3..=9u8 {
+            let side = |fours: u32| usize::try_from(fours * 4).unwrap();
+            let (wide, high) = crate::tile::block_fours(block);
+            let (wide, high) = (side(wide), side(high));
+            for which in 0..16 {
+                let made = |other| {
+                    let mut out = vec![0u8; wide * high];
+                    wedge(block, (which, other), (wide, high), &mut out);
+                    out
+                };
+                let (one, two) = (made(false), made(true));
+                let edges = one[..wide].iter().chain(one[wide..].iter().step_by(wide));
+                let sum: usize = edges.map(|&v| usize::from(v)).sum();
+                assert!(sum * 2 > (wide + high - 1) * 65, "{block} {which}");
+                assert!(one.iter().zip(&two).all(|(a, b)| a + b == 64), "{block} {which}");
+            }
+        }
+    }
 
     #[test]
     fn the_nearer_of_two_frames_counts_for_more() {

@@ -6,6 +6,7 @@ use crate::refs::{BACKWARD, GOLDEN, KEPT, Known, OTHER, SECOND_OTHER, later};
 use crate::sequence::Sequence;
 use crate::tables::DIV_MULT;
 use crate::tile::{Map, at, size};
+use crate::vectors::Moves;
 use crate::{Error, many};
 
 /// Down and across, in eighths of a sample.
@@ -36,20 +37,31 @@ pub(crate) fn left(
 ) -> Result<Vec<Left>, Error> {
     let (wide, high) = (map.across / 2, map.down / 2);
     let mut all = many(size(wide.saturating_mul(high)), Left::default())?;
-    // (Only those of frames that are shown before this one.)
-    let before = uses.orders.map(|own| later(sequence, own, order) < 0);
+    let before = are_before(sequence, uses.orders, order);
     let places = (0..high).flat_map(|y| (0..wide).map(move |x| (y, x)));
     for (slot, (y, x)) in all.iter_mut().zip(places) {
         let own = map.moves(y.wrapping_mul(2).wrapping_add(1), x.wrapping_mul(2).wrapping_add(1));
-        for (from, vector) in own.from.into_iter().zip(own.vectors) {
-            let from = u8::try_from(from).unwrap_or(0);
-            let short = |v: i16| v.saturating_abs() <= LONGEST_KEPT;
-            if from > 0 && at(&before, from) && short(vector.0) && short(vector.1) {
-                *slot = Left { from, vector };
-            }
-        }
+        *slot = left_by(own, before);
     }
     Ok(all)
+}
+
+/// Which of the frames used are shown before this one: only vectors to those are kept.
+fn are_before(sequence: &Sequence, orders: [u32; KEPT], order: u32) -> [bool; KEPT] {
+    orders.map(|own| later(sequence, own, order) < 0)
+}
+
+/// What is kept of a block: the last of its vectors that may be.
+fn left_by(own: Moves, before: [bool; KEPT]) -> Left {
+    let mut left = Left::default();
+    for (from, vector) in own.from.into_iter().zip(own.vectors) {
+        let from = u8::try_from(from).unwrap_or(0);
+        let short = |v: i16| v.saturating_abs() <= LONGEST_KEPT;
+        if from > 0 && at(&before, from) && short(vector.0) && short(vector.1) {
+            left = Left { from, vector };
+        }
+    }
+    left
 }
 
 /// `get_mv_projection` (§7.9.3): how far it is in so many frames, if it is so far in others.
@@ -175,10 +187,34 @@ impl Field {
 
 #[cfg(test)]
 mod tests {
-    use super::{Field, Left, Path, stretched};
+    use super::{Field, Left, Moves, Path, are_before, left_by, stretched};
     use crate::frame::tests::{KEY, read, sequence};
     use crate::refs::{KEPT, Known8};
     use crate::sequence::Sequence;
+
+    #[test]
+    fn a_frame_leaves_short_vectors_to_those_before_it() {
+        let sequence = Sequence { order_bits: 7, ..sequence() };
+        // The third is of its own time, and the fourth after it.
+        let before = are_before(&sequence, [0, 9, 4, 10, 12, 0, 0, 0], 10);
+        assert_eq!(before, [true, true, true, false, false, true, true, true]);
+        for (from, vectors, wanted) in [
+            ([1, -1], [(5, 6), (0, 0)], (1, (5, 6))),
+            ([1, 2], [(5, 6), (7, 8)], (2, (7, 8))),
+            ([1, 3], [(5, 6), (7, 8)], (1, (5, 6))),
+            ([1, 0], [(5, 6), (7, 8)], (1, (5, 6))),
+            ([4, -1], [(5, 6), (0, 0)], (0, (0, 0))),
+            ([0, -1], [(5, 6), (0, 0)], (0, (0, 0))),
+            // `REFMVS_LIMIT`: 2^12 is too long, either way.
+            ([1, -1], [(4095, -4095), (0, 0)], (1, (4095, -4095))),
+            ([1, -1], [(4096, 0), (0, 0)], (0, (0, 0))),
+            ([1, -1], [(0, -4096), (0, 0)], (0, (0, 0))),
+            ([1, 2], [(5, 6), (-4096, 0)], (1, (5, 6))),
+        ] {
+            let own = left_by(Moves { from, vectors, ..Moves::default() }, before);
+            assert_eq!((own.from, own.vector), wanted, "{from:?} {vectors:?}");
+        }
+    }
 
     #[test]
     fn vectors_are_stretched_as_far_as_they_may_be() {

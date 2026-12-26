@@ -159,12 +159,11 @@ impl Tile<'_> {
     }
 
     fn around(&self, own: &Block) -> Around {
-        let none = Moves { from: [0, -1], ..Moves::default() };
         let moves = |there: bool, up: u32, left: u32| {
             if there {
                 self.map.moves(own.row.wrapping_sub(up), own.col.wrapping_sub(left))
             } else {
-                none
+                Moves::default()
             }
         };
         Around {
@@ -582,6 +581,59 @@ impl Tile<'_> {
         }
         if !both {
             own.filters[1] = own.filters[0];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Around;
+    use crate::vectors::Moves;
+
+    #[test]
+    fn what_two_frames_neighbours_are_from_says_which_code_is_used() {
+        // As §8.3.2 has it for `comp_ref_type`; 1 to 4 are of the past, 5 to 7 of the future. One of `[3, 0]` is mixed with what
+        // is of this frame, and is not of two others.
+        let none = None;
+        for (above, before, wanted) in [
+            (none, none, 2),
+            (Some([1, 5]), none, 0),
+            (Some([1, 2]), none, 4),
+            (Some([1, -1]), none, 2),
+            (Some([3, 0]), none, 2),
+            (none, Some([5, 7]), 4),
+            (none, Some([4, 7]), 0),
+            // One of them is of this frame.
+            (Some([0, -1]), Some([0, -1]), 2),
+            (Some([0, -1]), Some([1, 5]), 1),
+            (Some([1, 2]), Some([0, -1]), 3),
+            // Each of one other, on the same side or not.
+            (Some([1, -1]), Some([4, -1]), 3),
+            (Some([3, 0]), Some([4, 0]), 3),
+            (Some([1, -1]), Some([5, -1]), 1),
+            // One of one, and one of two.
+            (Some([1, -1]), Some([1, 5]), 1),
+            (Some([1, -1]), Some([2, 3]), 4),
+            (Some([7, 0]), Some([2, 3]), 3),
+            (Some([5, 7]), Some([6, -1]), 4),
+            (Some([5, 7]), Some([1, -1]), 3),
+            // Both of two.
+            (Some([1, 5]), Some([1, 5]), 0),
+            (Some([1, 5]), Some([1, 2]), 2),
+            (Some([5, 7]), Some([1, 7]), 2),
+            (Some([1, 2]), Some([1, 4]), 4),
+            (Some([5, 7]), Some([1, 4]), 3),
+        ] {
+            let own = |from: Option<[i8; 2]>| {
+                from.map_or_else(Moves::default, |from| Moves { from, ..Moves::default() })
+            };
+            let around = Around {
+                above: own(above),
+                before: own(before),
+                up: above.is_some(),
+                left: before.is_some(),
+            };
+            assert_eq!(around.two_ways(), wanted, "{above:?} {before:?}");
         }
     }
 }

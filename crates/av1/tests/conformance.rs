@@ -164,6 +164,15 @@ fn every_tool() {
             all.push(Asked { layout, depth, coarse, more, ..PLAIN });
         }
     }
+    // An average of 5 by 5 around the last row, where the rows are odd.
+    all.push(Asked {
+        drawn: Drawn::Noise,
+        size: (99, 151),
+        depth: 10,
+        coarse: 20,
+        more: "--enable-restoration=1 --cpu-used=1 --enable-cdef=0",
+        ..PLAIN
+    });
     checks(&all, check);
 }
 
@@ -281,5 +290,10 @@ fn films() {
     // Blocks that lap over more than they may, some of which are of this frame.
     let more = "--rt --cpu-used=5 --aq-mode=3 --lag-in-frames=0";
     all.push(Asked { size: (320, 256), coarse: 45, more, ..PLAIN });
+    // Small blocks that move as the frame does; and as large ones as there are of a frame twice as large.
+    let more = "--cpu-used=1 --max-partition-size=8";
+    all.push(Asked { drawn: Drawn::Screen, size: (136, 104), coarse: 15, more, ..PLAIN });
+    let more = "--cpu-used=4 --resize-mode=1 --resize-denominator=16 --resize-kf-denominator=8 --sb-size=128 --min-partition-size=128";
+    all.push(Asked { drawn: Drawn::Camera, size: (520, 400), coarse: 40, more, ..PLAIN });
     checks(&all, check_film);
 }

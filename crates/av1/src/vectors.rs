@@ -2,7 +2,7 @@
 //! what is likely to be said of them.
 
 use crate::field::Vector;
-use crate::refs::Moved;
+use crate::refs::{Motion, Moved};
 use crate::tile::{Block, Cell, Tile, at, block_fours, sort};
 
 /// How a block's vector is said, by the numbers the specification has.
@@ -76,11 +76,8 @@ impl Likely {
     pub(crate) fn further_code(&self, which: usize) -> usize {
         let next = which.wrapping_add(1);
         let much = |which: usize| at(&self.all, which).1 >= NEXT_TO_IT;
-        match () {
-            () if next >= self.count => 0,
-            () if !much(which) => 2,
-            () => usize::from(!much(next)),
-        }
+        // (It is only asked where there is a next one.)
+        if much(which) { usize::from(!much(next)) } else { 2 }
     }
 
     fn add(&mut self, vectors: [Vector; 2], much: u32) {
@@ -149,48 +146,18 @@ impl Tile<'_> {
         if uses.fine {
             return (down, over);
         }
-        let one = |v: i32| {
-            let much = v.wrapping_abs();
-            let much = if uses.whole { much.wrapping_add(3) & !7 } else { much & !1 };
-            if v < 0 { much.wrapping_neg() } else { much }
-        };
-        (one(down), one(over))
+        (coarser(down, uses.whole), coarser(over, uses.whole))
     }
 
     /// `setup_global_mv` (§7.10.2.1).
     fn global(&self, own: &Block, from: i8) -> Vector {
         let motion = at(&self.frame.motions, usize::try_from(from).unwrap_or(0));
-        let by = motion.by.map(i64::from);
         let fine = self.frame.uses.as_ref().is_some_and(|own| own.fine);
-        let vector = match motion.kind {
-            Moved::Not => (0, 0),
-            Moved::Along => {
-                let [down, over, ..] = motion.by;
-                (down.wrapping_shr(WARP_BITS - 3), over.wrapping_shr(WARP_BITS - 3))
-            }
-            Moved::Turned | Moved::Affine => {
-                let middle = |place: u32, side: u32| {
-                    i64::from(place.wrapping_mul(4).wrapping_add(side.wrapping_mul(2)))
-                        .wrapping_sub(1)
-                };
-                let (x, y) = (middle(own.col, own.wide), middle(own.row, own.high));
-                let one = 1i64.wrapping_shl(WARP_BITS);
-                let sum = |a: i64, b: i64, c: i64| {
-                    a.wrapping_mul(x).wrapping_add(b.wrapping_mul(y)).wrapping_add(c)
-                };
-                let over = sum(by[2].wrapping_sub(one), by[3], by[0]);
-                let down = sum(by[4], by[5].wrapping_sub(one), by[1]);
-                let fit = |v: i64| {
-                    if fine {
-                        rounded(v, WARP_BITS - 3)
-                    } else {
-                        rounded(v, WARP_BITS - 2).wrapping_mul(2)
-                    }
-                };
-                (fit(down), fit(over))
-            }
+        let middle = |place: u32, side: u32| {
+            i64::from(place.wrapping_mul(4).wrapping_add(side.wrapping_mul(2))).wrapping_sub(1)
         };
-        self.as_fine(vector)
+        let place = (middle(own.col, own.wide), middle(own.row, own.high));
+        self.as_fine(moved_there(motion, place, fine))
     }
 
     /// `add_ref_mv_candidate` (§7.10.2.7 to §7.10.2.9).
@@ -576,6 +543,41 @@ impl Tile<'_> {
     }
 }
 
+/// How far a frame's motion takes what is at a place, across and down.
+fn moved_there(motion: Motion, (x, y): (i64, i64), fine: bool) -> Vector {
+    let by = motion.by.map(i64::from);
+    match motion.kind {
+        Moved::Not => (0, 0),
+        Moved::Along => {
+            let [down, over, ..] = motion.by;
+            (down.wrapping_shr(WARP_BITS - 3), over.wrapping_shr(WARP_BITS - 3))
+        }
+        Moved::Turned | Moved::Affine => {
+            let one = 1i64.wrapping_shl(WARP_BITS);
+            let sum = |a: i64, b: i64, c: i64| {
+                a.wrapping_mul(x).wrapping_add(b.wrapping_mul(y)).wrapping_add(c)
+            };
+            let over = sum(by[2].wrapping_sub(one), by[3], by[0]);
+            let down = sum(by[4], by[5].wrapping_sub(one), by[1]);
+            let fit = |v: i64| {
+                if fine {
+                    rounded(v, WARP_BITS - 3)
+                } else {
+                    rounded(v, WARP_BITS - 2).wrapping_mul(2)
+                }
+            };
+            (fit(down), fit(over))
+        }
+    }
+}
+
+/// Eighths of a sample as quarters, towards 0; or, of a frame of `whole` vectors, as the nearest sample, halves towards 0.
+fn coarser(v: i32, whole: bool) -> i32 {
+    let much = v.wrapping_abs();
+    let much = if whole { much.wrapping_add(3) & !7 } else { much & !1 };
+    if v < 0 { much.wrapping_neg() } else { much }
+}
+
 /// A vector to a frame so many before this one, as one to another: turned round if one is after this and the other is not.
 fn turned(vector: Vector, frames: i32, wanted: i32) -> Vector {
     if (frames < 0) == (wanted < 0) {
@@ -587,7 +589,48 @@ fn turned(vector: Vector, frames: i32, wanted: i32) -> Vector {
 
 #[cfg(test)]
 mod tests {
-    use super::turned;
+    use super::{Motion, Moved, coarser, moved_there, turned};
+
+    #[test]
+    fn a_frame_moves_what_is_at_a_place() {
+        const ONE: i32 = 1 << 16;
+        // 3 samples and an eighth down, one and a half back: wherever it is.
+        let along = [3 * ONE + ONE / 8, -ONE * 3 / 2, 0, 0, 0, 0];
+        // A 64th larger, and at the first place 1 sample to the right and 2 up.
+        let larger = [ONE, -2 * ONE, ONE + ONE / 64, 0, 0, ONE + ONE / 64];
+        for (kind, by, place, fine, wanted) in [
+            (Moved::Not, along, (64, 64), true, (0, 0)),
+            (Moved::Along, along, (64, 64), true, (25, -12)),
+            (Moved::Along, along, (0, 9), false, (25, -12)),
+            (Moved::Turned, larger, (0, 0), true, (-16, 8)),
+            (Moved::Turned, larger, (64, 128), true, (0, 16)),
+            // An eighth more, which is no quarter: halves go away from 0.
+            (Moved::Turned, larger, (8, 120), true, (-1, 9)),
+            (Moved::Turned, larger, (8, 120), false, (-2, 10)),
+        ] {
+            let own = moved_there(Motion { kind, by }, place, fine);
+            assert_eq!(own, wanted, "{kind:?} {place:?} {fine}");
+        }
+    }
+
+    #[test]
+    fn vectors_are_no_finer_than_a_frame_has_them() {
+        // `lower_mv_precision` (§7.10.2.10). No film shows those of whole samples, for `aomenc` makes none.
+        for (v, quarters, whole) in [
+            (0, 0, 0),
+            (1, 0, 0),
+            (2, 2, 0),
+            (3, 2, 0),
+            (4, 4, 0),
+            (5, 4, 8),
+            (8, 8, 8),
+            (12, 12, 8),
+            (13, 12, 16),
+        ] {
+            assert_eq!((coarser(v, false), coarser(v, true)), (quarters, whole), "{v}");
+            assert_eq!((coarser(-v, false), coarser(-v, true)), (-quarters, -whole), "-{v}");
+        }
+    }
 
     #[test]
     fn a_vector_to_the_other_side_is_turned_round() {

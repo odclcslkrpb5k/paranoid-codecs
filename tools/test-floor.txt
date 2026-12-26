@@ -34,7 +34,7 @@ paranoid-ccitt::meter 1
 paranoid-gif::conformance 2
 paranoid-gif::decode 15
 paranoid-gif::meter 1
-paranoid-av1 39
+paranoid-av1 46
 paranoid-hevc 20
 paranoid-avif 4
 paranoid-heif 19
