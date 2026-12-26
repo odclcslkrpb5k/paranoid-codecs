@@ -27,8 +27,15 @@ this one: a program that is not to have HEVC in it leaves it out, and still has 
 - **Colours, HDR, alpha, grids, damage, `missing` and threads** are as in `paranoid-avif`, whose README says how: it is the same code.
 - **Not used:** gain maps (what a phone's HDR is made of: the picture without it is shown, as it is on screens that have no more light),
   depth, thumbnails, sound, and pictures that move. A file with a film only is refused.
-- **A main picture made of another by a rule that is not known here** (`iden`, `iovl`) is not made: the first frame of the file is shown, and
-  `missing.left_out` says so. Of the conformance files 3 have one, and no other files known to us.
+- **Pictures made of others:** one as it is (`iden`), to be cut and turned again, and some laid over each other (`iovl`), with the alpha
+  each has, on the colour the file says, which may be none. Each is given its colours, cut and turned first, so that it does not matter
+  how its colours are stored. Three may be made of each other. Pictures whose colours mean something else than those of the first
+  are laid there as they are, and `missing.left_out` says so. A grid of such pictures is refused. If the main picture is of a
+  kind that is not known, the first frame of the file is shown, and `missing.left_out` says so.
+- **These checked against** libheif 1.21.2 (2026-12-26): three files of other libraries' tests, three of Nokia's, and six more of those with
+  such a picture made the main one. All are within 3, but at the edges of each frame with fewer colours, where libheif is wrong. In two
+  things it differs: of a picture that begins before the first column and row of the whole it shows another part (C019; ours is the
+  frame's own samples), and it takes alpha of some levels only (16 to 235) as if it were of all, so that nothing is ever all there.
 - **Settings are read from what is said of a frame (`hvcC`) and from the frame itself,** whichever kind of item it is said to be.
 - **Colours with more or fewer bits than light** are brought to as many before they are mixed.
 - **Checked against** libheif 1.21.2 (`tests/conformance.rs`): within 1 of 255, or 2 where it rounds twice. At the outermost samples of pictures

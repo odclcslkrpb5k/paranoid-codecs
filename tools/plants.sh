@@ -433,6 +433,18 @@ plant_heif_settings_unpaid() {
   # What is said of a frame is read for nothing.
   sed -i 's/^    let long = length(&data)\.saturating_add(length(said\.config\.unwrap_or_default()));$/    let long = length(\&data);/' crates/heif/src/make.rs
 }
+plant_heif_layers_the_other_way() {
+  # The last picture is undermost.
+  sed -i 's/^    for \&(id, place) in all {$/    for \&(id, place) in all.iter().rev() {/' crates/heif/src/derived.rs
+}
+plant_heif_place_before_the_first_lost() {
+  # Places are taken to be 0 or more.
+  sed -i 's/u16::try_from(v)\.ok()?\.cast_signed()\.into()/u16::try_from(v).ok()?.into()/' crates/heif/src/derived.rs
+}
+plant_heif_layers_unpaid() {
+  # The pixels of each picture laid over others are hardly paid for.
+  sed -i 's/pixels\.saturating_mul(PIXEL_WORK\.saturating_add(PUT_WORK))/pixels.min(PIXEL_WORK.saturating_add(PUT_WORK))/' crates/heif/src/derived.rs
+}
 plant_heif_other_kind_unsaid() {
   # Another picture than the one the file means is shown, and called whole.
   sed -i 's/^                own\.other = kind\.is_some();$/                own.other = false;/' crates/heif/src/file.rs

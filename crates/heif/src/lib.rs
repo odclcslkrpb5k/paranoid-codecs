@@ -17,6 +17,7 @@
 
 pub mod boxes;
 mod colour;
+mod derived;
 mod file;
 mod make;
 mod missing;
@@ -25,6 +26,7 @@ mod put;
 
 pub use colour::Colours;
 use colour::{BITS, Lamp, ONE, Rows};
+use derived::DEEP;
 pub use file::{ALPHA, File, Said, check_begin, length};
 use make::Made;
 pub use missing::Missing;
@@ -302,13 +304,7 @@ pub fn probe<'a, C: Codec>(
     meter: &mut Meter<'_>,
 ) -> Result<Option<(Info, Said<'a>)>, Error> {
     let Some(file) = File::read::<C>(data, meter)? else { return Ok(None) };
-    let made = Made::find::<C>(&file, file.main, meter)?;
-    let said = file.said(file.main, meter)?;
-    let alpha = made.alpha::<C>(&file, file.main, meter)?.is_some();
-    let info = made.probe::<C>(&file, meter)?;
-    meter.allow(info.width, info.height)?;
-    let (width, height) = Put::new((info.width, info.height), &said).0.size();
-    Ok(Some((Info { width, height, ..Info::new(&said, info, alpha) }, said)))
+    derived::probe::<C>(&file, file.main, DEEP, meter).map(Some)
 }
 
 impl Info {
@@ -372,30 +368,41 @@ impl Found {
     /// As [`Error`] says.
     pub fn read<C: Codec>(data: &[u8], meter: &mut Meter<'_>) -> Result<Option<Self>, Error> {
         let Some(file) = File::read::<C>(data, meter)? else { return Ok(None) };
-        let made = Made::find::<C>(&file, file.main, meter)?;
-        let said = file.said(file.main, meter)?;
-        let (picture, mut missing) = made.picture::<C>(&file, meter)?;
-        let (put, fits) = Put::new((picture.width, picture.height), &said);
-        missing.leave_out(said.unknown || file.other);
+        let mut found = derived::read::<C>(&file, file.main, DEEP, meter)?;
+        found.missing.leave_out(file.other);
+        Ok(Some(found))
+    }
+
+    /// Of a picture with what is said of it; all of it is seen.
+    fn new(picture: Picture, colours: Colours, said: &Said<'_>, mut missing: Missing) -> Self {
+        let (put, fits) = Put::new((picture.width, picture.height), said);
+        missing.leave_out(said.unknown);
         missing.damage(!fits);
-        let (mut alpha, mut mixed) = (None, false);
-        if let Some((made, id)) = made.alpha::<C>(&file, file.main, meter)? {
-            match made.picture::<C>(&file, meter) {
-                Ok((own, less)) => {
-                    missing.join(less);
-                    let said = file.said(id, meter)?;
-                    let colours = colours(&said, own.format);
-                    alpha = Some((own, colours));
-                    mixed = file.linked(file.main, *b"prem", meter)?.any(|own| own == id);
-                }
-                Err(why) if why.is_limit() => return Err(why),
-                // (It is shown all the same, and all of it is seen.)
-                Err(why) => missing.unread(why),
-            }
-        }
-        let colours = colours(&said, picture.format);
         let profile = said.profile.is_some();
-        Ok(Some(Self { picture, colours, profile, alpha, mixed, put, missing }))
+        Self { picture, colours, profile, alpha: None, mixed: false, put, missing }
+    }
+
+    /// Takes a picture of how much of this one, an item, is to be seen.
+    fn see<C: Codec>(
+        &mut self,
+        file: &File<'_>,
+        id: u32,
+        (made, alpha): (&Made, u32),
+        meter: &mut Meter<'_>,
+    ) -> Result<(), Error> {
+        match made.picture::<C>(file, meter) {
+            Ok((own, less)) => {
+                self.missing.join(less);
+                let said = file.said(alpha, meter)?;
+                let colours = colours(&said, own.format);
+                self.alpha = Some((own, colours));
+                self.mixed = file.linked(id, *b"prem", meter)?.any(|own| own == alpha);
+            }
+            Err(why) if why.is_limit() => return Err(why),
+            // (It is shown all the same, and all of it is seen.)
+            Err(why) => self.missing.unread(why),
+        }
+        Ok(())
     }
 
     /// The picture to show, with colours as they are asked for.

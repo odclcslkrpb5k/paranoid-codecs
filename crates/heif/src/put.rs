@@ -57,6 +57,27 @@ impl Put {
         if self.turns & 1 == 1 { (self.part.1, self.part.0) } else { self.part }
     }
 
+    /// Where a pixel of the picture goes, if it is one that is taken.
+    pub(crate) fn to(self, x: usize, y: usize) -> Option<(u32, u32)> {
+        let inside = |v: usize, at: u32, part: u32| {
+            u32::try_from(v).ok()?.checked_sub(at).filter(|own| *own < part)
+        };
+        let (x, y) = (inside(x, self.at.0, self.part.0)?, inside(y, self.at.1, self.part.1)?);
+        let back = |v: u32, side: u32| side.saturating_sub(1).saturating_sub(v);
+        let (x, y) = match self.turns {
+            1 => (y, back(x, self.part.0)),
+            2 => (back(x, self.part.0), back(y, self.part.1)),
+            3 => (back(y, self.part.1), x),
+            _ => (x, y),
+        };
+        let (wide, high) = self.size();
+        Some(match self.mirror {
+            Some(true) => (back(x, wide), y),
+            Some(false) => (x, back(y, high)),
+            None => (x, y),
+        })
+    }
+
     pub(crate) fn is_nothing(self) -> bool {
         self.part == self.from && self.turns == 0 && self.mirror.is_none()
     }
@@ -121,6 +142,29 @@ mod tests {
             (40, [40, 1], [0, 0], None),
         ] {
             assert_eq!(side(whole, len, far), wanted, "{len:?} {far:?}");
+        }
+    }
+
+    #[test]
+    fn a_pixel_goes_where_it_is_taken_to() {
+        let samples: Vec<u8> = (0..20).collect();
+        for crop in [None, Some([3, 1, 2, 1, 0, 1, 1, 1])] {
+            for turns in 0..4 {
+                for mirror in [None, Some(true), Some(false)] {
+                    let said = Said { crop, turns, mirror, ..Said::default() };
+                    let (put, fits) = Put::new((5, 4), &said);
+                    assert!(fits);
+                    let wanted = put.put(&samples, 1).unwrap();
+                    let mut found = vec![99; wanted.len()];
+                    let wide = put.size().0;
+                    for (&v, at) in samples.iter().zip(0usize..) {
+                        if let Some((x, y)) = put.to(at % 5, at / 5) {
+                            found[usize::try_from(y * wide + x).unwrap()] = v;
+                        }
+                    }
+                    assert_eq!(found, wanted, "{said:?}");
+                }
+            }
         }
     }
 

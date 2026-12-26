@@ -64,7 +64,59 @@ fn cases() -> Vec<(String, Vec<u8>)> {
         };
         all.push((name.to_owned(), file(&[grid, one], 1)));
     }
+    all.extend(made_of_others());
     all
+}
+
+/// Pictures over each other, and cut and turned again: large ones, many small ones, some that are not there, and as many
+/// of each other as there may be.
+fn made_of_others() -> Vec<(String, Vec<u8>)> {
+    let frame_of = |channels, size, more: &str| {
+        let data = enc::file(channels, size, 8, more);
+        let at = data.windows(4).position(|own| own == b"hvcC").map_or(0, |at| at + 4);
+        let len = data.get(at - 8..at - 4).unwrap_or_default();
+        let len = len.iter().fold(0, |v, &own| v << 8 | usize::from(own));
+        let config = data.get(at..at + len - 8).unwrap_or_default().to_vec();
+        let said = vec![("hvcC", config)];
+        Item { kind: "hvc1", data: frame(&data), said, ..Item::default() }
+    };
+    let over = |fill: u8, (wide, high): (u16, u16), of: Vec<u16>| Item {
+        kind: "iovl",
+        data: [&[0, 0, 0, 0, 0, 0, 0, 0, fill, fill][..], &wide.to_be_bytes(), &high.to_be_bytes()]
+            .concat()
+            .into_iter()
+            .chain(of.iter().flat_map(|_| [0, 1, 0, 1]))
+            .collect(),
+        links: vec![("dimg", of)],
+        ..Item::default()
+    };
+    let again = |of: u16, turns: u8| Item {
+        kind: "iden",
+        said: vec![("irot", vec![turns])],
+        links: vec![("dimg", vec![of])],
+        ..Item::default()
+    };
+    let large = frame_of(3, (640, 480), "-q 10 -p chroma=420");
+    let small = frame_of(3, (64, 64), "-q 10 -p chroma=420");
+    let mut seen = frame_of(1, (640, 480), "-q 10");
+    seen.said.push(("auxC", b"\0\0\0\0urn:mpeg:hevc:2015:auxid:1\0".to_vec()));
+    seen.links = vec![("auxl", vec![2])];
+    [
+        ("large ones over each other", vec![over(255, (640, 480), vec![2; 6]), large.clone()]),
+        ("on nothing", vec![over(0, (640, 480), vec![2; 6]), large.clone()]),
+        ("seen through", vec![over(0, (640, 480), vec![2; 6]), large.clone(), seen]),
+        ("small ones", vec![over(0, (64, 64), vec![2; 900]), small.clone()]),
+        ("a small one on much", vec![over(255, (3000, 2000), vec![2]), small.clone()]),
+        ("turned three times", vec![again(2, 1), again(3, 1), again(4, 1), large]),
+        ("not there", vec![over(0, (64, 64), vec![9; 60_000]), small.clone()]),
+        ("of each other", {
+            vec![over(0, (9, 9), vec![2; 30]), over(0, (9, 9), vec![3; 30]), again(4, 1), small]
+        }),
+        ("of itself", vec![over(0, (9, 9), vec![1; 40])]),
+    ]
+    .into_iter()
+    .map(|(name, items)| (name.to_owned(), file(&items, 1)))
+    .collect()
 }
 
 #[test]

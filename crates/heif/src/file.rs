@@ -4,11 +4,15 @@
 //! that is.
 
 use crate::boxes::{Boxes, Bytes, first};
+use crate::derived::{self, is_derived};
 use crate::{Codec, Error, Meter};
 use std::borrow::Cow;
 
 /// The kind of item that is a grid of frames.
 pub(crate) const GRID: [u8; 4] = *b"grid";
+/// The kinds of items that are another picture as it is, and some laid over each other.
+pub(crate) const IDEN: [u8; 4] = *b"iden";
+pub(crate) const IOVL: [u8; 4] = *b"iovl";
 /// What a picture is called that says how much of another is to be seen.
 pub const ALPHA: [&[u8]; 2] =
     [b"urn:mpeg:mpegB:cicp:systems:auxiliary:alpha", b"urn:mpeg:hevc:2015:auxid:1"];
@@ -115,7 +119,7 @@ impl<'a> File<'a> {
         // The one that is said to be the picture; or, if there is none, the first that is a picture at all.
         let kind = main.map_or(Ok(None), |id| own.kind(id, meter))?;
         own.main = match main {
-            Some(id) if kind.is_some_and(is_picture::<C>) => id,
+            Some(id) if kind.is_some_and(|own| is_picture::<C>(own) || is_derived(own)) => id,
             _ => {
                 own.other = kind.is_some();
                 let found = own.all_items().find(|own| is_picture::<C>(own.1));
@@ -286,6 +290,14 @@ impl<'a> File<'a> {
             }
         }
         Ok(said)
+    }
+
+    /// The ICC profile of the picture's colours, if there is one: its own, or that of the first it is made of.
+    ///
+    /// # Errors
+    /// Where to look for it is more work than is left.
+    pub fn profile(&self, meter: &mut Meter<'_>) -> Result<Option<&'a [u8]>, Error> {
+        derived::profile(self, self.main, meter)
     }
 
     /// Which properties an item has: a list, how many are in it, and whether each has two bytes.

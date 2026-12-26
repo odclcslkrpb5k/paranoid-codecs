@@ -129,6 +129,9 @@ avif_film_work_uncounted|tests|FAIL .* a_film_is_within_its_limits
 heic_lengths_of_two_bytes|tests|FAIL .* paranoid-heic
 heic_colours_left_dark|tests|FAIL .* colours_with_fewer_bits
 heif_settings_unpaid|tests|FAIL .* what_is_said_for_many_frames
+heif_layers_the_other_way|tests|FAIL .* a_picture_over_others
+heif_place_before_the_first_lost|tests|FAIL .* (a_picture_over_others|places_may_be_before)
+heif_layers_unpaid|tests|FAIL .* limits_are_kept_of_all_together
 heif_other_kind_unsaid|tests|FAIL .* a_picture_of_a_kind_that_is_not_known
 hevc_damage_unsaid|tests|FAIL .* a_slice_that_is_not_there_is_grey
 hevc_older_sequence_used|tests|FAIL .* what_is_said_and_not_read

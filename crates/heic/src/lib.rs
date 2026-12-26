@@ -93,7 +93,7 @@ pub fn profile(data: &[u8], limits: Limits) -> Result<Option<&[u8]>, Error> {
     let mut spent = 0;
     let mut meter = Meter::new(&mut spent, limits, 1);
     let file = File::read::<Hevc>(data, &mut meter)?.ok_or(FILM)?;
-    Ok(file.said(file.main, &mut meter)?.profile)
+    Ok(file.profile(&mut meter)?)
 }
 
 /// The picture to show: grey or RGB, with straight alpha last where there is some.

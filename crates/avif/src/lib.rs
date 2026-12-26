@@ -129,7 +129,7 @@ pub fn profile(data: &[u8], limits: Limits) -> Result<Option<&[u8]>, Error> {
     let mut spent = 0;
     let mut meter = Meter::new(&mut spent, limits, 1);
     match File::read::<Av1>(data, &mut meter)? {
-        Some(file) => Ok(file.said(file.main, &mut meter)?.profile),
+        Some(file) => Ok(file.profile(&mut meter)?),
         None => Ok(film::Track::both(data, &mut meter)?.and_then(|(track, _)| track.said.profile)),
     }
 }

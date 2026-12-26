@@ -37,10 +37,11 @@ paranoid-gif::meter 1
 paranoid-av1 54
 paranoid-hevc 20
 paranoid-avif 4
-paranoid-heif 19
+paranoid-heif 24
 paranoid-heic 3
 paranoid-heic::conformance 3
 paranoid-heic::decode 10
+paranoid-heic::layers 9
 paranoid-heic::meter 1
 paranoid-jxl 8
 paranoid-jxl::conformance 6
