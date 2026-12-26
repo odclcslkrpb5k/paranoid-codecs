@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# How long it takes until a picture of an AV1 film is there, in the build container:
+#   ./dev tools/seek [THREADS]   default: 4
+# The film is 250 pictures of 1280 by 720 with one that needs no other, the first: what aomenc makes of a photo
+# under a moving camera (kept in .cache/seek). Times are of a busy or a quiet machine as it is: compare runs side by side.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dir=.cache/seek
+mkdir -p "$dir"
+run() { cargo run --offline --quiet --release -p paranoid-av1 --features threads --example seek -- "$@"; }
+if [[ ! -s $dir/film.obu ]]; then
+  djpeg -ppm fixtures/photo-bacon.jpg > "$dir/photo.ppm"
+  run clip "$dir/photo.ppm" 1280 720 250 > "$dir/film.y4m"
+  aomenc --quiet --obu --passes=1 --cpu-used=6 --threads=4 --row-mt=1 --lag-in-frames=25 --kf-max-dist=999 --end-usage=q --cq-level=32 \
+    -o "$dir/part.obu" "$dir/film.y4m"
+  mv "$dir/part.obu" "$dir/film.obu"
+  rm "$dir/film.y4m" "$dir/photo.ppm"
+fi
+run "$dir/film.obu" "${1:-4}"

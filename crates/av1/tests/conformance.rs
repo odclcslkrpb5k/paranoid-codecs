@@ -9,11 +9,12 @@
 mod aom;
 
 use aom::{Asked, Drawn, film, frame};
-use paranoid_av1::{Decoder, Limits, Picture, decode};
+use paranoid_av1::{Decoder, Error, Limits, Picture, Run, decode};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 fn program() -> &'static Path {
     static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
@@ -85,15 +86,152 @@ fn check_film(asked: Asked) {
     let film = film(asked, COUNT);
     let mut decoder = Decoder::new(Limits::default());
     let (mut all, mut count) = (Vec::new(), 0);
+    let mut pictures = Vec::new();
     for data in &film {
-        if let Some(ours) = decoder.picture(data).unwrap() {
+        let ours = decoder.picture(data).unwrap();
+        if let Some(ours) = &ours {
             assert!(ours.complete && ours.more.is_none(), "{asked:?}");
-            written(&ours, &mut all);
+            written(ours, &mut all);
             count += 1;
         }
+        pictures.push(ours);
     }
     assert_eq!(count, COUNT, "{asked:?}");
     same(&all, &dav1d(&film.concat()), asked);
+    in_any_order(&film, &pictures, &format!("{asked:?}"));
+}
+
+/// Whether the pictures of a film are the same if they are asked for in other orders.
+fn in_any_order(film: &[Vec<u8>], pictures: &[Option<Picture>], name: &str) {
+    let go = AtomicBool::new(false);
+    let count = film.len();
+    let of = |which: usize| &film[which][..];
+    let mut chance = 7usize;
+    let mut any = || {
+        chance = (chance * 1_103_515_245 + 12_345) % (1 << 31);
+        (chance >> 8) % count
+    };
+    let largest = pictures.iter().flatten().map(|own| u64::from(own.width) * u64::from(own.height));
+    // Room for all, and for no more than a picture may need.
+    for room in [Limits::default().max_pixels, largest.max().unwrap() * 9] {
+        let limits = Limits { max_pixels: room, ..Limits::default() };
+        let orders: [Vec<usize>; 4] = [
+            (0..count).collect(),
+            (0..count).rev().collect(),
+            (0..3 * count).map(|_| any()).collect(),
+            (0..count).flat_map(|i| [count - 1 - i, i]).collect(),
+        ];
+        for order in orders {
+            let mut run = Run::new(limits);
+            for (data, picture) in film.iter().zip(pictures) {
+                let said = run.push(data).unwrap();
+                assert_eq!((said.shows, said.sound), (picture.is_some(), picture.is_some()));
+            }
+            assert_eq!(run.len(), count);
+            for which in order {
+                let own = run.picture(which, of, &go).unwrap();
+                assert!(own == pictures[which], "{name}: {which}, room for {room}");
+            }
+        }
+    }
+}
+
+/// A longer film, of which each picture needs only some of those before it.
+#[test]
+fn a_picture_needs_no_more_than_it_is_made_of() {
+    let asked = Asked { more: "--cpu-used=4 --lag-in-frames=19 --kf-max-dist=99", ..PLAIN };
+    let film = film(asked, 24);
+    let go = AtomicBool::new(false);
+    let mut decoder = Decoder::new(Limits::default());
+    let pictures: Vec<_> = film.iter().map(|own| decoder.picture(own).unwrap()).collect();
+    in_any_order(&film, &pictures, "a longer film");
+    let mut run = Run::new(Limits::default());
+    let said: Vec<_> = film.iter().map(|own| run.push(own).unwrap()).collect();
+    assert!(said[0].begins && said[1..].iter().all(|own| !own.begins));
+    let last = film.len() - 1;
+    let of = |which: usize| &film[which][..];
+    assert_eq!(run.picture(last, of, &go).unwrap(), pictures[last]);
+    let cold = run.spent();
+    // (Little is left out: `aomenc` says of nearly every frame that others may use it.)
+    assert!(cold < decoder.spent(), "{cold} of {}", decoder.spent());
+    // Again it is there; and the one before it needs little.
+    assert_eq!(run.picture(last, of, &go).unwrap(), pictures[last]);
+    assert!(run.spent() * 20 < cold, "{} of {cold}", run.spent());
+    assert_eq!(run.picture(last - 1, of, &go).unwrap(), pictures[last - 1]);
+    assert!(run.spent() * 4 < cold, "{} of {cold}", run.spent());
+}
+
+/// A picture that is wanted no more is left, within a frame; and asked for again it is made of what there is by then.
+#[test]
+fn a_picture_that_is_not_wanted_is_left() {
+    let film = film(PLAIN, 9);
+    let last = film.len() - 1;
+    let read = || {
+        let mut run = Run::new(Limits::default());
+        for own in &film {
+            assert!(run.push(own).is_ok());
+        }
+        run
+    };
+    let stop = AtomicBool::new(true);
+    let mut run = read();
+    assert_eq!(run.picture(last, |which| &film[which], &stop), Err(Error::Stopped));
+    stop.store(false, Ordering::Relaxed);
+    let whole = run.picture(last, |which| &film[which], &stop).unwrap();
+    let all = run.spent();
+    // It is told so when the data of the third frame is asked for, which is then not decoded to its end.
+    let (mut run, asked) = (read(), AtomicUsize::new(0));
+    let data = |which: usize| {
+        stop.store(asked.fetch_add(1, Ordering::Relaxed) == 2, Ordering::Relaxed);
+        &film[which][..]
+    };
+    assert_eq!(run.picture(last, data, &stop), Err(Error::Stopped));
+    assert_eq!(asked.load(Ordering::Relaxed), 3);
+    stop.store(false, Ordering::Relaxed);
+    assert_eq!(run.picture(last, |which| &film[which], &stop).unwrap(), whole);
+    assert!(run.spent() < all, "{} of {all}", run.spent());
+}
+
+/// Of a film entered in its middle nothing is sound until something begins anew, and what is not sound is not shown.
+#[test]
+fn a_film_entered_in_its_middle_shows_nothing_unsound() {
+    let film = film(PLAIN, 9);
+    let go = AtomicBool::new(false);
+    let mut run = Run::new(Limits::default());
+    // What is said of all is in the first two units; the frame after them is left out.
+    let head = 2 + 2 + usize::from(film[0][3]);
+    assert_eq!(run.push(&film[0][..head]), Ok(paranoid_av1::Said::default()));
+    for (i, own) in film.iter().enumerate().skip(1) {
+        assert!(!run.push(own).is_ok_and(|own| own.sound), "{i}");
+        let found = run.picture(i, |which| &film[which], &go);
+        assert!(!matches!(found, Ok(Some(_))), "{i}");
+    }
+}
+
+/// What comes after a sample that is lost is not sound, and not whole, until something begins anew.
+#[test]
+fn what_comes_after_a_loss_is_not_sound() {
+    let film =
+        film(Asked { more: "--kf-min-dist=5 --kf-max-dist=5 --lag-in-frames=0", ..PLAIN }, 9);
+    let go = AtomicBool::new(false);
+    let mut run = Run::new(Limits::default());
+    let mut seen = [0; 2];
+    let mut is_lost = false;
+    for (i, own) in film.iter().enumerate() {
+        if i == 2 {
+            assert!(!run.push(&[]).is_ok_and(|own| own.shows || own.sound));
+            is_lost = true;
+            continue;
+        }
+        let said = run.push(own).unwrap();
+        is_lost &= !said.begins;
+        assert_eq!((said.shows, said.sound), (true, !is_lost), "{i}");
+        let of = |which: usize| if which == 2 { &[][..] } else { &film[which][..] };
+        let found = run.picture(i, of, &go);
+        assert_eq!(found.is_ok_and(|own| own.unwrap().complete), !is_lost, "{i}");
+        seen[usize::from(is_lost)] += 1;
+    }
+    assert!(seen[0] > 2 && seen[1] > 1, "{seen:?}");
 }
 
 /// All of them, some at once.

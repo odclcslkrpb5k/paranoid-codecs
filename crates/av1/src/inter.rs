@@ -43,7 +43,8 @@ pub(crate) struct Used<'t> {
 pub(crate) struct Room {
     /// Samples from each of two frames, with some bits more than they are to have.
     two: [Vec<i32>; 2],
-    /// Those between two filters.
+    /// Those between two filters; and the same where a frame is of another size.
+    short: Vec<i16>,
     rows: Vec<i32>,
     mask: Vec<u8>,
 }
@@ -52,7 +53,8 @@ impl Room {
     pub(crate) fn new() -> Result<Self, Error> {
         let all = LONGEST * LONGEST;
         let two = [many(all, 0)?, many(all, 0)?];
-        Ok(Self { two, rows: many(ROWS * LONGEST, 0)?, mask: many(all, 0)? })
+        let short = many((LONGEST + 8) * LONGEST, 0)?;
+        Ok(Self { two, short, rows: many(ROWS * LONGEST, 0)?, mask: many(all, 0)? })
     }
 }
 
@@ -62,13 +64,20 @@ struct Cuts {
     first: u32,
     second: u32,
     last: u32,
+    /// Whether samples have more than 8 bits.
+    deep: bool,
 }
 
 impl Cuts {
     fn new(depth: u8, two: bool) -> Self {
         let first = if depth == 12 { 5 } else { 3u32 };
         let second = if two { 7 } else { 14u32.wrapping_sub(first) };
-        Self { first, second, last: 14u32.wrapping_sub(first).wrapping_sub(second) }
+        Self {
+            first,
+            second,
+            last: 14u32.wrapping_sub(first).wrapping_sub(second),
+            deep: depth > 8,
+        }
     }
 }
 
@@ -90,6 +99,23 @@ fn signed(v: usize) -> i32 {
     i32::try_from(v).unwrap_or(i32::MAX)
 }
 
+/// What a sample is made for its filter. (It has 12 bits at most.)
+trait Sample {
+    fn of(v: u16) -> Self;
+}
+
+impl Sample for i16 {
+    fn of(v: u16) -> Self {
+        v.cast_signed()
+    }
+}
+
+impl Sample for i32 {
+    fn of(v: u16) -> Self {
+        v.into()
+    }
+}
+
 /// A plane of a frame that is used, and its last column and row.
 #[derive(Clone, Copy)]
 struct From<'p> {
@@ -99,7 +125,7 @@ struct From<'p> {
 
 impl From<'_> {
     /// Samples of a row from a column on, `across` of them; those outside are as the nearest inside.
-    fn row(self, (x, y): (i32, i32), out: &mut [i32]) {
+    fn row<T: Sample>(self, (x, y): (i32, i32), out: &mut [T]) {
         let (last_x, last_y) = self.last;
         let row =
             usize::try_from(y.min(last_y).max(0)).unwrap_or(0).wrapping_mul(self.plane.stride);
@@ -107,11 +133,11 @@ impl From<'_> {
         let row = self.plane.samples.get(row..row.wrapping_add(end)).unwrap_or_default();
         let inside = usize::try_from(x).ok().and_then(|x| row.get(x..x.wrapping_add(out.len())));
         if let Some(own) = inside {
-            out.iter_mut().zip(own).for_each(|(slot, &v)| *slot = v.into());
+            out.iter_mut().zip(own).for_each(|(slot, &v)| *slot = T::of(v));
             return;
         }
         for (slot, x) in out.iter_mut().zip(x..i32::MAX) {
-            *slot = at::<u16>(row, usize::try_from(x.min(last_x).max(0)).unwrap_or(0)).into();
+            *slot = T::of(at::<u16>(row, usize::try_from(x.min(last_x).max(0)).unwrap_or(0)));
         }
     }
 }
@@ -131,6 +157,136 @@ fn sum(taps: &[i32; 8], v: &[i32; 8]) -> i32 {
     taps.iter().zip(v).fold(0i32, |all, (tap, v)| all.wrapping_add(tap.wrapping_mul(*v)))
 }
 
+/// The lower half of a number, which is all there is of it: a sample between two filters has 15 bits and a sign.
+#[expect(clippy::as_conversions, clippy::cast_possible_truncation, reason = "nothing is cut off")]
+fn half(v: i32) -> i16 {
+    v as i16
+}
+
+/// Samples to be filtered, each made of some that are so far apart.
+#[derive(Clone, Copy)]
+struct Line<'s> {
+    from: &'s [i16],
+    apart: usize,
+    /// Whether they may have more than 8 bits.
+    deep: bool,
+}
+
+/// Each of `out` is made of as many samples as there are lines, each times half of its tap (all taps are even), and `give` has
+/// the sum.
+///
+/// Nothing in it needs more than 16 bits but the last step: 255 times all taps is less than 2^15, and of a sample with more bits
+/// than 8 the upper ones and the lower ones are filtered apart. It is one loop, all taps written out in it, with nothing looked
+/// up: so a compiler makes vectors of it by itself, on any processor.
+macro_rules! filter {
+    ($line:expr, $first:expr, $out:expr, $give:expr, $($name:ident $tap:expr),+) => {{
+        let (line, count) = ($line, $out.len());
+        let mut places = (0..usize::MAX).map(|k| line.apart.wrapping_mul(k.wrapping_add($first)));
+        $(
+            let from = places.next().and_then(|place| line.from.get(place..));
+            let Some($name) = from.and_then(|own| own.get(..count)) else { return };
+        )+
+        if line.deep {
+            for (slot, filter!(@each $($name)+)) in $out.iter_mut().zip(filter!(@zip $($name)+)) {
+                let low = 0i16$(.wrapping_add(($name & 255).wrapping_mul($tap)))+;
+                let high = 0i16$(.wrapping_add($name.wrapping_shr(8).wrapping_mul($tap)))+;
+                *slot = $give(i32::from(high).wrapping_shl(8).wrapping_add(low.into()));
+            }
+        } else {
+            for (slot, filter!(@each $($name)+)) in $out.iter_mut().zip(filter!(@zip $($name)+)) {
+                let low = 0i16$(.wrapping_add($name.wrapping_mul($tap)))+;
+                *slot = $give(low.into());
+            }
+        }
+    }};
+    (@zip $a:ident $b:ident) => { $a.iter().zip($b) };
+    (@zip $a:ident $b:ident $($more:ident)+) => { $a.iter().zip($b).zip(filter!(@zip $($more)+)) };
+    (@each $a:ident $b:ident) => { ($a, $b) };
+    (@each $a:ident $b:ident $($more:ident)+) => { (($a, $b), filter!(@each $($more)+)) };
+}
+
+impl Line<'_> {
+    /// Filters with as many of eight taps as are not 0: those in the middle. `bits` are cut off.
+    fn filtered<T>(self, taps: &[i16; 8], bits: u32, out: &mut [T], give: impl Fn(i32) -> T) {
+        // (One bit is gone already, as taps are halved.)
+        let bits = bits.wrapping_sub(1);
+        let round = 1i32.wrapping_shl(bits) / 2;
+        let give = |sum: i32| give(sum.wrapping_add(round).wrapping_shr(bits));
+        let [t0, t1, t2, t3, t4, t5, t6, t7] = taps.map(|v| v / 2);
+        if (t0, t7) != (0, 0) {
+            filter!(self, 0, out, give, p t0, q t1, r t2, s t3, t t4, u t5, v t6, w t7);
+        } else if (t1, t6) != (0, 0) {
+            filter!(self, 1, out, give, p t1, q t2, r t3, s t4, t t5, u t6);
+        } else if (t2, t5) != (0, 0) {
+            filter!(self, 2, out, give, p t2, q t3, r t4, s t5);
+        } else {
+            filter!(self, 3, out, give, p t3, q t4);
+        }
+    }
+}
+
+/// [`fetch`] from a frame as large, where all samples are as far from those of the other frame.
+fn fetch_even(
+    from: From<'_>,
+    start: (i32, i32),
+    (wide, high): (usize, usize),
+    filters: [u8; 2],
+    cuts: Cuts,
+    (rows, out): (&mut [i16], &mut [i32]),
+) {
+    // (Less than a 16th further is none.)
+    let part = |v: i32, filter: u8, side: usize| {
+        (v & 1023 >= 64).then(|| taps(filter, side, v & 1023).map(half))
+    };
+    let (across, down) = (part(start.0, filters[1], wide), part(start.1, filters[0], high));
+    let (left, top) = (start.0.wrapping_shr(PLACE_BITS), start.1.wrapping_shr(PLACE_BITS));
+    // Of a filter three rows more are above, and four below; a column is the same.
+    let left = if across.is_some() { left.wrapping_sub(3) } else { left };
+    let (top, count) =
+        if down.is_some() { (top.wrapping_sub(3), high.wrapping_add(7)) } else { (top, high) };
+    let wide = wide.max(1);
+    let deep = cuts.deep;
+    let mut line = [0i16; LONGEST + 7];
+    let line = line.get_mut(..wide.wrapping_add(7)).unwrap_or_default();
+    // What a sample has more than 8 bits where it is filtered once, or not at all.
+    let shift = 7u32.wrapping_sub(cuts.first);
+    let lines = rows.chunks_exact_mut(wide).take(count).zip(top..i32::MAX);
+    let Some(taps) = down else {
+        for (out, (row, y)) in out.chunks_exact_mut(wide).zip(lines) {
+            if let Some(taps) = &across {
+                from.row((left, y), line);
+                Line { from: line, apart: 1, deep }.filtered(taps, cuts.first, row, half);
+                let bits = cuts.second.wrapping_sub(7);
+                for (slot, v) in out.iter_mut().zip(row) {
+                    *slot = cut(i32::from(*v), bits);
+                }
+            } else {
+                from.row((left, y), row);
+                for (slot, v) in out.iter_mut().zip(row) {
+                    *slot = i32::from(*v).wrapping_shl(cuts.last);
+                }
+            }
+        }
+        return;
+    };
+    for (row, y) in lines {
+        if let Some(taps) = &across {
+            from.row((left, y), line);
+            Line { from: line, apart: 1, deep }.filtered(taps, cuts.first, row, half);
+        } else {
+            from.row((left, y), row);
+        }
+    }
+    let (deep, bits) = match across {
+        Some(_) => (true, cuts.second),
+        None => (deep, cuts.second.wrapping_sub(shift)),
+    };
+    for (out, y) in out.chunks_exact_mut(wide).take(high).zip((0..usize::MAX).step_by(wide)) {
+        let from = rows.get(y..).unwrap_or_default();
+        Line { from, apart: wide, deep }.filtered(&taps, bits, out, |v| v);
+    }
+}
+
 /// Block inter prediction (§7.11.3.4). `start`, `step`: where it begins in the other frame, and how far its samples are from each
 /// other there. The first of two filters is that down.
 fn fetch(
@@ -139,8 +295,11 @@ fn fetch(
     (wide, high): (usize, usize),
     filters: [u8; 2],
     cuts: Cuts,
-    (rows, out): (&mut [i32], &mut [i32]),
+    ((short, rows), out): ((&mut [i16], &mut [i32]), &mut [i32]),
 ) {
+    if step == (1 << PLACE_BITS, 1 << PLACE_BITS) {
+        return fetch_even(from, start, (wide, high), filters, cuts, (short, out));
+    }
     let whole = |v: i32| v.wrapping_shr(PLACE_BITS);
     let last = |count: usize, step: i32| signed(count).wrapping_sub(1).wrapping_mul(step);
     let more = |v: i32| usize::try_from(v).unwrap_or(0);
@@ -150,27 +309,11 @@ fn fetch(
     let across = start.0 & part;
     let long = more(whole(across.wrapping_add(last(wide, step.0)))).wrapping_add(8);
     let first = whole(start.0).wrapping_sub(3);
-    let even = step.0 == 1 << PLACE_BITS;
     let mut line = [0i32; ROWS];
     let line = line.get_mut(..long).unwrap_or_default();
     let top = whole(start.1).wrapping_sub(3);
-    let same = taps(filters[1], wide, across);
     for (row, y) in rows.chunks_exact_mut(wide.max(1)).take(count).zip(top..i32::MAX) {
         from.row((first, y), line);
-        if even {
-            if across < 64 {
-                // (All of it is of one sample, 128 of 128.)
-                let own = line.get(3..).unwrap_or_default();
-                row.iter_mut().zip(own).for_each(|(slot, v)| {
-                    *slot = v.wrapping_shl(7u32.wrapping_sub(cuts.first));
-                });
-                continue;
-            }
-            for (slot, own) in row.iter_mut().zip(line.array_windows::<8>()) {
-                *slot = cut(sum(&same, own), cuts.first);
-            }
-            continue;
-        }
         for (slot, i) in row.iter_mut().zip(0..i32::MAX) {
             let place = across.wrapping_add(step.0.wrapping_mul(i));
             let own = line.get(more(whole(place))..).and_then(<[i32]>::first_chunk::<8>);
@@ -585,7 +728,14 @@ impl<'t> Tile<'t> {
             if let Some(warp) = warp {
                 warp.fetch(from, (to_place, halved), sides, cuts, out);
             } else {
-                fetch(from, at_place, sides, moves.filters, cuts, (&mut room.rows, out));
+                fetch(
+                    from,
+                    at_place,
+                    sides,
+                    moves.filters,
+                    cuts,
+                    ((&mut room.short, &mut room.rows), out),
+                );
             }
         }
         self.blend(own, plane, (to_place, sides), two);
@@ -764,7 +914,14 @@ impl<'t> Tile<'t> {
         let at_place = self.place_in(used, plane, to_place, (down.into(), over.into()));
         let Some(room) = &mut self.room else { return };
         let [out, _] = &mut room.two;
-        fetch(from, at_place, sides, moves.filters, Cuts::new(depth, false), (&mut room.rows, out));
+        fetch(
+            from,
+            at_place,
+            sides,
+            moves.filters,
+            Cuts::new(depth, false),
+            ((&mut room.short, &mut room.rows), out),
+        );
         let mask: &[u8] = match if across { sides.1 } else { sides.0 } {
             2 => &OBMC_MASK_2,
             4 => &OBMC_MASK_4,
@@ -789,7 +946,7 @@ impl<'t> Tile<'t> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Block, Samples, Warp, by_time, divisor, wedge};
+    use super::{Block, Cuts, SUBPEL_FILTERS, Samples, Warp, by_time, cut, divisor, wedge};
 
     #[test]
     fn a_divisor_is_a_number_and_a_shift() {
@@ -852,6 +1009,21 @@ mod tests {
                 let sum: usize = edges.map(|&v| usize::from(v)).sum();
                 assert!(sum * 2 > (wide + high - 1) * 65, "{block} {which}");
                 assert!(one.iter().zip(&two).all(|(a, b)| a + b == 64), "{block} {which}");
+            }
+        }
+    }
+
+    /// Samples between two filters are held in 16 bits.
+    #[test]
+    fn between_two_filters_there_is_room() {
+        for all in SUBPEL_FILTERS.iter().flatten() {
+            assert!(all.iter().all(|v| v % 2 == 0));
+            let of = |sign: i32| all.iter().map(|v| (i32::from(*v) * sign).max(0)).sum::<i32>();
+            assert!(of(1).max(of(-1)) / 2 * 255 <= i16::MAX.into());
+            for (depth, white) in [(8, 255), (10, 1023), (12, 4095)] {
+                let first = Cuts::new(depth, true).first;
+                assert!(cut(of(1) * white, first) <= i16::MAX.into());
+                assert!(cut(-of(-1) * white, first) >= i16::MIN.into());
             }
         }
     }

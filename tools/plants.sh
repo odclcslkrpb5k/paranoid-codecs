@@ -483,7 +483,7 @@ plant_av1_two_colours_wide() {
 }
 plant_av1_damage_unsaid() {
   # One whole tile is enough to call a picture whole.
-  sed -i 's/^            whole &= tile\.decode();$/            whole |= tile.decode();/' crates/av1/src/obu.rs
+  sed -i 's/whole &= tile\.decode();$/whole |= tile.decode();/' crates/av1/src/obu.rs
 }
 plant_av1_vectors_cut_short() {
   # Blocks of other frames are taken from a sample or more nearer the edge than they are.
@@ -502,8 +502,8 @@ plant_av1_filter_of_long_blocks() {
   sed -i 's/^        1 if side <= 4 => 5,$/        1 if side <= 2 => 5,/' crates/av1/src/inter.rs
 }
 plant_av1_held_uncounted() {
-  # Of the frames held for others only the largest counts.
-  sed -i 's/others\.fold(pixels(frame), u64::saturating_add)/others.fold(pixels(frame), u64::max)/' crates/av1/src/obu.rs
+  # Of the frames held for others only the last counts.
+  sed -i 's/others\.fold(\(pixels(.*)\), u64::saturating_add)$/others.fold(\1, |_all, own| own)/' crates/av1/src/obu.rs
 }
 plant_av1_holes_for_a_whole() {
   # A sharper picture is shown however little of it there is.
@@ -528,6 +528,18 @@ plant_av1_end_not_seen() {
 plant_av1_next_picture_instead() {
   # A picture that comes after the first takes its place.
   sed -i 's/^                TIME if found\.is_some() || now\.is_some() => break,$/                TIME if found.is_none() \&\& now.is_some() => break,/' crates/av1/src/obu.rs
+}
+plant_av1_needed_frame_let_go() {
+  # Where there is little room, a frame is let go of just before the one that needs it.
+  sed -i 's/is_some_and(|own| \*own >= number);/is_some_and(|own| *own > number);/' crates/av1/src/run.rs
+}
+plant_av1_unsound_unsaid() {
+  # What comes after a sample that is lost is called sound.
+  sed -i 's/^\(.*\)\.is_some_and(|own| !own\.doubt);$/\1.is_some_and(|_own| true);/' crates/av1/src/run.rs
+}
+plant_av1_vectors_of_ten_bits_low() {
+  # Of samples of ten bits the upper two are filtered with the lower eight, for which there is no room.
+  sed -i 's/^            deep: depth > 8,$/            deep: depth > 10,/' crates/av1/src/inter.rs
 }
 plant_dds_solid_squares_clear() {
   # The colours of BC2 and BC3 may be nothing, as BC1's may.

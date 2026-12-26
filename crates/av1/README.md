@@ -10,6 +10,8 @@ let info = probe(&units, Limits::default())?;          // size, depth, how colou
 let picture = decode(&units, Limits::default())?;      // picture.planes: light, and two colours; picture.complete
 let picture = decode_metered(&units, Limits::default(), &mut work)?;
 let mut film = Decoder::new(Limits::default());        // film.picture(&units_of_one_time)? for each, in order
+let mut run = Run::new(Limits::default());             // or in any order: run.push(&units_of_one_time)? for each, and then
+let picture = run.picture(which, |i| &samples[i], &stop)?;   // any of them; `stop` may be set by another thread
 ```
 
 With the `threads` feature, `decode_choice_threads` and `Decoder::on_threads` do the same on as many threads as are asked for.
@@ -23,6 +25,16 @@ frames that are stretched, and grain. Planes are given as they are stored: what 
 
 - **`decode` gives the first picture;** those after it are not looked at. A `Decoder` gives each, from the units of one time (a sample
   of a film). It holds up to eight frames for those to come: together with the one being decoded they are within `max_pixels`.
+- **`Run` gives any picture of a film, in any order** (for a player that seeks). The headers alone say which frames each is made of; it
+  decodes those that are not held, and nothing else, without copies or grain. There are no saved states: a frame is only its own data
+  and the frames its header names, so that seeking, stepping back, and going on after a stop are all the same. What is held is
+  within `max_pixels`, and what was of no use for longest goes first; no picture needs more than nine frames at once. `stop` is looked at
+  for each row of squares of 64 or 128. A `Said` tells where a run can begin, and which pictures there are made of frames that
+  were never read; those are refused, not shown wrong. `max_work` is for each picture, as a film may be of any length. All films of the
+  tests are read forwards, backwards and at random, with much room and little, and are the same as from a `Decoder`. Measured on
+  2026-12-26 on a busy machine, with 250 pictures of 1280 by 720 of which only the first needs no other (`tools/seek`): 0.4 ms for one that
+  is held or whose neighbours are. One of which nothing is held takes as long as all before it: `aomenc` names nearly every frame as
+  one that others may use, so that hardly any can be left out.
 - **Of a picture in layers the last,** which is the sharpest, or the one that `Choice` names. Where that is damaged or over a limit
   the last whole one is given instead, and `more` says why.
 - **A frame that needs one that is not there is refused;** one made of damaged frames is shown, and `complete` is false.

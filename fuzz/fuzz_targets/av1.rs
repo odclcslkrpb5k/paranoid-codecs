@@ -1,12 +1,13 @@
 //! AV1 frames on arbitrary bytes, under small limits: as one picture, and as a film, whose times end where a unit that
-//! begins one is. Never a panic; on threads the first is the same (tried with one input in 8, as beginning them takes long); the planes are as large as the picture says, and no sample has more bits than there are.
+//! begins one is, forwards and in another order, which changes no whole picture. Never a panic; on threads the first is the same (tried with one input in 8, as beginning them takes long); the planes are as large as the picture says, and no sample has more bits than there are.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
 use paranoid_av1::{
-    Choice, Decoder, Limits, Picture, decode_choice_threads, decode_metered, probe,
+    Choice, Decoder, Limits, Picture, Run, decode_choice_threads, decode_metered, probe,
 };
 use std::num::NonZeroUsize;
+use std::sync::atomic::AtomicBool;
 
 fn check(picture: &Picture) {
     let (width, height) = (picture.width as usize, picture.height as usize);
@@ -43,17 +44,41 @@ fuzz_target!(|data: &[u8]| {
     }
     let limits = Limits { max_pixels: 1 << 15, max_work: 1 << 23, ..limits };
     let mut decoder = Decoder::new(limits);
+    let mut run = Run::new(limits);
+    let (mut all, mut pictures) = (Vec::new(), Vec::new());
     let mut rest = data;
     for _ in 0..40 {
         let next = rest.windows(2).skip(1).position(|own| own == [0x12, 0]);
         let (now, after) = rest.split_at(next.map_or(rest.len(), |at| at + 1));
-        if let Ok(Some(picture)) = decoder.picture(now) {
-            check(&picture);
+        let picture = decoder.picture(now);
+        if let Ok(Some(picture)) = &picture {
+            check(picture);
         }
+        let _said = run.push(now);
+        assert!(run.spent() <= limits.max_work);
+        all.push(now);
+        pictures.push(picture);
         assert!(decoder.spent() <= limits.max_work);
         rest = after;
         if rest.is_empty() {
             break;
+        }
+    }
+    // The last first; and then those between.
+    let go = AtomicBool::new(false);
+    let (count, mut spent) = (all.len(), 0);
+    for which in (0..count).rev().step_by(3).chain(0..count) {
+        // (Each may cost so much; all of them together are to cost no more than going forwards may.)
+        if spent > limits.max_work {
+            break;
+        }
+        let own = run.picture(which, |i| all[i], &go);
+        assert!(run.spent() <= limits.max_work);
+        spent += run.spent();
+        if let (Ok(Some(own)), Ok(Some(theirs))) = (own, &pictures[which]) {
+            check(&own);
+            let whole = own.complete && theirs.complete && theirs.more.is_none();
+            assert!(!whole || own == *theirs, "another picture in another order");
         }
     }
 });

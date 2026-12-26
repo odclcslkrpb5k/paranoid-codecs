@@ -62,6 +62,8 @@ pub(crate) fn why(own: paranoid_av1::Error) -> Error {
         Own::TooLarge { width, height } => Error::TooLarge { width, height },
         Own::WorkLimit => Error::WorkLimit,
         Own::OutOfMemory => Error::OutOfMemory,
+        // (None is told to stop.)
+        Own::Stopped => Error::Corrupt("a frame that was not finished"),
     }
 }
 

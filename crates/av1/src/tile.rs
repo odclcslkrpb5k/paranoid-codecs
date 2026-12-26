@@ -6,6 +6,7 @@ use crate::codes::Codes;
 use crate::field::{Field, Vector};
 use crate::frame::{Frame, Mending, SEGMENTS};
 use crate::inter::{Room, Used};
+use crate::obu::{Stop, stopped};
 use crate::predict::{Around, Plane, Way, from_light, intra};
 use crate::sequence::Sequence;
 use crate::symbols::Symbols;
@@ -367,6 +368,8 @@ pub(crate) struct Past<'t> {
     pub(crate) segments: &'t [u8],
     /// The frames themselves.
     pub(crate) used: [Option<Used<'t>>; 8],
+    /// Says that the frame is wanted no more.
+    pub(crate) stop: Stop<'t>,
 }
 
 /// Of a transform above or before: how much was in it, and the sign of its first number.
@@ -546,6 +549,9 @@ impl<'t> Tile<'t> {
         let block = if self.sequence.large { BLOCK_128X128 } else { BLOCK_64X64 };
         let side = size(block_fours(block).0);
         for row in (self.rows.0..self.rows.1).step_by(side) {
+            if stopped(self.past.stop) {
+                return false;
+            }
             self.before = [[Trace::default(); 32]; 3];
             self.kept.before = [false; 32];
             for col in (self.cols.0..self.cols.1).step_by(side) {

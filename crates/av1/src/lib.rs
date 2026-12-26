@@ -33,6 +33,7 @@ mod obu;
 mod parallel;
 mod predict;
 mod refs;
+mod run;
 mod sequence;
 mod symbols;
 mod tables;
@@ -45,6 +46,8 @@ use grain::Grained;
 use mend::Kept;
 pub use obu::Decoder;
 use predict::Plane;
+use refs::Known;
+pub use run::{Run, Said};
 pub use sequence::Format;
 use sequence::Sequence;
 use std::fmt;
@@ -71,6 +74,8 @@ pub enum Error {
     WorkLimit,
     /// Memory for the decode could not be had.
     OutOfMemory,
+    /// Whoever asked for the picture said that it is wanted no more.
+    Stopped,
 }
 
 impl fmt::Display for Error {
@@ -84,6 +89,7 @@ impl fmt::Display for Error {
             }
             Self::WorkLimit => f.write_str("the AV1 frame needs more work than the limits allow"),
             Self::OutOfMemory => f.write_str("no memory for the AV1 frame"),
+            Self::Stopped => f.write_str("the AV1 frame is wanted no more"),
         }
     }
 }
@@ -324,7 +330,7 @@ fn finish(
 }
 
 /// What is done to a frame only where it is shown (§7.18.3).
-fn show(frame: &Frame, sequence: &Sequence, planes: &mut [Plane; 3]) -> Result<(), Error> {
+fn show(frame: &Known, sequence: &Sequence, planes: &mut [Plane; 3]) -> Result<(), Error> {
     let format = sequence.format;
     let (halved, depth) = (format.halved, format.depth);
     if let Some(grain) = &frame.grain {
@@ -350,6 +356,7 @@ mod tests {
             ),
             (Error::WorkLimit, "the AV1 frame needs more work than the limits allow"),
             (Error::OutOfMemory, "no memory for the AV1 frame"),
+            (Error::Stopped, "the AV1 frame is wanted no more"),
         ] {
             assert_eq!(error.to_string(), wanted);
         }
