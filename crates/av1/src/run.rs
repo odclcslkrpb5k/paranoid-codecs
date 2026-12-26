@@ -155,13 +155,14 @@ impl Run {
     /// Reads the headers of the next sample, and says what it is. One whose data is missing has to be given too, as no data.
     ///
     /// # Errors
-    /// As [`Error`] says. The sample counts all the same, and those after it can still be read.
+    /// As [`Error`] says. The sample counts all the same, and those after it can still be read; but for
+    /// [`Error::OutOfMemory`], after which [`Run::len`] says whether it does.
     pub fn push(&mut self, data: &[u8]) -> Result<Said, Error> {
         self.work = 0;
-        spend(&mut self.work, self.limits, bytes(data))?;
         self.samples.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
         let mut own = Sample { said: Said::default(), shown: None };
-        let read = self.scan(data, &mut own);
+        let paid = spend(&mut self.work, self.limits, bytes(data));
+        let read = paid.and_then(|()| self.scan(data, &mut own));
         if read.is_err() || data.is_empty() {
             // (What was to take the place of a frame may not have.)
             self.doubt = [true; KEPT];

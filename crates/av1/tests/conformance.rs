@@ -269,6 +269,18 @@ fn what_comes_after_a_loss_is_not_sound() {
     assert!(seen[0] > 2 && seen[1] > 1, "{seen:?}");
 }
 
+/// Numbers of samples stay those of their caller, whatever becomes of one.
+#[test]
+fn a_sample_too_dear_to_read_counts_all_the_same() {
+    let film =
+        film(Asked { more: "--kf-min-dist=2 --kf-max-dist=2 --lag-in-frames=0", ..PLAIN }, 4);
+    let mut poor = Run::new(Limits { max_work: 1, ..Limits::default() });
+    for (i, own) in film.iter().enumerate() {
+        assert_eq!(poor.push(own), Err(Error::WorkLimit));
+        assert_eq!(poor.len(), i + 1);
+    }
+}
+
 /// All of them, some at once.
 fn checks(all: &[Asked], check: fn(Asked)) {
     std::thread::scope(|scope| {
