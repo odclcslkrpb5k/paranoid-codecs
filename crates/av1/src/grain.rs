@@ -146,7 +146,7 @@ fn look(levels: &[i32; 257], v: i32, depth: u8) -> i32 {
     let shift = u32::from(depth).wrapping_sub(8);
     let whole = usize::try_from(v.wrapping_shr(shift)).unwrap_or(0);
     let start: i32 = at(levels, whole);
-    if shift == 0 || whole >= 255 {
+    if shift == 0 {
         return start;
     }
     let part = v & 1i32.wrapping_shl(shift).wrapping_sub(1);
@@ -223,13 +223,12 @@ pub(crate) fn add(grain: &Grain, planes: &mut [Plane; 3], picture: Grained) -> R
         }
         let halved =
             if number > 0 { (picture.halved.0.into(), picture.halved.1.into()) } else { (0u32, 0) };
-        let stride = wide.saturating_add(STRIP * 2);
-        let count = stride.saturating_mul(STRIP.saturating_add(MORE));
+        let count = wide.saturating_mul(STRIP.saturating_add(MORE));
         layers.push(Layer {
             number,
             piece: if number > 0 { piece(grain, number, Some(&light), picture) } else { light },
             strips: [many(count, 0)?, many(count, 0)?],
-            stride,
+            stride: wide,
             halved,
             levels: levels(points),
         });
@@ -315,5 +314,68 @@ fn put(
             let v = sample.wrapping_add(rounded(much, grain.scale.into()));
             *slot = u16::try_from(v.max(least).min(most)).unwrap_or(0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Grained, add, levels};
+    use crate::frame::{Few, Grain};
+    use crate::predict::Plane;
+
+    fn plane(samples: [u16; 4]) -> Plane {
+        Plane { samples: samples.to_vec(), stride: 2, before: 0, wide: 2, high: 2 }
+    }
+
+    /// Of no strength, so that only the bounds are seen (§7.18.3.5): 16 to 235, 240 for colours, and nothing for a plane
+    /// without points.
+    #[test]
+    fn grain_keeps_within_bounds_where_there_is_any() {
+        let some = || {
+            let mut own = Few::default();
+            own.push((0, 0));
+            own
+        };
+        let old = [0, 16, 238, 255];
+        let (light, colour) = ([16, 16, 235, 235], [16, 16, 238, 240]);
+        for (points, within, plain, wanted) in [
+            ([some(), some(), some()], true, false, [light, colour, colour]),
+            ([some(), some(), some()], true, true, [light, light, light]),
+            ([some(), some(), some()], false, false, [old, old, old]),
+            ([Few::default(), some(), Few::default()], true, false, [old, colour, old]),
+        ] {
+            let grain = Grain { points, within, scale: 8, ..Grain::default() };
+            let mut planes = [plane(old), plane(old), plane(old)];
+            let picture = Grained { size: (2, 2), halved: (false, false), depth: 8, plain };
+            assert_eq!(add(&grain, &mut planes, picture), Ok(()));
+            assert_eq!(planes.map(|plane| plane.samples), wanted.map(Vec::from));
+        }
+    }
+
+    /// "As light" is a short way to say the same points, and a mix of light alone: 64 of 64 (§7.18.3.5).
+    #[test]
+    fn colours_may_have_as_much_as_there_is_at_their_light() {
+        let mut points = Few::default();
+        points.push((0, 0));
+        points.push((255, 255));
+        let short =
+            Grain { seed: 1, points: [points, Few::default(), Few::default()], ..Grain::default() };
+        let short = Grain { as_light: true, scale: 8, ..short };
+        let long = Grain { as_light: false, points: [points, points, points], ..short.clone() };
+        let long = Grain { mix: [(128, 192, 256); 2], ..long };
+        let picture = Grained { size: (2, 2), halved: (false, false), depth: 8, plain: false };
+        let made = [short, long].map(|grain| {
+            let mut planes = [plane([90, 120, 160, 200]), plane([128; 4]), plane([128; 4])];
+            assert_eq!(add(&grain, &mut planes, picture), Ok(()));
+            planes.map(|plane| plane.samples)
+        });
+        assert_eq!(made[0], made[1]);
+        assert!(made[0].iter().skip(1).all(|own| *own != [128; 4]), "{made:?}");
+    }
+
+    #[test]
+    fn levels_are_the_same_before_the_first_point_and_after_the_last() {
+        let all = levels(&[(10, 40), (20, 60), (30, 0)]);
+        assert_eq!([0, 10, 15, 20, 25, 30, 256].map(|x| all[x]), [40, 40, 50, 60, 30, 0, 0]);
     }
 }

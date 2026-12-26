@@ -582,3 +582,24 @@ pub(crate) fn from_light(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Around, Plane, Way, intra};
+
+    /// The largest square, at 45 degrees: each sample is one of the row above, up to the last of 128 (§7.11.2.4).
+    #[test]
+    fn a_square_of_64_uses_an_edge_of_128() {
+        const SIDE: u16 = 129;
+        let row_above = 0..SIDE;
+        let samples = row_above.chain((SIDE..SIDE * SIDE).map(|_| 0)).collect();
+        let side = usize::from(SIDE);
+        let mut plane = Plane { samples, stride: side, before: 0, wide: side, high: side };
+        let around = Around { left: true, above: true, above_right: true, below_left: true };
+        let way = Way { mode: 3, angle: 0, filter: None, edges: None };
+        intra(&mut plane, (1, 1), (6, 6), around, way, 8);
+        for (y, row) in (1u16..).zip(plane.rows(1, 1, 64).take(64)) {
+            assert!(row.iter().copied().eq((1..65).map(|x| x + y)), "{y}: {row:?}");
+        }
+    }
+}

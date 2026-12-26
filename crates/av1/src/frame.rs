@@ -69,7 +69,7 @@ impl<T: Copy + Default, const N: usize> Default for Few<T, N> {
 
 impl<T, const N: usize> Few<T, N> {
     /// One more; there is never one after `N`.
-    fn push(&mut self, one: T) {
+    pub(crate) fn push(&mut self, one: T) {
         if let Some(slot) = self.all.get_mut(self.count) {
             *slot = one;
             self.count = self.count.wrapping_add(1);

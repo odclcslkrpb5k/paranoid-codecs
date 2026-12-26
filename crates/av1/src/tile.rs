@@ -1903,14 +1903,10 @@ impl<'t> Tile<'t> {
             let mut v = u32::from(level);
             if v > 14 {
                 // As many bits as there are zeros before them, and one.
-                let mut bits = 0u32;
-                while !symbols.bit() {
-                    bits = bits.wrapping_add(1);
-                    if bits > 20 {
-                        self.broken = true;
-                        return trace;
-                    }
-                }
+                let Some(bits) = zeros(|| symbols.bit()) else {
+                    self.broken = true;
+                    return trace;
+                };
                 v = 1u32.wrapping_shl(bits).wrapping_add(symbols.bits(bits)).wrapping_add(14);
             }
             if pos == 0 {
@@ -2180,11 +2176,33 @@ fn scan(tx: u8, class: usize) -> &'static [u16] {
 /// How many segments there may be is how many have a way of their own.
 const _: () = assert!(SEGMENTS == 8);
 
+/// The most zeros before a long number: "If length is equal to 20, it is a requirement of bitstream conformance that
+/// `golomb_length_bit` is equal to 1" (semantics of coefficients), and that one is counted too.
+const ZEROS: u32 = 19;
+
+/// How many zeros there are before a one, if not too many.
+fn zeros(mut bit: impl FnMut() -> bool) -> Option<u32> {
+    let mut count = 0u32;
+    while count <= ZEROS && !bit() {
+        count = count.wrapping_add(1);
+    }
+    (count <= ZEROS).then_some(count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{AsBefore, nearby};
 
     /// No film shows it: `aomenc` has yet to say of a segment that it is as before.
+    #[test]
+    fn a_long_number_has_19_zeros_at_most() {
+        for (count, wanted) in [(0, Some(0)), (1, Some(1)), (19, Some(19)), (20, None), (21, None)]
+        {
+            let mut bits = (0..=count).map(|i| i == count);
+            assert_eq!(super::zeros(|| bits.next() == Some(true)), wanted, "{count}");
+        }
+    }
+
     #[test]
     fn what_was_as_before_is_known_of_both_sides() {
         let mut own = AsBefore::new(8).unwrap();

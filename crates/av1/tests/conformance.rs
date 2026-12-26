@@ -164,6 +164,12 @@ fn every_tool() {
             all.push(Asked { layout, depth, coarse, more, ..PLAIN });
         }
     }
+    // Grain of colours where the last column and row are of one of light; and as much as there is at that light (15).
+    for more in ["--film-grain-test=5", "--film-grain-test=15"] {
+        for layout in [0, 1, 2] {
+            all.push(Asked { size: (131, 77), layout, more, ..PLAIN });
+        }
+    }
     // An average of 5 by 5 around the last row, where the rows are odd.
     all.push(Asked {
         drawn: Drawn::Noise,

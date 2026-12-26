@@ -1,8 +1,9 @@
 //! The filter along the edges of transforms (§7.14).
 
 use crate::apart::{add, next, worth};
-use crate::frame::Frame;
+use crate::frame::{Edges, Frame};
 use crate::predict::Plane;
+use crate::refs::Deltas;
 use crate::tile::{Cell, Map, at, block_fours, size, tx_log2};
 use crate::vectors::{GLOBAL, GLOBAL_GLOBAL};
 use crate::{Error, many, part};
@@ -20,6 +21,23 @@ struct Limits {
     white: i32,
 }
 
+/// What is added to a level for the frame a block is `from` (0 if it is this one) and its mode.
+fn by_use(edges: &Edges, deltas: &Deltas, (from, mode): (i8, u8)) -> i32 {
+    match usize::try_from(from) {
+        Ok(from @ 1..) if edges.by_use => {
+            let moved = !matches!(mode, GLOBAL | GLOBAL_GLOBAL);
+            let by_mode: i8 = at(&deltas.modes, usize::from(moved));
+            i32::from(at(&deltas.refs, from)).wrapping_add(by_mode.into())
+        }
+        _ => edges.more,
+    }
+}
+
+/// Only edges of the block itself are filtered: it is of another frame, and nothing was added to that.
+fn as_one(cell: Cell, from: i8) -> bool {
+    from > 0 && cell.skip
+}
+
 /// §7.14.5: how strong the filter is at a cell; `which` is of the four levels.
 fn level<const OTHERS: bool>(frame: &Frame, (cell, from): (Cell, i8), which: usize) -> i32 {
     let each = frame.level_changes.is_some_and(|(_, each)| each);
@@ -28,11 +46,8 @@ fn level<const OTHERS: bool>(frame: &Frame, (cell, from): (Cell, i8), which: usi
     let own = frame.segments.as_ref().and_then(|all| all.get(usize::from(cell.segment)));
     let own = own.and_then(|own| own.get(which.wrapping_add(1)).copied().flatten());
     let level = base.wrapping_add(own.unwrap_or(0)).clamp(0, 63);
-    let more = if OTHERS && from > 0 && frame.edges.by_use {
-        let use_of = usize::try_from(from).unwrap_or(0);
-        let moved = !matches!(cell.mode, GLOBAL | GLOBAL_GLOBAL);
-        let by_mode: i8 = at(&frame.deltas.modes, usize::from(moved));
-        i32::from(at(&frame.deltas.refs, use_of)).wrapping_add(by_mode.into())
+    let more = if OTHERS {
+        by_use(&frame.edges, &frame.deltas, (from, cell.mode))
     } else {
         frame.edges.more
     };
@@ -244,8 +259,7 @@ fn one<const OTHERS: bool>(whole: Whole<'_>, samples: Samples<'_>, part: Part) {
             // (Where no block is from another frame that is not looked up.)
             let from_of = |row: u32, col: u32| if OTHERS { map.moves(row, col).from[0] } else { 0 };
             let from = from_of(own_row, own_col);
-            if OTHERS && from > 0 && cell.skip {
-                // Nothing is left there, so only edges of the block itself are filtered.
+            if OTHERS && as_one(cell, from) {
                 let (wide, high) = block_fours(cell.block);
                 let side = if down { high.wrapping_shr(y) } else { wide.wrapping_shr(x) };
                 if place & side.max(1).wrapping_sub(1) != 0 {
@@ -471,4 +485,60 @@ fn narrow(line: &Line, made: &mut Line, next: Four, limits: Limits) {
     made[6] = each(p0, second, |v, much| white(v.wrapping_add(much)));
     made[7] = each(q0, first, |v, much| white(v.wrapping_sub(much)));
     made[8] = each(q1, less, |v, much| white(v.wrapping_sub(much)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Limits, as_one, by_use, four};
+    use crate::frame::Edges;
+    use crate::refs::Deltas;
+    use crate::tile::Cell;
+    use crate::vectors::{GLOBAL, GLOBAL_GLOBAL};
+
+    #[test]
+    fn a_level_is_changed_by_the_frame_and_the_mode() {
+        let deltas = Deltas { refs: [1, 2, 4, 8, 16, 32, 33, 34], modes: [5, 7] };
+        let used = Edges { more: 1, by_use: true, ..Edges::default() };
+        let not = Edges::default();
+        // (The mode after `GLOBAL` is the last of one frame.)
+        for (edges, from, mode, wanted) in [
+            (used, 0, 0, 1),
+            (used, 0, GLOBAL, 1),
+            (used, -1, 0, 1),
+            (used, 1, GLOBAL, 7),
+            (used, 1, GLOBAL_GLOBAL, 7),
+            (used, 1, GLOBAL + 1, 9),
+            (used, 7, GLOBAL, 39),
+            (not, 0, 0, 0),
+            (not, 3, GLOBAL, 0),
+        ] {
+            assert_eq!(by_use(&edges, &deltas, (from, mode)), wanted, "{from} {mode}");
+        }
+    }
+
+    #[test]
+    fn only_blocks_of_other_frames_without_more_are_as_one() {
+        for (from, skip, wanted) in
+            [(0, true, false), (0, false, false), (1, false, false), (1, true, true)]
+        {
+            assert_eq!(as_one(Cell { skip, ..Cell::default() }, from), wanted, "{from} {skip}");
+        }
+    }
+
+    /// Next to black, too, where samples that are not looked at must not count as black ones.
+    #[test]
+    fn what_is_flat_stays_as_it_is() {
+        let limits = Limits { inner: 40, across: 120, line: 0, flat: 4, white: 1023 };
+        for v in [0, 1, 4, 5, 1023] {
+            let all = [v; 16 * 16];
+            for place in [(8 * 16, 16, 1), (8, 1, 16)] {
+                let mut own = all;
+                four::<4>(&mut own, place, limits);
+                four::<6>(&mut own, place, limits);
+                four::<8>(&mut own, place, limits);
+                four::<14>(&mut own, place, limits);
+                assert_eq!(own, all, "{v} {place:?}");
+            }
+        }
+    }
 }
