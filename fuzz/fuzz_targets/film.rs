@@ -21,6 +21,7 @@ fn read(data: &[u8], more: usize, range: usize) -> (Reader, Option<Error>) {
 }
 
 fuzz_target!(|data: &[u8]| {
+    let length = data.len() as u64;
     let (one, first) = read(data, 0, 0);
     let (other, second) = read(data, 1000, 1 << 16);
     assert_eq!(first, second);
@@ -34,6 +35,14 @@ fuzz_target!(|data: &[u8]| {
             let own = film.sample(track, number);
             assert_eq!(own, same.sample(track, number));
             let Some(own) = own else { continue };
+            // (In packets nothing is larger than the file; elsewhere it may say so.)
+            if film.is_packed() && own.at < length {
+                let from = &data[own.at as usize..];
+                let bytes = &from[..from.len().min(own.size as usize)];
+                let mut to = Vec::new();
+                let _may_be_cut = film.unpack(track, number, bytes, &mut to);
+                assert!(to.len() <= bytes.len());
+            }
             assert!(own.until.is_none_or(|until| until > own.shown));
             assert!(film.begin(track, number).is_none_or(|begins| begins <= number));
             if data.starts_with(b"DKIF") {

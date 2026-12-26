@@ -121,6 +121,12 @@ film_fragment_pushed_late|tests|a_fragment_that_goes_back_keeps_its_time
 film_run_of_any_number|tests|a_run_of_any_number_is_no_larger_than_allowed
 film_past_the_end|tests|a_film_cut_off_anywhere_keeps_what_is_whole
 film_index_unbounded|tests|the_index_is_no_larger_than_allowed
+film_fields_apart|tests|FAIL .* pictures_are_found_wherever_they_are_cut
+film_gap_searched|tests|FAIL .* pictures_are_found_wherever_they_are_cut
+film_times_that_jump|tests|FAIL .* times_that_jump_go_on
+film_late_time_unheard|tests|FAIL .* pictures_are_found_wherever_they_are_cut
+film_list_too_late|tests|FAIL .* a_list_that_comes_late
+film_packed_index_unbounded|tests|FAIL .* packets the_index_is_no_larger_than_allowed
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
 png_refused_work_counted|tests|FAIL .* (work_is_charged_before_the_decode|a_png_that_costs_too_much)
 jxl_bands_counted_each|tests|FAIL .* every_lossy_way

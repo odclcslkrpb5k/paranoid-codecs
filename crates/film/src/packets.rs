@@ -1,0 +1,469 @@
+//! Films in packets, as they are sent or put on discs (ITU-T H.222.0, ISO/IEC 11172-1): the bytes of each stream are cut into
+//! pieces, which lie among those of the others. Or a stream alone, in one piece.
+
+use crate::distance;
+
+/// A packet that is sent, without what some add to each.
+const PACKET: usize = 188;
+/// How far one is from the next: as they are, with a time of 4 bytes before each (discs), or with 16 more after it.
+const STEPS: [usize; 3] = [PACKET, TIMED, 204];
+/// With a time before each.
+const TIMED: usize = 192;
+/// How many packets have to begin as they should for a file to be taken for a film of them.
+const SEEN: usize = 5;
+/// What begins each.
+const SYNC: u8 = 0x47;
+/// The most bytes that the head of a piece of a stream takes: 9, and as many as a byte can say.
+const HEAD: usize = 9 + 255;
+/// How many bytes are wanted where such a head may be: with 6 more, for what is before it on a disc.
+pub(crate) const AHEAD: usize = HEAD + 6;
+/// The most streams that are told apart: a broadcast has some tens of them.
+const STREAMS: usize = 256;
+/// The most bytes that the list of a programme's streams has (H.222.0, 2.4.4.9: 1021), with 3 before them.
+const LIST: usize = 1024;
+
+/// How the packets lie in the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Form {
+    /// One stream, and no packets.
+    #[default]
+    Alone,
+    /// A "program stream", as on discs: packets of any length, each with a start code.
+    Disc,
+    /// A "transport stream", as it is sent: packets of 188 bytes, so far from each other.
+    Sent(usize),
+}
+
+/// Which stream a piece is of: the number the packets have, and that of a part of it, on DVDs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Stream {
+    pub(crate) id: u16,
+    pub(crate) part: u8,
+}
+
+/// What a file is that begins with these bytes, and where its first packet lies.
+pub(crate) fn form(bytes: &[u8]) -> Option<(Form, u64)> {
+    let zeros = bytes.iter().take_while(|own| **own == 0).count();
+    let first = bytes.get(zeros..).unwrap_or_default();
+    if zeros >= 2 && first.first() == Some(&1) {
+        let at = distance(bytes, first).saturating_sub(2);
+        match first.get(1) {
+            Some(0xB3) => return Some((Form::Alone, at)),
+            Some(0xBA..) => return Some((Form::Disc, at)),
+            _ => {}
+        }
+    }
+    for step in STEPS {
+        let begins = |from: &usize| {
+            let places = std::iter::successors(Some(*from), |at| at.checked_add(step));
+            let mut all = places.map_while(|at| bytes.get(at..)?.first_chunk::<PACKET>());
+            let has_all = all.clone().nth(SEEN - 1).is_some();
+            has_all && all.all(|own| own.first() == Some(&SYNC))
+        };
+        // (On discs a time comes first, which can look like the first byte of a packet for as long as this.)
+        let usual = if step == TIMED { TIMED.saturating_sub(PACKET) } else { 0 };
+        if let Some(from) = std::iter::once(usual).chain(0..step).find(begins) {
+            return Some((Form::Sent(step), u64::try_from(from).unwrap_or(0)));
+        }
+    }
+    // (A video CD's file has sectors with heads of their own, between the packets.)
+    let is_disc = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"CDXA");
+    let has_pack = bytes.windows(4).any(|own| own == [0, 0, 1, 0xBA]);
+    (is_disc || has_pack).then_some((Form::Disc, 0))
+}
+
+/// What the pieces are given to.
+pub(crate) trait Taker {
+    type Error;
+
+    /// Whether a stream is wanted: `kind` is what the programme's list says that it is, and `program` which one's.
+    fn wants(&mut self, stream: Stream, kind: Option<Named>) -> bool;
+
+    /// Bytes of a stream begin at `at` in the file, all of them that a packet has: `size`. With them begins one of the
+    /// stream's own pieces, if `begins`, which may say when it is shown.
+    fn piece(&mut self, stream: Stream, own: Piece) -> Result<(), Self::Error>;
+
+    /// The bytes of the last piece, or some of them. Returns whether to go on.
+    fn bytes(&mut self, stream: Stream, own: &[u8]) -> Result<bool, Self::Error>;
+}
+
+/// What a programme's list says of a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Named {
+    pub(crate) program: u16,
+    /// Its kind (H.222.0, Table 2-34).
+    pub(crate) kind: u8,
+    /// The programme is on a disc of high definition.
+    pub(crate) is_disc: bool,
+    /// What kind of sound it is, where a description says it.
+    pub(crate) sound: Option<[u8; 4]>,
+    pub(crate) language: Option<[u8; 3]>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Piece {
+    pub(crate) at: u64,
+    pub(crate) size: u64,
+    pub(crate) begins: bool,
+    /// Of 90,000 a second, and 33 bits.
+    pub(crate) time: Option<u64>,
+}
+
+/// A stream that is sent, while its packets are read.
+#[derive(Debug)]
+struct Sent {
+    id: u16,
+    /// The head of its piece, as far as it was read; `None` after it, and before the first.
+    head: Option<Vec<u8>>,
+    /// Whether a piece has begun.
+    is_open: bool,
+}
+
+/// Goes from packet to packet.
+#[derive(Debug, Default)]
+pub(crate) struct Walk {
+    form: Form,
+    /// Where it is in the file, and whose bytes are next: so many of them.
+    at: u64,
+    /// Where the first packet is, if it is to go back there when it knows whose they are.
+    first: Option<u64>,
+    whose: Stream,
+    left: u64,
+    sent: Vec<Sent>,
+    /// The packets that have the list of a programme, with what was read of it.
+    lists: Vec<(u16, u16, Vec<u8>)>,
+}
+
+/// What to do after some bytes were read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Next {
+    /// Go on at this place, with so many bytes at the least.
+    At(u64, usize),
+    /// There are no more, or no more are wanted.
+    Done,
+}
+
+impl Walk {
+    /// Through a file from its first packet on.
+    pub(crate) fn new((form, at): (Form, u64), length: u64) -> Self {
+        let left = if form == Form::Alone { length.saturating_sub(at) } else { 0 };
+        Self { form, at, first: Some(at), left, ..Self::default() }
+    }
+
+    /// From the middle of a packet on, for one stream only, of whose bytes so many are left there.
+    /// `None` if there is no memory for that.
+    pub(crate) fn within(form: Form, at: u64, whose: Stream, left: u64) -> Option<Self> {
+        let mut sent = Vec::new();
+        sent.try_reserve(1).ok()?;
+        sent.push(Sent { id: whose.id, head: None, is_open: true });
+        Some(Self { form, at, first: None, whose, left, sent, lists: Vec::new() })
+    }
+
+    /// Reads the packets in `bytes`, which are those from its place on: as far as the file's `length`.
+    pub(crate) fn read<T: Taker>(
+        &mut self,
+        bytes: &[u8],
+        length: u64,
+        to: &mut T,
+    ) -> Result<Next, T::Error> {
+        let mut rest = bytes;
+        loop {
+            if self.left > 0 {
+                let long = usize::try_from(self.left).unwrap_or(usize::MAX).min(rest.len());
+                let (own, after) = rest.split_at_checked(long).unwrap_or((rest, &[]));
+                if own.is_empty() {
+                    return Ok(self.after(length, 1));
+                }
+                let size = distance(own, &[]);
+                self.left = self.left.saturating_sub(size);
+                self.at = self.at.saturating_add(size);
+                rest = after;
+                if !to.bytes(self.whose, own)? {
+                    return Ok(Next::Done);
+                }
+                if let (0, Form::Sent(step)) = (self.left, self.form) {
+                    // (On to the next packet, over what is between them.)
+                    let gap = step.saturating_sub(PACKET);
+                    self.at = self.at.saturating_add(u64::try_from(gap).unwrap_or(0));
+                    rest = rest.get(gap..).unwrap_or_default();
+                }
+                continue;
+            }
+            // How many bytes there have to be, unless the file ends before.
+            let least = match self.form {
+                Form::Alone => return Ok(Next::Done),
+                Form::Disc => AHEAD,
+                Form::Sent(step) => step.saturating_add(PACKET),
+            };
+            let is_last = self.at.saturating_add(distance(rest, &[])) >= length;
+            if rest.len() < least && !is_last || rest.is_empty() {
+                return Ok(self.after(length, least));
+            }
+            let skip = match self.form {
+                Form::Alone => 0,
+                Form::Disc => self.on_disc(rest, to)?,
+                Form::Sent(step) => match self.sent(rest, step, to)? {
+                    Some(skip) => skip,
+                    None => return Ok(Next::Done),
+                },
+            };
+            if let Some(first) = self.first.take_if(|_| !self.sent.is_empty()) {
+                // (What came before the list of streams was of no use without it: a part cut out of a broadcast may have half
+                // a second of that.)
+                self.at = first;
+                return Ok(self.after(length, least));
+            }
+            self.at = self.at.saturating_add(u64::try_from(skip).unwrap_or(0));
+            rest = rest.get(skip..).unwrap_or_default();
+        }
+    }
+
+    fn after(&self, length: u64, least: usize) -> Next {
+        if self.at >= length { Next::Done } else { Next::At(self.at, least) }
+    }
+
+    /// Looks at what lies here on a disc: how many bytes to go on, to the bytes of a stream or to what may be the next packet.
+    fn on_disc<T: Taker>(&mut self, bytes: &[u8], to: &mut T) -> Result<usize, T::Error> {
+        let Some(code) = code(bytes) else {
+            // Not where one begins: on to the next that does. (At the end, what is left can be none.)
+            let next = bytes.windows(4).position(|own| code(own).is_some());
+            let few = if bytes.len() < AHEAD { bytes.len() } else { bytes.len().saturating_sub(3) };
+            return Ok(next.unwrap_or(few));
+        };
+        let long = bytes.get(4..6).and_then(|own| own.first_chunk());
+        let long = usize::from(long.map_or(0, |own| u16::from_be_bytes(*own)));
+        let all = long.saturating_add(6);
+        match code {
+            0xB9 => return Ok(4),
+            // The head of a pack: of MPEG-2 with some filling at its end, or of MPEG-1.
+            0xBA => {
+                let is_two = bytes.get(4).is_some_and(|own| own.wrapping_shr(6) == 1);
+                let more = usize::from(bytes.get(13).copied().unwrap_or(0) & 7);
+                return Ok(if is_two { more.saturating_add(14) } else { 12 });
+            }
+            0xBD | 0xC0..=0xEF => {}
+            _ => return Ok(all),
+        }
+        let body = bytes.get(6..).unwrap_or_default();
+        let Some((mut skip, time)) = head(body) else { return Ok(all) };
+        let mut stream = Stream { id: code.into(), part: 0 };
+        if code == 0xBD {
+            // Parts of a DVD: which, and what is known before their bytes begin.
+            stream.part = body.get(skip).copied().unwrap_or(0);
+            skip = skip.saturating_add(match stream.part {
+                0x80..=0x8F | 0xA0..=0xA7 => 4,
+                _ => return Ok(all),
+            });
+        }
+        let size = long.saturating_sub(skip);
+        if size == 0 || !to.wants(stream, None) {
+            return Ok(all);
+        }
+        let size = u64::try_from(size).unwrap_or(0);
+        let skip = skip.saturating_add(6);
+        let at = self.at.saturating_add(u64::try_from(skip).unwrap_or(0));
+        to.piece(stream, Piece { at, size, begins: true, time })?;
+        (self.whose, self.left) = (stream, size);
+        Ok(skip)
+    }
+
+    /// Reads a packet that is sent: how many bytes to go on; `None` if no more are wanted.
+    fn sent<T: Taker>(
+        &mut self,
+        bytes: &[u8],
+        step: usize,
+        to: &mut T,
+    ) -> Result<Option<usize>, T::Error> {
+        let is_sync = |at: usize| bytes.get(at).is_none_or(|own| *own == SYNC);
+        if !is_sync(0) || !is_sync(step) && !is_sync(PACKET) {
+            // Something is lost: on to where two packets follow each other. (One byte is looked at, at the least.)
+            let end = bytes.len().saturating_sub(step).max(1);
+            let next = (1..end).find(|at| is_sync(*at) && is_sync(at.saturating_add(step)));
+            return Ok(Some(next.unwrap_or(end)));
+        }
+        // (The last one may be cut off.)
+        let packet = bytes.get(..PACKET).unwrap_or(bytes);
+        let &[_, high, low, flags, more, ..] = packet else { return Ok(Some(step)) };
+        let id = u16::from_be_bytes([high & 0x1F, low]);
+        let begins = high & 0x40 != 0;
+        // (Bytes of the packet's own may come first. What is damaged, or secret, is left out.)
+        let from = if flags & 0x20 == 0 { 4 } else { usize::from(more).saturating_add(5) };
+        let body = packet.get(from..).unwrap_or_default();
+        if high & 0x80 != 0 || flags & 0xC0 != 0 || flags & 0x10 == 0 || body.is_empty() {
+            return Ok(Some(step));
+        }
+        let at = self.at.saturating_add(u64::try_from(from).unwrap_or(0));
+        if let Some(own) = self.sent.iter_mut().find(|own| own.id == id) {
+            let Some((skip, begins, time)) = own.body(body, begins) else {
+                return Ok(Some(step));
+            };
+            let rest = body.get(skip..).unwrap_or_default();
+            let stream = Stream { id, part: 0 };
+            if !rest.is_empty() {
+                let at = at.saturating_add(u64::try_from(skip).unwrap_or(0));
+                let size = distance(rest, &[]);
+                to.piece(stream, Piece { at, size, begins, time })?;
+                if !to.bytes(stream, rest)? {
+                    return Ok(None);
+                }
+            }
+        } else if id == 0 {
+            self.programs(body, begins);
+        } else if let Some(place) = self.lists.iter().position(|own| own.1 == id) {
+            self.list(place, body, begins, to);
+        }
+        Ok(Some(step))
+    }
+
+    /// The table that says in which packets the lists of programmes are (H.222.0, 2.4.4.3).
+    fn programs(&mut self, body: &[u8], begins: bool) {
+        let Some(table) = section(body).filter(|own| begins && own.first() == Some(&0)) else {
+            return;
+        };
+        for own in table.get(8..).unwrap_or_default().as_chunks::<4>().0 {
+            let [a, b, c, d] = *own;
+            let (program, id) = (u16::from_be_bytes([a, b]), u16::from_be_bytes([c & 0x1F, d]));
+            let is_new = self.lists.iter().all(|own| own.1 != id);
+            if program > 0
+                && is_new
+                && self.lists.len() < STREAMS
+                && self.lists.try_reserve(1).is_ok()
+            {
+                self.lists.push((program, id, Vec::new()));
+            }
+        }
+    }
+
+    /// The list of a programme's streams (H.222.0, 2.4.4.9), which may be cut into packets.
+    fn list(&mut self, place: usize, body: &[u8], begins: bool, to: &mut impl Taker) {
+        let Some((program, _, all)) = self.lists.get_mut(place) else { return };
+        let program = *program;
+        if begins {
+            all.clear();
+        } else if all.is_empty() {
+            return;
+        }
+        let few = body.get(..LIST.saturating_sub(all.len()).min(body.len())).unwrap_or_default();
+        if all.try_reserve(few.len()).is_err() {
+            return;
+        }
+        all.extend_from_slice(few);
+        let Some(table) = section(all).filter(|own| own.first() == Some(&2)) else { return };
+        let length = |at: usize| {
+            let own = table.get(at..)?.first_chunk()?;
+            Some(usize::from(u16::from_be_bytes(*own) & 0xFFF))
+        };
+        let mut at = length(10).unwrap_or(0).saturating_add(12);
+        // (On discs of high definition, some kinds are other ones.)
+        let is_disc = table.get(12..at).is_some_and(|own| own.starts_with(b"\x05\x04HDMV"));
+        while let Some(&[kind, high, low, ..]) = table.get(at..) {
+            let Some(more) = length(at.saturating_add(3)) else { break };
+            let from = at.saturating_add(5);
+            at = from.saturating_add(more);
+            let mut named = Named { program, kind, is_disc, sound: None, language: None };
+            named.describe(table.get(from..at).unwrap_or_default());
+            let id = u16::from_be_bytes([high & 0x1F, low]);
+            let is_new = self.sent.iter().all(|own| own.id != id);
+            if is_new && self.sent.len() < STREAMS && to.wants(Stream { id, part: 0 }, Some(named))
+            {
+                if self.sent.try_reserve(1).is_err() {
+                    break;
+                }
+                self.sent.push(Sent { id, head: None, is_open: false });
+            }
+        }
+        all.clear();
+    }
+}
+
+impl Named {
+    /// What descriptions say: of three letters, or of sound that has no kind of its own (ETSI EN 300 468, annex D).
+    fn describe(&mut self, all: &[u8]) {
+        let mut rest = all;
+        while let Some((&[tag, long], after)) = rest.split_first_chunk() {
+            let own = after.get(..usize::from(long)).unwrap_or(after);
+            rest = after.get(usize::from(long)..).unwrap_or_default();
+            match tag {
+                0x0A => self.language = own.first_chunk().copied(),
+                0x6A => self.sound = Some(*b"ac-3"),
+                0x7A => self.sound = Some(*b"ec-3"),
+                0x7B => self.sound = Some(*b"dtsc"),
+                0x05 if own.starts_with(b"AC-3") => self.sound = Some(*b"ac-3"),
+                _ => {}
+            }
+        }
+    }
+}
+
+impl Sent {
+    /// What a packet has of it: how many bytes are of its piece's head, whether the piece begins after them, and its time. `None`
+    /// if there are none of its own yet.
+    fn body(&mut self, body: &[u8], begins: bool) -> Option<(usize, bool, Option<u64>)> {
+        if begins {
+            self.is_open = false;
+            self.head = Some(Vec::new());
+        }
+        let Some(own) = &mut self.head else { return self.is_open.then_some((0, false, None)) };
+        // (Nearly always all of it is in the first packet.)
+        let before = own.len();
+        let few = body.get(..HEAD.saturating_add(6).saturating_sub(before)).unwrap_or(body);
+        own.try_reserve(few.len()).ok()?;
+        own.extend_from_slice(few);
+        let is_own = code(own).is_none_or(|code| matches!(code, 0xBD | 0xC0..=0xEF | 0xFD));
+        let read = own.get(6..).and_then(head).filter(|_| is_own);
+        let is_long = own.len() >= HEAD.saturating_add(6);
+        let Some((long, time)) = read.filter(|read| own.len() >= read.0.saturating_add(6)) else {
+            if is_long || !is_own {
+                self.head = None;
+            }
+            return None;
+        };
+        (self.head, self.is_open) = (None, true);
+        Some((long.saturating_add(6).saturating_sub(before), true, time))
+    }
+}
+
+/// The last byte of a start code of packets.
+fn code(bytes: &[u8]) -> Option<u8> {
+    let &[0, 0, 1, code, ..] = bytes else { return None };
+    (code >= 0xB9).then_some(code)
+}
+
+/// A table, in the first of a list's packets: a byte says how far it is to its beginning, and it says how long it is itself,
+/// with four bytes at its end that are a sum of it. `None` if it goes on in the next.
+fn section(bytes: &[u8]) -> Option<&[u8]> {
+    let (skip, rest) = bytes.split_first()?;
+    let own = rest.get(usize::from(*skip)..)?;
+    let long = usize::from(u16::from_be_bytes(*own.get(1..)?.first_chunk()?) & 0xFFF);
+    own.get(..long.checked_sub(1)?)
+}
+
+/// How long the head of a piece is, from after its length on, and when it is shown if it says (H.222.0, 2.4.3.6; ISO/IEC
+/// 11172-1, 2.4.3.3). `None` if this is none, or it is cut off.
+fn head(bytes: &[u8]) -> Option<(usize, Option<u64>)> {
+    let time = |own: &[u8]| {
+        let &[first, ref rest @ ..] = own else { return None };
+        let [middle, last] = *rest.first_chunk::<4>()?.as_chunks::<2>().0.first_chunk()?;
+        let part = |own: [u8; 2]| u64::from(u16::from_be_bytes(own).wrapping_shr(1));
+        let high = u64::from(first.wrapping_shr(1) & 7).wrapping_shl(30);
+        Some(high | part(middle).wrapping_shl(15) | part(last))
+    };
+    if let &[0x80..=0xBF, times, long, ..] = bytes {
+        let shown = bytes.get(3..).filter(|_| times & 0x80 != 0 && long >= 5).and_then(time);
+        return Some((usize::from(long).saturating_add(3), shown));
+    }
+    // MPEG-1: up to 16 bytes of filling, the size of a buffer, and times.
+    let filling = bytes.iter().take(16).take_while(|own| **own == 0xFF).count();
+    let mut at = filling;
+    if bytes.get(at)?.wrapping_shr(6) == 1 {
+        at = at.saturating_add(2);
+    }
+    let rest = bytes.get(at..)?;
+    let more = match rest.first()?.wrapping_shr(4) {
+        2 => 5,
+        3 => 10,
+        0 if rest.first() == Some(&0x0F) => return Some((at.saturating_add(1), None)),
+        _ => return None,
+    };
+    Some((at.saturating_add(more), time(rest)))
+}

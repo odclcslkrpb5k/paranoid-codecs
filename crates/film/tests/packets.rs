@@ -1,0 +1,594 @@
+//! Films in packets: made ones, whose every picture and time is known, and those `FFmpeg` writes, compared with what it reads.
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::disallowed_methods,
+    reason = "a test: small made films, where a failure is a test failure"
+)]
+
+use paranoid_film::{Error, Film, Kind, Limits, Reader, Shown};
+use std::process::Command;
+
+/// A picture of MPEG-2 as far as it is looked at here: headers, and slices of no sense.
+fn picture(kind: char, lines: u8, repeats: bool, long: usize) -> Vec<u8> {
+    let mut own = Vec::new();
+    if kind == 'I' && lines != 2 {
+        // 720 by 576, 25 a second; of MPEG-2, not progressive, 4:2:0. And a group.
+        own.extend([0, 0, 1, 0xB3, 0x2D, 0x02, 0x40, 0x33, 0xFF, 0xFF, 0xE0, 0xA0]);
+        own.extend([0, 0, 1, 0xB5, 0x14, 0x82, 0x00, 0x01, 0x00, 0x00]);
+        own.extend([0, 0, 1, 0xB8, 0, 8, 0, 0]);
+    }
+    let number = match kind {
+        'I' => 1,
+        'P' => 2,
+        _ => 3u8,
+    };
+    own.extend([0, 0, 1, 0, 0, number << 3, 0xFF, 0xF8, 0]);
+    own.extend([0, 0, 1, 0xB5, 0x8F, 0xFF, 0xF0 | lines, if repeats { 2 } else { 0 }, 0]);
+    for row in 1..4 {
+        own.extend([0, 0, 1, row]);
+        // (Zeros too, but none that make a start code.)
+        own.extend((0..long).map(|i| if i % 5 < 2 { 0 } else { 2 + (i % 200) as u8 }));
+        own.push(0x80);
+    }
+    own
+}
+
+/// A piece of a stream: which, when it is shown, and its bytes.
+type Piece = (u8, Option<u64>, Vec<u8>);
+
+/// The head of a piece, as MPEG-2 has it.
+fn head(id: u8, time: Option<u64>, long: usize) -> Vec<u8> {
+    let mut own = vec![0, 0, 1, id];
+    let more = if time.is_some() { 5 } else { 0 };
+    own.extend((u16::try_from(long + 3 + more).unwrap()).to_be_bytes());
+    own.extend([0x80, if time.is_some() { 0x80 } else { 0 }, more as u8]);
+    own.extend(time.into_iter().flat_map(stamp));
+    own
+}
+
+fn stamp(time: u64) -> [u8; 5] {
+    let seven = |by: u32| ((time >> by & 0x7F) << 1) as u8 | 1;
+    [
+        0x21 | ((time >> 30 & 7) << 1) as u8,
+        (time >> 22) as u8,
+        seven(15),
+        (time >> 7) as u8,
+        seven(0),
+    ]
+}
+
+/// As on a disc.
+fn disc(pieces: &[Piece]) -> Vec<u8> {
+    let mut all = Vec::new();
+    for (number, (id, time, bytes)) in pieces.iter().enumerate() {
+        if number % 3 == 0 {
+            // (With two bytes of filling.)
+            all.extend([0, 0, 1, 0xBA, 0x44, 0, 4, 0, 4, 1, 1, 0x89, 0xC3, 0xFA, 0xFF, 0xFF]);
+            all.extend([0, 0, 1, 0xBE, 0, 3, 1, 2, 3]);
+        }
+        all.extend(head(*id, *time, bytes.len()));
+        all.extend(bytes);
+    }
+    all.extend([0, 0, 1, 0xB9]);
+    all
+}
+
+/// As on a disc of MPEG-1.
+fn old_disc(pieces: &[Piece]) -> Vec<u8> {
+    let mut all = Vec::new();
+    for (id, time, bytes) in pieces {
+        all.extend([0, 0, 1, 0xBA, 0x21, 0, 1, 0, 1, 0x80, 0, 1]);
+        let mut own = vec![0xFF, 0xFF, 0x60, 0x20];
+        own.extend(time.map_or(vec![0x0F], |time| stamp(time).to_vec()));
+        own.extend(bytes);
+        all.extend([0, 0, 1, *id]);
+        all.extend(u16::try_from(own.len()).unwrap().to_be_bytes());
+        all.extend(own);
+    }
+    all
+}
+
+/// The number a stream's packets have when it is sent.
+fn number(id: u8) -> u16 {
+    0x100 + u16::from(id)
+}
+
+/// A packet that is sent: some of the bytes, and the rest of them. (What is missing at the end is filled before them.)
+fn packet(id: u16, begins: bool, bytes: &[u8], all: &mut Vec<u8>) -> usize {
+    let few = bytes.len().min(184);
+    let [high, low] = id.to_be_bytes();
+    all.extend([0x47, high | if begins { 0x40 } else { 0 }, low]);
+    let fill = 184 - few;
+    all.push(if fill > 0 { 0x30 } else { 0x10 });
+    if fill > 0 {
+        all.push(fill as u8 - 1);
+        all.extend(std::iter::repeat_n(0, fill - 1));
+    }
+    all.extend(&bytes[..few]);
+    few
+}
+
+fn table(own: &[u8]) -> Vec<u8> {
+    // (Its length has the four bytes of a sum at its end, which is not looked at.)
+    let mut all = vec![0, own[0]];
+    all.extend((0xB000 | (own.len() as u16 + 3)).to_be_bytes());
+    all.extend(&own[1..]);
+    all.extend([0; 4]);
+    all
+}
+
+/// As it is sent, packets so far from each other. Streams are named by a list, which here takes two packets.
+fn sent(pieces: &[Piece], step: usize) -> Vec<u8> {
+    let mut all = Vec::new();
+    let mut raw = Vec::new();
+    packet(0, true, &table(&[0, 0, 1, 0xC1, 0, 0, 0, 1, 0xE0, 0x20]), &mut raw);
+    let mut list = vec![2, 0, 1, 0xC1, 0, 0, 0xE1, 0xE0, 0xF0, 180, 0x55, 178];
+    list.extend([0; 178]);
+    let mut ids: Vec<u8> = pieces.iter().map(|own| own.0).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in ids {
+        let [high, low] = number(id).to_be_bytes();
+        list.extend([if id >= 0xE0 { 2 } else { 3 }, 0xE0 | high, low, 0xF0, 6]);
+        list.extend([0x0A, 4, b'd', b'e', b'u', 0]);
+    }
+    // (And one that is none of those known.)
+    list.extend([0x1B, 0xE7, 0x77, 0xF0, 0]);
+    let list = table(&list);
+    let first = packet(0x20, true, &list, &mut raw);
+    packet(0x20, false, &list[first..], &mut raw);
+    for (id, time, bytes) in pieces {
+        let own = [head(*id, *time, bytes.len()), bytes.clone()].concat();
+        let mut rest = &own[..];
+        let mut begins = true;
+        while !rest.is_empty() {
+            rest = &rest[packet(number(*id), begins, rest, &mut raw)..];
+            begins = false;
+        }
+    }
+    for (number, own) in raw.chunks(188).enumerate() {
+        // (What looks like the first byte of a packet, in two after each other, and then not in two.)
+        let like = if number % 4 < 2 { 0x47 } else { 0 };
+        if step == 192 {
+            all.extend([0, like, 3, 4]);
+        }
+        all.extend(own);
+        if step == 204 {
+            all.extend([like; 16]);
+        }
+    }
+    all
+}
+
+/// Reads a film from no more bytes at once than so many.
+fn read(data: &[u8], range: usize) -> (Reader, Result<(), Error>) {
+    let limits = Limits { range, ..Limits::default() };
+    let mut reader = Reader::new(data.len() as u64, limits);
+    while let Some(own) = reader.wants() {
+        assert!(own.start < own.end && own.end <= data.len() as u64, "{own:?}");
+        let own = reader.give(&data[own.start as usize..own.end as usize]);
+        if own.is_err() {
+            return (reader, own);
+        }
+    }
+    (reader, Ok(()))
+}
+
+fn sample(film: &Film, data: &[u8], track: usize, number: usize) -> Vec<u8> {
+    let own = film.sample(track, number).unwrap();
+    let mut to = Vec::new();
+    let bytes = &data[own.at as usize..][..own.size as usize];
+    film.unpack(track, number, bytes, &mut to).unwrap();
+    // (Without its last byte it is not whole.)
+    let cut = &bytes[..bytes.len() - 1];
+    assert_eq!(film.unpack(track, number, cut, &mut Vec::new()), Err(Error::Truncated));
+    to
+}
+
+/// Pictures by their kinds, as they are stored: of a frame (`I`), or of two fields (`i`).
+fn pictures(kinds: &str) -> Vec<Vec<u8>> {
+    let own = kinds.chars().enumerate().map(|(at, kind)| {
+        let long = 20 + at * 97 % 400;
+        let big = kind.to_ascii_uppercase();
+        if kind == big {
+            picture(big, 3, false, long)
+        } else {
+            [picture(big, 1, false, long), picture(if big == 'I' { 'P' } else { big }, 2, false, 9)]
+                .concat()
+        }
+    });
+    own.collect()
+}
+
+/// When each is shown, in frames, by its place in what is stored.
+fn turns(kinds: &str) -> Vec<i64> {
+    let kinds: Vec<_> = kinds.to_ascii_uppercase().chars().collect();
+    let mut turns = vec![0; kinds.len()];
+    let (mut turn, mut late) = (0, None);
+    for (at, kind) in kinds.iter().enumerate() {
+        if *kind == 'B' {
+            turns[at] = turn;
+            turn += 1;
+        } else if let Some(late) = late.replace(at) {
+            turns[late] = turn;
+            turn += 1;
+        }
+    }
+    turns[late.unwrap()] = turn;
+    turns
+}
+
+const FRAME: i64 = 3600;
+
+/// A stream cut into pieces of so many bytes: a time comes with each piece in which a picture begins that is `timed`.
+fn cut(samples: &[Vec<u8>], times: &[Option<u64>], size: usize) -> Vec<Piece> {
+    let whole = samples.concat();
+    let mut begins = Vec::new();
+    let mut at = 0;
+    for own in samples {
+        begins.push(at);
+        at += own.len();
+    }
+    let pieces = whole.chunks(size).enumerate().map(|(number, own)| {
+        let from = number * size;
+        let first = begins.iter().position(|at| (from..from + own.len()).contains(at));
+        (0xE0, first.and_then(|first| times[first]), own.to_vec())
+    });
+    pieces.collect()
+}
+
+/// All kinds of packets, of a film's pieces.
+fn packed(pieces: &[Piece]) -> Vec<(&'static str, Vec<u8>)> {
+    vec![
+        ("disc", disc(pieces)),
+        ("old disc", old_disc(pieces)),
+        ("sent", sent(pieces, 188)),
+        ("sent, for a disc", sent(pieces, 192)),
+        ("sent, with sums", sent(pieces, 204)),
+    ]
+}
+
+const KINDS: &str = "IBBPBBPPiBBpbbPBIP";
+/// Any time that a film may begin at.
+const FROM: u64 = 126_000;
+
+#[test]
+fn pictures_are_found_wherever_they_are_cut() {
+    let samples = pictures(KINDS);
+    let turns = turns(KINDS);
+    let time = |at: usize| Some(FROM + u64::try_from(turns[at] * FRAME).unwrap());
+    // Told of all, of a few, of one that is not the first, and of none.
+    let all: Vec<_> = (0..samples.len()).map(time).collect();
+    let few: Vec<_> = (0..samples.len()).map(|at| time(at).filter(|_| at % 7 == 3)).collect();
+    let none = vec![None; samples.len()];
+    for (times, size) in [
+        (&all, 2000),
+        (&all, 700),
+        (&few, 300),
+        (&all, 184),
+        (&few, 41),
+        (&none, 500),
+        (&all, 5),
+        (&few, 2),
+        (&few, 1),
+    ] {
+        for (name, data) in packed(&cut(&samples, times, size)) {
+            let (reader, result) = read(&data, 1 << 20);
+            result.unwrap();
+            let film = reader.film();
+            let track = &film.tracks()[0];
+            assert_eq!(
+                (film.tracks().len(), track.kind, track.codec),
+                (1, Kind::Picture, *b"mpg2")
+            );
+            assert_eq!((track.size, track.second), ((720, 576), (90_000, 1)));
+            assert_eq!(film.count(0), samples.len(), "{name} {size}");
+            let last = turns.iter().max().unwrap();
+            for (at, own) in samples.iter().enumerate() {
+                assert!(sample(film, &data, 0, at) == *own, "{name} {size} {at}");
+                let told = film.sample(0, at).unwrap();
+                assert_eq!(told.shown, turns[at] * FRAME, "{name} {size} {at}");
+                let until = (turns[at] < *last).then_some((turns[at] + 1) * FRAME);
+                assert_eq!(told.until, until, "{name} {size} {at}");
+                let begins = KINDS.chars().nth(at).unwrap().eq_ignore_ascii_case(&'i');
+                assert_eq!(told.begins, Some(begins));
+                let key = KINDS.char_indices().rfind(|own| own.0 <= at && "Ii".contains(own.1));
+                let key = key.map(|own| own.0);
+                assert_eq!(film.begin(0, at), key);
+                for time in [told.shown, told.shown + FRAME - 1] {
+                    assert_eq!(film.at(0, time), Shown::Sample(at), "{name} {size} {time}");
+                }
+            }
+            assert_eq!(film.at(0, -1), Shown::Nothing);
+            // However little is read at once, it is the same film.
+            let other = read(&data, 0).0;
+            for at in 0..samples.len() {
+                assert_eq!(other.film().sample(0, at), film.sample(0, at));
+            }
+        }
+    }
+}
+
+/// A stream alone, without packets: with zeros before it, or none.
+#[test]
+fn a_stream_alone() {
+    let samples = pictures(KINDS);
+    for zeros in [0, 1, 70] {
+        let data = [vec![0; zeros], samples.concat()].concat();
+        let (reader, result) = read(&data, 0);
+        result.unwrap();
+        let film = reader.film();
+        assert!(film.is_packed() && film.is_whole());
+        assert_eq!(film.count(0), samples.len());
+        for (at, own) in samples.iter().enumerate() {
+            assert_eq!(sample(film, &data, 0, at)[..], own[..]);
+            assert_eq!(film.sample(0, at).unwrap().shown, turns(KINDS)[at] * FRAME);
+        }
+    }
+}
+
+/// Pictures that are shown for three fields' time, as films at 24 a second are on discs for 30.
+#[test]
+fn fields_that_are_repeated_take_their_time() {
+    let samples: Vec<_> =
+        "IPPPP".chars().enumerate().map(|(at, own)| picture(own, 3, at % 2 == 1, 50)).collect();
+    let data = disc(&cut(&samples, &[Some(FROM), None, None, None, None], 400));
+    let (reader, _) = read(&data, 1 << 20);
+    let shown: Vec<_> = (0..5).map(|at| reader.film().sample(0, at).unwrap().shown).collect();
+    assert_eq!(shown, [0, 3600, 9000, 12600, 18000]);
+}
+
+/// A part cut out of a broadcast: what comes before the list of its streams is not lost. (Of a kind that few use.)
+#[test]
+fn a_list_that_comes_late() {
+    let samples = pictures("IBBP");
+    let whole = sent(&cut(&samples, &[None; 4], 500), 188);
+    let (lists, streams) = whole.split_at(3 * 188);
+    let mut lists = lists.to_vec();
+    // (The kind is the first of a stream's bytes, which are found by the packets' number.)
+    let at = lists.windows(3).position(|own| own == [2, 0xE1, 0xE0]).unwrap();
+    lists[at] = 0x80;
+    let (first, rest) = streams.split_at(6 * 188);
+    let data = [first, &lists, rest].concat();
+    for range in [0, 1 << 20] {
+        let (reader, result) = read(&data, range);
+        result.unwrap();
+        assert_eq!(reader.film().count(0), 4);
+        assert_eq!(sample(reader.film(), &data, 0, 0), samples[0]);
+    }
+}
+
+/// Sound and pictures, whose times jump: ahead by hours, back, and over the end of all numbers.
+#[test]
+fn times_that_jump_go_on() {
+    const ROUND: u64 = 1 << 33;
+    let samples = pictures("IPPPPPPP");
+    for (first, second) in [
+        (FROM, FROM + 9_000_000_000 % ROUND),
+        (900_000_000, 5000),
+        (ROUND - 4 * 3600, 0),
+        (FROM, FROM + 4 * 3600),
+    ] {
+        let time =
+            |at: u64| Some(if at < 4 { first + at * 3600 } else { second + (at - 4) * 3600 });
+        let mut pieces = Vec::new();
+        for (at, own) in (0..).zip(&samples) {
+            pieces.push((0xE0, time(at), own.clone()));
+            // (Sound of the time before comes after the first picture of the new one; and it begins 100 before the pictures.)
+            if at > 0 {
+                pieces.push((
+                    0xC0,
+                    time(at - 1).map(|own| own.wrapping_sub(100) % ROUND),
+                    vec![at as u8; 300],
+                ));
+            }
+        }
+        for (name, data) in packed(&pieces) {
+            let (reader, result) = read(&data, 0);
+            result.unwrap();
+            let film = reader.film();
+            let shown = |track| -> Vec<_> {
+                (0..film.count(track)).map(|at| film.sample(track, at).unwrap().shown).collect()
+            };
+            assert_eq!(shown(0), (0..8).map(|at| at * 3600).collect::<Vec<_>>(), "{name} {first}");
+            assert_eq!(
+                shown(1),
+                (0..7).map(|at| at * 3600 - 100).collect::<Vec<_>>(),
+                "{name} {first}"
+            );
+            assert_eq!(sample(film, &data, 1, 2), [3; 300]);
+            assert_eq!(film.tracks()[1].codec, *b"mpga");
+            assert_eq!(film.at(1, 3 * 3600), Shown::Sample(3));
+            let language = name.starts_with("sent").then_some(*b"deu");
+            assert_eq!(film.tracks()[1].language, language);
+            assert_eq!(film.skipped(), usize::from(language.is_some()));
+        }
+    }
+}
+
+/// Parts of DVDs: which they are, and without what is told before their bytes.
+#[test]
+fn sounds_of_a_dvd() {
+    let mut pieces = vec![(0xE0, Some(FROM), picture('I', 3, false, 100))];
+    for part in [0x80, 0x81, 0x88, 0xA0, 0x20] {
+        pieces.push((0xBD, Some(FROM + 9000), [vec![part, 1, 2, 3], vec![part; 50]].concat()));
+    }
+    let data = disc(&pieces);
+    let (reader, _) = read(&data, 0);
+    let film = reader.film();
+    let codecs: Vec<_> = film.tracks().iter().map(|own| own.codec).collect();
+    assert_eq!(codecs, [*b"mpg2", *b"ac-3", *b"ac-3", *b"dtsc", *b"lpcm"]);
+    assert_eq!(sample(film, &data, 2, 0), [0x81; 50]);
+    assert_eq!(film.sample(2, 0).unwrap().shown, 9000);
+    let defaults: Vec<_> = film.tracks().iter().map(|own| own.is_default).collect();
+    assert_eq!(defaults, [true, true, false, false, false]);
+}
+
+/// While it is read, what is known can be asked, and what is not is told.
+#[test]
+fn it_can_be_asked_before_it_is_whole() {
+    let samples = pictures(&"IPBB".repeat(40));
+    let data = disc(&cut(&samples, &vec![None; samples.len()], 1000));
+    let mut reader = Reader::new(data.len() as u64, Limits { range: 4096, index: 1 << 20 });
+    let mut counts = Vec::new();
+    while let Some(own) = reader.wants() {
+        reader.give(&data[own.start as usize..own.end as usize]).unwrap();
+        let film = reader.film();
+        counts.push(film.count(0));
+        if counts.last() > Some(&8) && !film.is_whole() {
+            assert_eq!(film.at(0, 3 * FRAME), Shown::Sample(1), "{counts:?}");
+            assert_eq!(film.at(0, 1 << 40), Shown::NotYet);
+        }
+    }
+    assert!(counts.len() > 5 && counts.is_sorted());
+    assert_eq!((counts[counts.len() / 2] > 8, counts.last()), (true, Some(&samples.len())));
+    assert_eq!(reader.film().at(0, 1 << 40), Shown::Sample(samples.len() - 3));
+}
+
+/// Cut off anywhere, or with some of it lost: what is there is found, and no more.
+#[test]
+fn what_is_lost_is_not_missed() {
+    let samples = pictures("IPBBIPBBIPBB");
+    let pieces = cut(&samples, &[None; 12], 333);
+    for (name, data) in packed(&pieces) {
+        let mut most = 0;
+        for end in (0..data.len()).step_by(61) {
+            let (reader, _) = read(&data[..end], 0);
+            assert!(reader.film().is_whole());
+            let count = reader.film().count(0);
+            assert!(count >= most, "{name} {end}");
+            most = count;
+            for at in 0..count {
+                let own = reader.film().sample(0, at).unwrap();
+                assert!(own.at + u64::from(own.size) <= end as u64);
+            }
+        }
+        assert!(most >= 11, "{name}: {most}");
+        // Some 700 bytes that are of no sense, in the middle.
+        let mut other = data.clone();
+        let from = data.len() / 2;
+        other.splice(from..from + 700, (0..500u16).map(|own| own.to_le_bytes()[0] | 2));
+        let (reader, result) = read(&other, 0);
+        result.unwrap();
+        assert!(reader.film().count(0) >= 8, "{name}: {}", reader.film().count(0));
+        let whole = (0..reader.film().count(0)).filter(|at| {
+            let own = sample(reader.film(), &other, 0, *at);
+            samples.contains(&own)
+        });
+        assert!(whole.count() >= 7, "{name}");
+    }
+}
+
+#[test]
+fn the_index_is_no_larger_than_allowed() {
+    let samples = pictures(&"IPBB".repeat(200));
+    let data = disc(&cut(&samples, &vec![None; 800], 1000));
+    let limits = Limits { index: 20_000, ..Limits::default() };
+    let mut reader = Reader::new(data.len() as u64, limits);
+    let mut result = Ok(());
+    while let Some(own) = reader.wants() {
+        result = reader.give(&data[own.start as usize..own.end as usize]);
+    }
+    assert_eq!(result, Err(Error::TooLarge));
+    let count = reader.film().count(0);
+    assert!(count > 200 && count < 625, "{count}");
+}
+
+/// What `ffprobe` tells of a file's first stream of a kind: a line for each, with its fields.
+fn probed(path: &str, which: &str, asked: &str) -> Vec<Vec<String>> {
+    let more =
+        ["-v", "error", "-select_streams", which, "-of", "csv=p=0", "-show_entries", asked, path];
+    let own = Command::new("ffprobe").args(more).output().unwrap();
+    assert!(own.status.success());
+    let text = String::from_utf8(own.stdout).unwrap();
+    text.lines()
+        .filter(|own| !own.is_empty())
+        .map(|own| own.split(',').map(str::to_owned).collect())
+        .collect()
+}
+
+#[test]
+fn films_that_ffmpeg_writes() {
+    for (name, how) in [
+        ("a.ts", "-c:v mpeg2video -bf 2 -c:a mp2 -f mpegts"),
+        ("b.m2ts", "-c:v mpeg2video -bf 2 -c:a ac3 -f mpegts -mpegts_m2ts_mode 1"),
+        ("c.vob", "-c:v mpeg2video -bf 2 -flags +ildct+ilme -c:a ac3 -f vob"),
+        ("d.mpg", "-c:v mpeg1video -bf 2 -c:a mp2 -f mpeg"),
+        ("e.dat", "-c:v mpeg1video -bf 1 -c:a mp2 -f vcd -muxrate 1411200"),
+        ("f.m2v", "-c:v mpeg2video -bf 2 -an -f mpeg2video"),
+    ] {
+        let path = format!("{}/film-{}-{name}", env!("CARGO_TARGET_TMPDIR"), std::process::id());
+        let from = "-v error -y -f lavfi -i testsrc2=s=352x288:r=25:d=3 -f lavfi -i sine=r=48000:d=3 -b:v 900k";
+        let all = [
+            &from.split(' ').collect::<Vec<_>>()[..],
+            &how.split(' ').collect::<Vec<_>>()[..],
+            &[&path],
+        ]
+        .concat();
+        assert!(Command::new("ffmpeg").args(all).status().unwrap().success(), "{name}");
+        let data = std::fs::read(&path).unwrap();
+        let (reader, result) = read(&data, 1 << 16);
+        result.unwrap();
+        let film = reader.film();
+        assert_eq!((film.count(0), film.tracks()[0].size), (75, (352, 288)), "{name}");
+        let mut shown: Vec<_> = (0..75).map(|at| film.sample(0, at).unwrap().shown).collect();
+        // (Its sound begins at another time than its pictures, as they are cut into parts of another length.)
+        if film.tracks().len() > 1 {
+            let first = |which| probed(&path, which, "packet=pts")[0][0].parse::<i64>().unwrap();
+            let pictures: Vec<i64> = probed(&path, "v:0", "packet=pts")
+                .iter()
+                .filter_map(|own| own[0].parse().ok())
+                .collect();
+            let late = first("a:0") - pictures.iter().min().unwrap();
+            assert_eq!(film.sample(1, 0).unwrap().shown, late, "{name}");
+        }
+        let kinds: String =
+            probed(&path, "v:0", "frame=pict_type").iter().map(|own| own[0].clone()).collect();
+        for (turn, kind) in kinds.chars().enumerate() {
+            let Shown::Sample(at) = film.at(0, i64::try_from(turn).unwrap() * FRAME) else {
+                panic!("{name}")
+            };
+            assert_eq!(film.sample(0, at).unwrap().begins, Some(kind == 'I'), "{name} {turn}");
+        }
+        shown.sort_unstable();
+        assert_eq!(shown, (0..75).map(|at| at * FRAME).collect::<Vec<_>>(), "{name}");
+        // All bytes of the pictures, as `FFmpeg` takes them out.
+        let out = format!("{path}.out");
+        let more =
+            ["-v", "error", "-y", "-i", &path, "-map", "0:v", "-c", "copy", "-f", "rawvideo", &out];
+        assert!(Command::new("ffmpeg").args(more).status().unwrap().success());
+        let theirs = std::fs::read(&out).unwrap();
+        let ours: Vec<u8> = (0..75).flat_map(|at| sample(film, &data, 0, at)).collect();
+        assert!(ours == theirs, "{name}: {} and {}", ours.len(), theirs.len());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&out).unwrap();
+    }
+}
+
+/// What a file is does not depend on how much of it is given at first: here an IVF with what begins a disc's packets in it, and one
+/// of whose first packets only the first five are any.
+#[test]
+fn what_a_file_is_does_not_depend_on_how_it_is_read() {
+    let mut ivf = b"DKIF\0\0\x20\0AV01\x40\x01\xf0\0\x18\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0".to_vec();
+    ivf.extend(b"\x06\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\xBAab");
+    let film = read(&ivf, 0).0;
+    assert_eq!((film.film().count(0), film.film().is_packed()), (1, false));
+    let samples = pictures("IBBPPP");
+    let mut odd = sent(&cut(&samples, &[None; 6], 500), 188);
+    // (Times before each packet that begin as packets do.)
+    let timed: Vec<u8> = odd.chunks(188).flat_map(|own| [&[0x47; 4], own].concat()).collect();
+    assert_eq!(read(&timed, 0).0.film().count(0), 6);
+    odd[5 * 188] = 0;
+    let length = u64::try_from(odd.len()).unwrap();
+    for given in [64, 1000, 2048, odd.len()] {
+        let mut reader = Reader::new(length, Limits::default());
+        let mut result = reader.give(&odd[..given]);
+        while let (Ok(()), Some(own)) = (result, reader.wants()) {
+            result = reader.give(&odd[own.start as usize..own.end as usize]);
+        }
+        assert_eq!(result, Err(Error::Unknown), "{given}");
+    }
+}

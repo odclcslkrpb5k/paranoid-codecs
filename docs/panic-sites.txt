@@ -68,6 +68,10 @@
 #   where there is room, which it tried to reserve; Own::run pushes as many as it tried to reserve room for, and Runs::new and Sizes::new
 #   no more marks than that.
 #
+# Reviewed 2026-12-26, film in packets: samples, anchors, keys, groups, lines, clocks, tracks, lists and streams are pushed after a
+#   try_reserve for one each (reserve(), or in the same function); heads, lists and samples are extended by what was reserved for, and
+#   found tracks appended likewise. Eliminated: a Box, a vec!, a VecDeque, and the overflow of a count().
+#
 # Reviewed 2026-12-26, mpeg2 and reel: samples, frames, sequences and weights are pushed after a try_reserve for one each, and so are slices;
 #   bands and rows as many as were reserved for; and the lines of woven and shown pictures come to what was reserved for the plane. Eliminated: the
 #   checks of open counters, and those of swap_remove. The rest is the threads of std, as in every crate that has them.
@@ -207,9 +211,22 @@ paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::dwa::How>>::grow_one -> allo
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::dwa::Rule>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::head::Channel>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::head::Part>>::grow_one -> alloc::raw_vec::handle_error
-paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::Track>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::mp4::Own>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::packets::Stream>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-film: <paranoid_film::Film>::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: <paranoid_film::mp4::Own>::run -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: <paranoid_film::packed::Line>::close_group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: <paranoid_film::packed::Line>::found -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: <paranoid_film::packed::One as paranoid_film::packets::Taker>::bytes -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::wants -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: <paranoid_film::packed::Packed>::find -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: <paranoid_film::packed::Packed>::tell -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::append)
+paranoid-film: <paranoid_film::packets::Sent>::body -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::One> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::One> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::Packed> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::Packed> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: <paranoid_film::packets::Walk>::programs -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <paranoid_film::tables::Runs>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <paranoid_film::tables::Sizes>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-font: <alloc::raw_vec::RawVec<([u8; 4], paranoid_font::truetype::Span)>>::grow_one -> alloc::raw_vec::handle_error

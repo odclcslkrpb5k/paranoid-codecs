@@ -237,6 +237,9 @@ the last bit, on films the tests make by lot with every tool of the format, and 
 compared by hand: they come without a licence to pass them on, and are not in the image. What finds the frames a picture needs, and keeps
 them, is `paranoid-reel`, for the codecs of films to come. Decisions: crates/mpeg2/README.md, crates/reel/README.md.
 
+Where such films lie in program and transport streams is found by `paranoid-film` (4.1w), which had MP4 and IVF. Such files have no index,
+so it reads all of the file once. Decisions: crates/film/README.md.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its

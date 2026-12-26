@@ -38,6 +38,9 @@
 mod boxes;
 mod ivf;
 mod mp4;
+mod packed;
+mod packets;
+mod pictures;
 mod tables;
 
 use std::fmt;
@@ -81,8 +84,12 @@ pub struct Limits {
     pub index: usize,
 }
 
-/// The least that is wanted at once where there is so much: what the kind of file is told by.
+/// The least that is wanted at once where there is so much: what most kinds of files are told by. Of films in packets it is
+/// 2,048 bytes.
 pub const LEAST_RANGE: usize = 64;
+
+/// The least that is wanted at once of a film in packets: some ten of them, of 188 bytes, or the largest head of one.
+const PACKETS: usize = 2048;
 
 impl Default for Limits {
     /// A megabyte at once, which a disk reads in some milliseconds; and an index of 64 MiB, which is one of days.
@@ -246,6 +253,7 @@ enum Source {
     None,
     Ivf(ivf::Frames),
     Mp4(mp4::Mp4),
+    Packed(packed::Packed),
 }
 
 impl Film {
@@ -267,6 +275,7 @@ impl Film {
         match &self.source {
             Source::Ivf(own) if track == 0 => own.count(),
             Source::Mp4(own) => own.count(track),
+            Source::Packed(own) => own.count(track),
             Source::None | Source::Ivf(_) => 0,
         }
     }
@@ -277,6 +286,7 @@ impl Film {
         match &self.source {
             Source::Ivf(own) if track == 0 => own.sample(number),
             Source::Mp4(own) => own.sample(track, number, self.whole),
+            Source::Packed(own) => own.sample(track, number),
             Source::None | Source::Ivf(_) => None,
         }
     }
@@ -286,6 +296,7 @@ impl Film {
     pub fn begin(&self, track: usize, number: usize) -> Option<usize> {
         match &self.source {
             Source::Mp4(own) => own.begin(track, number),
+            Source::Packed(own) => own.begin(track, number),
             Source::None | Source::Ivf(_) => None,
         }
     }
@@ -293,7 +304,41 @@ impl Film {
     /// How many tracks there are besides, that made no sense or were too many.
     #[must_use]
     pub fn skipped(&self) -> usize {
-        if let Source::Mp4(own) = &self.source { own.skipped } else { 0 }
+        match &self.source {
+            Source::Mp4(own) => own.skipped,
+            Source::Packed(own) => own.skipped,
+            Source::None | Source::Ivf(_) => 0,
+        }
+    }
+
+    /// Whether samples lie in packets, among others, so that they have to be put together: see [`Self::unpack`].
+    #[must_use]
+    pub fn is_packed(&self) -> bool {
+        matches!(self.source, Source::Packed(_))
+    }
+
+    /// Adds a sample's own bytes to `to`. `bytes` are those of the file that [`Sample::at`] and [`Sample::size`] tell. Where
+    /// films are not packed, all of them are its own, and this only copies them.
+    ///
+    /// # Errors
+    /// [`Error::Truncated`] if there are fewer bytes than it has: those that are there were added. [`Error::OutOfMemory`],
+    /// and [`Error::Invalid`] if there is no such sample.
+    pub fn unpack(
+        &self,
+        track: usize,
+        number: usize,
+        bytes: &[u8],
+        to: &mut Vec<u8>,
+    ) -> Result<(), Error> {
+        if let Source::Packed(own) = &self.source {
+            return own.unpack((track, number), bytes, to);
+        }
+        let own = self.sample(track, number).ok_or(Error::Invalid("no such sample"))?;
+        let size = usize::try_from(own.size).unwrap_or(usize::MAX);
+        let own = bytes.get(..size).unwrap_or(bytes);
+        to.try_reserve(own.len()).map_err(|_unavailable| Error::OutOfMemory)?;
+        to.extend_from_slice(own);
+        if own.len() < size { Err(Error::Truncated) } else { Ok(()) }
     }
 
     /// The sample that is shown at this time: the last one that begins by then. (Past the end, that is the last.) Samples
@@ -304,6 +349,7 @@ impl Film {
             _ if self.tracks.is_empty() && !self.whole => Shown::NotYet,
             Source::Ivf(own) if track == 0 => own.at(time, self.whole),
             Source::Mp4(own) => own.at(track, time, self.whole),
+            Source::Packed(own) => own.at(track, time, self.whole),
             Source::None | Source::Ivf(_) => Shown::Nothing,
         }
     }
@@ -316,6 +362,8 @@ pub struct Reader {
     limits: Limits,
     film: Film,
     wants: Range<u64>,
+    /// The kind of file is not told by its first few bytes.
+    is_odd: bool,
 }
 
 impl Reader {
@@ -323,7 +371,7 @@ impl Reader {
     #[must_use]
     pub fn new(length: u64, limits: Limits) -> Self {
         let film = Film { whole: length == 0, ..Film::default() };
-        let mut reader = Self { length, limits, film, wants: 0..0 };
+        let mut reader = Self { length, limits, film, wants: 0..0, is_odd: false };
         reader.want(0, LEAST_RANGE);
         reader
     }
@@ -352,19 +400,38 @@ impl Reader {
         }
         let result = self.read(bytes);
         self.film.whole |= result.is_err();
+        if let (true, Source::Packed(own)) = (self.film.whole, &mut self.film.source) {
+            // (Of a film that is cut off, the last samples are as long as they are.)
+            let ended = own.finish(&mut self.film.tracks);
+            return result.and(ended);
+        }
         result
     }
 
     fn read(&mut self, bytes: &[u8]) -> Result<(), Error> {
-        let from = self.wants.start;
+        let (mut from, mut bytes) = (self.wants.start, bytes);
         if matches!(self.film.source, Source::None) {
             self.film.source = if mp4::is_one(bytes) {
                 Source::Mp4(mp4::Mp4::default())
-            } else {
+            } else if bytes.starts_with(b"DKIF") {
                 Source::Ivf(ivf::Frames::default())
+            } else if !self.is_odd && bytes.len() < PACKETS {
+                // (Packets can only be told by several of them.)
+                self.is_odd = true;
+                self.want(0, usize::MAX);
+                return Ok(());
+            } else {
+                // (By so many, whatever was given: or what a file is would depend on that.)
+                let own = bytes.get(..PACKETS).unwrap_or(bytes);
+                let (form, at) = packets::form(own).ok_or(Error::Unknown)?;
+                self.is_odd = true;
+                from = at;
+                bytes = bytes.get(usize::try_from(at).unwrap_or(0)..).unwrap_or_default();
+                Source::Packed(packed::Packed::new((form, at), self.length, self.limits.index))
             };
         }
         let next = match &mut self.film.source {
+            Source::Packed(own) => own.read(bytes, self.length, &mut self.film.tracks)?,
             Source::None => None,
             Source::Ivf(own) => {
                 own.read((from, bytes), self.length, self.limits.index, &mut self.film.tracks)?
@@ -386,7 +453,7 @@ impl Reader {
     }
 
     fn want(&mut self, from: u64, size: usize) {
-        let size = size.min(self.limits.range.max(LEAST_RANGE));
+        let size = size.min(self.limits.range.max(if self.is_odd { PACKETS } else { LEAST_RANGE }));
         let end = from.saturating_add(u64::try_from(size).unwrap_or(u64::MAX)).min(self.length);
         self.wants = from..end;
     }

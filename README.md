@@ -23,7 +23,7 @@ Each crate's folder has a README describing the crate and justifying the decisio
   change), with bounded output and partial results kept (from Mainsheet, generalised).
 - **[`paranoid-brotli`](crates/brotli/README.md)**: Brotli (RFC 7932), with bounded output, metered work and partial
   results kept; compared with `google/brotli` (from Mainsheet).
-- **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (IVF, MP4
+- **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (IVF, MPEG streams, MP4
   and MOV). It asks for the bytes it wants and reads nothing itself, and can be asked before it is done.
 - **[`paranoid-mpeg2`](crates/mpeg2/README.md)**: MPEG-1 and MPEG-2 video: any picture of a film, in any order, decoding only what
   it needs; equal to `FFmpeg` to the last bit.

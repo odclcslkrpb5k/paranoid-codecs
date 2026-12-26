@@ -1,7 +1,8 @@
 # paranoid-film
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
-standard: no dependencies, no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments, and IVF.
+standard: no dependencies, no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; MPEG
+program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) and bare MPEG-1 and MPEG-2 video; and IVF.
 
 ```rust
 let mut reader = Reader::new(length_of_the_file, Limits::default());
@@ -46,6 +47,30 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Not in it:** more than one description of a track's samples (`Sample::form` says which one it goes by), several
   parts of an edit list, and encryption, which is named (`encv`) and not undone.
 
+### MPEG streams
+
+- **All of the file is read once,** as nothing in it says where its pictures are. The index is made at some 2 GB a second, so
+  the disk decides how long it takes; the film can be asked and shown meanwhile. *Why not less:* the player is to come to any
+  picture without jitter, and a guess from the size of the file is off by seconds.
+- **A sample's bytes lie among those of others,** so `Sample::at` and `size` say over which bytes it is strewn, and
+  `Film::unpack` puts them together. For other films it only copies them, so that a player need not know which it has.
+- **A picture is a frame, or the two fields of one,** with the headers before it. That is what `paranoid-mpeg2` takes.
+- **What a picture is shown after is its order, and times are only looked at when they are told.** Between them pictures follow
+  each other as the headers say. Times are strictly ascending, so that a time has one picture.
+- **Where the times of a file jump, the film goes on** right after what came before: back, or ahead by more than a minute. *Why:*
+  recordings and the parts of a DVD are joined from pieces with clocks of their own. Sound that jumps some packets sooner or later
+  than the pictures is put to whichever of the two clocks is nearer.
+- **The first picture is shown at 0.** Sound may begin before, at a time below 0, and nothing is moved for it.
+- **A transport stream is begun anew, once, when its list of streams was found.** *Why:* a recording begins anywhere. In two of
+  eight public samples a half and a whole second of pictures came before it.
+- **Sound is given as it was packed:** a piece may begin within a frame of sound, and several may be in it. Its time is that of the
+  first that begins in it. Sound without a time has that of the piece before; before the first time it is left out.
+- **What is damaged is looked past** to the next packet, or start code. A sample may then lack bytes, and its codec has to
+  see that.
+- **Codecs are named as in MP4 where they are there:** `mpg1`, `mpg2`, `mpga` (layers 1 to 3), `ac-3`, `ec-3`, `dtsc`, `lpcm`
+  (as on discs), `adts` and `latm` (AAC). Pictures of other codecs are counted by `Film::skipped`.
+- **Not in it:** subtitles, encrypted packets, and choosing between angles of a DVD.
+
 ### IVF
 
 - **Where time goes back, a new piece begins,** right after the frame before it. *Why:* films are joined from pieces
@@ -58,6 +83,11 @@ let film = reader.film();                      // tracks, samples, and which is 
 
 ## How it was tested
 
+- **MPEG streams from a list of pictures,** packed by the tests in five ways, with pieces down to one byte: every sample's bytes,
+  place and time (`tests/packets.rs`); and six kinds of files that `FFmpeg` writes, whose pictures are the same to the last byte.
+- **Against `ffprobe` 8.0.1** (2026-12-26; not part of the tests): 20 public MPEG samples, most of them kept because they are odd.
+  Where a picture is found it has the same bytes and time. Those before the first sequence header are not given, as nothing
+  can be decoded of them.
 - **Against a list of samples** from which the tests write films: every sample's place, size, times and beginning, and
   the sample shown at every time there is, found the slow way (`tests/mp4.rs`).
 - **Against `ffprobe` 8.0.1** (2026-12-26; not part of the tests): the 71 files that FFmpeg tests its own reader with, kept

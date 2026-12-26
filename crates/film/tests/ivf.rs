@@ -23,7 +23,9 @@ fn read(bytes: &[u8], more: usize, limits: Limits) -> (Reader, Result<(), Error>
     while let Some(wanted) = reader.wants() {
         assert!(wanted.start < wanted.end && wanted.end <= length, "{wanted:?}");
         let [from, to] = [wanted.start, wanted.end].map(|v| usize::try_from(v).unwrap());
-        assert!(to - from <= limits.range.max(LEAST_RANGE));
+        // (What is no longer IVF may be packets, which take more to be told.)
+        let least = if bytes.starts_with(b"DKIF") { LEAST_RANGE } else { 2048 };
+        assert!(to - from <= limits.range.max(least));
         times += 1;
         let result = reader.give(bytes.get(from..bytes.len().min(to + more)).unwrap());
         if result.is_err() {

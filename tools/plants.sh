@@ -357,6 +357,30 @@ plant_film_past_the_end() {
 plant_film_index_unbounded() {
   sed -i 's/^            let allowed = most\.checked_div(.*$/            let allowed = most.max(1 << 24);/' crates/film/src/ivf.rs
 }
+plant_film_fields_apart() {
+  # The second field of a frame is a picture of its own.
+  sed -i 's/^                    own\.is_pair = true;$/                    own.is_pair = own.lines == 3;/' crates/film/src/pictures.rs
+  sed -i '/^                    own\.is_pair = own\.lines == 3;$/{n;s/return Ok(());/own.is_repeated = false;/}' crates/film/src/pictures.rs
+}
+plant_film_gap_searched() {
+  # What lies between packets is taken for the next one's.
+  sed -i 's/^                    let gap = step\.saturating_sub(PACKET);$/                    let gap = step.saturating_sub(step);/' crates/film/src/packets.rs
+}
+plant_film_times_that_jump() {
+  # A clock that begins anew ahead of the last is believed, and the film stands still for hours.
+  sed -i 's/ <= FAR;$/ <= FAR.saturating_mul(1 << 20);/' crates/film/src/packed.rs
+}
+plant_film_late_time_unheard() {
+  # Pictures before the first time are counted from 0, and there they stay.
+  sed -i 's/^            own\.shown = own\.shown\.saturating_add(by);$/            own.shown = own.shown.saturating_add(by.min(0));/' crates/film/src/packed.rs
+}
+plant_film_list_too_late() {
+  # What comes before the list of streams is lost.
+  sed -i 's/^                self\.at = first;$/                self.at = self.at.max(first);/' crates/film/src/packets.rs
+}
+plant_film_packed_index_unbounded() {
+  sed -i 's/^        \*room = room\.checked_sub(bytes)\.ok_or(Error::TooLarge)?;$/        *room = room.saturating_sub(bytes);/' crates/film/src/packed.rs
+}
 plant_lzw_string_shifted() {
   # A string's place in the output is one byte late.
   sed -i 's/^        start = out\.pos;$/        start = out.pos.wrapping_add(1);/' crates/lzw/src/lib.rs
