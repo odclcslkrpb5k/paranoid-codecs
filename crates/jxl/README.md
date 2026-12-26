@@ -41,7 +41,7 @@ a picture as the file says, so an Exif orientation is not to be applied again.
   darker by degrees; `Way::Shown` takes another look, `decode_light` gives all.
 - **Four inks are made red, green and blue** by multiplying with black, without the file's profile: near enough to see what it is.
   `Info::inks` says that a picture is such.
-- **Spot colours are mixed in;** other channels than alpha and black (depth, heat...) are left out, and `missing` does not say so: they
+- **Spot colours are mixed in,** as libjxl does it: into light where a lossy frame is all there is to see, and else into colours as stored; other channels than alpha and black (depth, heat...) are left out, and `missing` does not say so: they
   are no part of what is seen.
 - **Alpha that is mixed in is taken out again,** and a colour is no brighter for that than white.
 - **A smaller picture** is a half, a quarter or an eighth as wide and high, each pixel the mean of those it stands for. An eighth is
@@ -57,7 +57,10 @@ a picture as the file says, so an Exif orientation is not to be applied again.
   is held whole, at 15 bytes a pixel and more.
 - **Checked against** libjxl 0.11.1 (`tests/conformance.rs`): the conformance suite's 27 files, and what `cjxl` makes in 100 ways, within
   a rounding of 8 bits. Before that, on 2026-12-24, its floats: of 346 comparisons, frames apart and put together, all are within
-  1/1024 but for one sample, where libjxl's curve jumps. No file was found with a preview, colours halved in another way than JPEG's
-  own four, weights of its own for making a frame larger, or custom steps for the odd blocks: those are written from the source and have only been fuzzed.
+  1/1024 but for one sample, where libjxl's curve jumps.
+- **What no encoder writes is compared too** (`tests/enc/hand.rs`): headers written by the tests, bit by bit, before samples of `cjxl`'s.
+  So for previews, filters and steps with numbers of their own, weights for making a frame larger, frames beside the picture, clocks,
+  every kind of extra channel, and pieces of other frames put in all eight ways. Only fuzzed: colours halved in another way than
+  JPEG's own four, and steps of their own for the largest blocks.
 - **Speed:** one thread, 25 to 200 nanoseconds a pixel for lossy pictures and 85 to 310 for lossless ones: from as fast as libjxl, which has
   hand-written SIMD, to twice its time.

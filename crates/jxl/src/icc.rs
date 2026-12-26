@@ -236,3 +236,79 @@ fn foretold(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    #![expect(clippy::arithmetic_side_effects, reason = "a test of a few small numbers")]
+
+    use super::{HEADER, unpack};
+
+    /// A profile of these commands and this data, after a header that is `begun` where that says so, and no tags.
+    fn made(begun: &[(usize, u8)], commands: &[u8], data: &[u8], more: usize) -> Vec<u8> {
+        let mut head = [0u8; HEADER];
+        for &(at, v) in begun {
+            head[at] = v;
+        }
+        // (Sizes are of 7 bits each byte.)
+        let size = u16::try_from(HEADER + more).unwrap();
+        let size = [u8::try_from(size & 127 | 128).unwrap(), u8::try_from(size >> 7).unwrap()];
+        let count = u8::try_from(commands.len() + 1).unwrap();
+        unpack(&[&size[..], &[count, 0], commands, &head, data].concat()).unwrap()
+    }
+
+    #[test]
+    fn who_made_it_is_known_by_two_letters() {
+        for name in [b"APPL", b"MSFT", b"SGI ", b"SUNW"] {
+            // (An A or M is enough.)
+            let known = if name[0] == b'S' { 2 } else { 1 };
+            let begun: Vec<_> = (40..40 + known).map(|at| (at, name[at - 40])).collect();
+            let own = made(&[&begun[..], &[(4, 7), (5, 8)]].concat(), &[1, 1], &[0], 1);
+            assert_eq!(own[40..44], *name);
+            // Who made it is who made the way of making it.
+            assert_eq!(own[80..84], own[4..8]);
+            assert_eq!((own[4], own[5]), (7, 8));
+        }
+    }
+
+    /// Numbers that go on as they began have nothing said of them but 0: the same, by even steps, or by steps of even steps.
+    #[test]
+    fn numbers_go_on_as_they_began() {
+        for (flags, width) in [(0u8, 1usize), (1, 2), (3, 4)] {
+            for order in 0..3u8 {
+                for each in 1..3usize {
+                    let one = |i: usize| {
+                        // `each` lines of numbers in turn, whose place in theirs is `n`.
+                        let (n, line) =
+                            (u32::try_from(i / each).unwrap(), u32::try_from(i % each).unwrap());
+                        let v = match order {
+                            0 => 201 + line,
+                            1 => 3 + n * (5 + line * 90),
+                            _ => 7 + n * n * (3 + line * 40) + n,
+                        };
+                        v.wrapping_mul(if width == 4 { 70_001 } else { 1 }).to_be_bytes()
+                    };
+                    let all: Vec<u8> =
+                        (0..9 * each).flat_map(|i| one(i)[4 - width..].to_vec()).collect();
+                    // Three of each line as they are, and then the rest with something added to its first byte.
+                    let begun = 3 * each * width;
+                    let count = all.len() - begun;
+                    let byte = |v: usize| u8::try_from(v).unwrap();
+                    let stride = if each > 1 { vec![byte(each * width)] } else { Vec::new() };
+                    let told = flags | order << 2 | if each > 1 { 16 } else { 0 };
+                    let commands =
+                        [&[1, byte(begun), 4, told], &stride[..], &[byte(count)]].concat();
+                    let data = [&all[..begun], &vec![0; count]].concat();
+                    let own = made(&[], &commands, &data, all.len());
+                    assert_eq!(own[HEADER..], all, "{width} {order} {each}");
+                }
+            }
+        }
+    }
+
+    /// Of numbers of more than one byte all first bytes are stored first.
+    #[test]
+    fn what_is_said_of_a_number_is_added_by_bytes() {
+        let own = made(&[], &[1, 4, 4, 1, 4], &[1, 255, 1, 255, 2, 3, 4, 5], 8);
+        assert_eq!(own[HEADER..], [1, 255, 1, 255, 3, 3, 6, 8]);
+    }
+}

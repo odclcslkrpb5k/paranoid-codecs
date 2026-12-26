@@ -43,8 +43,8 @@ paranoid-heic::conformance 3
 paranoid-heic::decode 10
 paranoid-heic::layers 9
 paranoid-heic::meter 1
-paranoid-jxl 8
-paranoid-jxl::conformance 6
+paranoid-jxl 11
+paranoid-jxl::conformance 14
 paranoid-jxl::decode 11
 paranoid-jxl::memory 2
 paranoid-jxl::meter 1

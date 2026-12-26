@@ -183,7 +183,9 @@ impl Film {
 
     /// Gives all of a picture at once, with inks of their own mixed in.
     fn show(&self, mut layers: Layers, work: &mut Work, out: &mut dyn Out) -> Result<(), Error> {
-        draw::spots(&mut layers, &self.image, work)?;
+        if !layers.inked {
+            draw::spots(&mut layers.colours, &layers.extras, &self.image, work)?;
+        }
         out.begin(layers.size())?;
         out.put(0, &layers, work)
     }

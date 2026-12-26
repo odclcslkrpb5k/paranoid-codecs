@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks every number of crates/jxl/src/tables.rs against libjxl's own source:
+"""Checks every number of crates/jxl/src/tables.rs, and the colours of a palette in modular.rs, against libjxl's own source:
     python3 -I tools/reference/jxl-tables.py LIBJXL        (a checkout at 191cf7e134add38459a460624ddb5fe7a16a176c)
 """
 import re
@@ -55,6 +55,9 @@ one, x, one, y, one, b, rest = numbers(theirs("quantizer.h", r"kDefaultQuantBias
 same("LEAN", named("LEAN"), [single(one - x), single(one - y), single(one - b), rest])
 near = re.findall(r"F16\(1\.1 \* ([\d.]+)f, &gab_x", open(LIB + "loop_filter.cc").read())
 same("BREAD", named("BREAD_NEXT") + named("BREAD_ACROSS"), [single(1.1 * single(float(v))) for v in near])
+
+ours_deltas = re.search(r"const DELTAS: [^=]*= (.*?);\n", open("crates/jxl/src/modular.rs").read(), re.S).group(1)
+same("DELTAS", numbers(ours_deltas), numbers(theirs("modular/transform/palette.h", r"kDeltaPalette = \{", r"\};")))
 
 # What each table of steps is made of, in the order of the format's numbers for them.
 KINDS = """DCT IDENTITY DCT2X2 DCT4X4 DCT16X16 DCT32X32 DCT8X16 DCT8X32 DCT16X32 DCT4X8 AFV0 DCT64X64 DCT32X64 DCT128X128

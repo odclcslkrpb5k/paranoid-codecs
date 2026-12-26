@@ -133,7 +133,27 @@ pub(crate) fn from_stored(
     let curve = Curve::new(&image.colour, image.intensity);
     let each = if curve.is_none() { MADE_WORK } else { MADE_WORK.saturating_add(CURVE_WORK) };
     work.spend(pixels.saturating_mul(each))?;
-    from_xyb(planes, image, curve)
+    from_xyb(planes, image, curve).map(|_bright| ())
+}
+
+/// Makes a frame's X, Y and B those of the file, with what `inks` does to them as light on the way.
+pub(crate) fn from_stored_with(
+    planes: &mut [Plane; 3],
+    image: &Header,
+    work: &mut Work,
+    inks: impl FnOnce(&mut [Plane; 3], &mut Work) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let [first, ..] = &*planes;
+    let pixels = long(first.data.len());
+    work.spend(pixels.saturating_mul(MADE_WORK.saturating_add(CURVE_WORK)))?;
+    let bright = from_xyb(planes, image, None)?;
+    inks(planes, work)?;
+    let Some(curve) = Curve::new(&image.colour, image.intensity) else { return Ok(()) };
+    let [a, b, c] = planes;
+    for ((a, b), c) in a.data.iter_mut().zip(&mut b.data).zip(&mut c.data) {
+        [*a, *b, *c] = curve.store([*a, *b, *c], bright);
+    }
+    Ok(())
 }
 
 /// Cb, Y and Cr, as JPEG has them, to red, green and blue.
@@ -147,8 +167,12 @@ fn from_ycbcr(planes: &mut [Plane; 3]) {
     }
 }
 
-/// X, Y and B to the file's own colours.
-fn from_xyb(planes: &mut [Plane; 3], image: &Header, curve: Option<Curve>) -> Result<(), Error> {
+/// X, Y and B to the file's own colours. Says how much each of red, green and blue is of how bright it is.
+fn from_xyb(
+    planes: &mut [Plane; 3],
+    image: &Header,
+    curve: Option<Curve>,
+) -> Result<[f32; 3], Error> {
     let c = &image.colour;
     let grey = c.space == 1;
     let [a, b, d, e, f, g, h, i, j] = image.opsin.map(f64::from);
@@ -173,7 +197,7 @@ fn from_xyb(planes: &mut [Plane; 3], image: &Header, curve: Option<Curve>) -> Re
         Some(Curve::Srgb) => mixed(planes, image.bias, m, |own| own.map(srgb)),
         Some(curve) => mixed(planes, image.bias, m, |own| curve.store(own, bright)),
     }
-    Ok(())
+    Ok(bright)
 }
 
 /// Light as sRGB stores it: libjxl's curve, a fraction of two polynomials of its root. It is within 2e-7 of the

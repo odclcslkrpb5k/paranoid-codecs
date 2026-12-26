@@ -25,6 +25,8 @@ const NOISE_WORK: u64 = 40;
 pub(crate) struct Layers {
     pub(crate) colours: [Plane; 3],
     pub(crate) extras: Vec<Plane>,
+    /// Whether inks of their own are mixed in already.
+    pub(crate) inked: bool,
 }
 
 impl Layers {
@@ -40,6 +42,7 @@ impl Layers {
         let mut own = Self {
             colours: [Plane::new(w, h)?, Plane::new(w, h)?, Plane::new(w, h)?],
             extras: Vec::new(),
+            inked: false,
         };
         for _ in 0..extras {
             push(&mut own.extras, Plane::new(w, h)?)?;
@@ -465,12 +468,28 @@ pub(crate) fn compose(
     Ok(to)
 }
 
+/// Whether inks of their own go into a frame's colours while those are light: as in libjxl that is so if they are stored as XYB
+/// and the frame is all there is to see. Else they go into the colours as the file has them.
+pub(crate) fn are_spots_light(frame: &Frame, image: &Header) -> bool {
+    image.xyb
+        && image.extras.iter().any(|e| matches!(e.ink, Ink::Spot(_)))
+        && frame.is_shown()
+        && !frame.is_kept()
+        && !frame.partial
+        && frame.blends.iter().all(|b| b.mode == 0)
+}
+
 /// Inks of their own, mixed into the colours.
-pub(crate) fn spots(layers: &mut Layers, image: &Header, work: &mut Work) -> Result<(), Error> {
-    for (extra, ink) in image.extras.iter().zip(&layers.extras) {
+pub(crate) fn spots(
+    colours: &mut [Plane; 3],
+    extras: &[Plane],
+    image: &Header,
+    work: &mut Work,
+) -> Result<(), Error> {
+    for (extra, ink) in image.extras.iter().zip(extras) {
         let Ink::Spot([red, green, blue, much]) = extra.ink else { continue };
         work.spend(long(ink.data.len()).saturating_mul(3 * MIX_WORK))?;
-        for (plane, colour) in layers.colours.iter_mut().zip([red, green, blue]) {
+        for (plane, colour) in colours.iter_mut().zip([red, green, blue]) {
             for (slot, v) in plane.data.iter_mut().zip(&ink.data) {
                 let mix = much * v;
                 *slot = mix * colour + (1.0 - mix) * *slot;

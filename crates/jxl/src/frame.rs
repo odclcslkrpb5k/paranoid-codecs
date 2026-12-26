@@ -132,7 +132,7 @@ fn means(
     read_lows(parts, f, &grid, &mut own, missing)?;
     let mut lossy = own.lossy.ok_or(NO_FREQUENCIES)?;
     finish_lows(&mut lossy, f, kept, &mut parts.work)?;
-    let mut layers = Layers { colours: lossy.means, extras: Vec::new() };
+    let mut layers = Layers { colours: lossy.means, ..Layers::default() };
     let work = &mut parts.work;
     whole_colours(
         &mut layers.colours,
@@ -268,7 +268,7 @@ pub(crate) fn from_lows(
     }
     colour::from_stored(&mut planes, false, image, work)?;
     // (What is not there of an extra channel hides nothing, and is no ink.)
-    let mut layers = Layers { colours: planes, extras: Vec::new() };
+    let mut layers = Layers { colours: planes, ..Layers::default() };
     for extra in &image.extras {
         let much = if matches!(extra.ink, Ink::Spot(_)) { 0.0 } else { 1.0 };
         let count = whole.0.saturating_mul(whole.1);
@@ -805,6 +805,14 @@ fn shape(
         let Some(own) = own else { return Ok(None) };
         layers = own;
     }
-    colour::from_stored(&mut layers.colours, f.ycbcr, image, work)?;
+    if draw::are_spots_light(f, image) {
+        let extras = &layers.extras;
+        colour::from_stored_with(&mut layers.colours, image, work, |colours, work| {
+            draw::spots(colours, extras, image, work)
+        })?;
+        layers.inked = true;
+    } else {
+        colour::from_stored(&mut layers.colours, f.ycbcr, image, work)?;
+    }
     Ok(Some(layers))
 }
