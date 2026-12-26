@@ -105,6 +105,10 @@ brotli_words_not_counted|tests|a_word_of_the_dictionary_is_shaped_as_its_number_
 brotli_any_window|tests|every_size_of_window_is_read_and_a_large_one_refused
 film_not_yet_unsaid|tests|it_can_be_asked_before_it_is_whole
 film_pieces_not_joined|tests|pieces_joined_are_one_film
+film_edit_ignored|tests|edits_say_when_a_track_begins_and_ends
+film_moments_not_grouped|tests|sound_that_is_not_packed_is_given_in_chunks
+film_fragment_pushed_late|tests|a_fragment_that_goes_back_keeps_its_time
+film_run_of_any_number|tests|a_run_of_any_number_is_no_larger_than_allowed
 film_past_the_end|tests|a_film_cut_off_anywhere_keeps_what_is_whole
 film_index_unbounded|tests|the_index_is_no_larger_than_allowed
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
@@ -166,6 +170,7 @@ av1_apart_codes_lost|tests|FAIL .* paranoid-av1::threads films_are_the_same
 av1_needed_frame_let_go|tests|FAIL .* paranoid-av1::conformance [a-z]
 av1_unsound_unsaid|tests|FAIL .* what_comes_after_a_loss_is_not_sound
 av1_vectors_of_ten_bits_low|tests|FAIL .* paranoid-av1::conformance [a-z]
+av1_refused_uncounted|tests|a_sample_too_dear_to_read_counts_all_the_same
 av1_last_of_use_let_go|tests|FAIL .* what_a_picture_needs_is_said_before
 av1_samples_past_16_bits|tests|FAIL .*::there_is_room_for_filtered_samples
 av1_filter_strips_shifted|tests|FAIL .* paranoid-av1::threads threads_change_nothing_but_time

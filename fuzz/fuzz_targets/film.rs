@@ -1,5 +1,6 @@
 //! Where the parts of a film lie, of any bytes. Never a panic, and never without an end: each range that is wanted lies in
-//! the file and has something in it. However much is given at once, the film is the same; and samples lie in the file.
+//! the file and has something in it. However much is given at once, the film is the same; and what is shown when a sample
+//! is shown is shown at that time.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -27,11 +28,20 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(film.tracks(), same.tracks());
     for track in 0..film.tracks().len() {
         assert_eq!(film.count(track), same.count(track));
-        for number in 0..film.count(track) {
-            let own = film.sample(track, number).unwrap();
-            assert_eq!(Some(own), same.sample(track, number));
-            assert!(own.at + u64::from(own.size) <= data.len() as u64);
-            assert!(matches!(film.at(track, own.shown), Shown::Sample(_)));
+        // (A table can say that there are four thousand million.)
+        let last = film.count(track).saturating_sub(100);
+        for number in (0..film.count(track).min(100)).chain(last..film.count(track)) {
+            let own = film.sample(track, number);
+            assert_eq!(own, same.sample(track, number));
+            let Some(own) = own else { continue };
+            assert!(own.until.is_none_or(|until| until > own.shown));
+            assert!(film.begin(track, number).is_none_or(|begins| begins <= number));
+            if data.starts_with(b"DKIF") {
+                assert!(own.at + u64::from(own.size) <= data.len() as u64);
+            }
+            if let Shown::Sample(shown) = film.at(track, own.shown) {
+                assert!(film.sample(track, shown).unwrap().shown <= own.shown);
+            }
         }
     }
 });

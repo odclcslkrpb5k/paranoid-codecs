@@ -35,7 +35,10 @@
 //! # }
 //! ```
 
+mod boxes;
 mod ivf;
+mod mp4;
+mod tables;
 
 use std::fmt;
 use std::ops::Range;
@@ -109,16 +112,107 @@ pub struct Track {
     pub size: (u32, u32),
     /// A second is so many units of time, over so many: `(24000, 1001)` for 24000 / 1001 a second. Neither is 0.
     pub second: (u32, u32),
+    /// The number the file gives it.
+    pub id: u32,
+    /// Three letters of ISO 639-2, where the file says: `und` if it says that it does not know.
+    pub language: Option<[u8; 3]>,
+    /// Whether it is one of those meant to be shown when nobody chooses.
+    pub is_default: bool,
+    /// How wide a pixel is, and how high: `(1, 1)` where the file does not say. Neither is 0.
+    pub pixel: (u32, u32),
+    /// The part of each picture that is meant to be seen, before it is turned; `None` for all of it.
+    pub crop: Option<Crop>,
+    /// Quarter turns clockwise, 0 to 3, that show a picture upright; and whether it is mirrored from left to right first.
+    pub turn: u8,
+    pub is_mirrored: bool,
+    pub colour: Option<Colour>,
+    pub sound: Option<Sound>,
+    /// When it begins, and when it ends if the file says: samples or parts of them that are shown outside of this are
+    /// there to decode others, and not to be seen or heard.
+    pub starts: i64,
+    pub ends: Option<i64>,
+    /// Whether the file cuts it into parts, of which only where the first one begins was kept to: times past it are not as
+    /// the file means them.
+    pub is_edited: bool,
+    setup: Vec<u8>,
+}
+
+impl Track {
+    fn new(kind: Kind, codec: [u8; 4], size: (u32, u32), second: (u32, u32)) -> Self {
+        Self {
+            kind,
+            codec,
+            size,
+            second,
+            id: 0,
+            language: None,
+            is_default: true,
+            pixel: (1, 1),
+            crop: None,
+            turn: 0,
+            is_mirrored: false,
+            colour: None,
+            sound: None,
+            starts: 0,
+            ends: None,
+            is_edited: false,
+            setup: Vec::new(),
+        }
+    }
+
+    /// What the file holds to set the codec up with, by the name it has there: `av1C`, `avcC`, `hvcC`, `vpcC`, `esds`,
+    /// `dOps`. MOV may have it in a box called `wave`, which is looked into.
+    #[must_use]
+    pub fn setup(&self, name: [u8; 4]) -> Option<&[u8]> {
+        let all = boxes::Span { from: 0, to: self.setup.len() };
+        let own = boxes::first(&self.setup, all, name).or_else(|| {
+            boxes::first(&self.setup, boxes::first(&self.setup, all, *b"wave")?, name)
+        })?;
+        Some(own.of(&self.setup))
+    }
+}
+
+/// A part of a picture, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "a rectangle has no more")]
+pub struct Crop {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// What colours are, by the numbers of ISO/IEC 23091-2, as the file has them; a codec's own headers may contradict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Colour {
+    pub primaries: u16,
+    pub transfer: u16,
+    pub matrix: u16,
+    /// Whether samples use all of their range; `None` where it is not said.
+    pub is_full: Option<bool>,
+}
+
+/// What sound is, as the file has it; a codec's own headers may contradict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Sound {
+    pub channels: u32,
+    /// Samples a second.
+    pub rate: u32,
 }
 
 /// What is decoded at once: a picture, or some sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Sample {
-    /// Where it begins in the file, and its bytes: all lie within the length that [`Reader::new`] was told.
+    /// Where it begins in the file, and its bytes. In an MP4 that is cut off, or says what is not so, it may lie past the
+    /// file's end.
     pub at: u64,
     pub size: u32,
-    /// When it is shown, in the track's units.
+    /// Which description it goes by: 0 is the one that [`Track`] tells of. Others are not told yet.
+    pub form: usize,
+    /// When it is shown, in the track's units. Below 0 it is not: it is there to decode others.
     pub shown: i64,
     /// Until when: `None` where that is not known, as of the last one that was read.
     pub until: Option<i64>,
@@ -142,7 +236,16 @@ pub enum Shown {
 pub struct Film {
     tracks: Vec<Track>,
     whole: bool,
-    frames: ivf::Frames,
+    source: Source,
+}
+
+/// What samples are found in.
+#[derive(Debug, Default)]
+enum Source {
+    #[default]
+    None,
+    Ivf(ivf::Frames),
+    Mp4(mp4::Mp4),
 }
 
 impl Film {
@@ -161,24 +264,47 @@ impl Film {
     /// How many samples of a track are known.
     #[must_use]
     pub fn count(&self, track: usize) -> usize {
-        if track < self.tracks.len() { self.frames.count() } else { 0 }
+        match &self.source {
+            Source::Ivf(own) if track == 0 => own.count(),
+            Source::Mp4(own) => own.count(track),
+            Source::None | Source::Ivf(_) => 0,
+        }
     }
 
     /// The sample of this number, in the order of decoding.
     #[must_use]
     pub fn sample(&self, track: usize, number: usize) -> Option<Sample> {
-        self.tracks.get(track).and_then(|_| self.frames.sample(number))
+        match &self.source {
+            Source::Ivf(own) if track == 0 => own.sample(number),
+            Source::Mp4(own) => own.sample(track, number, self.whole),
+            Source::None | Source::Ivf(_) => None,
+        }
     }
 
-    /// The sample that is shown at this time: the last one that begins by then. (Past the end, that is the last.)
+    /// The last sample up to this one that decoding can begin with: `None` where there is none, or the file does not say.
+    #[must_use]
+    pub fn begin(&self, track: usize, number: usize) -> Option<usize> {
+        match &self.source {
+            Source::Mp4(own) => own.begin(track, number),
+            Source::None | Source::Ivf(_) => None,
+        }
+    }
+
+    /// How many tracks there are besides, that made no sense or were too many.
+    #[must_use]
+    pub fn skipped(&self) -> usize {
+        if let Source::Mp4(own) = &self.source { own.skipped } else { 0 }
+    }
+
+    /// The sample that is shown at this time: the last one that begins by then. (Past the end, that is the last.) Samples
+    /// that a table puts further out of order than a thousand may be missed for another that is near.
     #[must_use]
     pub fn at(&self, track: usize, time: i64) -> Shown {
-        if track < self.tracks.len() {
-            self.frames.at(time, self.whole)
-        } else if self.tracks.is_empty() && !self.whole {
-            Shown::NotYet
-        } else {
-            Shown::Nothing
+        match &self.source {
+            _ if self.tracks.is_empty() && !self.whole => Shown::NotYet,
+            Source::Ivf(own) if track == 0 => own.at(time, self.whole),
+            Source::Mp4(own) => own.at(track, time, self.whole),
+            Source::None | Source::Ivf(_) => Shown::Nothing,
         }
     }
 }
@@ -205,7 +331,7 @@ impl Reader {
     /// Which bytes of the file it wants next: never none, and none past the file's end. `None` if it is done.
     #[must_use]
     pub fn wants(&self) -> Option<Range<u64>> {
-        (!self.film.whole).then(|| self.wants.clone())
+        (!self.film.whole).then_some(self.wants.clone())
     }
 
     /// What is known so far.
@@ -231,24 +357,31 @@ impl Reader {
 
     fn read(&mut self, bytes: &[u8]) -> Result<(), Error> {
         let from = self.wants.start;
-        let mut rest = bytes;
-        if self.film.tracks.is_empty() {
-            let (track, after) = ivf::header(bytes)?;
-            self.film.tracks.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
-            self.film.tracks.push(track);
-            rest = after;
+        if matches!(self.film.source, Source::None) {
+            self.film.source = if mp4::is_one(bytes) {
+                Source::Mp4(mp4::Mp4::default())
+            } else {
+                Source::Ivf(ivf::Frames::default())
+            };
         }
-        let begins = from.saturating_add(distance(bytes, rest));
-        let next = self.film.frames.read((begins, rest), self.length, self.limits.index)?;
-        if next >= self.length {
+        let next = match &mut self.film.source {
+            Source::None => None,
+            Source::Ivf(own) => {
+                own.read((from, bytes), self.length, self.limits.index, &mut self.film.tracks)?
+            }
+            Source::Mp4(own) => {
+                own.read((from, bytes), self.length, self.limits, &mut self.film.tracks)?
+            }
+        };
+        let Some((at, size)) = next else {
             self.film.whole = true;
             return Ok(());
-        }
+        };
         // Fewer than were wanted: there are no more, whatever length was told.
-        if next == from {
+        if distance(bytes, &[]) < self.wants.end.saturating_sub(from) {
             return Err(Error::Truncated);
         }
-        self.want(next, ivf::FRAME);
+        self.want(at, size);
         Ok(())
     }
 

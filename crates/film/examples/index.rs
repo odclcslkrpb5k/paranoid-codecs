@@ -1,5 +1,6 @@
 //! Prints what a film's file holds, how many reads its index took, and which samples are shown at some times.
 //!     index FILM [TIME...]
+//!     index FILM samples         each: track, place, size, when shown, whether decoding can begin there
 #![expect(
     clippy::print_stdout,
     clippy::disallowed_methods,
@@ -26,16 +27,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let film = reader.film();
     for (number, track) in film.tracks().iter().enumerate() {
         println!(
-            "{number}: {} {track:?}, {} samples",
+            "{number}: {:?} {}, {} samples, {} units in {} s; from {} to {:?}{}",
+            track.kind,
             track.codec.escape_ascii(),
-            film.count(number)
+            film.count(number),
+            track.second.0,
+            track.second.1,
+            track.starts,
+            track.ends,
+            if track.is_edited { "; in parts" } else { "" },
+        );
+        println!(
+            "   {:?}, pixels {:?}, crop {:?}, turn {} {}, {:?}, {:?}, {:?}",
+            track.size,
+            track.pixel,
+            track.crop,
+            track.turn,
+            track.is_mirrored,
+            track.colour,
+            track.sound,
+            track.language.map(|own| own.escape_ascii().to_string()),
         );
         println!(
             "   last: {:?}",
             film.count(number).checked_sub(1).and_then(|n| film.sample(number, n))
         );
     }
-    for time in args {
+    let times: Vec<_> = args.collect();
+    if times.first().is_some_and(|own| own == "samples") {
+        for track in 0..film.tracks().len() {
+            for own in (0..film.count(track)).filter_map(|number| film.sample(track, number)) {
+                println!("{track},{},{},{},{:?}", own.at, own.size, own.shown, own.begins);
+            }
+        }
+        return Ok(());
+    }
+    for time in times {
         println!("at {time}: {:?}", film.at(0, time.parse()?));
     }
     Ok(())

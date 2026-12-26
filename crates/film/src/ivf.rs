@@ -1,6 +1,6 @@
 //! IVF, the plain file that AV1, VP9 and VP8 are tested with: a header of 32 bytes, and 12 before each frame.
 
-use crate::{Error, Kind, Sample, Shown, Track};
+use crate::{Error, Kind, Sample, Shown, Track, distance};
 
 /// The header's length, as it is always written.
 const HEADER: usize = 32;
@@ -35,7 +35,7 @@ pub(crate) fn header(bytes: &[u8]) -> Result<(Track, &[u8]), Error> {
     if second.0 == 0 || second.1 == 0 {
         return Err(Error::Invalid("time that does not pass"));
     }
-    Ok((Track { kind: Kind::Picture, codec, size, second }, rest))
+    Ok((Track::new(Kind::Picture, codec, size, second), rest))
 }
 
 /// Where each frame's bytes begin, and when it is shown. Times never go back in this list.
@@ -62,7 +62,10 @@ impl Frames {
         let header = u64::try_from(FRAME).unwrap_or(0);
         let end = next.map_or(self.end, |own| own.0.saturating_sub(header));
         let size = u32::try_from(end.saturating_sub(at)).unwrap_or(u32::MAX);
-        Some(Sample { at, size, shown, until: next.map(|own| own.1), begins: None })
+        // (Of those shown at one time each is shown until the next time there is.)
+        let later = self.all.partition_point(|own| own.1 <= shown);
+        let until = self.all.get(later).map(|own| own.1);
+        Some(Sample { at, size, form: 0, shown, until, begins: None })
     }
 
     pub(crate) fn at(&self, time: i64, whole: bool) -> Shown {
@@ -74,16 +77,23 @@ impl Frames {
         later.checked_sub(1).map_or(Shown::Nothing, Shown::Sample)
     }
 
-    /// Reads the headers of frames that lie in `bytes`, which are those from `from` on, and says where the next begins. A
-    /// frame that goes past the file's `length` is none.
+    /// Reads the headers of frames that lie in `bytes`, which are those from `from` on: where the next lies, and how long it is;
+    /// or `None` if there are no more. A frame that goes past the file's `length` is none.
     pub(crate) fn read(
         &mut self,
         (from, bytes): (u64, &[u8]),
         length: u64,
         most: usize,
-    ) -> Result<u64, Error> {
-        let mut at = from;
+        tracks: &mut Vec<Track>,
+    ) -> Result<Option<(u64, usize)>, Error> {
         let mut rest = bytes;
+        if tracks.is_empty() {
+            let (track, after) = header(bytes)?;
+            tracks.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
+            tracks.push(track);
+            rest = after;
+        }
+        let mut at = from.saturating_add(distance(bytes, rest));
         while let Some((header, after)) = rest.split_first_chunk::<FRAME>() {
             let (size, time) = header.split_first_chunk::<4>().unwrap_or((&[0; 4], &[]));
             let size = u32::from_le_bytes(*size);
@@ -104,7 +114,7 @@ impl Frames {
         if left > 0 && left < u64::try_from(FRAME).unwrap_or(0) {
             return Err(Error::Truncated);
         }
-        Ok(at)
+        Ok((left > 0).then_some((at, FRAME)))
     }
 
     /// When the next frame is shown, whose header says `time`. Films are joined from pieces that each begin at 0: where time

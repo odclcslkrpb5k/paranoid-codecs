@@ -53,7 +53,7 @@ paranoid-jxl::meter 1
 paranoid-avif::conformance 5
 paranoid-avif::decode 17
 paranoid-avif::meter 1
-paranoid-av1::conformance 12
+paranoid-av1::conformance 13
 paranoid-av1::decode 19
 paranoid-av1::meter 1
 paranoid-hevc::conformance 2
@@ -107,6 +107,7 @@ paranoid-lzw::lzw 12
 paranoid-brotli::brotli 22
 paranoid-brotli::meter 1
 paranoid-film::ivf 7
+paranoid-film::mp4 16
 paranoid-pixels::light 5
 paranoid-pixels::pyramid 9
 paranoid-png::conformance 4

@@ -299,6 +299,21 @@ plant_film_pieces_not_joined() {
   # Only the frame that goes back is moved, and none after it.
   sed -i 's/^            self\.piece = shown\.saturating_sub(time);$//' crates/film/src/ivf.rs
 }
+plant_film_edit_ignored() {
+  # Sound and picture begin where their tables do, and not where the film says.
+  sed -i 's/^    late\.saturating_sub(from)$/    late.saturating_sub(from.min(0))/' crates/film/src/mp4.rs
+}
+plant_film_moments_not_grouped() {
+  # Each moment of sound is a sample: millions of them.
+  sed -i 's/^        if !are_moments || self\.shifts\.is_some() {$/        if are_moments || self.shifts.is_some() {/' crates/film/src/tables.rs
+}
+plant_film_fragment_pushed_late() {
+  # A fragment that begins before the last one ended is moved after it, and with it all that follow.
+  sed -i 's/^                own\.clock = time;$/                own.clock = time.max(own.ends);/' crates/film/src/mp4.rs
+}
+plant_film_run_of_any_number() {
+  sed -i 's/^        if count > room {$/        if count > room.max(1 << 33) {/' crates/film/src/mp4.rs
+}
 plant_film_past_the_end() {
   # A frame that the file does not hold to its end is one like the others.
   sed -i 's/^            if ends > length {$/            if begins > length {/' crates/film/src/ivf.rs
@@ -558,6 +573,10 @@ plant_av1_next_picture_instead() {
 plant_av1_needed_frame_let_go() {
   # Where there is little room, a frame is let go of just before the one that needs it.
   sed -i 's/is_some_and(|own| \*own >= number);/is_some_and(|own| *own > number);/' crates/av1/src/run.rs
+}
+plant_av1_refused_uncounted() {
+  # The numbers of all samples after it are one less than the caller's.
+  sed -i 's/^        let paid = spend(&mut self\.work, self\.limits, bytes(data));$/        let paid = Ok::<(), Error>(spend(\&mut self.work, self.limits, bytes(data))?);/' crates/av1/src/run.rs
 }
 plant_av1_last_of_use_let_go() {
   # For room elsewhere what was of use last goes first.

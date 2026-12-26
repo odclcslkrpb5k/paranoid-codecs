@@ -148,6 +148,8 @@ fn pieces_joined_are_one_film() {
     // No time is past the last there is.
     assert_eq!(times(&[5, u64::MAX, 0, 1]), [5, i64::MAX, i64::MAX, i64::MAX]);
     let (reader, ..) = read(&ivf(&[(1, 5), (1, 5), (1, 6)]), 0, Limits::default());
+    let until: Vec<_> = all(reader.film()).iter().map(|own| own.until).collect();
+    assert_eq!(until, [Some(6), Some(6), None]);
     assert_eq!([4, 5].map(|time| reader.film().at(0, time)), [Shown::Nothing, Shown::Sample(1)]);
 }
 

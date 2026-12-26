@@ -64,8 +64,9 @@
 #   what Codes::room tried, and Output::grow by what it tried. The addition is that of enumerate, over 256 entries.
 #   Found and eliminated on the way: a Vec::with_capacity and three collects.
 #
-# Reviewed 2026-12-26, film: Reader::read pushes the one track after a try_reserve for one; Frames::add pushes only where there is room,
-#   which it tried to reserve.
+# Reviewed 2026-12-26, film: tracks and what is known of their samples are pushed after a try_reserve for one each; Frames::add pushes only
+#   where there is room, which it tried to reserve; Own::run pushes as many as it tried to reserve room for, and Runs::new and Sizes::new
+#   no more marks than that.
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::lines::Strip>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::mend::Part>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <paranoid_av1::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -203,6 +204,10 @@ paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::dwa::Rule>>::grow_one -> all
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::head::Channel>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::head::Part>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::Track>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::mp4::Own>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-film: <paranoid_film::mp4::Own>::run -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: <paranoid_film::tables::Runs>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: <paranoid_film::tables::Sizes>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-font: <alloc::raw_vec::RawVec<([u8; 4], paranoid_font::truetype::Span)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-font: <alloc::raw_vec::RawVec<(paranoid_font::truetype::CmapKind, paranoid_font::truetype::Span)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-font: <alloc::raw_vec::RawVec<(u16, paranoid_font::cff::Stack)>>::grow_one -> alloc::raw_vec::handle_error
