@@ -318,22 +318,47 @@ impl Info {
     }
 }
 
-fn put_pixel<T: Copy>(out: &mut [T], colours: [T; 3], alpha: T) {
-    let [_, green, _] = colours;
+/// A row of pixels of `count` samples each, that `give` makes of what is stored: three colours and alpha.
+fn each<T: Copy>(
+    out: &mut [T],
+    count: usize,
+    ([red, green, blue], alpha): ([&[i32]; 3], &[i32]),
+    give: impl Fn([i32; 3], i32) -> ([T; 3], T),
+) {
+    let stored = red.iter().zip(green).zip(blue.iter().zip(alpha));
+    for (out, ((&red, &green), (&blue, &alpha))) in out.chunks_exact_mut(count.max(1)).zip(stored) {
+        let (colours, alpha) = give([red, green, blue], alpha);
+        put_pixel(out, colours, alpha);
+    }
+}
+
+fn put_pixel<T: Copy>(out: &mut [T], [red, green, blue]: [T; 3], alpha: T) {
     match out {
         [grey] => *grey = green,
         [grey, last] => (*grey, *last) = (green, alpha),
-        [own @ .., last] if own.len() == 3 => {
-            *last = alpha;
-            own.iter_mut().zip(colours).for_each(|(slot, v)| *slot = v);
-        }
-        own => own.iter_mut().zip(colours).for_each(|(slot, v)| *slot = v),
+        [r, g, b] => (*r, *g, *b) = (red, green, blue),
+        [r, g, b, last] => (*r, *g, *b, *last) = (red, green, blue, alpha),
+        _ => {}
+    }
+}
+
+/// [`each`] of what needs no more than to be made bytes. Of three colours, as nearly all pictures have them, a compiler can
+/// make vectors.
+fn put_bytes(out: &mut [u8], count: usize, stored: [&[i32]; 3], alpha: &[i32]) {
+    if count != 3 {
+        return each(out, count, (stored, alpha), |own, alpha| (own.map(byte), byte(alpha)));
+    }
+    let [red, green, blue] = stored;
+    let own = red.iter().zip(green).zip(blue);
+    for (out, ((&red, &green), &blue)) in out.as_chunks_mut::<3>().0.iter_mut().zip(own) {
+        *out = [byte(red), byte(green), byte(blue)];
     }
 }
 
 /// A byte of what has [`ONE`] for all there is.
 fn byte(v: i32) -> u8 {
-    let v = v.saturating_add(1 << (BITS - 1)).wrapping_shr(BITS);
+    // (There is never more than some three times all there is, so that nothing goes round.)
+    let v = v.wrapping_add(1 << (BITS - 1)).wrapping_shr(BITS);
     u8::try_from(v.clamp(0, 255)).unwrap_or(u8::MAX)
 }
 
@@ -419,12 +444,14 @@ impl Found {
         let channels = self.channels()?;
         let samples = match look {
             None => self.samples(channels, meter, PIXEL_WORK, |stored, alpha, out| {
-                put_pixel(out, stored.map(byte), byte(alpha));
+                put_bytes(out, channels.count(), stored, alpha);
             })?,
             Some(look) => {
                 let (lamp, shade) = (Lamp::new(self.colours)?, Shade::new(look));
                 self.samples(channels, meter, LIGHT_WORK, |stored, alpha, out| {
-                    put_pixel(out, shade.colour(lamp.light(stored)), byte(alpha));
+                    each(out, channels.count(), (stored, alpha), |stored, alpha| {
+                        (shade.colour(lamp.light(stored)), byte(alpha))
+                    });
                 })?
             }
         };
@@ -441,7 +468,9 @@ impl Found {
         let lamp = Lamp::new(self.colours)?;
         let channels = self.channels()?;
         let samples = self.samples(channels, meter, LIGHT_WORK, |stored, alpha, out| {
-            put_pixel(out, lamp.light(stored), share(alpha));
+            each(out, channels.count(), (stored, alpha), |stored, alpha| {
+                (lamp.light(stored), share(alpha))
+            });
         })?;
         let light = Light::new(self.size()?, channels, samples).map_err(|_e| Error::OutOfMemory)?;
         Ok((light, self.missing))
@@ -459,13 +488,13 @@ impl Found {
         Size::new(width, height).ok_or(Error::Corrupt("a picture of no pixels"))
     }
 
-    /// Each pixel's samples, as `give` makes them of its colours and its alpha; and then put where they are to be.
+    /// Each pixel's samples, as `give` makes a row of them of its colours and its alpha; and then put where they are to be.
     fn samples<T: Copy + Default + Send>(
         &self,
         channels: Channels,
         meter: &mut Meter<'_>,
         pixel_work: u64,
-        give: impl Fn([i32; 3], i32, &mut [T]) + Sync,
+        give: impl Fn([&[i32]; 3], &[i32], &mut [T]) + Sync,
     ) -> Result<Vec<T>, Error> {
         let pixels = u64::from(self.picture.width).saturating_mul(self.picture.height.into());
         let put_work = if self.put.is_nothing() { 0 } else { PUT_WORK };
@@ -499,7 +528,7 @@ impl Found {
         first: usize,
         out: &mut [T],
         each: usize,
-        give: impl Fn([i32; 3], i32, &mut [T]),
+        give: impl Fn([&[i32]; 3], &[i32], &mut [T]),
     ) -> Result<(), Error> {
         let mut rows = Rows::new(&self.picture, self.colours)?;
         let (width, height) = rows.size();
@@ -516,17 +545,19 @@ impl Found {
                 let near = |v: usize, all: usize, own: usize| {
                     if all == own { v } else { v.saturating_mul(own).checked_div(all).unwrap_or(0) }
                 };
-                let row = alpha.row(near(y, height, high));
+                let [_, row, _] = alpha.row(near(y, height, high));
                 for (x, slot) in (0..width).zip(&mut seen) {
-                    let own = row.get(near(x, width, wide)).map_or(ONE, |own| own[1]);
+                    let own = row.get(near(x, width, wide)).copied().unwrap_or(ONE);
                     *slot = own.clamp(0, ONE);
                 }
             }
-            let pixels = out.chunks_exact_mut(each.max(1));
-            for ((&stored, &alpha), out) in rows.row(y).iter().zip(&seen).zip(pixels) {
-                let stored = if self.mixed { stored.map(|v| apart(v, alpha)) } else { stored };
-                give(stored, alpha, out);
+            let own = rows.row(y);
+            if self.mixed {
+                for row in &mut *own {
+                    row.iter_mut().zip(&seen).for_each(|(v, &alpha)| *v = apart(*v, alpha));
+                }
             }
+            give(own.each_ref().map(Vec::as_slice), &seen, out);
         }
         Ok(())
     }

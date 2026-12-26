@@ -201,6 +201,7 @@ dependencies = [
  "jpeg-decoder",
  "paranoid-avif",
  "paranoid-gif",
+ "paranoid-heic",
  "paranoid-jpeg",
  "paranoid-png",
  "paranoid-tiff",

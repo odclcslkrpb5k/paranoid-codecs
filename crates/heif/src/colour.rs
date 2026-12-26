@@ -153,11 +153,13 @@ pub(crate) struct Rows<'p> {
     two: Option<(&'p Layer, &'p Layer)>,
     halved: (bool, bool),
     weights: Weights,
-    /// A row of each of the two colours, one for each pixel.
-    lines: [Vec<i32>; 2],
-    /// A row of red, green and blue, or of grey three times: white is [`WHITE`], and there may be more, or less
-    /// than none.
-    row: Vec<[i32; 3]>,
+    /// A row of light, and one of each of the two colours, one for each pixel.
+    lines: [Vec<i32>; 3],
+    /// Two rows of a colour in one, with room for one more before the first and after the last.
+    both: Vec<i32>,
+    /// A row of red, one of green and one of blue, or three of grey: white is [`WHITE`], and there may be more, or less than
+    /// none.
+    made: [Vec<i32>; 3],
 }
 
 impl<'p> Rows<'p> {
@@ -177,8 +179,9 @@ impl<'p> Rows<'p> {
             two,
             halved,
             weights: Weights::new(colours, picture.format.depth.into()),
-            lines: [many(count, 0)?, many(count, 0)?],
-            row: many(light.width, [0; 3])?,
+            lines: [many(count, 0)?, many(count, 0)?, many(count, 0)?],
+            both: many(two.map_or(0, |(one, _)| one.width).saturating_add(2), 0)?,
+            made: [many(light.width, 0)?, many(light.width, 0)?, many(light.width, 0)?],
         })
     }
 
@@ -186,40 +189,43 @@ impl<'p> Rows<'p> {
         (self.light.width, self.light.height)
     }
 
-    pub(crate) fn row(&mut self, y: usize) -> &[[i32; 3]] {
+    pub(crate) fn row(&mut self, y: usize) -> &mut [Vec<i32>; 3] {
         let Weights { black, middle, light, colours } = self.weights;
-        let own = line(self.light, y).iter();
-        let as_light = |v: u16| i32::from(v).wrapping_sub(black).wrapping_mul(light);
+        let as_light = |out: &mut [i32], plane: &Layer| {
+            for (slot, &v) in out.iter_mut().zip(line(plane, y)) {
+                *slot = i32::from(v).wrapping_sub(black).wrapping_mul(light);
+            }
+        };
+        let [red, green, blue] = &mut self.made;
         match (self.two, colours) {
             (None, _) => {
-                for (slot, &v) in self.row.iter_mut().zip(own) {
-                    *slot = [as_light(v); 3];
-                }
+                as_light(red, self.light);
+                green.iter_mut().zip(&*red).for_each(|(slot, &v)| *slot = v);
+                blue.iter_mut().zip(&*red).for_each(|(slot, &v)| *slot = v);
             }
-            (Some((blue, red)), None) => {
-                let two = line(blue, y).iter().zip(line(red, y));
-                for (slot, (&green, (&blue, &red))) in self.row.iter_mut().zip(own.zip(two)) {
-                    *slot = [red, green, blue].map(as_light);
-                }
+            (Some(two), None) => {
+                as_light(green, self.light);
+                as_light(blue, two.0);
+                as_light(red, two.1);
             }
             (Some((one, two)), Some((first, second))) => {
-                let [ones, twos] = &mut self.lines;
-                spread(one, y, self.halved, ones);
-                spread(two, y, self.halved, twos);
-                let two = ones.iter().zip(&*twos);
-                let ([red, green, blue], [red2, green2, blue2]) = (first, second);
-                let weights = [(red, red2), (green, green2), (blue, blue2)];
-                for (slot, (&v, (&a, &b))) in self.row.iter_mut().zip(own.zip(two)) {
-                    let v = as_light(v);
-                    let (a, b) = (a.wrapping_sub(middle), b.wrapping_sub(middle));
-                    let made = |(first, second): (i32, i32)| {
-                        v.wrapping_add(a.wrapping_mul(first)).wrapping_add(b.wrapping_mul(second))
-                    };
-                    *slot = weights.map(made);
+                let [lights, ones, twos] = &mut self.lines;
+                as_light(lights, self.light);
+                spread(one, y, self.halved, (&mut self.both, ones));
+                spread(two, y, self.halved, (&mut self.both, twos));
+                // (A loop for each of the three, with nothing in it but sums: a compiler makes vectors of that.)
+                for ((out, first), second) in [red, green, blue].into_iter().zip(first).zip(second)
+                {
+                    let own = lights.iter().zip(ones.iter().zip(&*twos));
+                    for (slot, (&v, (&a, &b))) in out.iter_mut().zip(own) {
+                        *slot = v
+                            .wrapping_add(a.wrapping_sub(middle).wrapping_mul(first))
+                            .wrapping_add(b.wrapping_sub(middle).wrapping_mul(second));
+                    }
                 }
             }
         }
-        &self.row
+        &mut self.made
     }
 }
 
@@ -232,27 +238,37 @@ fn line(plane: &Layer, y: usize) -> &[u16] {
 
 /// A row of a colour, 16 times what it is, one for each pixel: what is between samples is of the nearest, three
 /// parts, and of the next, one.
-fn spread(plane: &Layer, y: usize, (across, down): (bool, bool), out: &mut [i32]) {
+fn spread(
+    plane: &Layer,
+    y: usize,
+    (across, down): (bool, bool),
+    (both, out): (&mut [i32], &mut [i32]),
+) {
     let (near, next) = match (down, y / 2) {
         (false, _) => (y, y),
         (true, half) if y & 1 == 1 => (half, half.wrapping_add(1)),
         (true, half) => (half, half.saturating_sub(1)),
     };
-    let both = line(plane, near).iter().zip(line(plane, next));
-    let mut both = both.map(|(&a, &b)| i32::from(a).wrapping_mul(3).wrapping_add(b.into()));
+    let two = line(plane, near).iter().zip(line(plane, next));
+    let sum = |(&a, &b): (&u16, &u16)| i32::from(a).wrapping_mul(3).wrapping_add(b.into());
     if !across {
-        out.iter_mut().zip(both).for_each(|(slot, v)| *slot = v.wrapping_mul(4));
+        out.iter_mut().zip(two).for_each(|(slot, own)| *slot = sum(own).wrapping_mul(4));
         return;
     }
-    let mut own = both.next().unwrap_or(0);
-    let mut before = own;
-    for pair in out.chunks_mut(2) {
-        let after = both.next().unwrap_or(own);
+    // Beyond the first and the last there are the same again.
+    let first = two.clone().next().map_or(0, sum);
+    let last = two.clone().next_back().map_or(0, sum);
+    let [before, own @ .., after] = both else { return };
+    (*before, *after) = (first, last);
+    own.iter_mut().zip(two).for_each(|(slot, own)| *slot = sum(own));
+    let (pairs, odd) = out.as_chunks_mut::<2>();
+    let mut own = both.array_windows::<3>();
+    for (pair, [before, own, after]) in pairs.iter_mut().zip(&mut own) {
         let thrice = own.wrapping_mul(3);
-        for (slot, far) in pair.iter_mut().zip([before, after]) {
-            *slot = thrice.wrapping_add(far);
-        }
-        (before, own) = (own, after);
+        *pair = [thrice.wrapping_add(*before), thrice.wrapping_add(*after)];
+    }
+    if let ([slot], Some([before, own, _])) = (odd, own.next()) {
+        *slot = own.wrapping_mul(3).wrapping_add(*before);
     }
 }
 

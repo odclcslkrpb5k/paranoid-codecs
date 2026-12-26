@@ -112,12 +112,31 @@ impl Put {
             y.saturating_mul(stride).saturating_add(x).saturating_mul(each)
         };
         for (y, row) in (0..high).zip(out.chunks_exact_mut(wide.saturating_mul(each).max(1))) {
-            for (x, to) in (0..wide).zip(row.chunks_exact_mut(each.max(1))) {
-                let from = samples.get(place(x, y)..).unwrap_or_default();
-                to.iter_mut().zip(from).for_each(|(slot, &v)| *slot = v);
+            let (first, next) = (place(0, y), place(1, y));
+            match each {
+                _ if next == first.saturating_add(each) => {
+                    let from = samples.get(first..).unwrap_or_default();
+                    row.iter_mut().zip(from).for_each(|(slot, &v)| *slot = v);
+                }
+                1 => line::<1, T>(samples, (first, next), row),
+                2 => line::<2, T>(samples, (first, next), row),
+                3 => line::<3, T>(samples, (first, next), row),
+                _ => line::<4, T>(samples, (first, next), row),
             }
         }
         Ok(out)
+    }
+}
+
+/// Pixels of `N` samples each, from where the first and the next one are, and so on.
+fn line<const N: usize, T: Copy>(samples: &[T], (first, next): (usize, usize), row: &mut [T]) {
+    let (mut at, step) = (first, next.wrapping_sub(first));
+    for to in row.as_chunks_mut::<N>().0 {
+        if let Some(own) = samples.get(at..).and_then(<[T]>::first_chunk::<N>) {
+            *to = *own;
+        }
+        // (Back is as far forward as to go round.)
+        at = at.wrapping_add(step);
     }
 }
 
@@ -155,6 +174,13 @@ mod tests {
                     let (put, fits) = Put::new((5, 4), &said);
                     assert!(fits);
                     let wanted = put.put(&samples, 1).unwrap();
+                    // More samples a pixel go where one does.
+                    for each in 2..=4u8 {
+                        let many = |all: &[u8]| -> Vec<u8> {
+                            all.iter().flat_map(|v| (0..each).map(move |i| v * 5 + i)).collect()
+                        };
+                        assert_eq!(put.put(&many(&samples), each.into()).unwrap(), many(&wanted));
+                    }
                     let mut found = vec![99; wanted.len()];
                     let wide = put.size().0;
                     for (&v, at) in samples.iter().zip(0usize..) {

@@ -10,7 +10,7 @@ use crate::file::{File, IDEN, IOVL};
 use crate::make::Made;
 use crate::{
     Codec, Colours, Error, Format, Found, Info, Layer, Meter, Missing, PIXEL_WORK, PUT_WORK,
-    Picture, Put, Said, colours, many,
+    Picture, Put, Said, colours, each, many,
 };
 
 /// How many pictures may be made of each other, the frame not counted. Each may be as large as the limits allow and is
@@ -134,10 +134,7 @@ impl Canvas {
         };
         for first in (0..high).step_by(BAND) {
             own.rows(first, &mut band, EACH, |stored, alpha, out| {
-                let [red, green, blue] = stored.map(whole);
-                out.iter_mut()
-                    .zip([red, green, blue, whole(alpha)])
-                    .for_each(|(slot, v)| *slot = v);
+                each(out, EACH, (stored, alpha), |own, alpha| (own.map(whole), whole(alpha)));
             })?;
             for (y, row) in (first..high).zip(band.chunks_exact(stride.max(1))) {
                 for (x, pixel) in (0..wide).zip(row.as_chunks::<EACH>().0) {

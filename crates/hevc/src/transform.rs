@@ -14,24 +14,27 @@ const COSINES: [i8; 33] = [
     36, 31, 25, 22, 18, 13, 9, 4, 0,
 ];
 
-/// Each of 32 waves at 32 places (`transMatrix`, 8-318 to 8-321).
-const WAVES: [[i8; 32]; 32] = waves();
+/// Each of 32 waves at the first 16 of 32 places (`transMatrix`, 8-318 to 8-321): at the others it is the same from the end, or
+/// for every other wave less than none by as much.
+const WAVES: [[i16; 16]; 32] = waves();
 
 #[expect(
+    clippy::as_conversions,
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
     reason = "made while it is built"
 )]
-const fn waves() -> [[i8; 32]; 32] {
-    let mut all = [[0; 32]; 32];
+const fn waves() -> [[i16; 16]; 32] {
+    let mut all = [[0; 16]; 32];
     let mut wave = 0;
     while wave < 32 {
         let mut place = 0;
-        while place < 32 {
+        while place < 16 {
             // Of 128 parts of a turn; the second half is as the first from its end, and the second quarter as the first, less.
             let turn = wave * (2 * place + 1) % 128;
             let turn = if turn > 64 { 128 - turn } else { turn };
-            all[wave][place] = if turn > 32 { -COSINES[64 - turn] } else { COSINES[turn] };
+            all[wave][place] =
+                if turn > 32 { -(COSINES[64 - turn] as i16) } else { COSINES[turn] as i16 };
             place += 1;
         }
         wave += 1;
@@ -40,39 +43,71 @@ const fn waves() -> [[i8; 32]; 32] {
 }
 
 /// Waves for light in squares of four (8-316).
-const SMALL: [[i8; 4]; 4] =
+const SMALL: [[i16; 4]; 4] =
     [[29, 55, 74, 84], [74, 74, 0, -74], [84, -29, -74, 55], [55, -84, 74, -29]];
 
-/// Values between are so large at most.
-const MOST_BETWEEN: i32 = 32_767;
+/// What is cut off after the first step.
+const FIRST: u32 = 7;
 
-/// One wave after the other is added to a line of `side` sums.
-#[inline]
-fn add(sums: &mut [i32; 32], side: usize, much: i32, wave: usize, small: bool) {
-    if small {
-        for (sum, &own) in sums.iter_mut().zip(&at(&SMALL, wave)) {
-            *sum = sum.wrapping_add(much.wrapping_mul(own.into()));
+/// The nearest there is of 16 bits, which all values are held to.
+fn short(v: i32) -> i16 {
+    i16::try_from(v.clamp(i16::MIN.into(), i16::MAX.into())).unwrap_or(0)
+}
+
+/// A sum with `bits` cut off.
+fn cut(v: i32, bits: u32) -> i32 {
+    v.wrapping_add(1i32.wrapping_shl(bits.wrapping_sub(1))).wrapping_shr(bits)
+}
+
+/// Sums of waves along a line of twice `H` samples: of those that are the same from the end, and of the others. A line of four
+/// samples of light has waves of another kind, whose sums are in both.
+struct Sums<const H: usize>([i32; H], [i32; H]);
+
+impl<const H: usize> Sums<H> {
+    /// So much of each wave.
+    #[inline]
+    fn of(waves: impl Iterator<Item = i16>, small: bool) -> Self {
+        let mut own = Self([0; H], [0; H]);
+        let apart = 16usize.checked_div(H).unwrap_or(1);
+        for (much, wave) in waves.zip(0usize..32) {
+            if much == 0 {
+                continue;
+            }
+            if small {
+                let row = at(&SMALL, wave);
+                let slots = own.0.iter_mut().chain(&mut own.1);
+                slots.zip(row).for_each(|(sum, v)| *sum = sum.wrapping_add(times(much, v)));
+                continue;
+            }
+            let row = WAVES.get(wave.wrapping_mul(apart)).and_then(|row| row.first_chunk::<H>());
+            let Some(row) = row else { continue };
+            let sums = if wave & 1 == 0 { &mut own.0 } else { &mut own.1 };
+            for (sum, &v) in sums.iter_mut().zip(row) {
+                *sum = sum.wrapping_add(times(much, v));
+            }
         }
-        return;
+        own
     }
-    let apart = 32usize.checked_div(side).unwrap_or(1);
-    let Some(row) = WAVES.get(wave.wrapping_mul(apart)) else { return };
-    // (As long as is known here, so that it is done some at a time.)
-    match side {
-        4 => add_some::<4>(sums, row, much),
-        8 => add_some::<8>(sums, row, much),
-        16 => add_some::<16>(sums, row, much),
-        _ => add_some::<32>(sums, row, much),
+
+    /// Each sample, from both.
+    #[inline]
+    fn put(&self, small: bool, mut give: impl FnMut(usize, i32)) {
+        let Self(even, odd) = self;
+        let last = H.wrapping_mul(2).wrapping_sub(1);
+        for ((&even, &odd), i) in even.iter().zip(odd).zip(0usize..32) {
+            if small {
+                give(i, even);
+                give(i.wrapping_add(H), odd);
+            } else {
+                give(i, even.wrapping_add(odd));
+                give(last.wrapping_sub(i), even.wrapping_sub(odd));
+            }
+        }
     }
 }
 
-#[inline]
-fn add_some<const N: usize>(sums: &mut [i32; 32], row: &[i8; 32], much: i32) {
-    if let (Some(sums), Some(row)) = (sums.first_chunk_mut::<N>(), row.first_chunk::<N>()) {
-        for (sum, &own) in sums.iter_mut().zip(row) {
-            *sum = sum.wrapping_add(much.wrapping_mul(own.into()));
-        }
-    }
+fn times(a: i16, b: i16) -> i32 {
+    i32::from(a).wrapping_mul(b.into())
 }
 
 /// The transform of a square of `side`: what is in it is no further than `far` across and down. `shift` is of its end.
@@ -83,35 +118,48 @@ pub(crate) fn transform(
     shift: u32,
     small: bool,
 ) {
-    // Down, for each column that has something: its samples are kept as a row, which the second step then reads across.
-    let mut turned = [[0i32; 32]; 32];
-    let (cols, rows) = (far_x.min(31).wrapping_add(1), far_y.min(31).wrapping_add(1));
-    for (wave, row) in (0..rows).zip(block.chunks_exact(side)) {
-        for (sums, &much) in turned.iter_mut().zip(row).take(cols) {
-            if much != 0 {
-                add(sums, side, much, wave, small);
-            }
-        }
+    if (far_x, far_y) == (0, 0) && !small {
+        // (The slowest wave is the same everywhere.)
+        let steps = |v: i16| times(v, 64);
+        let level = cut(steps(short(cut(steps(short(at(block, 0))), FIRST))), shift);
+        block.iter_mut().take(side.wrapping_mul(side)).for_each(|slot| *slot = level);
+        return;
     }
-    for sums in turned.iter_mut().take(cols) {
-        for sum in sums.iter_mut().take(side) {
-            *sum = sum
-                .wrapping_add(64)
-                .wrapping_shr(7)
-                .clamp(MOST_BETWEEN.wrapping_neg().wrapping_sub(1), MOST_BETWEEN);
-        }
+    // (As long as is known when it is built, so that it is done some at a time.)
+    match side {
+        4 => both::<4, 2>(block, (far_x, far_y), shift, small),
+        8 => both::<8, 4>(block, (far_x, far_y), shift, small),
+        16 => both::<16, 8>(block, (far_x, far_y), shift, small),
+        _ => both::<32, 16>(block, (far_x, far_y), shift, small),
     }
-    let half = 1i32.wrapping_shl(shift.wrapping_sub(1));
-    for (y, row) in (0..side).zip(block.chunks_exact_mut(side)) {
-        let mut sums = [0i32; 32];
-        for (wave, column) in (0..cols).zip(turned.iter()) {
-            let much = at(column, y);
-            if much != 0 {
-                add(&mut sums, side, much, wave, small);
+}
+
+/// [`transform`] of a square of `N`, twice `H`.
+fn both<const N: usize, const H: usize>(
+    block: &mut Block,
+    (far_x, far_y): (usize, usize),
+    shift: u32,
+    small: bool,
+) {
+    // Down, for each column that has something: its samples are kept as a column, which the second step then reads across.
+    let mut between = [[0i16; N]; N];
+    let cols = far_x.min(N.wrapping_sub(1)).wrapping_add(1);
+    let rows = far_y.min(N.wrapping_sub(1)).wrapping_add(1);
+    for x in 0..cols {
+        let column = block.as_chunks::<N>().0.iter().take(rows);
+        let sums = Sums::<H>::of(column.map(|row| short(at(row, x))), small);
+        sums.put(small, |y, sum| {
+            if let Some(slot) = between.get_mut(y).and_then(|row| row.get_mut(x)) {
+                *slot = short(cut(sum, FIRST));
             }
-        }
-        for (slot, sum) in row.iter_mut().zip(sums) {
-            *slot = sum.wrapping_add(half).wrapping_shr(shift);
-        }
+        });
+    }
+    for (row, own) in block.as_chunks_mut::<N>().0.iter_mut().zip(&between) {
+        let sums = Sums::<H>::of(own.iter().take(cols).copied(), small);
+        sums.put(small, |x, sum| {
+            if let Some(slot) = row.get_mut(x) {
+                *slot = cut(sum, shift);
+            }
+        });
     }
 }

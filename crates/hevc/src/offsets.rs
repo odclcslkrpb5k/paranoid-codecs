@@ -6,9 +6,9 @@ use crate::{Error, Plane, at, many, size};
 /// What is next to a sample along each of four lines: across, down, and aslant (Table 8-13).
 const LINES: [(i8, i8); 4] = [(1, 0), (0, 1), (1, 1), (-1, 1)];
 
-/// For each way samples differ from the two next to them, which offset is added, if any; from both being larger to both being
-/// less (8-411, 8-412).
-const WHICH: [Option<usize>; 5] = [Some(0), Some(1), None, Some(2), Some(3)];
+/// For which way a sample differs from the two next to it each offset is: from less than both, by how many more of them it is
+/// larger than smaller (8-411, 8-412).
+const WHICH: [i16; 4] = [-2, -1, 1, 2];
 
 /// Adds offsets to all of a picture.
 pub(crate) fn add(
@@ -56,71 +56,113 @@ fn one(
     };
     let (left, right, wide) = ends(col, sub_x, map.wide);
     let (top, bottom, high) = ends(row, sub_y, map.high);
-    let most = 1i32.wrapping_shl(depth.into()).wrapping_sub(1);
+    let most = i16::MAX.wrapping_shr(15u32.wrapping_sub(depth.into()));
     let count = size(right.wrapping_sub(left));
-    let plus = |v: u16, by: i16| {
-        u16::try_from(i32::from(v).wrapping_add(by.into()).clamp(0, most)).unwrap_or(0)
-    };
     match offsets {
         Offsets::None => return,
         Offsets::Levels(first, list) => {
-            let mut table = [0i16; 32];
-            for (&by, i) in list.iter().zip(usize::from(first)..64) {
-                if let Some(slot) = table.get_mut(i & 31) {
-                    *slot = by;
-                }
-            }
             let shift = u32::from(depth).wrapping_sub(5);
+            let first = i16::from(first);
             for y in top..bottom {
                 for slot in plane.row(size(left), size(y), count) {
-                    *slot = plus(*slot, at(&table, usize::from(slot.wrapping_shr(shift))));
+                    let v = slot.cast_signed();
+                    // (Of 32 levels, after the last of which comes the first again.)
+                    let level = v.wrapping_shr(shift).wrapping_sub(first) & 31;
+                    *slot = plus(v, picked(level, [0, 1, 2, 3], list), most);
                 }
             }
         }
         Offsets::Lines(line, list) => {
             let there = around(map, which);
             let (by_x, by_y) = at(&LINES, usize::from(line));
-            let table = WHICH.map(|which| which.map_or(0, |which| at(&list, which)));
-            let stride = plane.stride;
             for y in top..bottom {
                 let edge_y = side((top, bottom), y, by_y);
-                for (slot, x) in plane.row(size(left), size(y), count).iter_mut().zip(left..right) {
+                // Whether samples there are looked at; and there are any.
+                let open = |x: u32| {
                     let edge_x = side((left, right), x, by_x);
-                    let open = |x: i32, y: i32| {
-                        let i = y.wrapping_mul(3).wrapping_add(x).wrapping_add(4);
-                        at(&there, usize::try_from(i).unwrap_or(4))
+                    let is_open = |x: u32, by: (i8, i8), edge: (i32, i32)| {
+                        let i = edge.1.wrapping_mul(3).wrapping_add(edge.0).wrapping_add(4);
+                        // (Before the first is far after the last.)
+                        x.wrapping_add_signed(by.0.into()) < wide
+                            && y.wrapping_add_signed(by.1.into()) < high
+                            && at(&there, usize::try_from(i).unwrap_or(4))
                     };
-                    let next = |x: u32, by: i8| x.wrapping_add_signed(by.into());
-                    let (after, before) = (
-                        (next(x, by_x), next(y, by_y)),
-                        (next(x, by_x.wrapping_neg()), next(y, by_y.wrapping_neg())),
-                    );
-                    // (Before the first is far after the last.)
-                    let inside = |(x, y): (u32, u32)| x < wide && y < high;
-                    if !inside(after)
-                        || !inside(before)
-                        || !open(edge_x.1, edge_y.1)
-                        || !open(edge_x.0, edge_y.0)
-                    {
-                        continue;
-                    }
-                    let get = |(x, y): (u32, u32)| {
-                        at(old, size(y).wrapping_mul(stride).wrapping_add(size(x)))
-                    };
-                    let than = |other: u16| match (*slot).cmp(&other) {
-                        std::cmp::Ordering::Less => 0usize,
-                        std::cmp::Ordering::Equal => 1,
-                        std::cmp::Ordering::Greater => 2,
-                    };
-                    let which = than(get(after)).wrapping_add(than(get(before)));
-                    *slot = plus(*slot, at(&table, which));
+                    is_open(x, (by_x, by_y), (edge_x.1, edge_y.1))
+                        && is_open(
+                            x,
+                            (by_x.wrapping_neg(), by_y.wrapping_neg()),
+                            (edge_x.0, edge_y.0),
+                        )
+                };
+                // All between the first and the last are alike.
+                let end = right.wrapping_sub(1);
+                let mut from = left;
+                let mut to = right;
+                if !open(left) {
+                    from = left.wrapping_add(1);
                 }
+                if end > left && !open(end) {
+                    to = end;
+                }
+                if end > left.wrapping_add(1) && !open(left.wrapping_add(1)) {
+                    // (Only the ends, if they are.)
+                    for x in [left, end] {
+                        if (from..to).contains(&x) {
+                            along(plane, old, (x, y, 1), (by_x, by_y), (list, most));
+                        }
+                    }
+                    continue;
+                }
+                let count = size(to.saturating_sub(from));
+                along(plane, old, (from, y, count), (by_x, by_y), (list, most));
             }
         }
     }
     if map.some_kept {
         keep(map, (left..right, top..bottom), (plane, old), (sub_x, sub_y));
     }
+}
+
+/// Samples of a row that all have both neighbours along a line, as far as `by`: each is offset by how it differs from the two.
+fn along(
+    plane: &mut Plane,
+    old: &[u16],
+    (x, y, count): (u32, u32, usize),
+    (by_x, by_y): (i8, i8),
+    (list, most): ([i16; 4], i16),
+) {
+    let stride = plane.stride;
+    let row = |x: u32, y: u32| {
+        let from = size(y).wrapping_mul(stride).wrapping_add(size(x));
+        old.get(from..from.saturating_add(count)).unwrap_or_default()
+    };
+    let next = |by_x: i8, by_y: i8| {
+        row(x.wrapping_add_signed(by_x.into()), y.wrapping_add_signed(by_y.into()))
+    };
+    let (after, before) = (next(by_x, by_y), next(by_x.wrapping_neg(), by_y.wrapping_neg()));
+    // (Samples have 12 bits at most: they are compared, and added to, as numbers that may be less than 0.)
+    for (slot, (&after, &before)) in
+        plane.row(size(x), size(y), count).iter_mut().zip(after.iter().zip(before))
+    {
+        let v = slot.cast_signed();
+        let than = |other: u16| {
+            let other = other.cast_signed();
+            i16::from(v > other).wrapping_sub(i16::from(v < other))
+        };
+        let which = than(after).wrapping_add(than(before));
+        *slot = plus(v, picked(which, WHICH, list), most);
+    }
+}
+
+/// The offset whose name is `which`, if there is one: nothing is looked up, so that a compiler makes vectors of it.
+#[inline]
+fn picked(which: i16, names: [i16; 4], offsets: [i16; 4]) -> i16 {
+    names.iter().zip(offsets).fold(0, |all, (&name, by)| if which == name { by } else { all })
+}
+
+#[inline]
+fn plus(v: i16, by: i16, most: i16) -> u16 {
+    v.wrapping_add(by).clamp(0, most).cast_unsigned()
 }
 
 /// Whether what is before a sample, and what is after it, is in the square before this one (-1), or after it (1).

@@ -4,7 +4,7 @@
 #   ./dev tools/speed --record   and write docs/speed.txt
 #   ./dev tools/speed --check    count ours only, and fail if it takes more instructions than
 #                                recorded (by more than 1%) on any row: the gate step
-#   ./dev tools/speed --check FORMAT...   the rows of jpeg, png, gif, tiff or avif only
+#   ./dev tools/speed --check FORMAT...   the rows of jpeg, png, gif, tiff, avif or heic only
 #
 # Instructions are counted by valgrind's callgrind, one decode a process, all threads: exact and
 # repeatable, in a container with no perf access. Only counts from this harness compare with each
@@ -22,7 +22,7 @@ set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
 mode=${1:-print}
-formats=(jpeg png gif tiff avif)
+formats=(jpeg png gif tiff avif heic)
 if (($# > 1)); then
   [[ $mode == --check ]] || { printf 'speed: only --check takes formats\n' >&2; exit 2; }
   formats=("${@:2}")
@@ -85,6 +85,14 @@ avif_fixtures=(
   "photo-bacon-web 60 420 8 -a tune=ssim" "photo-bacon-fine 92 444 8 -a enable-cdef=0"
   "photo-bacon-deep 70 420 10 -a enable-restoration=1"
 )
+# HEIC likewise: a photo in one frame, and in squares of 512, which is how phones store them (Cartouche's settings).
+heic_fixtures=("photo-bacon-whole" "photo-bacon-tiles --cut-tiles 512")
+make_heic() { # name more...
+  local out=$dir/$1.heic
+  [[ -s $out ]] && return
+  heif-enc -q 60 -p chroma=420 -p preset=fast "${@:2}" -o "$out.tmp.heic" "$dir/photo-bacon.jpg" >/dev/null 2>&1 &&
+    mv "$out.tmp.heic" "$out"
+}
 make_avif() { # name quality colours depth more...
   local out=$dir/$1.avif
   [[ -s $out ]] && return
@@ -126,6 +134,7 @@ for f in "${png_fixtures[@]}"; do IFS=' ' read -r n k w h <<<"$f"; make_other pn
 for f in "${gif_fixtures[@]}"; do IFS=' ' read -r n k w h <<<"$f"; make_other gif "$n" "$k" "$w" "$h"; done
 for f in "${tiff_fixtures[@]}"; do IFS=' ' read -r n k w <<<"$f"; make_tiff "$n" "$k" "$w"; done
 for f in "${avif_fixtures[@]}"; do IFS=' ' read -ra all <<<"$f"; make_avif "${all[@]}"; done
+for f in "${heic_fixtures[@]}"; do IFS=' ' read -ra all <<<"$f"; make_heic "${all[@]}"; done
 
 # Every count is one process of its own, and instructions do not depend on what runs beside it: all
 # are made first, some at a time, each into a file named after it; the table then reads them.
@@ -155,13 +164,13 @@ measure_all() { # [--ours-only]
           for run in 1 2 3; do printf '%s decode jdec %s %s\n' "$run" "$s" "$dir/$f.jpg"; done
       done
     done
-    for format in png gif tiff avif; do
+    for format in png gif tiff avif heic; do
       wants "$format" || continue
       rows_of "$format"
       for f in "${rows[@]}"; do
         IFS=' ' read -r n k w h <<<"$f"
         printf '1 %s ours %s\n' "$format" "$dir/$n.$format"
-        [[ ${1:-} == --ours-only || $format == avif ]] || printf '1 %s crate %s\n' "$format" "$dir/$n.$format"
+        [[ ${1:-} == --ours-only || $format == avif || $format == heic ]] || printf '1 %s crate %s\n' "$format" "$dir/$n.$format"
       done
     done
   } | xargs -P 6 -L 1 bash -c 'measure "$@"' measure
@@ -172,6 +181,7 @@ rows_of() { # format: its fixtures, in `rows`
     gif) rows=("${gif_fixtures[@]}") ;;
     tiff) rows=("${tiff_fixtures[@]}") ;;
     avif) rows=("${avif_fixtures[@]}") ;;
+    heic) rows=("${heic_fixtures[@]}") ;;
   esac
 }
 callgrind() { # bench arguments...: the count made, the lowest if there are several
@@ -199,7 +209,7 @@ table() { # [--ours-only]
   done
   # The others: the second column names the format; "theirs" is the png, gif or tiff crate.
   local format n k w h rows
-  for format in png gif tiff avif; do
+  for format in png gif tiff avif heic; do
     wants "$format" || continue
     rows_of "$format"
     for f in "${rows[@]}"; do
@@ -209,7 +219,7 @@ table() { # [--ours-only]
         printf '%-30s %s   %s\n' "$n" "$format" "$ours"
         continue
       fi
-      if [[ $format == avif ]]; then
+      if [[ $format == avif || $format == heic ]]; then
         printf '%-30s %s   %-13s %-13s %s\n' "$n" "$format" "$ours" - -
         continue
       fi

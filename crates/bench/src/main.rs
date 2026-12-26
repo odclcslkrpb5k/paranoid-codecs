@@ -243,6 +243,16 @@ fn avif_decode(decoder: &str, data: &[u8]) -> Result<String, String> {
     Ok(summary(size.width(), size.height(), image.raster.samples()))
 }
 
+fn heic_decode(decoder: &str, data: &[u8]) -> Result<String, String> {
+    if decoder != "ours" {
+        return Err(format!("no decoder {decoder}: ours"));
+    }
+    let image = paranoid_heic::decode(data, paranoid_heic::Limits::default());
+    let image = image.map_err(|e| e.to_string())?;
+    let size = image.raster.size();
+    Ok(summary(size.width(), size.height(), image.raster.samples()))
+}
+
 /// Every GIF frame as RGBA, as Cartouche reads an animation.
 fn gif_decode(decoder: &str, data: &[u8]) -> Result<String, String> {
     let mut sum = 0u64;
@@ -550,12 +560,15 @@ fn gif_fixture(kind: &str, width: u32, height: u32, seed: u64) -> Result<Vec<u8>
 
 fn run(args: &[String]) -> Result<Vec<u8>, String> {
     match args {
-        [_, cmd, decoder, file] if ["png", "gif", "tiff", "avif"].contains(&cmd.as_str()) => {
+        [_, cmd, decoder, file]
+            if ["png", "gif", "tiff", "avif", "heic"].contains(&cmd.as_str()) =>
+        {
             let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
             let line = match cmd.as_str() {
                 "png" => png_decode(decoder, &data)?,
                 "gif" => gif_decode(decoder, &data)?,
                 "avif" => avif_decode(decoder, &data)?,
+                "heic" => heic_decode(decoder, &data)?,
                 _ => tiff_decode(decoder, &data)?,
             };
             Ok(format!("{line}\n").into_bytes())
