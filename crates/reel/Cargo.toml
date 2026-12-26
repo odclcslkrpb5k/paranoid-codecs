@@ -1,0 +1,12 @@
+[package]
+name = "paranoid-reel"
+description = "Which frames of a film a picture is made of, and which to keep, for the Paranoid film codecs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

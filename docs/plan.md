@@ -230,6 +230,13 @@ decoder asks for (`crates/hevc/src/made.rs`). Decisions: crates/hevc/README.md.
 What AVIF and HEIC have in common: boxes, items, grids, alpha, cuts and turns, colours. Taken out of paranoid-avif. Who uses it brings the
 decoder of the frames. Decisions: crates/heif/README.md.
 
+### 4.1y paranoid-mpeg2 and paranoid-reel (2026-12-26)
+
+MPEG-1 and MPEG-2 video for a player: any picture of a film in any order. Held to `FFmpeg` 8.0.1 (in the image, `ffmpeg`, as a program) to
+the last bit, on films the tests make by lot with every tool of the format, and on some it makes itself. The ISO's test streams were
+compared by hand: they come without a licence to pass them on, and are not in the image. What finds the frames a picture needs, and keeps
+them, is `paranoid-reel`, for the codecs of films to come. Decisions: crates/mpeg2/README.md, crates/reel/README.md.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its

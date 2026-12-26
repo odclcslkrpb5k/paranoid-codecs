@@ -25,6 +25,9 @@ Each crate's folder has a README describing the crate and justifying the decisio
   results kept; compared with `google/brotli` (from Mainsheet).
 - **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (IVF, MP4
   and MOV). It asks for the bytes it wants and reads nothing itself, and can be asked before it is done.
+- **[`paranoid-mpeg2`](crates/mpeg2/README.md)**: MPEG-1 and MPEG-2 video: any picture of a film, in any order, decoding only what
+  it needs; equal to `FFmpeg` to the last bit.
+- **[`paranoid-reel`](crates/reel/README.md)**: which frames of a film a picture is made of and which to keep, for codecs of films.
 - **[`paranoid-png`](crates/png/README.md)**: PNG and APNG, equal to libpng's output (with `png_set_expand` and
   `png_set_strip_16`) on PngSuite and on 1470 generated images; ICC, EXIF, XMP and colour
   chunks; APNG frames with their placement, delay, dispose and blend.

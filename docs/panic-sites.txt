@@ -67,6 +67,10 @@
 # Reviewed 2026-12-26, film: tracks and what is known of their samples are pushed after a try_reserve for one each; Frames::add pushes only
 #   where there is room, which it tried to reserve; Own::run pushes as many as it tried to reserve room for, and Runs::new and Sizes::new
 #   no more marks than that.
+#
+# Reviewed 2026-12-26, mpeg2 and reel: samples, frames, sequences and weights are pushed after a try_reserve for one each, and so are slices;
+#   bands and rows as many as were reserved for; and the lines of woven and shown pictures come to what was reserved for the plane. Eliminated: the
+#   checks of open counters, and those of swap_remove. The rest is the threads of std, as in every crate that has them.
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::lines::Strip>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::mend::Part>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <paranoid_av1::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -402,6 +406,33 @@ paranoid-jxl: paranoid_jxl::push::<paranoid_jxl::render::Plane> -> alloc::raw_ve
 paranoid-lzw: <paranoid_lzw::Output>::long -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-lzw: paranoid_lzw::run::<false> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-lzw: paranoid_lzw::run::<true> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-mpeg2 features=threads: <paranoid_mpeg2::frame::Frame>::woven -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-mpeg2 features=threads: <paranoid_mpeg2::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-mpeg2 features=threads: <paranoid_mpeg2::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-mpeg2 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_mpeg2::parallel::run<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-mpeg2 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_mpeg2::parallel::run<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-mpeg2 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_mpeg2::parallel::run<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-mpeg2 features=threads: paranoid_mpeg2::frame::bands -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::parallel::run::<paranoid_mpeg2::slice::Band, paranoid_mpeg2::frame::picture::{closure#1}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-mpeg2 features=threads: paranoid_mpeg2::run::slices -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-mpeg2: <paranoid_mpeg2::frame::Frame>::woven -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-mpeg2: <paranoid_mpeg2::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-mpeg2: <paranoid_mpeg2::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-mpeg2: paranoid_mpeg2::frame::bands -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-mpeg2: paranoid_mpeg2::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-mpeg2: paranoid_mpeg2::run::slices -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-pixels: <paranoid_pixels::pyramid::Pyramid>::level_for -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-pixels: paranoid_pixels::pyramid::halve -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-png: <alloc::raw_vec::RawVec<paranoid_png::pixels::Pass>>::grow_one -> alloc::raw_vec::handle_error

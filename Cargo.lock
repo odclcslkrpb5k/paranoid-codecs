@@ -334,6 +334,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-mpeg2"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+]
+
+[[package]]
 name = "paranoid-pixels"
 version = "0.1.0"
 dependencies = [
@@ -382,6 +389,10 @@ dependencies = [
  "paranoid-pixels",
  "proptest",
 ]
+
+[[package]]
+name = "paranoid-reel"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-svg"

@@ -291,6 +291,42 @@ plant_brotli_words_not_counted() {
 plant_brotli_any_window() {
   sed -i 's/^                    1 => return Err(Error::BadWindow),$/                    1 => 9,/' crates/brotli/src/meta.rs
 }
+plant_mpeg2_numbers_not_cut_off() {
+  # A number of a block can have more than 12 bits.
+  sed -i 's/^    let v = v\.clamp(-2048, 2047) as i16;$/    let v = v.clamp(-32768, 32767) as i16;/' crates/mpeg2/src/slice.rs
+}
+plant_mpeg2_left_out_stands_still() {
+  # What is left out of a picture made of two does not move as the last did.
+  sed -i 's/^                self\.predict(place, &Moves { has: self\.had, vectors: self\.last, \.\.still })$/                self.predict(place, \&Moves { has: self.had, ..still })/' crates/mpeg2/src/slice.rs
+}
+plant_mpeg2_weights_of_the_last() {
+  # A picture has the weights that came last, and not its own.
+  sed -i 's/self\.known\.weights\.get(weights)\.ok_or/self.known.weights.last().filter(|_| weights < WEIGHTS).ok_or/' crates/mpeg2/src/run.rs
+}
+plant_mpeg2_damage_not_handed_on() {
+  # What is made of a damaged picture is said to be whole.
+  sed -i 's/^                let whole = made\.whole \&\& !made\.lacks \&\& sound;$/                let whole = made.whole \&\& (sound || !made.lacks);/' crates/mpeg2/src/run.rs
+}
+plant_mpeg2_closed_group_believed() {
+  # A picture that needs an earlier one after all is not made again with it.
+  sed -i 's/made\.lacks \&\& own\.spares \&\& own\.past\.is_some()/made.lacks \&\& !own.spares \&\& own.past.is_some()/' crates/mpeg2/src/run.rs
+}
+plant_mpeg2_blocks_made_again() {
+  # A macroblock is made as often as it comes.
+  sed -i 's/get_mut(place)\.filter(|own| !\*\*own)\.ok_or(Broken)?;$/get_mut(place).ok_or(Broken)?;/' crates/mpeg2/src/slice.rs
+}
+plant_mpeg2_stop_not_heard() {
+  # Whoever wants the picture no more waits for it all the same.
+  sed -i 's/^                if stop\.load(Ordering::Relaxed) {$/                if stop.load(Ordering::Relaxed) \&\& number > 99 {/' crates/mpeg2/src/run.rs
+}
+plant_mpeg2_one_on_threads() {
+  # The rows of MPEG-1, whose slices go on in the next, are cut in two for two threads.
+  sed -i '/^    let threads = *if sequence\.is_two/,/;$/s/else { 1 }/else { 2 }/' crates/mpeg2/src/frame.rs
+}
+plant_reel_newest_goes_first() {
+  # What was just of use is let go of first.
+  sed -i 's/spare\.min_by_key(/spare.max_by_key(/' crates/reel/src/lib.rs
+}
 plant_film_not_yet_unsaid() {
   # What is not known yet is said not to be there, or to be the last that is.
   sed -i 's/^        if later == self\.all\.len() \&\& !whole {$/        if self.all.is_empty() \&\& !whole {/' crates/film/src/ivf.rs

@@ -135,6 +135,13 @@ RUN : paranoid-codecs-dev \
       prove-checks panic-sites rust-checks \
  && rm -rf /opt/cargo/registry /opt/cargo/git
 
+# FFmpeg (LGPL and GPL; run here only), the reference of paranoid-mpeg2's tests, which also makes some of the films they read. A step
+# of its own, as it brings some 290 MB with it.
+RUN : paranoid-codecs-dev \
+ && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \
+ && apt-get install -y --no-install-recommends --snapshot "${APT_SNAPSHOT}" ffmpeg \
+ && rm -rf /var/lib/apt/lists/*
+
 # Fuzzing (TS-16): cargo-fuzz built at an exact version with its own lockfile, and one pinned
 # nightly used only by it (libFuzzer needs -Z flags).
 ARG FUZZ_NIGHTLY=nightly-2026-12-15

@@ -138,6 +138,7 @@ dependencies = [
  "paranoid-jpeg",
  "paranoid-jxl",
  "paranoid-lzw",
+ "paranoid-mpeg2",
  "paranoid-pixels",
  "paranoid-png",
  "paranoid-pnm",
@@ -245,6 +246,13 @@ name = "paranoid-lzw"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-mpeg2"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+]
+
+[[package]]
 name = "paranoid-pixels"
 version = "0.1.0"
 
@@ -284,6 +292,10 @@ dependencies = [
  "paranoid-jpeg",
  "paranoid-pixels",
 ]
+
+[[package]]
+name = "paranoid-reel"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-svg"

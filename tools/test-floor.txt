@@ -16,6 +16,8 @@ paranoid-jpeg 0
 paranoid-lzw 0
 paranoid-brotli 0
 paranoid-film 0
+paranoid-mpeg2 0
+paranoid-reel 6
 paranoid-pixels 0
 paranoid-png 0
 paranoid-pnm 0
@@ -108,6 +110,9 @@ paranoid-brotli::brotli 22
 paranoid-brotli::meter 1
 paranoid-film::ivf 7
 paranoid-film::mp4 16
+paranoid-mpeg2::conformance 7
+paranoid-mpeg2::meter 1
+paranoid-mpeg2::run 17
 paranoid-pixels::light 5
 paranoid-pixels::pyramid 9
 paranoid-png::conformance 4

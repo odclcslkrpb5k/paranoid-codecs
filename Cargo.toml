@@ -13,8 +13,10 @@ default-members = [
     "crates/inflate",
     "crates/jpeg",
     "crates/lzw",
+    "crates/mpeg2",
     "crates/pixels",
     "crates/png",
+    "crates/reel",
     "crates/svg",
     "crates/tiff",
     "crates/unicode",
@@ -58,6 +60,8 @@ paranoid-inflate = { path = "crates/inflate" }
 paranoid-lzw = { path = "crates/lzw" }
 paranoid-brotli = { path = "crates/brotli" }
 paranoid-film = { path = "crates/film" }
+paranoid-mpeg2 = { path = "crates/mpeg2" }
+paranoid-reel = { path = "crates/reel" }
 paranoid-png = { path = "crates/png" }
 paranoid-gif = { path = "crates/gif" }
 paranoid-webp = { path = "crates/webp" }

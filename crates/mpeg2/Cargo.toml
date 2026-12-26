@@ -1,0 +1,24 @@
+[package]
+name = "paranoid-mpeg2"
+description = "MPEG-1 and MPEG-2 video held to the Paranoid standard: pictures in any order, metered work, no panics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Rows of a picture on scoped threads, when the caller asks (`Run::on_threads`): off by default, so that a program that
+# never wants threads has no code that makes them.
+threads = []
+
+[[test]]
+name = "threads"
+required-features = ["threads"]
+
+[dependencies]
+paranoid-reel.workspace = true
+
+[lints]
+workspace = true

@@ -8,6 +8,7 @@ named-in: tests > crates/*.rs
 uncounted: Cargo.lock
 # Those that need more than one edit: the same line for each way through the code, or a check and its second.
 places: crate_without_workspace_lints > 2
+places: mpeg2_stop_not_heard > 2
 places: disallowed_license_in_dev_dependency > 2
 places: jpeg_fill_read_again > 2
 places: png_failing_data_dropped > 2
@@ -103,6 +104,15 @@ png_strip_first_row_clobbered|tests|samples differ
 brotli_commands_free|tests|what_is_charged_is_what_is_done
 brotli_words_not_counted|tests|a_word_of_the_dictionary_is_shaped_as_its_number_says
 brotli_any_window|tests|every_size_of_window_is_read_and_a_large_one_refused
+mpeg2_numbers_not_cut_off|tests|FAIL .* numbers_are_cut_off
+mpeg2_left_out_stands_still|tests|FAIL .* what_is_left_out_moves_as_the_last_did
+mpeg2_weights_of_the_last|tests|FAIL .* (any_order_gives_the_same|films_of_fields)
+mpeg2_damage_not_handed_on|tests|FAIL .* damage_stays_where_it_is
+mpeg2_closed_group_believed|tests|FAIL .* a_closed_group_that_is_not
+mpeg2_blocks_made_again|tests|FAIL .* what_comes_twice_is_read_once
+mpeg2_stop_not_heard|tests|FAIL .* it_stops_when_told
+mpeg2_one_on_threads|tests|FAIL .* films_of_mpeg_1
+reel_newest_goes_first|tests|FAIL .* what_was_of_no_use_for_longest_goes_first
 film_not_yet_unsaid|tests|it_can_be_asked_before_it_is_whole
 film_pieces_not_joined|tests|pieces_joined_are_one_film
 film_edit_ignored|tests|edits_say_when_a_track_begins_and_ends
