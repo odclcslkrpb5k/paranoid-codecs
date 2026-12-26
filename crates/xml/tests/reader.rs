@@ -297,15 +297,15 @@ fn length_is_charged_wherever_it_costs_time() {
         reader.work()
     };
     let long = "n".repeat(16_000);
-    // Each document, how many of its bytes are the long name's, and how many comparisons of the
-    // whole of it there are, at 16 bytes a unit.
+    // Each document, how many of its bytes are the long text's, those of a name counted twice, and how
+    // many comparisons of the whole of it there are, at 16 bytes a unit.
     let shapes: [(Shape, u64, u64); 6] = [
         (|n| format!("<a>{n}</a>"), 1, 0),
         (|n| format!("<a b='{n}'/>"), 1, 0),
-        (|n| format!("<a {n}x='' {n}y=''/>"), 2, 1),
+        (|n| format!("<a {n}x='' {n}y=''/>"), 4, 1),
         // The declaration; an element that looks past `xml` to it.
-        (|n| format!("<a xmlns:{n}=''/>").replace("''", "'u'"), 1, 0),
-        (|n| format!("<{n}:a xmlns:{n}='u'/>"), 2, 1),
+        (|n| format!("<a xmlns:{n}=''/>").replace("''", "'u'"), 2, 0),
+        (|n| format!("<{n}:a xmlns:{n}='u'/>"), 4, 1),
         // Two attributes of one local name: their prefixes, then their namespaces.
         (|n| format!("<a xmlns:p='{n}x' xmlns:q='{n}y' p:b='' q:b=''/>"), 2, 1),
     ];

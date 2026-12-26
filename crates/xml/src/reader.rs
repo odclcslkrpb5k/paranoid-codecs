@@ -464,6 +464,9 @@ impl<'a> Reader<'a> {
         }
         let end = chars.find(|&(_, c)| !chars::continues_name(c)).map_or(rest.len(), |(i, _)| i);
         self.advance(end)?;
+        // (A letter of a name takes twice as long as one of text: it may be one of many kinds, and names are looked through again
+        // for a colon.)
+        self.spend_bytes(end)?;
         Ok(rest.get(..end).unwrap_or_default())
     }
 
