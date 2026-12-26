@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Refuses a commit whose changes name something private: a machine, or a project that is not public. What is private is
+# known to `agora`, the owner's own tool; where that is not installed there is nothing to look for.
+set -euo pipefail
+command -v agora > /dev/null || exit 0
+exec agora guard check

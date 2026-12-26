@@ -329,6 +329,8 @@ composition. Tables made by tools/unicode-tables; Unicode's own test. Decisions:
 shellcheck, plants still apply, format, clippy, lint canary, cargo-deny over the whole graph,
 panic sites (reviewed inventory, `docs/panic-sites.txt`), tests with a per-binary floor, release
 build, fuzz crate check. It stamps the tree; `.githooks/pre-push` refuses an unstamped tip.
+`.githooks/pre-commit` and `commit-msg` refuse to name a private machine or project, where the owner's tool that knows
+them is installed; elsewhere they do nothing.
 
 What takes the time (the tests, the work meters and the speed counts) runs for the crates a change
 can affect: those that differ from the nearest commit that passed the gate, and every crate that
