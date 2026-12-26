@@ -5,6 +5,7 @@ members = ["crates/*"]
 # tools/check-structure requires every other crate to be listed here.
 default-members = [
     "crates/bench",
+    "crates/brotli",
     "crates/ccitt",
     "crates/font",
     "crates/gif",
@@ -54,6 +55,7 @@ paranoid-pixels = { path = "crates/pixels" }
 paranoid-jpeg = { path = "crates/jpeg" }
 paranoid-inflate = { path = "crates/inflate" }
 paranoid-lzw = { path = "crates/lzw" }
+paranoid-brotli = { path = "crates/brotli" }
 paranoid-png = { path = "crates/png" }
 paranoid-gif = { path = "crates/gif" }
 paranoid-webp = { path = "crates/webp" }

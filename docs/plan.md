@@ -87,6 +87,9 @@ against `miniz_oxide` (test-only); `lzw`'s round trips through a reference encod
 variant, the PDF specification's example and a GIF tutorial's frame (independent data for the
 GIF variant). Both fuzzed.
 
+`paranoid-brotli` (from Mainsheet, 2026-12-26, for PDF's `/BrotliDecode`) has `inflate`'s interface; its reasons are in
+crates/brotli/README.md. Not in it: large windows, and dictionaries of the caller's own (RFC 9841).
+
 ### 4.1b paranoid-png (C5, 2026-12-20)
 
 `probe` walks the chunks (CRC-checked): `IHDR` checked against the specification and the

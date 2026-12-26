@@ -107,6 +107,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-brotli"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-ccitt"
 version = "0.1.0"
 
@@ -119,6 +123,7 @@ dependencies = [
  "paranoid-av1",
  "paranoid-avif",
  "paranoid-bmp",
+ "paranoid-brotli",
  "paranoid-ccitt",
  "paranoid-dds",
  "paranoid-exr",

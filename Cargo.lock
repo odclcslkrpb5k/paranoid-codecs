@@ -187,6 +187,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-brotli"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-ccitt"
 version = "0.1.0"
 dependencies = [

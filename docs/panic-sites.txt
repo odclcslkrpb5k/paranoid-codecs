@@ -58,6 +58,11 @@
 # Reviewed 2026-12-26, av1's Run: add, needed, push and make_room each try to reserve room for one before the one push (that of Run::picture
 #   comes right after make_room); swap_remove there and in let_go has a place in the same list, from the line before. obu::group, which was a method of
 #   Decoder, tries to reserve room for all tiles of a frame before resize and push, and refuses numbers beyond them.
+#
+# Reviewed 2026-12-26, brotli (from Mainsheet): the lists of a meta-block are made by room, which tries to reserve all that is then
+#   pushed; Decoder::map refuses a run of zeros past the size it reserved, and pushes only below it. Codes::add and of_one resize by
+#   what Codes::room tried, and Output::grow by what it tried. The addition is that of enumerate, over 256 entries.
+#   Found and eliminated on the way: a Vec::with_capacity and three collects.
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::lines::Strip>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::mend::Part>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <paranoid_av1::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -179,6 +184,14 @@ paranoid-avif features=threads: paranoid_heif::parallel::run::<(core::option::Op
 paranoid-avif features=threads: paranoid_heif::parallel::run::<(core::option::Option<(alloc::borrow::Cow<[u8]>, paranoid_heif::file::Said)>, &mut core::option::Option<(core::result::Result<paranoid_heif::Picture, paranoid_heif::Error>, u64)>), paranoid_heif::make::early<paranoid_avif::frames::Av1>::{closure#2}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
 paranoid-avif: paranoid_avif::frames::picture -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-avif: paranoid_heif::make::early::<paranoid_avif::frames::Av1> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-brotli: <paranoid_brotli::meta::Decoder>::compressed -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-brotli: <paranoid_brotli::meta::Decoder>::group -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-brotli: <paranoid_brotli::meta::Decoder>::map -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-brotli: <paranoid_brotli::meta::Decoder>::map -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-brotli: <paranoid_brotli::output::Output>::grow -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-brotli: <paranoid_brotli::prefix::Codes>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-brotli: <paranoid_brotli::prefix::Codes>::add -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::filter::Filter as core::iter::traits::iterator::Iterator>::next)
+paranoid-brotli: <paranoid_brotli::prefix::Codes>::of_one -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::begin_row -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::finish -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-exr: <alloc::raw_vec::RawVec<(paranoid_exr::unpack::Plane, usize)>>::grow_one -> alloc::raw_vec::handle_error

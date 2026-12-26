@@ -21,6 +21,8 @@ Each crate's folder has a README describing the crate and justifying the decisio
   partial results kept; differentially tested and fuzzed against `miniz_oxide` (from Mainsheet).
 - **[`paranoid-lzw`](crates/lzw/README.md)**: LZW in PDF's, TIFF's and GIF's variants (bit order, literal width, early
   change), with bounded output and partial results kept (from Mainsheet, generalised).
+- **[`paranoid-brotli`](crates/brotli/README.md)**: Brotli (RFC 7932), with bounded output, metered work and partial
+  results kept; compared with `google/brotli` (from Mainsheet).
 - **[`paranoid-png`](crates/png/README.md)**: PNG and APNG, equal to libpng's output (with `png_set_expand` and
   `png_set_strip_16`) on PngSuite and on 1470 generated images; ICC, EXIF, XMP and colour
   chunks; APNG frames with their placement, delay, dispose and blend.

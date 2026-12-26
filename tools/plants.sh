@@ -280,6 +280,17 @@ plant_png_metadata_unbounded() {
 plant_inflate_blocks_free() {
   sed -i 's/^                    self\.spend(DYNAMIC_BLOCK_WORK)?;$/                    self.spend(DYNAMIC_BLOCK_WORK >> 10)?;/' crates/inflate/src/lib.rs
 }
+plant_brotli_commands_free() {
+  # A command may take no bits and write nothing.
+  sed -i 's/^            self\.meter\.charge(COMMAND_WORK)?;$/            self.meter.charge(COMMAND_WORK \/ 32)?;/' crates/brotli/src/meta.rs
+}
+plant_brotli_words_not_counted() {
+  # A word is taken to be as long as the copy that names it, whatever its shape adds.
+  sed -i 's/^                self\.out\.word(copy, number, left)?$/                self.out.word(copy, number, left)?.min(copy)/' crates/brotli/src/meta.rs
+}
+plant_brotli_any_window() {
+  sed -i 's/^                    1 => return Err(Error::BadWindow),$/                    1 => 9,/' crates/brotli/src/meta.rs
+}
 plant_lzw_string_shifted() {
   # A string's place in the output is one byte late.
   sed -i 's/^        start = out\.pos;$/        start = out.pos.wrapping_add(1);/' crates/lzw/src/lib.rs
