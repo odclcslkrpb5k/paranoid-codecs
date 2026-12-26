@@ -175,7 +175,8 @@ impl Tile<'_> {
         }
     }
 
-    /// `inter_segment_id` (§5.11.19). `first`: before it is known whether anything is left after prediction.
+    /// `inter_segment_id` (§5.11.19). `first`: before it is known whether anything is left after prediction, which is only asked where
+    /// `segment_first` is so.
     fn segment_between(&mut self, own: &mut Block, first: bool) {
         let frame = self.frame;
         if frame.segments.is_none() {
@@ -193,18 +194,11 @@ impl Tile<'_> {
             own.segment = old;
             return;
         }
-        if first && !frame.segment_first {
-            own.segment = 0;
-            return;
-        }
         let mut kept = false;
         if !first && own.skip {
             self.segment(own);
         } else if frame.segments_as_before {
-            let col = size(own.col.wrapping_sub(self.cols.0));
-            let above = at(&self.kept.0, col);
-            let which = usize::from(above)
-                .wrapping_add(at::<bool>(&self.kept.1, size(own.row & 31)).into());
+            let which = self.kept.near((own.row, own.col.wrapping_sub(self.cols.0)));
             kept = self.yes_of(|codes| codes.segment_kept.get_mut(which));
             if kept {
                 own.segment = old;
@@ -215,12 +209,8 @@ impl Tile<'_> {
             self.segment(own);
             return;
         }
-        let col = size(own.col.wrapping_sub(self.cols.0));
-        let row = size(own.row & 31);
-        let above = self.kept.0.get_mut(col..).unwrap_or_default();
-        above.iter_mut().take(size(own.wide)).for_each(|slot| *slot = kept);
-        let before = self.kept.1.get_mut(row..).unwrap_or_default();
-        before.iter_mut().take(size(own.high)).for_each(|slot| *slot = kept);
+        let place = (own.row, own.col.wrapping_sub(self.cols.0));
+        self.kept.mark(place, (own.high, own.wide), kept);
     }
 
     /// `inter_frame_mode_info` (§5.11.18).
@@ -389,12 +379,8 @@ impl Tile<'_> {
         };
         for i in 0..if own.from[1] > 0 { 2usize } else { 1 } {
             let mode = at(&modes, i);
-            let from = match mode {
-                GLOBAL => likely.global,
-                NEAREST => likely.get(0),
-                NEW if likely.count <= 1 => likely.get(0),
-                _ => likely.get(which),
-            };
+            // (Of the nearest `which` is 0, and so it is of a new one if there are no two to choose from.)
+            let from = if mode == GLOBAL { likely.global } else { likely.get(which) };
             let (mut down, mut over) = at(&from, i);
             if mode == NEW {
                 let moved = self.new_vector();
@@ -516,13 +502,13 @@ impl Tile<'_> {
             return;
         }
         let context = |two: fn(Moves) -> bool, other: usize| {
-            let one = |there: bool, near: Moves| match () {
-                () if !there => 0,
+            // (Where there is no block it is from the frame itself.)
+            let one = |near: Moves| match () {
                 () if near.from[1] > 0 => usize::from(two(near)),
                 () if near.from[0] == LATEST => other,
                 () => 0,
             };
-            one(around.up, around.above).wrapping_add(one(around.left, around.before))
+            one(around.above).wrapping_add(one(around.before))
         };
         let tools = &self.sequence.tools;
         if tools.masks {

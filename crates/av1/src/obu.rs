@@ -811,6 +811,12 @@ mod tests {
             size(&[(SEQUENCE, PLAIN), (HEADER, hidden), (HEADER, after)]),
             Err(super::NOT_THERE)
         );
+        // Of a frame of other colours nothing is left when all are to be grey.
+        let grey = format!("{} 0 1 0 0 0", PLAIN.strip_suffix(" 0 0 0 0 2:0 0 0").unwrap());
+        assert_eq!(
+            size(&[(SEQUENCE, PLAIN), (HEADER, hidden), (SEQUENCE, &grey), (HEADER, "1 3:0")]),
+            Err(super::NOT_THERE)
+        );
         // (That it is read is told by what comes after it: it takes the place of none, and one more of it is refused.)
         let mut sequence_known = (sequence(), crate::refs::Known8::default());
         for text in [hidden, "1 3:0"] {
@@ -826,6 +832,27 @@ mod tests {
                 .iter()
                 .all(|own| own.as_ref().is_some_and(|own| own.size == (80, 50)))
         );
+    }
+
+    #[test]
+    fn a_first_block_that_is_a_copy_is_refused() {
+        // There is nothing before it that it could be of. No encoder makes one, so what is in the tile is of chance.
+        let screen = PLAIN.replace("0 00 000 0 0", "0 01 00 000 0 0");
+        assert_ne!(screen, PLAIN);
+        let sequence = unit(SEQUENCE, &written(&screen));
+        // (Its 26 bits, without what `written` puts after them.)
+        let mut header = written("0 2:0 1 0 0 0 1 0 1 0 0 8:0 0 0 0 0 0 0");
+        header.truncate(4);
+        let mut refused = 0;
+        for first in 0..=255u8 {
+            let tile: Vec<u8> = (0..60u8).map(|i| first.wrapping_add(i.wrapping_mul(91))).collect();
+            let data = [&sequence[..], &unit(FRAME, &[&header[..], &tile].concat())].concat();
+            let own = crate::decode(&data, Limits::default()).unwrap();
+            let grey = own.planes.iter().all(|own| own.samples.iter().all(|&v| v == 128));
+            refused += u32::from(grey && !own.complete);
+        }
+        // One in 14 blocks is a copy, as the odds are at first: 18 of 256.
+        assert_eq!(refused, 18);
     }
 
     #[test]

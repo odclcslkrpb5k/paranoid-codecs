@@ -181,7 +181,71 @@ fn copied_blocks_and_palettes() {
             all.push(Asked { drawn: Drawn::Screen, size: (420, 260), layout, depth, coarse, more });
         }
     }
+    // Colours as bright as there are, and next to each other as much of the last plane.
+    for (layout, coarse, more) in [
+        (0, 10, "--tune-content=screen --cpu-used=1"),
+        (2, 10, "--tune-content=screen --cpu-used=1"),
+        (2, 0, "--tune-content=screen --cpu-used=1 --enable-intrabc=0"),
+    ] {
+        all.push(Asked { drawn: Drawn::Colours, size: (160, 160), layout, coarse, more, ..PLAIN });
+    }
     checks(&all, check);
+}
+
+#[test]
+fn squares_in_four_that_end_at_the_edge() {
+    let mut all = Vec::new();
+    for (layout, size, coarse, more) in
+        [(0, (210, 114), 45, "--cpu-used=1"), (3, (178, 114), 25, "--cpu-used=0")]
+    {
+        all.push(Asked { drawn: Drawn::Screen, size, layout, coarse, more, ..PLAIN });
+    }
+    all.push(Asked { size: (306, 66), coarse: 45, more: "--cpu-used=1", ..PLAIN });
+    checks(&all, check);
+}
+
+/// Found by counting what films have: those of [`films`] had none of it.
+#[test]
+fn films_of_large_and_split_blocks_and_without_loss() {
+    let mut all = Vec::new();
+    for (size, coarse, more) in [
+        // Transforms split twice.
+        ((136, 224), 30, "--cpu-used=0 --sb-size=128 --min-partition-size=64"),
+        // Blocks that go so far past the edge that whole transforms are there.
+        ((224, 224), 20, "--cpu-used=2 --sb-size=128 --min-partition-size=128"),
+        // Blocks of 128 by 64 with something left after prediction.
+        ((352, 296), 45, "--cpu-used=2 --sb-size=128 --min-partition-size=64"),
+        ((114, 98), 0, "--cpu-used=3"),
+    ] {
+        all.push(Asked { size, coarse, more, ..PLAIN });
+    }
+    checks(&all, check_film);
+}
+
+/// All of the frame turns and grows at once, and segments are as they were in the frame before.
+#[test]
+fn films_that_a_camera_makes() {
+    let mut all = Vec::new();
+    for (drawn, size, coarse, more) in [
+        (Drawn::Camera, (200, 136), 40, "--cpu-used=2"),
+        (Drawn::Camera, (200, 136), 25, "--cpu-used=3 --resize-mode=2 --lag-in-frames=0"),
+        (Drawn::Camera, (200, 136), 25, "--cpu-used=1 --resize-mode=1 --resize-denominator=11"),
+        // Masks in blocks too large for wedges.
+        (Drawn::Camera, (224, 224), 20, "--cpu-used=1 --min-partition-size=64"),
+        (Drawn::Screen, (200, 136), 45, "--cpu-used=2 --aq-mode=1"),
+        (Drawn::Noise, (200, 136), 45, "--cpu-used=3 --aq-mode=1"),
+    ] {
+        all.push(Asked { drawn, size, coarse, more, ..PLAIN });
+    }
+    all.push(Asked {
+        drawn: Drawn::Camera,
+        layout: 2,
+        depth: 10,
+        coarse: 40,
+        more: "--cpu-used=2",
+        ..PLAIN
+    });
+    checks(&all, check_film);
 }
 
 #[test]
@@ -214,5 +278,8 @@ fn films() {
     ] {
         all.push(Asked { coarse: 25, more, ..PLAIN });
     }
+    // Blocks that lap over more than they may, some of which are of this frame.
+    let more = "--rt --cpu-used=5 --aq-mode=3 --lag-in-frames=0";
+    all.push(Asked { size: (320, 256), coarse: 45, more, ..PLAIN });
     checks(&all, check_film);
 }

@@ -8,7 +8,7 @@
 # cargo-mutants builds each mutant in its own copy of the tree. A shared CARGO_TARGET_DIR would
 # make parallel copies overwrite each other's binaries and test the wrong build (TS-8; it
 # happened on 2026-12-18 and reported 166 false "missed"), so it is unset here, for every run.
-# Read the result in .cache/mutants/mutants.out/missed.txt and timeout.txt, not the exit status.
+# Read the result in .cache/mutants/mutants.out/missed.txt, timeout.txt and by-time.txt, not the exit status.
 set -euo pipefail
 IFS=$'\n\t'
 cd "$(dirname "$0")/.."
@@ -59,3 +59,4 @@ out=.cache/mutants/mutants.out
 printf 'mutants: %s caught, %s missed, %s timeouts, %s unviable (see %s/missed.txt)\n' \
   "$(grep -c . "$out/caught.txt" || true)" "$(grep -c . "$out/missed.txt" || true)" \
   "$(grep -c . "$out/timeout.txt" || true)" "$(grep -c . "$out/unviable.txt" || true)" "$out"
+tools/mutants-by-time "$out"

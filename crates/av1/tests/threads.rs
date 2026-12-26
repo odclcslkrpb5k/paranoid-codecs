@@ -88,6 +88,7 @@ fn threads_change_nothing_but_time() {
     for coarse in [0, 25] {
         all.push(Asked { drawn: Drawn::Screen, coarse, more, ..PLAIN });
     }
+    all.push(Asked { drawn: Drawn::Colours, more, ..PLAIN });
     checks(&all);
 }
 
@@ -102,12 +103,12 @@ fn pictures(film: &[Vec<u8>], threads: usize) -> (Vec<Result<Option<Picture>, Er
 #[test]
 fn films_are_the_same() {
     // (What a tile leaves is what the next frame begins with, and vectors are found from those of frames before.)
-    for (layout, depth, more) in [
-        (0, 8, "--cpu-used=4 --tile-columns=1 --tile-rows=1 --sb-size=64"),
-        (2, 10, "--cpu-used=4 --tile-columns=2 --sb-size=64 --aq-mode=1"),
-        (0, 8, "--cpu-used=4"),
+    for (drawn, layout, depth, more) in [
+        (Drawn::Waves, 0, 8, "--cpu-used=4 --tile-columns=1 --tile-rows=1 --sb-size=64"),
+        (Drawn::Waves, 2, 10, "--cpu-used=4 --tile-columns=2 --sb-size=64 --aq-mode=1"),
+        (Drawn::Camera, 0, 8, "--cpu-used=4"),
     ] {
-        let mut film = film(Asked { layout, depth, more, ..PLAIN }, 6);
+        let mut film = film(Asked { drawn, layout, depth, more, ..PLAIN }, 6);
         let alone = pictures(&film, 1);
         assert!(alone.0.iter().flatten().flatten().all(|own| own.complete), "{more}");
         assert!(alone.0.iter().flatten().flatten().count() == 6, "{more}");

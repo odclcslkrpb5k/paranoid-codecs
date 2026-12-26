@@ -435,18 +435,15 @@ fn by_time(first: i32, second: i32) -> (i32, i32) {
     let (d0, d1) = (far(second), far(first));
     let order = d0 <= d1;
     let (own, other) = (usize::from(order), usize::from(!order));
-    let which = if d0 == 0 || d1 == 0 {
-        3
-    } else {
-        (0..3usize)
-            .find(|&i| {
-                let row = at_row(&QUANT_DIST_WEIGHT, i);
-                let a = d0.wrapping_mul(at::<u8>(&row, own).into());
-                let b = d1.wrapping_mul(at::<u8>(&row, other).into());
-                if order { a > b } else { a < b }
-            })
-            .unwrap_or(3)
-    };
+    // (If one of them is 0 it is the last, without asking: no number is less than 0.)
+    let which = (0..3usize)
+        .find(|&i| {
+            let row = at_row(&QUANT_DIST_WEIGHT, i);
+            let a = d0.wrapping_mul(at::<u8>(&row, own).into());
+            let b = d1.wrapping_mul(at::<u8>(&row, other).into());
+            if order { a > b } else { a < b }
+        })
+        .unwrap_or(3);
     let row = at_row(&QUANT_DIST_LOOKUP, which);
     (at::<u8>(&row, own).into(), at::<u8>(&row, other).into())
 }
@@ -506,9 +503,9 @@ impl<'t> Tile<'t> {
             let small = (side(own.wide, halved_x), side(own.high, halved_y));
             let sides = (small.0.max(4), small.1.max(4));
             if let Some(mode) = own.with_intra {
-                let (left, above) =
-                    if plane > 0 { (own.left_colour, own.up_colour) } else { (own.left, own.up) };
-                let around = Around { left, above, above_right: false, below_left: false };
+                // (Such a block is of 8 by 8 at least: of colours the same is there.)
+                let around =
+                    Around { left: own.left, above: own.up, above_right: false, below_left: false };
                 let way =
                     Way { mode: at(&[0, 1, 2, 9], mode), angle: 0, filter: None, edges: None };
                 let log2 = |v: usize| v.checked_ilog2().unwrap_or(0);
@@ -792,7 +789,32 @@ impl<'t> Tile<'t> {
 
 #[cfg(test)]
 mod tests {
-    use super::Warp;
+    use super::{Warp, by_time};
+
+    #[test]
+    fn the_nearer_of_two_frames_counts_for_more() {
+        // Each limit, at it and past it: the ratios are 3 to 2, 5 to 2 and 7 to 2 (`Quant_Dist_Weight`, §7.11.3.15).
+        for (far, near, wanted) in [
+            (1, 1, (7, 9)),
+            (4, 3, (7, 9)),
+            (3, 2, (5, 11)),
+            (2, 1, (5, 11)),
+            (5, 2, (4, 12)),
+            (3, 1, (4, 12)),
+            (7, 2, (3, 13)),
+            (31, 1, (3, 13)),
+            // (No more than 31 frames count: 11 to 1 would be the last.)
+            (99, 9, (4, 12)),
+            (1, 0, (3, 13)),
+            (0, 0, (3, 13)),
+        ] {
+            assert_eq!(by_time(far, near), wanted, "{far} {near}");
+            assert_eq!(by_time(-far, near), wanted, "{far} {near}");
+            if far != near {
+                assert_eq!(by_time(near, -far), (wanted.1, wanted.0), "{near} {far}");
+            }
+        }
+    }
 
     #[test]
     fn a_warp_slants_no_more_than_it_may() {

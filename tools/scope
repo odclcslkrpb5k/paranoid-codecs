@@ -49,7 +49,7 @@ owner() { # path
     fuzz/* | .claude/* | .githooks/*) ;;
     tools/plants.sh | tools/plants.txt | tools/test-floor.txt | tools/panic-crates.txt) ;;
     tools/check-structure | tools/no-panic-block.rs | tools/lint-canary | tools/deny) ;;
-    tools/mutants | tools/fuzz | tools/soak | tools/soak-inner | tools/wait-for | tools/docker-clean) ;;
+    tools/mutants | tools/mutants-by-time | tools/fuzz | tools/soak | tools/soak-inner | tools/wait-for | tools/docker-clean) ;;
     *) echo all ;;
   esac
 }

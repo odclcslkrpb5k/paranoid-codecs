@@ -202,40 +202,17 @@ impl Tile<'_> {
         if less { v.wrapping_neg() } else { v }
     }
 
-    /// `is_mv_valid` (§6.10.25): only from what is there already, and not just now.
     fn is_allowed(&self, own: &Block) -> bool {
-        let (down, over) = own.vector;
-        if down.wrapping_abs().max(over.wrapping_abs()) >= 2048 {
-            return false;
-        }
-        let far = |fours: u32| fours.cast_signed().wrapping_mul(4);
-        let (mut top, mut left) =
-            (far(own.row).wrapping_add(down), far(own.col).wrapping_add(over));
-        let (bottom, right) = (top.wrapping_add(far(own.high)), left.wrapping_add(far(own.wide)));
         let (x, y) = self.halved(1);
-        if own.coloured {
-            left = left.wrapping_sub(if own.wide == 1 && x == 1 { 4 } else { 0 });
-            top = top.wrapping_sub(if own.high == 1 && y == 1 { 4 } else { 0 });
-        }
-        if top < far(self.rows.0)
-            || left < far(self.cols.0)
-            || bottom > far(self.rows.1)
-            || right > far(self.cols.1)
-        {
-            return false;
-        }
-        let shift = if self.sequence.large { 7u32 } else { 6 };
-        let (row, col) = (far(own.row).wrapping_shr(shift), far(own.col) / 64);
-        let (from_row, from_col) =
-            (bottom.wrapping_sub(1).wrapping_shr(shift), right.wrapping_sub(1) / 64);
-        let count = far(self.cols.1.saturating_sub(self.cols.0)).wrapping_add(63) / 64;
-        let number = |row: i32, col: i32| row.wrapping_mul(count).wrapping_add(col);
-        if number(from_row, from_col) >= number(row, col).wrapping_sub(DELAY) || from_row > row {
-            return false;
-        }
-        let gradient = DELAY.wrapping_add(1).wrapping_add(self.sequence.large.into());
-        let more = gradient.wrapping_mul(row.wrapping_sub(from_row));
-        from_col < col.wrapping_sub(DELAY).wrapping_add(more)
+        // (Colours of a lone four of samples are of the four before it, too.)
+        let more = |fours: u32, halved: u32| if own.coloured && fours == 1 { halved } else { 0 };
+        is_allowed(
+            own.vector,
+            ((own.row, own.col), (own.high, own.wide)),
+            (more(own.high, y), more(own.wide, x)),
+            (self.rows, self.cols),
+            self.sequence.large,
+        )
     }
 
     /// All of a block that is copied (§7.11.3.4).
@@ -256,6 +233,42 @@ impl Tile<'_> {
             }
         }
     }
+}
+
+/// `is_mv_valid` (§6.10.25): only from what is there already, and not just now. All in fours of samples: where the block is and
+/// its sides, how many more before it are needed, and from where to where the tile goes.
+fn is_allowed(
+    (down, over): Vector,
+    ((own_row, own_col), (high, wide)): ((u32, u32), (u32, u32)),
+    (more_up, more_left): (u32, u32),
+    (rows, cols): ((u32, u32), (u32, u32)),
+    large: bool,
+) -> bool {
+    if down.wrapping_abs().max(over.wrapping_abs()) >= 2048 {
+        return false;
+    }
+    let far = |fours: u32| fours.cast_signed().wrapping_mul(4);
+    let (top, left) = (far(own_row).wrapping_add(down), far(own_col).wrapping_add(over));
+    let (bottom, right) = (top.wrapping_add(far(high)), left.wrapping_add(far(wide)));
+    if top.wrapping_sub(far(more_up)) < far(rows.0)
+        || left.wrapping_sub(far(more_left)) < far(cols.0)
+        || bottom > far(rows.1)
+        || right > far(cols.1)
+    {
+        return false;
+    }
+    let shift = if large { 7u32 } else { 6 };
+    let (row, col) = (far(own_row).wrapping_shr(shift), far(own_col) / 64);
+    let (from_row, from_col) =
+        (bottom.wrapping_sub(1).wrapping_shr(shift), right.wrapping_sub(1) / 64);
+    let count = far(cols.1.saturating_sub(cols.0)).wrapping_add(63) / 64;
+    let number = |row: i32, col: i32| row.wrapping_mul(count).wrapping_add(col);
+    if number(from_row, from_col) >= number(row, col).wrapping_sub(DELAY) || from_row > row {
+        return false;
+    }
+    let gradient = DELAY.wrapping_add(1).wrapping_add(large.into());
+    let more = gradient.wrapping_mul(row.wrapping_sub(from_row));
+    from_col < col.wrapping_sub(DELAY).wrapping_add(more)
 }
 
 /// Colours that have half the columns or rows may be from between two, and are then as much of each.
@@ -293,6 +306,97 @@ fn copy(
             };
             if let Some(slot) = plane.from(x.wrapping_add(j), y.wrapping_add(i)).first_mut() {
                 *slot = u16::try_from(v).unwrap_or(0);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{copy, is_allowed};
+    use crate::predict::Plane;
+
+    #[test]
+    fn copies_are_of_what_is_there_already() {
+        // A block of 16 by 8 samples at (128, 512), in a tile of 1024 by 256 that begins at (64, 128).
+        let block = ((32, 128), (2, 4));
+        let tile = ((16, 80), (32, 288));
+        let small = |vector| is_allowed(vector, block, (0, 0), tile, false);
+        for (vector, allowed) in [
+            // To the tile's first row and column, and no further.
+            ((-64, 0), true),
+            ((-65, 0), false),
+            ((-64, -384), true),
+            ((-64, -385), false),
+            // Its last column, but there only as far as the squares above are done: five for each row of them.
+            ((-64, 48), true),
+            ((-64, 49), false),
+            ((-8, 48), true),
+            ((-7, 48), false),
+            // In the same row of squares four of them are between.
+            ((0, -272), true),
+            ((0, -271), false),
+            ((56, -272), true),
+            ((57, -272), false),
+        ] {
+            assert_eq!(small(vector), allowed, "{vector:?}");
+        }
+        // Squares of 128: the row above is 64 further away, and six are done for each.
+        let large = |vector| is_allowed(vector, block, (0, 0), ((0, 80), (32, 288)), true);
+        for (vector, allowed) in [
+            ((-8, 112), true),
+            ((-8, 113), false),
+            ((-7, 0), false),
+            ((0, -272), true),
+            ((120, -272), true),
+            ((121, -272), false),
+        ] {
+            assert_eq!(large(vector), allowed, "{vector:?}");
+        }
+        // The last row and column of the tile.
+        let whole =
+            |vector| is_allowed(vector, ((40, 128), (2, 4)), (0, 0), ((16, 43), (32, 130)), false);
+        assert!(whole((-96, -8)) && !whole((-96, -7)) && whole((4, -272)) && !whole((5, -272)));
+        // Those before a lone four are needed too.
+        for (more, vector, allowed) in [
+            ((0, 0), (-64, -384), true),
+            ((1, 0), (-64, -384), false),
+            ((1, 0), (-60, -384), true),
+            ((0, 1), (-64, -384), false),
+            ((0, 1), (-64, -380), true),
+        ] {
+            assert_eq!(is_allowed(vector, ((32, 128), (1, 1)), more, tile, false), allowed);
+        }
+        // None is as far as 2048, wherever it leads.
+        let far =
+            |over| is_allowed((-64, over), ((32, 600), (1, 1)), (0, 0), ((0, 80), (0, 700)), false);
+        assert!(far(-2047) && !far(-2048));
+    }
+
+    #[test]
+    fn colours_may_be_from_between_two() {
+        let samples: Vec<u16> = (0..64).map(|v| v * v).collect();
+        let sample = |x: usize, y: usize| u32::from(samples[y * 8 + x]);
+        for (vector, halved, next) in [
+            ((-4, -4), (1, 1), (0, 0)),
+            ((-3, -4), (1, 1), (0, 1)),
+            ((-4, -3), (1, 1), (1, 0)),
+            ((-3, -3), (1, 1), (1, 1)),
+            // Down, colours are at all rows.
+            ((-2, -3), (1, 0), (1, 0)),
+            ((-3, -4), (1, 0), (0, 0)),
+            ((-3, -3), (0, 0), (0, 0)),
+        ] {
+            let mut plane =
+                Plane { samples: samples.clone(), stride: 8, before: 0, wide: 8, high: 8 };
+            copy(&mut plane, (4, 4), (2, 1), vector, halved);
+            let far = |v: i32, halved: u32| usize::try_from(4 + (v >> halved)).unwrap();
+            let (x, y) = (far(vector.1, halved.0), far(vector.0, halved.1));
+            for i in 0..2 {
+                let all = [(0, 0), (next.0, 0), (0, next.1), next]
+                    .map(|(over, down)| sample(x + i + over, y + down));
+                let mean = (all.iter().sum::<u32>() + 2) / 4;
+                assert_eq!(u32::from(plane.sample(4 + i, 4)), mean, "{vector:?} {halved:?}");
             }
         }
     }

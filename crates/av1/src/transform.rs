@@ -700,3 +700,94 @@ fn make_columns<K: Kind>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Kind, LINES, Long, Middle, SIDE, Short, Wave, Work, cosine};
+    use std::f64::consts::{FRAC_PI_2, PI, SQRT_2};
+
+    #[test]
+    fn cosines_are_those_of_a_whole_turn() {
+        for angle in 0..512u16 {
+            let exact = (f64::from(angle) * PI / 128.0).cos() * 4096.0;
+            assert!((f64::from(cosine(angle.into())) - exact).abs() <= 0.5, "{angle}");
+        }
+    }
+
+    /// Sums of waves as they are defined, not as steps.
+    fn waves(wave: Wave, all: &[i32]) -> Vec<f64> {
+        let count = f64::from(u32::try_from(all.len()).unwrap());
+        let of = |i: usize| f64::from(u32::try_from(i).unwrap());
+        (0..all.len())
+            .map(|x| {
+                let each = all.iter().enumerate().map(|(k, &v)| {
+                    let (x, k) = (of(x), of(k));
+                    let much = match wave {
+                        Wave::Cosines if k == 0.0 => 1.0 / SQRT_2,
+                        Wave::Cosines => ((2.0 * x + 1.0) * k * FRAC_PI_2 / count).cos(),
+                        // (Four have waves of their own.)
+                        Wave::Sines if all.len() == 4 => {
+                            ((x + 1.0) * (2.0 * k + 1.0) * PI / 9.0).sin() * (8.0f64 / 9.0).sqrt()
+                        }
+                        Wave::Sines | Wave::Plain => {
+                            ((2.0 * x + 1.0) * (2.0 * k + 1.0) * FRAC_PI_2 / 2.0 / count).sin()
+                        }
+                    };
+                    much * f64::from(v)
+                });
+                each.sum()
+            })
+            .collect()
+    }
+
+    fn all_waves<K: Kind>(most: i32) {
+        let mut chance = 1u32;
+        for (wave, n) in [
+            (Wave::Cosines, 2),
+            (Wave::Cosines, 3),
+            (Wave::Cosines, 4),
+            (Wave::Cosines, 5),
+            (Wave::Cosines, 6),
+            (Wave::Sines, 2),
+            (Wave::Sines, 3),
+            (Wave::Sines, 4),
+        ] {
+            // Each number alone, and then all together.
+            let count = 1usize << n;
+            for which in 0..=count {
+                let numbers: Vec<i32> = (0..count)
+                    .map(|i| {
+                        chance = chance.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                        match which {
+                            _ if which == count => {
+                                i32::try_from(chance >> 22).unwrap().wrapping_sub(512)
+                            }
+                            _ if which == i => 4000,
+                            _ => 0,
+                        }
+                    })
+                    .collect();
+                let mut lines = [[K::of(0); LINES]; SIDE];
+                for (line, &v) in lines.iter_mut().zip(&numbers) {
+                    *line = [K::of(v); LINES];
+                }
+                Work::<K> { lines: &mut lines, most }.run(wave, n);
+                for (x, (line, exact)) in lines.iter().zip(waves(wave, &numbers)).enumerate() {
+                    for &v in line {
+                        let far = (f64::from(K::whole(v)) - exact).abs();
+                        // (Each of twelve steps is right to a half, and later ones make that more. An angle that is
+                        // wrong by the least there is makes a number wrong by 98.)
+                        assert!(far < 8.0, "{x} of {count}, {which}: {far}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn steps_make_the_waves_they_are_for() {
+        all_waves::<Short>(i32::from(i16::MAX));
+        all_waves::<Middle>((1 << 17) - 1);
+        all_waves::<Long>((1 << 19) - 1);
+    }
+}

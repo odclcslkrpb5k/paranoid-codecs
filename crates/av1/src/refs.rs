@@ -341,3 +341,184 @@ fn stepped(bits: &mut Bits<'_>, count: u32) -> Result<u32, Error> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{KEPT, Known8, Motion, Motions, Moved, chosen, motions, near_signed, nearest};
+    use crate::bits::Bits;
+    use crate::bits::tests::{below, is_at_end, written};
+    use crate::frame::tests::{KEY, read, sequence};
+    use crate::sequence::Sequence;
+
+    fn of_times() -> Sequence {
+        Sequence { order_bits: 5, ..sequence() }
+    }
+
+    #[test]
+    fn frames_too_far_off_by_number_are_forgotten() {
+        let first = read(KEY, &sequence(), &mut Known8::default()).unwrap().1;
+        // Numbers of 4 bits, and at most 4 between two.
+        for (id, wanted) in [
+            (9, &[5, 6, 7, 8, 9][..]),
+            (5, &[1, 2, 3, 4, 5]),
+            (4, &[0, 1, 2, 3, 4]),
+            (2, &[0, 1, 2, 14, 15]),
+            (0, &[0, 12, 13, 14, 15]),
+        ] {
+            let mut left = Vec::new();
+            for old in 0..16 {
+                let mut known = first.clone();
+                known.all[3].as_mut().unwrap().id = old;
+                known.mark(id, 4, 2);
+                if known.all[3].is_some() {
+                    left.push(old);
+                }
+            }
+            assert_eq!(left, wanted, "{id}");
+        }
+    }
+
+    #[test]
+    fn frames_are_chosen_by_their_times() {
+        let sequence = of_times();
+        for (orders, order, both, wanted) in [
+            // Three after it: the latest is the last name, and the nearest come before it.
+            ([0, 8, 4, 6, 16, 12, 14, 9], 10, (7, 0), [7, 1, 3, 0, 5, 6, 4]),
+            // None after it: the names are those before it, the latest first.
+            ([1, 2, 3, 4, 5, 6, 7, 8], 9, (7, 0), [7, 6, 5, 0, 4, 3, 2]),
+            // Of the same times the last place is the latest, the first the nearest after it; and the first the
+            // earliest, for names of which there are none left.
+            ([3; 8], 4, (0, 0), [0, 7, 6, 0, 5, 4, 3]),
+            ([1, 1, 9, 9, 9, 9, 9, 9], 5, (0, 1), [0, 0, 0, 1, 2, 3, 7]),
+            // One of this frame's own time counts as after it.
+            ([3, 4, 5, 2, 2, 2, 2, 2], 5, (1, 0), [1, 7, 6, 0, 5, 4, 2]),
+            // Times begin again after 31.
+            ([30, 31, 1, 2, 3, 29, 28, 27], 0, (1, 7), [1, 0, 5, 7, 2, 3, 4]),
+        ] {
+            let known = Known8 { orders, ..Known8::default() };
+            assert_eq!(chosen(&sequence, &known, order, both), Ok(wanted), "{orders:?}");
+        }
+        let known = Known8 { orders: [1, 5, 6, 1, 1, 1, 1, 1], ..Known8::default() };
+        for both in [(1, 0), (0, 1), (2, 0), (0, 2)] {
+            assert!(chosen(&sequence, &known, 5, both).is_err(), "{both:?}");
+        }
+    }
+
+    #[test]
+    fn two_frames_are_the_nearest_of_both_sides_or_of_one() {
+        for (orders, wanted) in [
+            ([8, 6, 4, 2, 12, 16, 14], Some((1, 5))),
+            ([16, 12, 4, 2, 6, 8, 7], Some((2, 6))),
+            // The first of those of the same time.
+            ([8, 8, 12, 14, 12, 12, 8], Some((1, 3))),
+            // All before it: the nearest, and the nearest before that.
+            ([8, 6, 4, 8, 7, 7, 3], Some((1, 5))),
+            ([2, 4, 9, 6, 8, 7, 3], Some((3, 5))),
+            ([12, 14, 16, 12, 12, 12, 12], None),
+            ([8; 7], None),
+            // One of its own time is on neither side.
+            ([10, 8, 12, 14, 14, 14, 14], Some((2, 3))),
+            ([10; 7], None),
+        ] {
+            let mut all = [0; KEPT];
+            all[1..].copy_from_slice(&orders);
+            assert_eq!(nearest(&of_times(), all, 10), wanted, "{orders:?}");
+        }
+        assert_eq!(nearest(&sequence(), [0, 8, 6, 4, 2, 12, 16, 14], 10), None);
+    }
+
+    /// A number from `-most` to `most` near another, as the encoder writes it.
+    #[expect(clippy::arithmetic_side_effects, reason = "a test: numbers of a few bits")]
+    fn near(most: i32, near: i32, v: i32) -> String {
+        let count = u32::try_from(2 * most + 1).unwrap();
+        let from = |v: i32| u32::try_from(v + most).unwrap();
+        let (near, v) = (from(near), from(v));
+        let far = |near: u32, v: u32| match v {
+            _ if v > 2 * near => v,
+            _ if v >= near => 2 * (v - near),
+            _ => 2 * (near - v) - 1,
+        };
+        let v = if 2 * near <= count { far(near, v) } else { far(count - 1 - near, count - 1 - v) };
+        // Runs of 8, 8, 16, 32...; a bit tells of each whether it is further; the last are told all at once.
+        let (mut text, mut start) = (String::new(), 0);
+        for bits in [3, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] {
+            if count <= start + 3 * (1 << bits) {
+                break;
+            }
+            if v < start + (1 << bits) {
+                return format!("{text} 0 {bits}:{}", v - start);
+            }
+            text.push('1');
+            start += 1 << bits;
+        }
+        format!("{text} {}", below(count - start, v - start))
+    }
+
+    #[test]
+    fn numbers_near_another_are_read_as_they_are_written() {
+        for most in [256, 512, 4096] {
+            for from in [0, 1, -1, most / 2, most / 2 + 1, -most / 3, most - 1, most, -most] {
+                let some = [-most, 1 - most, most - 1, most].into_iter();
+                let all = (-most..=most).step_by(7).chain(some).chain(from - 3..from + 4);
+                for v in all.filter(|v| (-most..=most).contains(v)) {
+                    let data = written(&near(most, from, v));
+                    let mut bits = Bits::new(&data);
+                    assert_eq!(near_signed(&mut bits, most, from), Ok(v), "{most} {from}");
+                    assert!(is_at_end(&mut bits), "{most} {from} {v}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_moves_as_it_did_and_a_little_more() {
+        const ONE: i32 = 1 << 16;
+        // What was so before of the names 1 to 4: nothing; along; turned; and affine.
+        let mut before = Motions::default();
+        before[2] = Motion { kind: Moved::Along, by: [3 << 13, -5 << 13, ONE, 0, 0, ONE] };
+        before[3] =
+            Motion { kind: Moved::Turned, by: [-7 << 10, 9 << 10, ONE + 20, 8, -8, ONE + 20] };
+        before[4] = Motion { kind: Moved::Affine, by: [64 << 10, 0, ONE - 6, 4, 40, ONE + 2] };
+        for (fine, most, part, shift) in [(true, 512, 3, 13), (false, 256, 2, 14)] {
+            // Of moves along how many bits numbers have, and how many are after the point, is told by how fine vectors are.
+            assert_eq!(part + shift, 16);
+            let text = [
+                // Not; along, turned, affine; and not again.
+                "0".to_owned(),
+                format!(
+                    "1 0 1 {} {}",
+                    near(most, (3 << 13) >> shift, 11),
+                    near(most, (-5 << 13) >> shift, -most)
+                ),
+                format!("1 1 {} {}", near(4096, 10, 4096), near(4096, 4, -30)),
+                format!("{} {}", near(4096, -7, -8), near(4096, 9, 4000)),
+                format!("1 0 0 {} {}", near(4096, -3, 0), near(4096, 2, 3)),
+                format!("{} {}", near(4096, 20, 21), near(4096, 1, -4096)),
+                format!("{} {}", near(4096, 64, 60), near(4096, 0, 1)),
+                "000".to_owned(),
+            ];
+            let data = written(&text.join(" "));
+            let mut bits = Bits::new(&data);
+            let own = motions(&mut bits, &before, fine).unwrap();
+            assert!(is_at_end(&mut bits));
+            let along = [11 << shift, -most << shift, ONE, 0, 0, ONE];
+            let turned = [-8 << 10, 4000 << 10, ONE + 8192, -60, 60, ONE + 8192];
+            let affine = [60 << 10, 1 << 10, ONE, 6, 42, ONE - 8192];
+            let not = Motion::default();
+            let of = |kind: Moved, by: [i32; 6]| Motion { kind, by };
+            assert_eq!(
+                own,
+                [
+                    not,
+                    not,
+                    of(Moved::Along, along),
+                    of(Moved::Turned, turned),
+                    of(Moved::Affine, affine),
+                    not,
+                    not,
+                    not
+                ]
+            );
+        }
+    }
+}

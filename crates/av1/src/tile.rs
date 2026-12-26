@@ -412,7 +412,34 @@ pub(crate) struct Tile<'t> {
     pub(crate) past: &'t Past<'t>,
     pub(crate) room: Option<Room>,
     /// Whether parts were as before, above and before.
-    pub(crate) kept: (Vec<bool>, [bool; 32]),
+    pub(crate) kept: AsBefore,
+}
+
+/// Whether the segments of parts were said to be as before: of those above, by column of the tile, and of those before, by row
+/// of the square of 128.
+#[derive(Debug)]
+pub(crate) struct AsBefore {
+    above: Vec<bool>,
+    before: [bool; 32],
+}
+
+impl AsBefore {
+    fn new(wide: usize) -> Result<Self, Error> {
+        Ok(Self { above: many(wide, false)?, before: [false; 32] })
+    }
+
+    /// Of the one above and the one before how many were.
+    pub(crate) fn near(&self, (row, col): (u32, u32)) -> usize {
+        usize::from(at::<bool>(&self.above, size(col)))
+            .wrapping_add(at::<bool>(&self.before, size(row & 31)).into())
+    }
+
+    pub(crate) fn mark(&mut self, (row, col): (u32, u32), (high, wide): (u32, u32), kept: bool) {
+        let above = self.above.get_mut(size(col)..).unwrap_or_default();
+        above.iter_mut().take(size(wide)).for_each(|slot| *slot = kept);
+        let before = self.before.get_mut(size(row & 31)..).unwrap_or_default();
+        before.iter_mut().take(size(high)).for_each(|slot| *slot = kept);
+    }
 }
 
 /// Puts a few things in order; of two that are the same the first stays first.
@@ -500,7 +527,7 @@ impl<'t> Tile<'t> {
             broken: false,
             past,
             room: frame.uses.is_some().then(Room::new).transpose()?,
-            kept: (many(if frame.segments_as_before { wide } else { 0 }, false)?, [false; 32]),
+            kept: AsBefore::new(if frame.segments_as_before { wide } else { 0 })?,
         })
     }
 
@@ -520,7 +547,7 @@ impl<'t> Tile<'t> {
         let side = size(block_fours(block).0);
         for row in (self.rows.0..self.rows.1).step_by(side) {
             self.before = [[Trace::default(); 32]; 3];
-            self.kept.1 = [false; 32];
+            self.kept.before = [false; 32];
             for col in (self.cols.0..self.cols.1).step_by(side) {
                 self.changes = self.frame.step_changes.is_some();
                 self.begin(row, col, side);
@@ -659,12 +686,8 @@ impl<'t> Tile<'t> {
             at(code, which).wrapping_sub(before)
         };
         let ways: [usize; 6] = if cols { [2, 3, 4, 6, 7, 9] } else { [1, 3, 4, 5, 6, 8] };
-        // (Of 8 there are four ways, of 128 eight.)
-        let count = match side {
-            1 => 4,
-            5 => 8,
-            _ => 10,
-        };
+        // (Of 128 there are eight ways. Of 8, of which there are four, none goes past an edge: frames end with one.)
+        let count = if side == 5 { 8 } else { 10 };
         let sum = ways
             .iter()
             .filter(|&&way| way < count)
@@ -817,10 +840,11 @@ impl<'t> Tile<'t> {
         (above, before): (Option<Cell>, Option<Cell>),
     ) -> bool {
         let segments = self.frame.segments.as_ref();
+        // (Where any segment says so, which one it is was read before.)
         let skipped = segments
             .and_then(|all| all.get(usize::from(own.segment)))
             .is_some_and(|own| own[6].is_some());
-        if self.frame.segment_first && skipped {
+        if skipped {
             return true;
         }
         let yes = |cell: Option<Cell>| usize::from(cell.is_some_and(|cell| cell.skip));
@@ -2155,3 +2179,52 @@ fn scan(tx: u8, class: usize) -> &'static [u16] {
 
 /// How many segments there may be is how many have a way of their own.
 const _: () = assert!(SEGMENTS == 8);
+
+#[cfg(test)]
+mod tests {
+    use super::{AsBefore, nearby};
+
+    /// No film shows it: `aomenc` has yet to say of a segment that it is as before.
+    #[test]
+    fn what_was_as_before_is_known_of_both_sides() {
+        let mut own = AsBefore::new(8).unwrap();
+        // Two rows from the third of the second square of 128, and three columns from the second.
+        own.mark((34, 1), (2, 3), true);
+        let near = |own: &AsBefore, row| (0..8).map(|col| own.near((row, col))).collect::<Vec<_>>();
+        for (row, wanted) in [
+            (33, [0, 1, 1, 1, 0, 0, 0, 0]),
+            (34, [1, 2, 2, 2, 1, 1, 1, 1]),
+            (35, [1, 2, 2, 2, 1, 1, 1, 1]),
+            (36, [0, 1, 1, 1, 0, 0, 0, 0]),
+            // (The row before is of the same places in the square below.)
+            (67, [1, 2, 2, 2, 1, 1, 1, 1]),
+        ] {
+            assert_eq!(near(&own, row), wanted, "{row}");
+        }
+        own.mark((35, 2), (1, 1), false);
+        assert_eq!(near(&own, 35), [0, 1, 0, 1, 0, 0, 0, 0]);
+        assert_eq!(near(&own, 34), [1, 2, 1, 2, 1, 1, 1, 1]);
+    }
+
+    /// Those next to the likely one come first, one more and one less in turn, and then the others in order.
+    #[test]
+    fn what_is_near_another_is_stored_as_less() {
+        for most in 1..=8 {
+            for from in 0..most {
+                let mut all: Vec<i32> = (0..most).collect();
+                all.sort_by_key(|&v| {
+                    let far = v.abs_diff(from);
+                    let both = far <= from.min(most - 1 - from).unsigned_abs();
+                    (!both, if both { far } else { 0 }, if both { v < from } else { false }, v)
+                });
+                if from * 2 >= most {
+                    // (What is left is all less: it is told from the largest on.)
+                    let near = usize::try_from((most - 1 - from) * 2 + 1).unwrap();
+                    all[near..].reverse();
+                }
+                let own: Vec<i32> = (0..most).map(|far| nearby(far, from, most)).collect();
+                assert_eq!(own, all, "from {from} of {most}");
+            }
+        }
+    }
+}

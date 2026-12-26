@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Which mutants cargo mutants calls caught though no test failed but by its time limit:
+#   tools/mutants-by-time DIRECTORY   a mutants.out; the names go to by-time.txt in it
+# Such a mutant is as unknown as one in timeout.txt: the machine may have been busy. Run it again by itself.
+set -euo pipefail
+IFS=$'\n\t'
+out="$1"
+[[ -d "$out/log" && -f "$out/caught.txt" ]] || { printf 'mutants-by-time: no run in %s\n' "$out" >&2; exit 1; }
+: > "$out/by-time.txt"
+# (The first line of a log that is not empty is `*** ` and the name.)
+while read -r log; do
+  # What else nextest says of a test that ends badly; SIGTERM is of those it ended itself, after the first.
+  if grep -qE '^ +(FAIL|LEAK-FAIL|SIGABRT|SIGSEGV|SIGILL|SIGBUS|SIGFPE|ABORT) +\[' "$log"; then continue; fi
+  name=$(grep -m1 '^\*\*\* ' "$log")
+  if grep -qxF -- "${name#\*\*\* }" "$out/caught.txt"; then printf '%s\n' "${name#\*\*\* }" >> "$out/by-time.txt"; fi
+done < <(grep -lE '^ +TIMEOUT +\[' -r "$out/log" | sort)
+printf 'mutants: %s of those caught only by the time limit, so not known (see %s/by-time.txt)\n' \
+  "$(grep -c . "$out/by-time.txt" || true)" "$out"

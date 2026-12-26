@@ -11,12 +11,16 @@ use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// What is drawn: waves with noise here and there, or letters of a sort on flat colours, or all noise.
+/// What is drawn: waves with noise here and there, or letters of a sort on flat colours, or all noise, or a few colours in
+/// each square, some of them as bright as there are and many with as much of the last plane; or waves of which all turns and
+/// grows at once, as a camera sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Drawn {
     Waves,
     Screen,
     Noise,
+    Colours,
+    Camera,
 }
 
 /// How samples are laid out, as `y4m` files name it: columns and rows of colours are half or not, or there are none.
@@ -31,7 +35,16 @@ fn sample(drawn: Drawn, (x, y): (u32, u32), plane: u32, chance: u32) -> u32 {
     };
     match drawn {
         Drawn::Noise => chance % 256,
-        Drawn::Waves => {
+        Drawn::Colours => {
+            let which = (x / 4 * 7919 + y / 4 * 104_729).wrapping_mul(2_654_435_761) >> 29;
+            let square = x / 32 + y / 32 * 5;
+            match plane {
+                0 => 255 - which * (1 + square % 3) * (1 + which / 4 * 9),
+                1 => 255 - which * (1 + square % 4),
+                _ => 90 + square % 7 * 9 + which / 3 * 20,
+            }
+        }
+        Drawn::Waves | Drawn::Camera => {
             let rough = if (x / 24 + y / 16).is_multiple_of(5) { chance % 60 } else { chance % 6 };
             (wave(x + y * (plane + 1) / 2, 90 + 20 * plane) / 2 + wave(y, 70) / 4 + rough + 20)
                 .min(255)
@@ -52,9 +65,11 @@ fn sample(drawn: Drawn, (x, y): (u32, u32), plane: u32, chance: u32) -> u32 {
 }
 
 /// Where in the picture what is at a place was, in the frame `t`: a part of it turns, one slides fast, and one grows.
-fn moved((x, y): (u32, u32), (width, height): (u32, u32), t: u32) -> (u32, u32) {
+fn moved(drawn: Drawn, (x, y): (u32, u32), (width, height): (u32, u32), t: u32) -> (u32, u32) {
     let t = t % 32;
-    if t == 0 {
+    if drawn == Drawn::Camera {
+        (x + 1000 + (x * t + y * t * 2) / 256, y + 1000 + (y * t) / 256 - x * t * 2 / 256)
+    } else if t == 0 {
         (x, y)
     } else if x + y / 2 < width / 2 {
         (x + y * t / 16 + 100, y + 200 - x * t / 16)
@@ -88,7 +103,7 @@ fn picture(
                 chance ^= chance << 13;
                 chance ^= chance >> 17;
                 chance ^= chance << 5;
-                let at = moved((x << x_half, y << y_half), (width, height), t);
+                let at = moved(drawn, (x << x_half, y << y_half), (width, height), t);
                 if count > 1 {
                     // (What is rough moves too.)
                     chance = (at.0 * 7919 + at.1 * 104_729 + plane + 1).wrapping_mul(0x9E37_79B9);

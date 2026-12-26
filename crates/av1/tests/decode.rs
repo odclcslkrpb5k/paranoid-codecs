@@ -27,6 +27,13 @@ fn frames() -> Vec<Vec<u8>> {
             ..PLAIN
         },
         Asked {
+            drawn: Drawn::Colours,
+            size: (64, 64),
+            coarse: 20,
+            more: "--tune-content=screen --cpu-used=3",
+            ..PLAIN
+        },
+        Asked {
             more: "--superres-mode=1 --superres-denominator=13 --superres-kf-denominator=13",
             ..PLAIN
         },
@@ -315,11 +322,13 @@ fn without_any_one_frame_the_others_are_right_or_say_they_are_not() {
 #[expect(clippy::disallowed_methods, reason = "a test: some films at once")]
 fn a_film_changed_anywhere_is_still_one() {
     std::thread::scope(|scope| {
-        for (more, seed) in
-            [("", 1u32), ("--resize-mode=2 --lag-in-frames=0", 2), ("--cpu-used=3", 3)]
-        {
+        for (drawn, more, seed) in [
+            (Drawn::Waves, "", 1u32),
+            (Drawn::Waves, "--resize-mode=2 --lag-in-frames=0", 2),
+            (Drawn::Camera, "--cpu-used=3", 3),
+        ] {
             scope.spawn(move || {
-                let film = film(Asked { size: (90, 70), coarse: 20, more, ..PLAIN }, 7);
+                let film = film(Asked { drawn, size: (90, 70), coarse: 20, more, ..PLAIN }, 7);
                 let mut chance = seed;
                 for _ in 0..150 {
                     let mut decoder = Decoder::new(Limits::default());

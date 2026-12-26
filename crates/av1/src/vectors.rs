@@ -330,14 +330,8 @@ impl Tile<'_> {
     /// `Extra search` (§7.10.2.12, §7.10.2.13): vectors to other frames than those wanted.
     fn try_others(&self, own: &Block, found: &mut Likely) {
         let two = own.from[1] > 0;
-        let after = |from: i8| at(&self.past.frames, usize::try_from(from).unwrap_or(0)) < 0;
-        let turned = |vector: Vector, from: i8, wanted: i8| {
-            if after(from) == after(wanted) {
-                vector
-            } else {
-                (vector.0.wrapping_neg(), vector.1.wrapping_neg())
-            }
-        };
+        let frames = |from: i8| at(&self.past.frames, usize::try_from(from).unwrap_or(0));
+        let turned = |vector, from, wanted| turned(vector, frames(from), frames(wanted));
         // For each of two frames wanted, those from it, and those from others.
         let mut same = [([(0, 0); 2], 0usize); 2];
         let mut other = same;
@@ -579,5 +573,37 @@ impl Tile<'_> {
             *slot = [y, x, y.wrapping_add(down), x.wrapping_add(over)];
         }
         found.count = found.count.wrapping_add((far <= most).into());
+    }
+}
+
+/// A vector to a frame so many before this one, as one to another: turned round if one is after this and the other is not.
+fn turned(vector: Vector, frames: i32, wanted: i32) -> Vector {
+    if (frames < 0) == (wanted < 0) {
+        vector
+    } else {
+        (vector.0.wrapping_neg(), vector.1.wrapping_neg())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turned;
+
+    #[test]
+    fn a_vector_to_the_other_side_is_turned_round() {
+        // One of this frame's own time is not after it.
+        for (frames, wanted, same) in [
+            (1, 2, true),
+            (-1, -2, true),
+            (1, -1, false),
+            (-3, 1, false),
+            (0, 1, true),
+            (1, 0, true),
+            (0, -1, false),
+            (-1, 0, false),
+        ] {
+            let own = turned((3, -5), frames, wanted);
+            assert_eq!(own, if same { (3, -5) } else { (-3, 5) }, "{frames} {wanted}");
+        }
     }
 }

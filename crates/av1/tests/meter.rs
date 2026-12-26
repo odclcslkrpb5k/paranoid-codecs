@@ -24,9 +24,14 @@ fn cases() -> Vec<(String, Vec<u8>)> {
         (Drawn::Waves, 40),
         (Drawn::Screen, 0),
         (Drawn::Screen, 20),
+        (Drawn::Colours, 20),
     ] {
         for (layout, depth) in [(0, 8), (2, 12), (3, 10)] {
-            let more = if drawn == Drawn::Screen { "--tune-content=screen" } else { "" };
+            let more = if matches!(drawn, Drawn::Screen | Drawn::Colours) {
+                "--tune-content=screen"
+            } else {
+                ""
+            };
             let asked = Asked { drawn, size: (400, 300), layout, depth, coarse, more };
             all.push((format!("{drawn:?} {coarse} {layout} {depth}"), frame(asked)));
         }
@@ -61,6 +66,7 @@ fn films() -> Vec<(String, Vec<Vec<u8>>)> {
         (Drawn::Waves, 1, 0, 8, ""),
         (Drawn::Waves, 1, 2, 10, "--cpu-used=3"),
         (Drawn::Waves, 40, 0, 8, "--cpu-used=3"),
+        (Drawn::Camera, 40, 0, 8, "--cpu-used=3"),
         (Drawn::Waves, 40, 2, 10, "--cpu-used=3"),
         (Drawn::Noise, 1, 0, 10, ""),
         (Drawn::Noise, 50, 2, 8, "--cpu-used=3"),

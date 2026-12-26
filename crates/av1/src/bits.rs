@@ -105,22 +105,28 @@ pub(crate) mod tests {
         bits.number(16) == Ok(END)
     }
 
+    /// A number less than `most`, as the encoder writes it (§4.10.7): the first few have one bit less.
+    #[expect(clippy::arithmetic_side_effects, reason = "a test: numbers of a few bits")]
+    pub(crate) fn below(most: u32, v: u32) -> String {
+        let count = most.checked_ilog2().map_or(0, |own| own + 1);
+        let short = (1u64 << count) - u64::from(most);
+        let v = u64::from(v);
+        if v >= short {
+            format!("{count}:{}", v + short)
+        } else if count > 1 {
+            format!("{}:{v}", count - 1)
+        } else {
+            String::new()
+        }
+    }
+
     #[test]
     fn numbers_below_another_take_no_more_bits_than_they_need() {
         for most in (0..70u32).chain([1000, 0x8000_0001, u32::MAX]) {
-            // As the encoder writes them (§4.10.7): the first few have one bit less.
-            let count = most.checked_ilog2().map_or(0, |own| own + 1);
-            let short = (1u64 << count) - u64::from(most);
             for v in (0..most.min(70)).chain(most.checked_sub(1)) {
-                let v = u64::from(v);
-                let text = if v < short {
-                    if count > 1 { format!("{}:{v}", count - 1) } else { String::new() }
-                } else {
-                    format!("{count}:{}", v + short)
-                };
-                let data = written(&text);
+                let data = written(&below(most, v));
                 let mut bits = Bits::new(&data);
-                assert_eq!(bits.below(most).map(u64::from), Ok(v), "of {most}");
+                assert_eq!(bits.below(most), Ok(v), "of {most}");
                 assert!(is_at_end(&mut bits), "{v} of {most}");
             }
         }

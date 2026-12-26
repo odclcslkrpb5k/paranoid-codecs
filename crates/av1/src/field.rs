@@ -172,3 +172,45 @@ impl Field {
         (own.frames != 0).then(|| stretched(vector, frames, own.frames.into()))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Field, Left, Path, stretched};
+    use crate::frame::tests::{KEY, read, sequence};
+    use crate::refs::{KEPT, Known8};
+    use crate::sequence::Sequence;
+
+    #[test]
+    fn vectors_are_stretched_as_far_as_they_may_be() {
+        for (vector, frames, of, wanted) in [
+            ((8, -8), 2, 1, (16, -16)),
+            ((8, -8), -1, 2, (-4, 4)),
+            // Halves go away from 0.
+            ((1, -1), 1, 2, (1, -1)),
+            ((4095, -4095), 4, 1, (16_380, -16_380)),
+            // Less than 2^14, both ways.
+            ((4096, -4096), 4, 1, (16_383, -16_383)),
+            ((4095, -4095), 31, 1, (16_383, -16_383)),
+            // No more than 31 frames.
+            ((8, -8), 40, 1, (248, -248)),
+        ] {
+            assert_eq!(stretched(vector, frames, of), wanted, "{vector:?} {frames} {of}");
+        }
+    }
+
+    #[test]
+    fn frames_too_far_away_leave_nothing() {
+        let mut known =
+            read(KEY, &sequence(), &mut Known8::default()).unwrap().1.all[0].take().unwrap();
+        let sequence = Sequence { order_bits: 7, ..sequence() };
+        let order = 64;
+        for (time, there) in [(33, true), (32, false), (95, true), (96, false)] {
+            // It is of the frame just before it.
+            known.orders = [time - 1; KEPT];
+            let mut field = Field { wide: 1, all: vec![Path::default()] };
+            let vectors = [Left { from: 1, vector: (0, 0) }];
+            field.take((&known, &vectors), &sequence, (time, order), time < order);
+            assert_eq!(field.get((0, 0), 1), there.then_some((0, 0)), "{time}");
+        }
+    }
+}
