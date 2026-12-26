@@ -56,11 +56,12 @@
 #   after one for one; parts pushes each after a try_reserve on the line before. Found and eliminated on the way: a collect and a vec!.
 #
 # Reviewed 2026-12-26, av1's Run: add, needed, push and make_room each try to reserve room for one before the one push (that of Run::picture
-#   comes right after make_room); swap_remove has a place in the same list, from the line before. obu::group, which was a method of
+#   comes right after make_room); swap_remove there and in let_go has a place in the same list, from the line before. obu::group, which was a method of
 #   Decoder, tries to reserve room for all tiles of a frame before resize and push, and refuses numbers beyond them.
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::lines::Strip>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::mend::Part>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <paranoid_av1::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1 features=threads: <paranoid_av1::run::Run>::let_go -> <alloc::vec::Vec<_, _>>::swap_remove::assert_failed (through <alloc::vec::Vec>::swap_remove)
 paranoid-av1 features=threads: <paranoid_av1::run::Run>::make_room -> <alloc::vec::Vec<_, _>>::swap_remove::assert_failed (through <alloc::vec::Vec>::swap_remove)
 paranoid-av1 features=threads: <paranoid_av1::run::Run>::needed -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-av1 features=threads: <paranoid_av1::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -151,6 +152,7 @@ paranoid-av1 features=threads: paranoid_av1::parallel::run::<paranoid_av1::mend:
 paranoid-av1: <alloc::raw_vec::RawVec<paranoid_av1::lines::Strip>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1: <alloc::raw_vec::RawVec<paranoid_av1::mend::Part>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1: <paranoid_av1::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-av1: <paranoid_av1::run::Run>::let_go -> <alloc::vec::Vec<_, _>>::swap_remove::assert_failed (through <alloc::vec::Vec>::swap_remove)
 paranoid-av1: <paranoid_av1::run::Run>::make_room -> <alloc::vec::Vec<_, _>>::swap_remove::assert_failed (through <alloc::vec::Vec>::swap_remove)
 paranoid-av1: <paranoid_av1::run::Run>::needed -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-av1: <paranoid_av1::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

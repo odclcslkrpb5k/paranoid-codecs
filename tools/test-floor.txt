@@ -51,7 +51,7 @@ paranoid-jxl::meter 1
 paranoid-avif::conformance 5
 paranoid-avif::decode 17
 paranoid-avif::meter 1
-paranoid-av1::conformance 11
+paranoid-av1::conformance 12
 paranoid-av1::decode 19
 paranoid-av1::meter 1
 paranoid-hevc::conformance 2

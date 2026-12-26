@@ -533,6 +533,14 @@ plant_av1_needed_frame_let_go() {
   # Where there is little room, a frame is let go of just before the one that needs it.
   sed -i 's/is_some_and(|own| \*own >= number);/is_some_and(|own| *own > number);/' crates/av1/src/run.rs
 }
+plant_av1_last_of_use_let_go() {
+  # For room elsewhere what was of use last goes first.
+  sed -i 's/zip(&self\.held)\.min_by_key(/zip(\&self.held).max_by_key(/' crates/av1/src/run.rs
+}
+plant_av1_samples_past_16_bits() {
+  # What a sharp filter makes of deep samples goes round.
+  sed -i 's/less: if two { LESS } else { 0 },/less: if two { LESS \/ 8 } else { 0 },/' crates/av1/src/inter.rs
+}
 plant_av1_unsound_unsaid() {
   # What comes after a sample that is lost is called sound.
   sed -i 's/^\(.*\)\.is_some_and(|own| !own\.doubt);$/\1.is_some_and(|_own| true);/' crates/av1/src/run.rs

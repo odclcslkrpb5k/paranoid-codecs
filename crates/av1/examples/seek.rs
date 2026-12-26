@@ -1,6 +1,7 @@
 //! How long it takes until a picture of a film is there, for `tools/seek`. `seek clip PPM WIDTH HEIGHT COUNT` writes a film
 //! to encode (Y4M): a photo under a hand-held camera that turns to the side. `seek FILM.obu THREADS` measures.
-//! `seek forward FILM.obu COUNT` only decodes so many pictures, for a profile.
+//! `seek forward FILM COUNT [FROM THREADS]` only decodes so many pictures from one on that needs none before it, and says how
+//! long that took: of a file of units, or IVF, which may be cut off anywhere.
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
@@ -26,12 +27,17 @@ fn main() {
         let of = |i: usize| args[i].parse::<usize>().unwrap();
         clip(&std::fs::read(&args[1]).unwrap(), (of(2), of(3)), of(4));
     } else if args[0] == "forward" {
-        // (For a profile: so many pictures, one after the other.)
         let film = std::fs::read(&args[1]).unwrap();
-        let mut decoder = Decoder::new(Limits::default());
-        for own in samples(&film).iter().take(args[2].parse().unwrap()) {
+        let of = |i: usize, or: usize| args.get(i).map_or(or, |own| own.parse().unwrap());
+        let decoder = Decoder::new(Limits { max_work: u64::MAX, ..Limits::default() });
+        #[cfg(feature = "threads")]
+        let decoder = decoder.on_threads(std::num::NonZeroUsize::new(of(4, 1)).unwrap());
+        let mut decoder = decoder;
+        let begun = Instant::now();
+        for own in samples(&film).iter().skip(of(3, 0)).take(of(2, 0)) {
             assert!(decoder.picture(own).unwrap().is_some());
         }
+        println!("{:.1} a second", of(2, 0) as f64 / begun.elapsed().as_secs_f64());
     } else {
         measure(&std::fs::read(&args[0]).unwrap(), args[1].parse().unwrap());
     }
@@ -80,18 +86,27 @@ fn clip(ppm: &[u8], (w, h): (usize, usize), count: usize) {
     }
 }
 
-/// The samples of a file of units: each begins with one of kind 2, which is 0x12 0x00.
+/// The samples of a file, but for the last if it is cut off: of IVF, or of units, where each begins with one of kind 2.
 fn samples(film: &[u8]) -> Vec<&[u8]> {
-    let mut starts = Vec::new();
-    let mut at = 0;
-    while at < film.len() {
-        if film[at] >> 3 & 15 == 2 {
-            starts.push(at);
+    let mut all = Vec::new();
+    if let Some(mut rest) = film.strip_prefix(b"DKIF").and_then(|own| own.get(28..)) {
+        while let Some((head, after)) = rest.split_first_chunk::<12>() {
+            let long = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
+            let Some((own, after)) = after.split_at_checked(long as usize) else { break };
+            all.push(own);
+            rest = after;
+        }
+        return all;
+    }
+    let (mut at, mut from) = (0, 0);
+    while let Some(&head) = film.get(at) {
+        if head >> 3 & 15 == 2 && at > 0 {
+            all.push(&film[from..at]);
+            from = at;
         }
         let (mut long, mut shift) = (0usize, 0);
-        at += 1 + usize::from(film[at] >> 2 & 1);
-        loop {
-            let byte = film[at];
+        at += 1 + usize::from(head >> 2 & 1);
+        while let Some(&byte) = film.get(at) {
             long |= usize::from(byte & 127) << shift;
             (at, shift) = (at + 1, shift + 7);
             if byte < 128 {
@@ -100,8 +115,10 @@ fn samples(film: &[u8]) -> Vec<&[u8]> {
         }
         at += long;
     }
-    starts.push(film.len());
-    starts.windows(2).map(|own| &film[own[0]..own[1]]).collect()
+    if at == film.len() {
+        all.push(&film[from..]);
+    }
+    all
 }
 
 fn said(name: &str, mut all: Vec<f64>) {

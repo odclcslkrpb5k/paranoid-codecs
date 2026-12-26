@@ -47,7 +47,7 @@ use mend::Kept;
 pub use obu::Decoder;
 use predict::Plane;
 use refs::Known;
-pub use run::{Run, Said};
+pub use run::{Needs, Run, Said};
 pub use sequence::Format;
 use sequence::Sequence;
 use std::fmt;

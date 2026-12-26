@@ -9,7 +9,7 @@
 mod aom;
 
 use aom::{Asked, Drawn, film, frame};
-use paranoid_av1::{Decoder, Error, Limits, Picture, Run, decode};
+use paranoid_av1::{Decoder, Error, Limits, Needs, Picture, Run, decode};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -205,6 +205,41 @@ fn a_film_entered_in_its_middle_shows_nothing_unsound() {
         assert!(!run.push(own).is_ok_and(|own| own.sound), "{i}");
         let found = run.picture(i, |which| &film[which], &go);
         assert!(!matches!(found, Ok(Some(_))), "{i}");
+    }
+}
+
+/// What a picture still needs is what is then decoded for it; and what is let go of is needed again.
+#[test]
+fn what_a_picture_needs_is_said_before() {
+    let film = film(PLAIN, 12);
+    let go = AtomicBool::new(false);
+    let mut run = Run::new(Limits::default());
+    for own in &film {
+        run.push(own).unwrap();
+    }
+    let area = u64::from(PLAIN.size.0) * u64::from(PLAIN.size.1);
+    let of = |which: usize| &film[which][..];
+    let whole = |run: &mut Run, which| run.picture(which, of, &go).unwrap();
+    assert_eq!(run.needs(film.len()), Ok(None));
+    assert_eq!((run.held(), run.needs(0).unwrap().unwrap().frames), (0, 1));
+    let mut pictures = Vec::new();
+    for which in [11, 3, 7, 0, 11, 8] {
+        let (needs, before) = (run.needs(which).unwrap().unwrap(), run.held());
+        assert_eq!(needs.pixels, area * u64::try_from(needs.frames).unwrap());
+        pictures.push((which, whole(&mut run, which)));
+        assert_eq!(run.held() - before, needs.pixels, "{which}");
+        assert_eq!(run.needs(which).unwrap(), Some(Needs::default()));
+    }
+    // What was of use last stays longest.
+    let last = run.needs(8).unwrap();
+    for left in (0..run.held() / area).rev() {
+        run.let_go(area * left + area / 2);
+        assert_eq!(run.held(), area * left);
+        assert_eq!(run.needs(8).unwrap() == last, left > 0, "{left}");
+    }
+    for (which, picture) in pictures {
+        assert_eq!(whole(&mut run, which), picture);
+        run.let_go(area);
     }
 }
 

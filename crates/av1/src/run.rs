@@ -38,6 +38,10 @@ impl Entry {
         let used = self.frame.uses.iter().flat_map(|own| own.which);
         used.chain(self.frame.codes_of).map(|which| self.places.get(which).copied().flatten())
     }
+
+    fn pixels(&self) -> u64 {
+        u64::from(self.frame.full_width).saturating_mul(self.frame.size.1.into())
+    }
 }
 
 /// What is said of a sample.
@@ -51,6 +55,15 @@ pub struct Said {
     pub sound: bool,
     /// Nothing from here on needs anything before it: a [`Run`] can begin here.
     pub begins: bool,
+}
+
+/// What is still to be decoded for a picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Needs {
+    /// How many frames: none if it is held.
+    pub frames: usize,
+    /// How many pixels they have together, of which the time they take is made more than of anything else.
+    pub pixels: u64,
 }
 
 struct Sample {
@@ -301,6 +314,36 @@ impl Run {
         Ok(Some(picture))
     }
 
+    /// What is still to be decoded for the picture of a sample, if it shows any, as long as nothing that is held is let go of.
+    /// Nothing is decoded, and no data is asked for: so a player can look for a picture that is quickly there.
+    ///
+    /// # Errors
+    /// [`Error::WorkLimit`] and [`Error::OutOfMemory`]: it takes a little work for each frame before it, a few bytes too.
+    pub fn needs(&self, sample: usize) -> Result<Option<Needs>, Error> {
+        let Some(wanted) = self.samples.get(sample).and_then(|own| own.shown) else {
+            return Ok(None);
+        };
+        let (todo, _) = self.needed(wanted, &mut 0)?;
+        let each = todo.iter().filter_map(|&number| self.frames.get(number)).map(Entry::pixels);
+        Ok(Some(Needs { frames: todo.len(), pixels: each.fold(0, u64::saturating_add) }))
+    }
+
+    /// How many pixels the frames have together that are held.
+    #[must_use]
+    pub fn held(&self) -> u64 {
+        self.held.iter().fold(0, |sum, own| sum.saturating_add(own.2.pixels()))
+    }
+
+    /// Lets go of what was of no use for longest, until no more than so many pixels are held: for one who has several runs, and
+    /// room for all of them together. What is let go of is decoded again when it is needed.
+    pub fn let_go(&mut self, pixels: u64) {
+        while self.held() > pixels {
+            let oldest = (0..usize::MAX).zip(&self.held).min_by_key(|(_, own)| (own.1, own.0));
+            let Some((at, _)) = oldest else { return };
+            self.held.swap_remove(at);
+        }
+    }
+
     /// Decodes a frame, and before it all that is needed for it and is not held.
     fn decode<'d>(
         &mut self,
@@ -308,7 +351,14 @@ impl Run {
         data: &impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
     ) -> Result<(), Error> {
-        let (todo, last) = self.needed(wanted)?;
+        let mut spent = self.work;
+        let (todo, last) = self.needed(wanted, &mut spent)?;
+        self.work = spent;
+        // (All that are held and of use for it: those let go of are others, as long as there are.)
+        let is_used = |number: usize| last.get(number).is_some_and(|own| *own != 0);
+        for own in self.held.iter_mut().filter(|own| is_used(own.0)) {
+            own.1 = self.turn;
+        }
         for number in todo {
             if stopped(Some(stop)) {
                 return Err(Error::Stopped);
@@ -321,9 +371,9 @@ impl Run {
     }
 
     /// Frames that are to be decoded for one, in their order; and for each frame, the last of those that needs it.
-    fn needed(&mut self, wanted: usize) -> Result<(Vec<usize>, Vec<usize>), Error> {
+    fn needed(&self, wanted: usize, work: &mut u64) -> Result<(Vec<usize>, Vec<usize>), Error> {
         // (A unit for each frame before it, for its place in this list.)
-        spend(&mut self.work, self.limits, u64::try_from(wanted).unwrap_or(u64::MAX))?;
+        spend(work, self.limits, u64::try_from(wanted).unwrap_or(u64::MAX))?;
         let mut last: Vec<usize> = many(wanted.saturating_add(1), 0)?;
         let mut todo = Vec::new();
         if let Some(slot) = last.last_mut() {
@@ -334,9 +384,8 @@ impl Run {
             if last.get(number).is_none_or(|own| *own == 0) {
                 continue;
             }
-            spend(&mut self.work, self.limits, LOOK_WORK)?;
-            if let Some(own) = self.held.iter_mut().find(|own| own.0 == number) {
-                own.1 = self.turn;
+            spend(work, self.limits, LOOK_WORK)?;
+            if held(&self.held, number).is_some() {
                 continue;
             }
             let entry = self.frames.get(number).ok_or(NOT_THERE)?;
@@ -356,7 +405,7 @@ impl Run {
     fn make_room(&mut self, number: usize, last: &[usize]) -> Result<(), Error> {
         let entry = self.frames.get(number).ok_or(NOT_THERE)?;
         let (width, height) = (entry.frame.full_width, entry.frame.size.1);
-        let own = u64::from(width).saturating_mul(height.into());
+        let own = entry.pixels();
         self.held.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
         loop {
             let all = self.held.iter().fold(own, |sum, own| sum.saturating_add(own.2.pixels()));
