@@ -300,6 +300,12 @@ in the IETF's test suite (by hand; it is large); ALAC after Apple's own program;
 Subtitles as plain lines, of files (SRT, WebVTT, ASS and SSA) and of films' tracks (those and 3GPP's text). What helps to read is kept (bold, italic,
 colour, above or below), all else dropped. Held to `FFmpeg`, which turns a file into each of the others and puts it into films. Decisions:
 crates/subtitles/README.md. Those that are pictures (PGS, VobSub, DVB) are not read yet.
+### 4.1y paranoid-dts (2026-12-27)
+
+The sound of discs and of films made of them: the core, all that can be added to it (more channels, more bits, twice as many samples a second), and
+sound without loss. Whole numbers only, as what is without loss is what the core lacks. The same as `FFmpeg` 8.0.1 to the last bit on streams that the
+tests make by lot and on 23 real ones, compared by hand. Four tables that no edition of the specification has were measured out of played
+sound. DTS Express is to come. Decisions: crates/dts/README.md.
 
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 

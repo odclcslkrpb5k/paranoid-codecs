@@ -27,6 +27,7 @@ paranoid-flac 0
 paranoid-flac::sound 7
 paranoid-alac 0
 paranoid-alac::sound 4
+paranoid-dts 9
 paranoid-vorbis 5
 paranoid-vorbis::lots 1
 paranoid-vorbis::sound 7

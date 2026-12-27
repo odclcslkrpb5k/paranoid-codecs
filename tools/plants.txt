@@ -135,6 +135,11 @@ film_text_until_the_next|tests|FAIL .* text_is_unpacked_and_ends_when_it_says
 subtitles_brace_again|tests|(TIMEOUT|TERMINATING|FAIL) .* it_is_within_bounds
 subtitles_drawing_shown|tests|FAIL .* scripts
 subtitles_sorted_loosely|tests|FAIL .* what_begins_together_stays_in_order
+dts_source_one_too_far|tests|FAIL .* what_a_core_has_more_sounds_as_elsewhere
+dts_halves_one_more|tests|FAIL .* what_is_exact_is_as_elsewhere
+dts_shares_a_step_off|tests|FAIL .* what_a_core_has_more_sounds_as_elsewhere
+dts_window_one_more|tests|FAIL .* numbers_that_no_one_printed_are_those_that_are_played
+dts_damage_untold|tests|FAIL .* a_damaged_packet_says_so
 vorbis_pairs_in_their_order|tests|FAIL .* streams_by_lot
 vorbis_half_a_part|tests|FAIL .* streams_by_lot
 vorbis_points_cut_too_soon|tests|FAIL .* streams_by_lot

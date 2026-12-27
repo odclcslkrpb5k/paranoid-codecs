@@ -132,6 +132,10 @@
 #
 # Reviewed 2026-12-27, files of sound alone in film: the first track is pushed by bare and by plain right after a try_reserve(1), and
 #   id3::joined pushes no more bytes than the try_reserve_exact in its first lines was for, as it stops at that many.
+#
+# Reviewed 2026-12-27, dts: all of its own are `handle_error` of a vector that grows, after a try_reserve_exact for all that is added: in `grow` itself,
+#   for the places in `Decoder::new`, and right before the push of the books and of the decoder without loss. Found and eliminated: std's sort,
+#   next_multiple_of, and the counters of enumerate, position and open ranges.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -299,6 +303,13 @@ paranoid-brotli: <paranoid_brotli::prefix::Codes>::add -> core::panicking::panic
 paranoid-brotli: <paranoid_brotli::prefix::Codes>::of_one -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::begin_row -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::finish -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-dts: <alloc::raw_vec::RawVec<paranoid_dts::book::Books>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-dts: <paranoid_dts::Decoder>::arrange -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-dts: <paranoid_dts::Decoder>::packet -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-dts: paranoid_dts::grow::<paranoid_dts::filter::Filter> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-dts: paranoid_dts::grow::<paranoid_dts::higher::High> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-dts: paranoid_dts::grow::<paranoid_dts::set::Channel> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-dts: paranoid_dts::grow::<u32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-exr: <alloc::raw_vec::RawVec<(paranoid_exr::unpack::Plane, usize)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::dwa::How>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::dwa::Rule>>::grow_one -> alloc::raw_vec::handle_error

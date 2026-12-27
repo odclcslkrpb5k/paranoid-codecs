@@ -393,6 +393,25 @@ plant_subtitles_sorted_loosely() {
   # Cues that begin together change places.
   sed -i 's/if other < one => right\.next()/if other <= one => right.next()/' crates/subtitles/src/file.rs
 }
+plant_dts_source_one_too_far() {
+  # A channel after the core has its higher bands from the wrong one.
+  sed -i 's/which\.before\.saturating_sub(1) } else { 0 };$/which.before.saturating_sub(0) } else { 0 };/' crates/dts/src/set.rs
+}
+plant_dts_halves_one_more() {
+  # The smallest difference there can be in how the halves of the pitches are joined.
+  sed -i 's/ 6_791_313,/ 6_791_314,/' crates/dts/src/factors.rs
+}
+plant_dts_shares_a_step_off() {
+  # Channels that are in others are taken out of them a little too loud.
+  sed -i 's/^                let own = \*MIXED\.get(own\.checked_mul(4)?\.checked_sub(3)?)?;$/                let own = *MIXED.get(own.checked_mul(4)?.checked_sub(2)?)?;/' crates/dts/src/core.rs
+}
+plant_dts_window_one_more() {
+  # One number of the low channel's window is one more.
+  sed -i 's/^    6103, 1930, /    6104, 1930, /' crates/dts/src/vectors.rs
+}
+plant_dts_damage_untold() {
+  sed -i 's/^            is_damaged: is_lossless\.is_none(),$/            is_damaged: is_lossless == Some(true) \&\& self.count == 0,/' crates/dts/src/lib.rs
+}
 plant_vorbis_pairs_in_their_order() {
   # Pairs are told apart from the first on, not from the last.
   sed -i 's/in way\.pairs\.iter()\.rev() {/in \&way.pairs {/' crates/vorbis/src/lib.rs

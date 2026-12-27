@@ -20,6 +20,7 @@ paranoid-flac
 paranoid-alac
 paranoid-vorbis
 paranoid-subtitles
+paranoid-dts
 paranoid-h264
 paranoid-h264 features=threads
 paranoid-mpeg2

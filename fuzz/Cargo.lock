@@ -142,6 +142,7 @@ dependencies = [
  "paranoid-brotli",
  "paranoid-ccitt",
  "paranoid-dds",
+ "paranoid-dts",
  "paranoid-exr",
  "paranoid-film",
  "paranoid-flac",
@@ -185,6 +186,10 @@ version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
 ]
+
+[[package]]
+name = "paranoid-dts"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-exr"
