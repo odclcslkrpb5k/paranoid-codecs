@@ -57,6 +57,7 @@ Each crate's folder has a README describing the crate and justifying the decisio
 - **[`paranoid-av1`](crates/av1/README.md)**: AV1 frames: the pictures and films of AVIF.
 - **[`paranoid-heic`](crates/heic/README.md)**: HEIC, as phones make it: pictures of HEVC frames, with colours, alpha, grids and turns.
 - **[`paranoid-hevc`](crates/hevc/README.md)**: HEVC video, any picture of a film in any order, and the pictures of HEIC. (Patents: see there.)
+- **[`paranoid-vp9`](crates/vp9/README.md)**: VP9 video, as in WebM: any picture of a film in any order.
 - **[`paranoid-dds`](crates/dds/README.md)**: DirectDraw surfaces (DDS): BC1 to BC7 and all plain kinds, in any of the sizes a file has.
 - **[`paranoid-exr`](crates/exr/README.md)**: OpenEXR pictures (EXR), as light or as pictures to show.
 - **[`paranoid-hdr`](crates/hdr/README.md)**: Radiance pictures (HDR, RGBE), as light or as pictures to show.

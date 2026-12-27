@@ -806,6 +806,38 @@ plant_heif_other_kind_unsaid() {
   # Another picture than the one the file means is shown, and called whole.
   sed -i 's/^                own\.other = kind\.is_some();$/                own.other = false;/' crates/heif/src/file.rs
 }
+plant_vp9_damage_unsaid() {
+  # A tile that ends before all is read is called whole.
+  sed -i '/^ *is_there \&= !self\.bools\.is_over();$/d' crates/vp9/src/tile.rs
+}
+plant_vp9_doubt_not_handed_on() {
+  # A picture made of what may be missing is called complete.
+  sed -i 's/own\.complete \&= !entry\.doubt;/own.complete \&= true;/' crates/vp9/src/run.rs
+}
+plant_vp9_frames_free() {
+  # A frame costs nothing but for its samples and bytes.
+  sed -i 's/^const FRAME_WORK: u64 = 20_000;/const FRAME_WORK: u64 = 0;/' crates/vp9/src/lib.rs
+}
+plant_vp9_scaled_without_part() {
+  # Where a block begins in a frame of another size is taken to whole samples.
+  sed -i 's/wrapping_mul(16)) \& 15;/wrapping_mul(16)) \& 7;/' crates/vp9/src/inter.rs
+}
+plant_vp9_learned_too_fast() {
+  # Probabilities follow what was read a little more than they should.
+  sed -i 's/^const NUMBERS_PACE: Pace = Pace { enough: 24, most: 112 };/const NUMBERS_PACE: Pace = Pace { enough: 24, most: 113 };/' crates/vp9/src/codes.rs
+}
+plant_vp9_last_colours_too_wide() {
+  # The last edge of halved colours is filtered as far as any.
+  sed -i 's/Some(if is_last { reach\.min(1) } else { reach })/Some(if is_last { reach.min(2) } else { reach })/' crates/vp9/src/edges.rs
+}
+plant_vp9_segments_forgotten() {
+  # Which segment a block was of is not kept for later frames.
+  sed -i 's/^            self\.parts = Some(number);$/            self.parts = None;/' crates/vp9/src/run.rs
+}
+plant_vp9_tail_bits_shifted() {
+  # The bits of the largest numbers begin one too early where samples have more than 8.
+  sed -i 's/let more = 12usize\.saturating_sub/let more = 11usize.saturating_sub/' crates/vp9/src/tile.rs
+}
 plant_hevc_damage_unsaid() {
   # A picture whose squares are all there is called whole, though one of its slices was damaged.
   sed -i 's/^        let is_whole = self\.wrong\.is_none() \&\& /        let is_whole = /' crates/hevc/src/picture.rs

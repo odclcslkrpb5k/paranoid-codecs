@@ -231,6 +231,14 @@ heif_layers_the_other_way|tests|FAIL .* a_picture_over_others
 heif_place_before_the_first_lost|tests|FAIL .* (a_picture_over_others|places_may_be_before)
 heif_layers_unpaid|tests|FAIL .* limits_are_kept_of_all_together
 heif_other_kind_unsaid|tests|FAIL .* a_picture_of_a_kind_that_is_not_known
+vp9_damage_unsaid|tests|FAIL .* damage_is_handed_on
+vp9_doubt_not_handed_on|tests|FAIL .* a_lost_sample_leaves_doubt_until_the_next_key
+vp9_frames_free|work meters (release timing)|one sample: [0-9.]+ ns.unit
+vp9_scaled_without_part|tests|FAIL .* blocks_are_made_as_the_specification_says
+vp9_learned_too_fast|tests|FAIL .* paranoid-vp9::films
+vp9_last_colours_too_wide|tests|FAIL .* paranoid-vp9::films
+vp9_segments_forgotten|tests|FAIL .* all_tools
+vp9_tail_bits_shifted|tests|FAIL .* all_layouts_and_depths
 hevc_damage_unsaid|tests|FAIL .* a_slice_that_is_not_there_is_grey
 hevc_older_sequence_used|tests|FAIL .* what_is_said_and_not_read
 hevc_colours_too_coarse|tests|FAIL .* made::all_tools_give

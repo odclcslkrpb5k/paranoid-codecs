@@ -474,6 +474,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-vp9"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-webp"
 version = "0.1.0"
 dependencies = [

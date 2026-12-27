@@ -163,6 +163,7 @@ dependencies = [
  "paranoid-tga",
  "paranoid-tiff",
  "paranoid-vector",
+ "paranoid-vp9",
  "paranoid-webp",
  "paranoid-xcf",
  "paranoid-xml",
@@ -376,6 +377,13 @@ name = "paranoid-vector"
 version = "0.1.0"
 dependencies = [
  "paranoid-unicode",
+]
+
+[[package]]
+name = "paranoid-vp9"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
 ]
 
 [[package]]

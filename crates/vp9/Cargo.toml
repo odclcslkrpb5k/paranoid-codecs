@@ -1,0 +1,27 @@
+[package]
+name = "paranoid-vp9"
+description = "VP9 video held to the Paranoid standard: any picture of a film in any order; metered work, no panics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Rows of a picture on scoped threads, when the caller asks: off by default, so that a program that never wants threads has
+# no code that makes them.
+threads = []
+
+[dependencies]
+paranoid-reel.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[[test]]
+name = "threads"
+required-features = ["threads"]
+
+[lints]
+workspace = true

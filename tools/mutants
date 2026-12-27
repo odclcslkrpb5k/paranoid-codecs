@@ -25,9 +25,8 @@ while (($# > 0)); do
   shift
 done
 if ((${#packages[@]} == 0)); then
-  packages=(paranoid-pixels paranoid-jpeg paranoid-inflate paranoid-lzw paranoid-brotli paranoid-film paranoid-png paranoid-gif paranoid-webp paranoid-qoi paranoid-pnm paranoid-tga paranoid-bmp paranoid-ico paranoid-raw paranoid-psd paranoid-xcf paranoid-hdr paranoid-exr paranoid-dds paranoid-av1 paranoid-heif paranoid-avif paranoid-jxl paranoid-hevc paranoid-heic
-    paranoid-ccitt paranoid-tiff paranoid-xml
-    paranoid-vector paranoid-svg paranoid-font paranoid-unicode)
+  # (From the crates there are, so that no new one is forgotten; the bench and the lints' canary have nothing to test.)
+  mapfile -t packages < <(sed -nE 's/^name = "(paranoid-[a-z0-9-]+)"$/\1/p' crates/*/Cargo.toml | grep -vx 'paranoid-codecs-[a-z-]*')
 fi
 args=()
 for p in "${packages[@]}"; do args+=(--package "$p"); done

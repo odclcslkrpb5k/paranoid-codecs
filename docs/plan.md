@@ -254,6 +254,13 @@ films that its tests draw by lot: twelve of each kind are read by `FFmpeg` 8.0.1
 reference decoder, made of them (`crates/h264/tests/films`; JM is not in the image). The ISO's streams were compared by hand, as they come without a
 licence to pass them on. It also tells what hardware has to know to decode a picture itself. Decisions: crates/h264/README.md.
 
+### 4.1y paranoid-vp9 (2026-12-27)
+
+VP9 video for a player, as in WebM and much of the web: any picture of a film in any order, all profiles, 8 to 12 bits. Right to the last bit in all
+307 of `libvpx`'s test files that have checksums, by hand; the tests as they run have `libvpx` make films with each of its tools and compare with
+`FFmpeg`'s own decoder. Frames whose samples nobody needs are read (what comes after them learns from that) but not made. Decisions:
+crates/vp9/README.md.
+
 ### 4.1y paranoid-mpa and paranoid-ac3 (2026-12-26)
 
 The sound of DVDs and broadcasts for a player: MPEG layers I and II, and Dolby Digital with its Enhanced form. Bytes go in as the container

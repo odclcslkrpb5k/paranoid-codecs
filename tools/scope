@@ -51,6 +51,7 @@ owner() { # path
     fuzz/seeds/opus/*) echo paranoid-opus ;;
     fuzz/seeds/h264/*) echo paranoid-h264 ;;
     fuzz/seeds/mpeg2/*) echo paranoid-mpeg2 ;;
+    fuzz/seeds/vp9/*) echo paranoid-vp9 ;;
     fuzz/seeds/hevc/* | fuzz/seeds/hevc_run/*) echo paranoid-heic ;;
     docs/speed.txt) echo paranoid-codecs-bench ;;
     docs/* | README.md | CLAUDE.md | LICENSE | THIRD-PARTY-NOTICES.md | .gitignore) ;;
