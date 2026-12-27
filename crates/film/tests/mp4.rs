@@ -1,6 +1,7 @@
 //! MP4 and MOV, written here from a plain list of samples, which what is read is compared with.
 #![expect(
     clippy::unwrap_used,
+    clippy::disallowed_methods,
     clippy::indexing_slicing,
     clippy::arithmetic_side_effects,
     clippy::as_conversions,
@@ -11,6 +12,7 @@
 
 use paranoid_film::{Colour, Crop, Error, Film, Kind, Limits, Reader, Sample, Shown};
 use proptest::prelude::*;
+use std::process::Command;
 
 /// A sample as it is written: its size, how long it is, how much later than decoded it is shown, and whether decoding can
 /// begin with it.
@@ -339,6 +341,74 @@ fn sound_says_how_much_there_is_of_it() {
     assert_eq!(sound(1, &[&[0; 16][..], &pack(b"wave", &[&setup])].concat()), expected);
     let second = [&[0; 4][..], &96000f64.to_be_bytes(), &fours(&[6]), &[0; 20], &setup].concat();
     assert_eq!(sound(2, &second), (Kind::Sound, 6, 96000, Some(vec![1, 2, 3])));
+}
+
+#[test]
+fn sound_is_named_by_what_it_is() {
+    let named = |form: &[u8; 4], setup: &[u8]| {
+        let own = [&[0; 28][..], &pack(b"esds", &[setup])].concat();
+        let how = How { form: pack(form, &[&own]), handler: *b"soun", ..How::default() };
+        whole(&film(&[one(4, 1152, 0, true); 9], &how).0).film().tracks()[0].codec
+    };
+    let short = |own: u8| [&[0, 0, 0, 0, 3, 25, 0, 1, 0, 4, 17, own][..], &[0; 16]].concat();
+    for (own, name) in [
+        (0x40, b"mp4a"),
+        (0x66, b"mp4a"),
+        (0x67, b"mp4a"),
+        (0x68, b"mp4a"),
+        (0x69, b"mpga"),
+        (0x6B, b"mpga"),
+        (0xA5, b"ac-3"),
+        (0xA6, b"ec-3"),
+        (0xA9, b"dtsc"),
+        (0xAD, b"Opus"),
+        (0x6A, b"????"),
+        (0xDD, b"????"),
+    ] {
+        assert_eq!(named(b"mp4a", &short(own)), *name, "{own}");
+        // Only where the name says nothing.
+        assert_eq!(named(b"alac", &short(own)), *b"alac");
+    }
+    // Lengths of four bytes, and all that can come before: another stream, an address, and a clock.
+    let long = [
+        &[0, 0, 0, 0, 3, 0x80, 0x80, 0x80, 40, 0, 1, 0xE0, 0, 7, 3][..],
+        b"abc",
+        &[0, 9, 4, 0x80, 0x80, 0x80, 17, 0x6B],
+        &[0; 16],
+    ]
+    .concat();
+    assert_eq!(named(b"mp4a", &long), *b"mpga");
+    // Cut off anywhere it says nothing.
+    for count in 0..long.len().checked_sub(17).unwrap() {
+        assert_eq!(named(b"mp4a", &long[..count]), *b"mp4a", "{count}");
+    }
+    assert_eq!([named(b".mp3", &[]), named(b"ms\0U", &[])], [*b"mpga"; 2]);
+}
+
+/// What `FFmpeg` writes, with its own way of saying what the sound is.
+#[test]
+fn sound_that_ffmpeg_writes_is_named_by_what_it_is() {
+    for (codec, end, name) in [
+        ("aac", "mp4", b"mp4a"),
+        ("libmp3lame", "mp4", b"mpga"),
+        ("libmp3lame", "mov", b"mpga"),
+        ("mp2", "mp4", b"mpga"),
+        ("ac3", "mp4", b"ac-3"),
+        ("libopus", "mp4", b"Opus"),
+    ] {
+        let path =
+            std::env::temp_dir().join(format!("film-named-{}-{codec}.{end}", std::process::id()));
+        let file = path.to_str().unwrap();
+        let args = "-v error -y -f lavfi -i sine=r=48000:d=0.5 -c:a";
+        let args = args.split(' ').chain([codec, file]);
+        assert!(Command::new("ffmpeg").args(args).status().unwrap().success(), "{codec}");
+        let reader = whole(&std::fs::read(&path).unwrap());
+        std::fs::remove_file(&path).unwrap();
+        let [track] = reader.film().tracks() else { panic!("not one track") };
+        assert_eq!((track.kind, &track.codec), (Kind::Sound, name), "{codec} in {end}");
+        // (What a decoder of Opus is given.)
+        assert_eq!(track.setup(*b"dOps").is_some(), codec == "libopus");
+    }
 }
 
 #[test]

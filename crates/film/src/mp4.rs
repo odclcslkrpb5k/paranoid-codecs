@@ -592,6 +592,9 @@ fn edit(track: &mut Track, own: &[u8], film: u32) -> i64 {
 /// The codecs of `QuickTime` whose samples are kept as they are.
 const PLAIN: [[u8; 4]; 4] = [*b"raw ", *b"twos", *b"sowt", *b"NONE"];
 
+/// What `QuickTime` calls MP3: by its name, and by the number that it has in WAV and AVI files.
+const MP3: [[u8; 4]; 2] = [*b".mp3", *b"ms\0U"];
+
 /// Its old codecs whose packets are all alike: how many moments each has, and how many bytes for each channel. The first
 /// version of a description does not say, so it has to be known.
 const PACKED: [([u8; 4], u32, u32); 7] = [
@@ -664,8 +667,52 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
         }
     }
     track.colour = track.setup(*b"colr").and_then(colour);
+    if let Some(own) = track.setup(*b"esds").and_then(object).filter(|_| codec == *b"mp4a") {
+        track.codec = match own {
+            // (AAC of MPEG-4, and of MPEG-2 the three kinds.)
+            0x40 | 0x66..=0x68 => codec,
+            0x69 | 0x6B => *b"mpga",
+            0xA5 => *b"ac-3",
+            0xA6 => *b"ec-3",
+            0xA9 => *b"dtsc",
+            0xAD => *b"Opus",
+            _ => *b"????",
+        };
+    } else if MP3.contains(&codec) {
+        track.codec = *b"mpga";
+    }
     track.crop = track.setup(*b"clap").and_then(|own| crop(own, track.size));
     Ok(packet)
+}
+
+/// What kind of sound an `esds` says it is of, by the numbers of the MP4 registration authority: it is the first thing in the second of two
+/// parts, one within the other.
+fn object(own: &[u8]) -> Option<u8> {
+    // (Each part has its kind, and then its length in up to four bytes, of which all but the last have the upper bit.)
+    let part = |own: &[u8], kind: u8| -> Option<usize> {
+        let (first, rest) = own.split_first()?;
+        let long = rest
+            .iter()
+            .take(3)
+            .take_while(|own| **own & 0x80 != 0)
+            .fold(0usize, |all, _| all.saturating_add(1));
+        (*first == kind).then(|| long.saturating_add(2))
+    };
+    // (Four bytes of version and flags.)
+    let own = own.get(4..)?;
+    let own = own.get(part(own, 3)?..)?;
+    let (&[_, _, flags], mut rest) = own.split_first_chunk()?;
+    if flags & 0x80 != 0 {
+        rest = rest.get(2..)?;
+    }
+    if flags & 0x40 != 0 {
+        let (long, more) = rest.split_first()?;
+        rest = more.get(usize::from(*long)..)?;
+    }
+    if flags & 0x20 != 0 {
+        rest = rest.get(2..)?;
+    }
+    rest.get(part(rest, 4)?).copied()
 }
 
 /// The whole part of a number that is kept in 64 bits with its point moved, from those bits: a rate of sound.

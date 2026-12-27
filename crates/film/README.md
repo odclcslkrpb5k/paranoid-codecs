@@ -43,7 +43,9 @@ let film = reader.film();                      // tracks, samples, and which is 
   are no use to anyone. How large they are comes from the description of the sound, as `QuickTime`'s tables say 1 for
   them; of seven old codecs, whose descriptions do not say it, the size is known here.
 - **A codec is named, known or not,** and `Track::setup` finds what the file holds for it by its box's name, so that
-  nothing here lists codecs.
+  nothing here lists codecs. One name is looked into: `mp4a`, which MP4 has for AAC and MP3 and more, by the number in its `esds`. MP3 is
+  `mpga`, as in MPEG streams, AC-3 `ac-3`, and so on; a number without a name is `????`. *Why:* a player that goes by the name would give
+  MP3 to its decoder of AAC.
 - **A track that makes no sense is left out and counted** (`Film::skipped`), and the others can be played.
 - **A list of places to begin at that is out of order is not believed:** `Sample::begins` is `None`.
 - **Not in it:** more than one description of a track's samples (`Sample::form` says which one it goes by), several

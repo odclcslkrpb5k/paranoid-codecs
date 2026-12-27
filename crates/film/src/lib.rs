@@ -120,7 +120,9 @@ pub enum Kind {
 #[non_exhaustive]
 pub struct Track {
     pub kind: Kind,
-    /// The codec as the file names it (`AV01`), known here or not. (`????` are pictures in an MPEG stream that nothing here can read.)
+    /// The codec as the file names it (`AV01`), known here or not. MP4 calls sound of many kinds `mp4a`: it is `mp4a` here only if it is AAC, or if
+    /// nothing says what it is. MP3 is `mpga`, as in MPEG streams. `????` is sound that has no name, and pictures in an MPEG stream that
+    /// nothing here can read.
     pub codec: [u8; 4],
     /// The width and height of pictures as the file has them, which a codec's own headers may contradict.
     pub size: (u32, u32),

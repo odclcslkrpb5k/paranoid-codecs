@@ -380,6 +380,10 @@ plant_mpa_row_of_steps() {
   # One number of a table is another.
   sed -i 's/^const SMALL: \[u8; 16\] = \[0, 17, 18, 3, 19, 4, 5, 16,/const SMALL: [u8; 16] = [0, 17, 18, 3, 19, 5, 4, 16,/' crates/mpa/src/layers.rs
 }
+plant_film_mp3_as_aac() {
+  # The number of MP3 within an MP4 is taken for one of AAC's.
+  sed -i 's/^            0x40 | 0x66..=0x68 => codec,$/            0x40 | 0x66..=0x69 | 0x6B => codec,/; /^            0x69 | 0x6B => \*b"mpga",$/d' crates/film/src/mp4.rs
+}
 plant_film_near_too_late() {
   # A place after the time that is looked for is taken all the same.
   sed -i 's/^                Shown::Nothing if self\.from > self\.base\.first => {$/                Shown::Nothing if self.from > u64::MAX.wrapping_shr(1) => {/' crates/film/src/near.rs

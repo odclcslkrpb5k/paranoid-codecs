@@ -133,6 +133,7 @@ mpa_places_of_all_windows|tests|FAIL .* any_mp3_of_mpeg_1_is_as_ffmpeg_has_it
 mpa_places_louder|tests|FAIL .* any_mp3_of_mpeg_2_is_as_ffmpeg_has_it
 mpa_damage_sounds_on|tests|FAIL .* a_wrong_sum_of_mp3_is_silent
 mpa_scales_not_again|tests|FAIL .* any_mp3_of_mpeg_1_is_as_ffmpeg_has_it
+film_mp3_as_aac|tests|FAIL .* sound_that_ffmpeg_writes_is_named_by_what_it_is
 film_near_too_late|tests|FAIL .* any_time_is_found_without_an_index
 film_near_from_any_picture|tests|FAIL .* any_time_is_found_without_an_index
 film_near_sound_as_packets|tests|FAIL .* any_time_is_found_without_an_index
