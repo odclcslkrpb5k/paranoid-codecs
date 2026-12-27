@@ -42,6 +42,10 @@ pub(crate) struct Header {
     pub(crate) has_sum: bool,
     /// From this band on both channels have the same samples.
     pub(crate) joint: usize,
+    /// Of layer III: the channels are the sum and the difference of left and right.
+    pub(crate) is_apart: bool,
+    /// Of layer III: higher sounds are stored once, with their places between left and right.
+    pub(crate) is_placed: bool,
     /// Bytes of the frame, with these.
     pub(crate) size: usize,
 }
@@ -89,6 +93,15 @@ impl Header {
         };
         let channels = if mode.wrapping_shr(6) == 3 { 1 } else { 2 };
         let kind_of = Kind { layer, is_one, rate, channels };
-        Some(Self { kind: kind_of, speed: speed_of, has_sum: kind & 1 == 0, joint, size })
+        let is_joint = mode.wrapping_shr(6) == 1;
+        Some(Self {
+            kind: kind_of,
+            speed: speed_of,
+            has_sum: kind & 1 == 0,
+            joint,
+            is_apart: is_joint && mode & 0x20 > 0,
+            is_placed: is_joint && mode & 0x10 > 0,
+            size,
+        })
     }
 }

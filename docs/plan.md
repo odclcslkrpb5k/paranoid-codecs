@@ -257,7 +257,7 @@ licence to pass them on. It also tells what hardware has to know to decode a pic
 The sound of DVDs and broadcasts for a player: MPEG layers I and II, and Dolby Digital with its Enhanced form. Bytes go in as the container
 cuts them, frames of samples come out, for all channels as they are stored. Held to `FFmpeg` 8.0.1 on streams that the tests make by lot
 with every way of storing sound that it knows; the ISO's streams and real ones were compared by hand, as they come without a licence to pass
-them on. Decisions: crates/mpa/README.md, crates/ac3/README.md.
+them on. Decisions: crates/mpa/README.md, crates/ac3/README.md. Layer III, MP3, came on 2026-12-27, compared in the same two ways.
 
 ### 4.1y paranoid-aac (2026-12-27)
 

@@ -9,7 +9,7 @@
     clippy::todo,
     clippy::unimplemented
 )]
-//! A decoder of MPEG sound, layers I and II, as of broadcasts, DVDs and video CDs, held to the Paranoid standard (docs/plan.md): no
+//! A decoder of MPEG sound, layers I to III (MP3 is the third), as of music files, films, broadcasts and DVDs, held to the Paranoid standard (docs/plan.md): no
 //! `unsafe`, no panics, and no more work than the bytes pay for.
 //!
 //! A [`Decoder`] is given the bytes of a stream in any pieces and gives its frames one after the other.
@@ -27,15 +27,24 @@
 //! ```
 
 mod bits;
+mod book;
+mod codes;
 mod filter;
 mod header;
 mod layers;
+#[cfg(test)]
+mod made;
+#[cfg(test)]
+mod tests;
+mod third;
+mod waves;
 mod window;
 
 use filter::{BANDS, Filter, Table};
 use header::{HEADER, Header, Kind, Layer};
 use layers::{Samples, TIMES};
 use std::fmt;
+use third::Third;
 
 /// Samples of a frame, of both channels, at the most.
 const SOUND: usize = TIMES * BANDS * 2;
@@ -67,7 +76,7 @@ pub struct Frame<'a> {
     pub is_damaged: bool,
 }
 
-/// Decodes a stream of sound. It takes some 30 KB, and the bytes that it was given and has not read yet.
+/// Decodes a stream of sound. It takes some 100 KB, and the bytes that it was given and has not read yet.
 #[derive(Clone, Debug)]
 pub struct Decoder {
     /// Bytes that were given, how many of them are done with, and how many were given before them.
@@ -80,9 +89,9 @@ pub struct Decoder {
     kind: Option<Kind>,
     /// A frame's sum was right once: so one that is wrong means damage, and not that they are wrong in all of the stream.
     has_sums: bool,
-    skipped: u64,
     table: Table,
     filters: [Filter; 2],
+    third: Third,
     bands: Samples,
     sound: [f32; SOUND],
 }
@@ -95,7 +104,14 @@ impl Default for Decoder {
 
 impl Decoder {
     /// How many frames before the one that is wanted have to be decoded for that to be as it is in the whole stream.
+    /// That is of layers I and II; for MP3 it is [`Self::LEAD_THREE`].
     pub const LEAD: usize = 2;
+
+    /// The same for layer III, MP3, whose frames keep some of their bytes in those before: up to 511, for which it takes 9 frames of 32 kbit/s,
+    /// the slowest that MPEG-1 has, with 60 bytes each besides what every frame has; and [`Self::LEAD`] on top. Frames are usually
+    /// longer, and then all is right sooner; of slower ones (MPEG-2 has 8 kbit/s) it can take more.
+    /// A frame that lacks its first bytes is told as damaged: the second after the last such one is right, and the third with the rates of MPEG-2.
+    pub const LEAD_THREE: usize = 12;
 
     #[must_use]
     pub fn new() -> Self {
@@ -106,9 +122,9 @@ impl Decoder {
             is_last: false,
             kind: None,
             has_sums: false,
-            skipped: 0,
             table: Table::new(),
             filters: std::array::from_fn(|_| Filter::new()),
+            third: Third::new(),
             bands: [[[0.0; BANDS]; TIMES]; 2],
             sound: [0.0; SOUND],
         }
@@ -141,33 +157,26 @@ impl Decoder {
         self.bytes.clear();
         (self.from, self.before, self.is_last, self.kind) = (0, 0, false, None);
         self.filters = std::array::from_fn(|_| Filter::new());
-    }
-
-    /// How many frames were of layer III, MP3, which are not read here.
-    #[must_use]
-    pub fn skipped(&self) -> u64 {
-        self.skipped
+        self.third.reset();
     }
 
     /// The next frame, or `None` if it needs more bytes.
     pub fn frame(&mut self) -> Option<Frame<'_>> {
-        loop {
-            let header = self.next()?;
-            let from = self.from;
-            self.from = from.saturating_add(header.size);
-            self.kind = Some(header.kind);
-            if header.kind.layer == Layer::Third {
-                self.skipped = self.skipped.saturating_add(1);
-                continue;
-            }
-            let at = self.before.saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
-            let is_damaged = !self.decode(&header, from);
-            let Kind { channels, rate, .. } = header.kind;
-            let times = if header.kind.layer == Layer::First { 12 } else { TIMES };
-            let count = times.saturating_mul(BANDS).saturating_mul(channels);
-            let samples = self.sound.get(..count).unwrap_or_default();
-            return Some(Frame { at, rate, channels, samples, is_damaged });
-        }
+        let header = self.next()?;
+        let from = self.from;
+        self.from = from.saturating_add(header.size);
+        self.kind = Some(header.kind);
+        let at = self.before.saturating_add(u64::try_from(from).unwrap_or(u64::MAX));
+        let is_damaged = !self.decode(&header, from);
+        let Kind { channels, rate, .. } = header.kind;
+        let times = match (header.kind.layer, header.kind.is_one) {
+            (Layer::First, _) => 12,
+            (Layer::Third, false) => TIMES / 2,
+            _ => TIMES,
+        };
+        let count = times.saturating_mul(BANDS).saturating_mul(channels);
+        let samples = self.sound.get(..count).unwrap_or_default();
+        Some(Frame { at, rate, channels, samples, is_damaged })
     }
 
     /// Goes to where a frame begins of which all bytes are there.
@@ -209,13 +218,19 @@ impl Decoder {
     fn decode(&mut self, header: &Header, from: usize) -> bool {
         let rest = self.bytes.get(from..).unwrap_or_default();
         let frame = rest.get(..header.size).unwrap_or(rest);
-        let read = layers::read(header, frame, &mut self.bands);
+        let read = if header.kind.layer == Layer::Third {
+            self.third.read(header, frame, &mut self.bands)
+        } else {
+            layers::read(header, frame, &mut self.bands)
+        };
         self.has_sums |= read.sum == Some(true);
         let is_right = read.is_right && (read.sum != Some(false) || !self.has_sums);
         if !is_right {
             for own in self.bands.iter_mut().flatten() {
                 own.fill(0.0);
             }
+            // (What was read of a damaged one is not to sound in the next.)
+            self.third.hush();
         }
         let channels = header.kind.channels;
         let both = self.filters.iter_mut().zip(&self.bands).take(channels);

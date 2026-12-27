@@ -17,7 +17,7 @@ fn read(data: &[u8], piece: usize) -> Vec<(u64, u32, usize, bool, Vec<u32>)> {
             None => decoder.finish(),
         }
         while let Some(own) = decoder.frame() {
-            assert!(own.samples.iter().all(|own| own.abs() < 100.0));
+            assert!(own.samples.iter().all(|own| own.is_finite()));
             let bits = own.samples.iter().map(|own| own.to_bits()).collect();
             all.push((own.at, own.rate, own.channels, own.is_damaged, bits));
         }
@@ -30,6 +30,6 @@ fn read(data: &[u8], piece: usize) -> Vec<(u64, u32, usize, bool, Vec<u32>)> {
 fuzz_target!(|data: &[u8]| {
     let all = read(data, data.len().max(1));
     assert!(all.iter().all(|own| (own.0 as usize) < data.len()));
-    assert!(all.is_sorted_by(|one, other| one.0 + 32 <= other.0));
+    assert!(all.is_sorted_by(|one, other| one.0 + 24 <= other.0));
     assert!(all == read(data, 7));
 });

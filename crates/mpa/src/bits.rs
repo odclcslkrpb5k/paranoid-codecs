@@ -27,6 +27,28 @@ impl<'a> Bits<'a> {
         u16::try_from(own.checked_shr(16u32.wrapping_sub(bits.into())).unwrap_or(0)).unwrap_or(0)
     }
 
+    /// The next 32 bits, which are not taken.
+    #[inline]
+    pub(crate) fn next(&self) -> u32 {
+        let rest = self.data.get(self.at.wrapping_shr(3)..).unwrap_or_default();
+        let eight = rest.first_chunk::<8>().copied().unwrap_or_else(|| {
+            let mut own = rest.iter().copied();
+            std::array::from_fn(|_| own.next().unwrap_or(0))
+        });
+        let skip = u32::try_from(self.at & 7).unwrap_or(0);
+        let own = u64::from_be_bytes(eight).wrapping_shl(skip).wrapping_shr(32);
+        u32::try_from(own).unwrap_or(0)
+    }
+
+    pub(crate) fn flag(&mut self) -> bool {
+        self.read(1) == 1
+    }
+
+    /// A number that counts something.
+    pub(crate) fn count(&mut self, bits: u8) -> usize {
+        self.read(bits).into()
+    }
+
     /// Whether more was read than there is.
     pub(crate) fn is_over(&self) -> bool {
         self.at > self.data.len().saturating_mul(8)

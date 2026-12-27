@@ -177,9 +177,4 @@ fn one_frame_is_enough_if_no_more_come() {
     decoder.push(&own[..own.len() - 1]).unwrap();
     decoder.finish();
     assert!(decoder.frame().is_none());
-    // MP3 is not read, but told.
-    let third = [vec![0xFF, 0xFB, 0x90, 0], vec![0; 413]].concat();
-    decoder.push(&third.repeat(3)).unwrap();
-    decoder.finish();
-    assert_eq!((decoder.frame().is_none(), decoder.skipped()), (true, 3));
 }

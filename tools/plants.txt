@@ -124,6 +124,10 @@ ac3_places_not_told|tests|FAIL .* eight_channels_are_two_frames
 mpa_joint_as_stereo|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
 mpa_wrong_sum_heard|tests|FAIL .* a_wrong_sum_is_silent
 mpa_row_of_steps|tests|FAIL .* (every_speed_and_rate|any_stream_is_as_ffmpeg)
+mpa_places_of_all_windows|tests|FAIL .* any_mp3_of_mpeg_1_is_as_ffmpeg_has_it
+mpa_places_louder|tests|FAIL .* any_mp3_of_mpeg_2_is_as_ffmpeg_has_it
+mpa_damage_sounds_on|tests|FAIL .* a_wrong_sum_of_mp3_is_silent
+mpa_scales_not_again|tests|FAIL .* any_mp3_of_mpeg_1_is_as_ffmpeg_has_it
 film_near_too_late|tests|FAIL .* any_time_is_found_without_an_index
 film_near_from_any_picture|tests|FAIL .* any_time_is_found_without_an_index
 film_near_sound_as_packets|tests|FAIL .* any_time_is_found_without_an_index

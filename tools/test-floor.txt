@@ -18,7 +18,7 @@ paranoid-brotli 0
 paranoid-film 0
 paranoid-aac 14
 paranoid-ac3 5
-paranoid-mpa 0
+paranoid-mpa 8
 paranoid-mpeg2 0
 paranoid-h264 5
 paranoid-reel 8

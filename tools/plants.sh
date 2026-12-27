@@ -309,6 +309,22 @@ plant_aac_noise_too_quiet() {
 plant_aac_damage_not_told() {
   sed -i 's/^            is_damaged: !self\.is_whole,$/            is_damaged: !self.is_whole \&\& at == u64::MAX,/' crates/aac/src/lib.rs
 }
+plant_mpa_places_of_all_windows() {
+  # In mixed blocks all short windows have the border of the first.
+  sed -i 's/^                lasts\.get(block)\.is_some_and(|own| band < \*own)$/                lasts.get(block).is_some() \&\& lasts.iter().any(|own| band < *own)/' crates/mpa/src/third.rs
+}
+plant_mpa_places_louder() {
+  # A channel of places has louder high bands with the codes that mean it elsewhere.
+  sed -i 's/Part::read(&mut bits, is_one, header\.is_placed && channel == 1)/Part::read(\&mut bits, is_one, header.is_placed \&\& channel > 1)/' crates/mpa/src/third.rs
+}
+plant_mpa_damage_sounds_on() {
+  # What was read of a damaged frame goes on into the next one.
+  sed -i '/^            self\.third\.hush();$/d' crates/mpa/src/lib.rs
+}
+plant_mpa_scales_not_again() {
+  # Scales that are those of the half before are read anew.
+  sed -i 's/^            if !again {$/            if !again || size > 2 {/' crates/mpa/src/third.rs
+}
 plant_ac3_row_of_strategies() {
   # Exponents that three blocks have are taken to be finer than they are.
   sed -i 's/^                2 | 3 => 2,$/                2 => 2,/' crates/ac3/src/plan.rs

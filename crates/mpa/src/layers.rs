@@ -188,7 +188,7 @@ fn take(bits: &mut Bits<'_>, how: u8, count: usize) -> [f32; 3] {
 }
 
 /// The sum over the header's last two bytes and the bits from here to there.
-fn sum(frame: &[u8], from: usize, to: usize) -> u16 {
+pub(crate) fn sum(frame: &[u8], from: usize, to: usize) -> u16 {
     let mut sum = u16::MAX;
     let mut add = |mut bits: Bits<'_>, count: usize| {
         for _ in 0..count {

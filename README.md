@@ -29,7 +29,7 @@ Each crate's folder has a README describing the crate and justifying the decisio
   frames that a film's file has cut; samples out.
 - **[`paranoid-ac3`](crates/ac3/README.md)**: Dolby Digital sound, AC-3 and Enhanced AC-3, of all channels: bytes in any pieces, frames of
   samples out.
-- **[`paranoid-mpa`](crates/mpa/README.md)**: MPEG sound of layers I and II (MP2), the same way.
+- **[`paranoid-mpa`](crates/mpa/README.md)**: MPEG sound of layers I, II (MP2) and III (MP3), the same way.
 - **[`paranoid-mpeg2`](crates/mpeg2/README.md)**: MPEG-1 and MPEG-2 video: any picture of a film, in any order, decoding only what
   it needs; equal to `FFmpeg` to the last bit.
 - **[`paranoid-h264`](crates/h264/README.md)**: H.264 video: any picture of a film, in any order, decoding only what it needs; with all
