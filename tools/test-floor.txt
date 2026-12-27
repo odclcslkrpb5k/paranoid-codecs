@@ -19,6 +19,7 @@ paranoid-film 0
 paranoid-aac 14
 paranoid-ac3 5
 paranoid-mpa 8
+paranoid-opus 10
 paranoid-mpeg2 0
 paranoid-h264 5
 paranoid-reel 8

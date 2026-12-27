@@ -83,6 +83,8 @@
 # Reviewed 2026-12-27, h264: samples, frames, parameters, slices, lists, sets, sources, borders and strips are pushed after a try_reserve for one
 #   or all of them; the coefficients of a macroblock after one for the most it can have (3 times 256); a unit's bytes after one for its length.
 # Reviewed 2026-12-27, film with h264: the lines are those of film without it, and of its reader of H.264, each after a try_reserve.
+# Reviewed 2026-12-27, opus: streams and places are pushed after a try_reserve_exact for all of them. Channels are sorted by their places, whose
+#   order is derived, and so total. Eliminated on the way: two rotations, a clamp, two enumerates and three chunks of a size computed.
 # Reviewed 2026-12-27, aac: voices, couplers, sides and the one splitter are pushed after a try_reserve for them, bytes after one for as many, and
 #   tables are filled up to what was reserved. What is copied in place lies in lists of a fixed length, whose ends are cut to it. Found and
 #   eliminated on the way: two Boxes and four collects. The rest counts blocks, bands, parts, times and channels, 2,048 at the most.
@@ -672,6 +674,9 @@ paranoid-mpeg2: <paranoid_mpeg2::run::Run>::push -> alloc::raw_vec::handle_error
 paranoid-mpeg2: paranoid_mpeg2::frame::bands -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-mpeg2: paranoid_mpeg2::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-mpeg2: paranoid_mpeg2::run::slices -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-opus: <[paranoid_opus::head::Channel]>::sort_unstable_by_key::<paranoid_opus::head::Place, <paranoid_opus::head::Head>::set::{closure#0}> -> llvm.trap (through core::slice::sort::unstable::sort)
+paranoid-opus: <paranoid_opus::Decoder>::of -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-opus: <paranoid_opus::head::Channel as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<[paranoid_opus::head::Channel]>::sort_unstable_by_key<paranoid_opus::head::Place, <paranoid_opus::head::Head>::set::{closure#0}>::{closure#0}> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
 paranoid-pixels: <paranoid_pixels::pyramid::Pyramid>::level_for -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-pixels: paranoid_pixels::pyramid::halve -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-png: <alloc::raw_vec::RawVec<paranoid_png::pixels::Pass>>::grow_one -> alloc::raw_vec::handle_error

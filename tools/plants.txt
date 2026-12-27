@@ -109,6 +109,11 @@ png_strip_first_row_clobbered|tests|samples differ
 brotli_commands_free|tests|what_is_charged_is_what_is_done
 brotli_words_not_counted|tests|a_word_of_the_dictionary_is_shaped_as_its_number_says
 brotli_any_window|tests|every_size_of_window_is_read_and_a_large_one_refused
+opus_beyond_the_lowest|tests|FAIL .* any_packets_sound_as_they_do_elsewhere
+opus_side_upside_down|tests|FAIL .* any_packets_sound_as_they_do_elsewhere
+opus_gap_in_other_pieces|tests|FAIL .* gaps_end_as_they_do_elsewhere
+opus_order_of_ogg|tests|FAIL .* every_channel_is_where_it_belongs
+opus_damage_not_told|tests|FAIL .* what_cannot_be_read_is_told
 aac_echoes_go_on|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
 aac_last_mix_kept|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
 aac_old_levels_kept|tests|FAIL .* any_stream_is_as_ffmpeg_has_it

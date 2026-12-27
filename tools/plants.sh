@@ -291,6 +291,24 @@ plant_brotli_words_not_counted() {
 plant_brotli_any_window() {
   sed -i 's/^                    1 => return Err(Error::BadWindow),$/                    1 => 9,/' crates/brotli/src/meta.rs
 }
+plant_opus_beyond_the_lowest() {
+  # Two channels are made one also behind the lines that are there to be copied.
+  sed -i 's/\.zip(two)\.take(from\.saturating_sub(start))/.zip(two)/' crates/opus/src/bands.rs
+}
+plant_opus_side_upside_down() {
+  # Where one channel is heard, the side that is told upside down cancels the middle.
+  sed -i 's/^            is_turned &= !self\.plan\.is_upright;$/            is_turned \&= !self.plan.is_upright || is_turned;/' crates/opus/src/bands.rs
+}
+plant_opus_gap_in_other_pieces() {
+  # What fills in for a packet is not made in frames as long as the last.
+  sed -i 's/^        self\.piece = kind\.samples\.min(MADE);$/        self.piece = kind.samples.max(MADE);/' crates/opus/src/stream.rs
+}
+plant_opus_order_of_ogg() {
+  sed -i 's/^        own\.sort_unstable_by_key(|own| own\.place);$/        own.reverse();/' crates/opus/src/head.rs
+}
+plant_opus_damage_not_told() {
+  sed -i 's/samples: sound, is_damaged }/samples: sound, is_damaged: is_damaged \&\& packet.is_empty() }/' crates/opus/src/lib.rs
+}
 plant_aac_echoes_go_on() {
   # Where there are no high sounds any longer, those before are still heard.
   sed -i 's/^            split\.hush(end);$/            split.hush(end.max(64));/' crates/aac/src/high.rs

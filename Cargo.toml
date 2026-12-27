@@ -16,6 +16,7 @@ default-members = [
     "crates/aac",
     "crates/ac3",
     "crates/mpa",
+    "crates/opus",
     "crates/h264",
     "crates/mpeg2",
     "crates/pixels",

@@ -1,0 +1,12 @@
+[package]
+name = "paranoid-opus"
+description = "Opus sound held to the Paranoid standard: packets in, samples out, no panics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -13,6 +13,7 @@ paranoid-reel
 paranoid-aac
 paranoid-ac3
 paranoid-mpa
+paranoid-opus
 paranoid-h264
 paranoid-h264 features=threads
 paranoid-mpeg2

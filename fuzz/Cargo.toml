@@ -24,6 +24,7 @@ paranoid-film = { path = "../crates/film", features = ["h264"] }
 paranoid-aac = { path = "../crates/aac" }
 paranoid-ac3 = { path = "../crates/ac3" }
 paranoid-mpa = { path = "../crates/mpa" }
+paranoid-opus = { path = "../crates/opus" }
 paranoid-mpeg2 = { path = "../crates/mpeg2", features = ["threads"] }
 paranoid-h264 = { path = "../crates/h264", features = ["threads"] }
 paranoid-png = { path = "../crates/png" }
@@ -109,6 +110,13 @@ bench = false
 [[bin]]
 name = "mpa"
 path = "fuzz_targets/mpa.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "opus"
+path = "fuzz_targets/opus.rs"
 test = false
 doc = false
 bench = false
