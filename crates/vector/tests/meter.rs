@@ -6,12 +6,13 @@
     clippy::as_conversions,
     clippy::cast_precision_loss,
     clippy::print_stderr,
-    clippy::disallowed_types,
     reason = "a test timing the drawing: built inputs, a clock, and a printed table"
 )]
 
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
+use clock::Clock;
 use paranoid_vector::{Cap, Join, Meter, Path, Point, Rule, Stroke, Transform, fill};
-use std::time::Instant;
 
 struct Drawing {
     path: Path,
@@ -24,7 +25,7 @@ fn per_unit(drawing: &Drawing) -> (f64, u64) {
     let (mut best, mut units) = (f64::MAX, 0);
     for _ in 0..5 {
         let mut meter = Meter::new(u64::MAX);
-        let start = Instant::now();
+        let start = Clock::now();
         let mut outline = drawing.path.flatten(&Transform::IDENTITY, 0.1, &mut meter).unwrap();
         outline = outline.dashed(&drawing.dashes, 0.0, None, &mut meter).unwrap();
         if let Some(stroke) = &drawing.stroke {

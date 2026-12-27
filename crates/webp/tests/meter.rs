@@ -9,17 +9,18 @@
     clippy::cast_possible_truncation,
     clippy::arithmetic_side_effects,
     clippy::print_stderr,
-    clippy::disallowed_types,
     clippy::disallowed_methods,
     reason = "a test timing the decoder: built inputs, a clock, and a printed table"
 )]
 
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
 #[expect(dead_code, reason = "this file does not run the reference decoder")]
 mod common;
 
+use clock::Clock;
 use paranoid_webp::{Limits, decode_metered};
 use std::process::Command;
-use std::time::Instant;
 
 /// A picture of 1024 by 1024: noise, a shade, or one colour, made a WebP so.
 fn made(kind: usize, how: &str) -> Vec<u8> {
@@ -70,7 +71,7 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
     for (name, data) in &classes {
         let (mut best, mut units) = (f64::MAX, 0);
         for _ in 0..5 {
-            let start = Instant::now();
+            let start = Clock::now();
             let _image = std::hint::black_box(decode_metered(data, Limits::default(), &mut units));
             best = best.min(start.elapsed().as_nanos() as f64);
         }

@@ -4,17 +4,19 @@
     clippy::as_conversions,
     clippy::cast_precision_loss,
     clippy::print_stderr,
-    clippy::disallowed_types,
     reason = "a test timing the decoder: built inputs, a clock, and a printed table"
 )]
 
 #[path = "../../avif/tests/build/mod.rs"]
 mod build;
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
 mod enc;
 
 use build::{Item, file, frame};
+use clock::Clock;
 use paranoid_heic::{Limits, Way, decode_metered};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn cases() -> Vec<(String, Vec<u8>)> {
     let mut all = Vec::new();
@@ -136,7 +138,7 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
                 std::thread::sleep(Duration::from_millis(400));
             }
             for _ in 0..3 {
-                let start = Instant::now();
+                let start = Clock::now();
                 let image = decode_metered(&data, Way::default(), Limits::default(), &mut units);
                 let _image = std::hint::black_box(image);
                 best = best.min(start.elapsed().as_nanos() as f64);

@@ -4,15 +4,16 @@
     clippy::as_conversions,
     clippy::cast_precision_loss,
     clippy::print_stderr,
-    clippy::disallowed_types,
     reason = "a test timing the decoder: built inputs, a clock, and a printed table"
 )]
 
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
 mod common;
 
+use clock::Clock;
 use common::file;
 use paranoid_bmp::{Limits, decode_metered};
-use std::time::Instant;
 
 #[test]
 fn every_class_of_input_costs_about_the_same_per_unit() {
@@ -56,7 +57,7 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
     ] {
         let (mut best, mut units) = (f64::MAX, 0);
         for _ in 0..5 {
-            let start = Instant::now();
+            let start = Clock::now();
             let _image = std::hint::black_box(decode_metered(&data, Limits::default(), &mut units));
             best = best.min(start.elapsed().as_nanos() as f64);
         }

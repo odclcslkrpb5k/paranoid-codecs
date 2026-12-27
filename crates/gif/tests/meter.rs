@@ -7,16 +7,17 @@
     clippy::as_conversions,
     clippy::cast_precision_loss,
     clippy::print_stderr,
-    clippy::disallowed_types,
     reason = "a test timing the decoder: built inputs, a clock, and a printed table"
 )]
 
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
 #[expect(dead_code, reason = "this file does not run the reference decoder")]
 mod common;
 
+use clock::Clock;
 use common::{Image, gif, image_bytes, indices, palette, sub_blocks};
 use paranoid_gif::{Frames, Limits};
-use std::time::Instant;
 
 fn image(width: u16, height: u16, data: Vec<u8>, sub_block: usize, reset: bool) -> Image {
     Image {
@@ -47,7 +48,7 @@ fn per_unit(data: &[u8]) -> (f64, u64) {
     let mut best = f64::MAX;
     let mut units = 0;
     for _ in 0..5 {
-        let start = Instant::now();
+        let start = Clock::now();
         units = play(data);
         best = best.min(start.elapsed().as_nanos() as f64);
     }

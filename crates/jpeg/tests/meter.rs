@@ -10,15 +10,16 @@
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
     clippy::print_stderr,
-    clippy::disallowed_types,
     clippy::disallowed_methods,
     reason = "a test timing the decoder: built inputs, a clock, and a printed table"
 )]
 
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
+use clock::Clock;
 use paranoid_jpeg::{Error, Limits, Scale, Transform, decode_metered};
 use std::io::Write as _;
 use std::process::{Command, Stdio};
-use std::time::Instant;
 
 /// The last three bytes of a scan header (Ss, Se, Ah and Al): a sequential scan; a progressive
 /// image's first DC scan, a first scan of all its AC coefficients, and a refinement of them.
@@ -80,7 +81,7 @@ fn per_unit(data: &[u8], scale: Scale) -> (f64, u64) {
     let (mut best, mut units) = (f64::MAX, 0);
     for _ in 0..5 {
         units = 0;
-        let start = Instant::now();
+        let start = Clock::now();
         let result =
             decode_metered(data, scale, Transform::Auto, false, Limits::default(), &mut units);
         best = best.min(start.elapsed().as_nanos() as f64);

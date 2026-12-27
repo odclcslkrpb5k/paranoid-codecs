@@ -9,13 +9,14 @@
     clippy::cast_possible_wrap,
     clippy::cast_precision_loss,
     clippy::print_stderr,
-    clippy::disallowed_types,
     clippy::disallowed_methods,
     reason = "a test timing the reader: built fonts, a clock, and a printed table"
 )]
 
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
+use clock::Clock;
 use paranoid_font::{Char, Error, Face, Fuel, Outline, Shaping, cff, truetype};
-use std::time::Instant;
 
 /// Reads one glyph.
 type Read<'f> = &'f dyn Fn(&mut Fuel) -> Result<Outline, Error>;
@@ -26,7 +27,7 @@ fn per_unit(read: Read<'_>) -> (f64, u64) {
     let (mut best, mut units) = (f64::MAX, 0);
     for _ in 0..5 {
         let mut fuel = Fuel::new(ALL);
-        let start = Instant::now();
+        let start = Clock::now();
         let result = read(&mut fuel);
         best = best.min(start.elapsed().as_nanos() as f64);
         assert!(matches!(result, Ok(_) | Err(Error::Exhausted | Error::Malformed)), "{result:?}");
@@ -180,7 +181,7 @@ fn no_class_of_glyph_costs_more_than_its_fuel() {
     }
     // And a font that is all tables, each looked for among them.
     let data = std::fs::read("/opt/resvg-fonts/NotoSans-Regular.ttf").unwrap();
-    let start = Instant::now();
+    let start = Clock::now();
     truetype::Font::parse(&data).unwrap();
     eprintln!("a real font parsed in {:?}", start.elapsed());
     assert!(dearest.0 <= 60.0, "{}: {:.3} ns/unit", dearest.1, dearest.0);
@@ -203,7 +204,7 @@ fn per_unit_set(font: &[u8], text: &str, script: [u8; 4]) -> (f64, u64) {
     let (mut best, mut units) = (f64::MAX, 0);
     for _ in 0..5 {
         let mut fuel = Fuel::new(ALL);
-        let start = Instant::now();
+        let start = Clock::now();
         let result = face.shape(&text, how, &mut fuel);
         best = best.min(start.elapsed().as_nanos() as f64);
         assert!(matches!(result, Ok(_) | Err(Error::Exhausted)), "{result:?}");

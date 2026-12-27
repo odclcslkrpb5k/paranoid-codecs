@@ -4,17 +4,19 @@
     clippy::as_conversions,
     clippy::cast_precision_loss,
     clippy::print_stderr,
-    clippy::disallowed_types,
     reason = "a test timing the decoder: built inputs, a clock, and a printed table"
 )]
 
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
 mod common;
 mod openexr;
 
+use clock::Clock;
 use common::{Part, file, part};
 use openexr::openexr;
 use paranoid_exr::{Limits, Look, decode_metered};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const SOFT: Look = Look { exposure: 0.5, soft: true };
 
@@ -74,7 +76,7 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
                 std::thread::sleep(Duration::from_millis(400));
             }
             for _ in 0..3 {
-                let start = Instant::now();
+                let start = Clock::now();
                 let _image = std::hint::black_box(decode_metered(
                     &data,
                     SOFT,

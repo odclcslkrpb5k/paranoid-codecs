@@ -4,14 +4,16 @@
     clippy::as_conversions,
     clippy::cast_precision_loss,
     clippy::print_stderr,
-    clippy::disallowed_types,
     reason = "a test timing the decoder: built inputs, a clock, and a printed table"
 )]
 
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
 mod x265;
 
+use clock::Clock;
 use paranoid_hevc::{Limits, decode_metered, units};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use x265::{Asked, Drawn, stream};
 
 fn cases() -> Vec<(String, Vec<u8>)> {
@@ -70,7 +72,7 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
                 std::thread::sleep(Duration::from_millis(400));
             }
             for _ in 0..3 {
-                let start = Instant::now();
+                let start = Clock::now();
                 units = decode();
                 best = best.min(start.elapsed().as_nanos() as f64);
             }

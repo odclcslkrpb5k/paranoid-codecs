@@ -6,22 +6,23 @@
     clippy::as_conversions,
     clippy::cast_precision_loss,
     clippy::print_stderr,
-    clippy::disallowed_types,
     reason = "a test timing the decoder: built inputs, a clock, and a printed table"
 )]
 
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
 mod common;
 
+use clock::Clock;
 use common::{encode, page, styles};
 use paranoid_ccitt::{Coding, Error, Limits, Params, decode_metered};
-use std::time::Instant;
 
 /// The best of five decodes: nanoseconds a unit, and the units.
 fn per_unit(data: &[u8], params: Params) -> (f64, u64) {
     let (mut best, mut units) = (f64::MAX, 0);
     for _ in 0..5 {
         units = 0;
-        let start = Instant::now();
+        let start = Clock::now();
         let result = decode_metered(data, params, Limits::default(), &mut units);
         best = best.min(start.elapsed().as_nanos() as f64);
         assert!(!matches!(result, Err(Error::WorkLimit | Error::OutOfMemory)), "{result:?}");

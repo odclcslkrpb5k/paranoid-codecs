@@ -5,12 +5,13 @@
     clippy::as_conversions,
     clippy::cast_precision_loss,
     clippy::print_stderr,
-    clippy::disallowed_types,
     reason = "a test timing the reader: built inputs, a clock, and a printed table"
 )]
 
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
+use clock::Clock;
 use paranoid_xml::{Error, Limits, Options, Reader};
-use std::time::Instant;
 
 /// The best of five readings: nanoseconds a unit, and the units.
 fn per_unit(document: &str) -> (f64, u64) {
@@ -24,7 +25,7 @@ fn per_unit(document: &str) -> (f64, u64) {
     let options = Options { limits, entities: &table, internal_entities: true };
     let (mut best, mut units) = (f64::MAX, 0);
     for _ in 0..5 {
-        let start = Instant::now();
+        let start = Clock::now();
         let mut reader = Reader::new(document, options);
         let result = loop {
             match reader.next_event() {

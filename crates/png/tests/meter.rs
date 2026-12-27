@@ -10,16 +10,17 @@
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
     clippy::print_stderr,
-    clippy::disallowed_types,
     reason = "a test timing the decoder: built inputs, a clock, and a printed table"
 )]
 
+#[path = "../../../tools/on-processor.rs"]
+mod clock;
 #[expect(dead_code, reason = "this file does not run the reference decoder")]
 mod common;
 
+use clock::Clock;
 use common::{Spec, chunk, compressed_parts, filtered, ihdr, png, samples_per_pixel, value};
 use paranoid_png::{Frames, Limits, decode_metered};
-use std::time::Instant;
 
 fn image(colour: u8, depth: u8, width: u32, height: u32, interlace: bool) -> Spec {
     let count = (width * height) as usize * samples_per_pixel(colour);
@@ -140,7 +141,7 @@ fn per_unit(run: &dyn Fn() -> u64) -> (f64, u64) {
     let mut best = f64::MAX;
     let mut units = 0;
     for _ in 0..5 {
-        let start = Instant::now();
+        let start = Clock::now();
         units = run();
         best = best.min(start.elapsed().as_nanos() as f64);
     }
