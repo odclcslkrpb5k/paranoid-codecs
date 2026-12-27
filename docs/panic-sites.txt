@@ -82,9 +82,44 @@
 # Reviewed 2026-12-27, H.264 in paranoid-film: the nine new sites are the growing of a Vec by push or extend, each after a try_reserve for as much.
 # Reviewed 2026-12-27, h264: samples, frames, parameters, slices, lists, sets, sources, borders and strips are pushed after a try_reserve for one
 #   or all of them; the coefficients of a macroblock after one for the most it can have (3 times 256); a unit's bytes after one for its length.
+# Reviewed 2026-12-27, film with h264: the lines are those of film without it, and of its reader of H.264, each after a try_reserve.
+# Reviewed 2026-12-27, aac: voices, couplers, sides and the one splitter are pushed after a try_reserve for them, bytes after one for as many, and
+#   tables are filled up to what was reserved. What is copied in place lies in lists of a fixed length, whose ends are cut to it. Found and
+#   eliminated on the way: two Boxes and four collects. The rest counts blocks, bands, parts, times and channels, 2,048 at the most.
 #   What counts goes beside a slice that ends first. The place that is removed from those held is one of them. Eliminated: the library's
 #   stable sort (which can ask for memory), a copy between lines of unlike length, and checks that a line is not empty. The rest is
 #   the threads of std, as in every crate that has them.
+paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
+paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-aac: <paranoid_aac::bands::Borders<49>>::new::<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::enumerate::Enumerate<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::iter::adapters::take::Take<core::slice::iter::Iter<u8>>>, <usize as core::convert::From<u8>>::from>>, <paranoid_aac::bands::Tables>::new::{closure#0}>, <paranoid_aac::bands::Tables>::new::{closure#1}>> -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: <paranoid_aac::bands::Scale>::master -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[usize]>::sort_unstable)
+paranoid-aac: <paranoid_aac::bands::Scale>::master -> llvm.trap (through <[usize]>::sort_unstable)
+paranoid-aac: <paranoid_aac::bands::Tables>::limits -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[usize]>::sort_unstable)
+paranoid-aac: <paranoid_aac::bands::Tables>::limits -> llvm.trap (through <[usize]>::sort_unstable)
+paranoid-aac: <paranoid_aac::books::Book>::new -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::zip::Zip as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: <paranoid_aac::config::Layout>::find -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::filter::Filter as core::iter::traits::iterator::Iterator>::find)
+paranoid-aac: <paranoid_aac::config::Layout>::find::{closure#3} -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::filter::Filter as core::iter::traits::iterator::Iterator>::nth)
+paranoid-aac: <paranoid_aac::config::Layout>::read -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::sum)
+paranoid-aac: <paranoid_aac::config::Place as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<paranoid_aac::config::Place as core::cmp::PartialOrd>::lt> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_network)
+paranoid-aac: <paranoid_aac::config::Place as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<paranoid_aac::config::Place as core::cmp::PartialOrd>::lt> -> llvm.trap (through core::slice::sort::shared::smallsort::small_sort_network)
+paranoid-aac: <paranoid_aac::high::High>::halve -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-aac: <paranoid_aac::high::High>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-aac: <paranoid_aac::split::Split>::echo -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: <paranoid_aac::split::Split>::make -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: <paranoid_aac::split::Split>::put -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: <paranoid_aac::stream::Stream>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-aac: <paranoid_aac::told::Told>::read_noise -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::take::Take as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: <paranoid_aac::transform::Cosines>::turn -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: <paranoid_aac::upper::Upper>::apply -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: <paranoid_aac::upper::Upper>::copy -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::skip::Skip as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: <paranoid_aac::upper::Upper>::hear -> core::slice::index::slice_index_fail (through <[[(f32, f32); 64]]>::copy_within)
+paranoid-aac: <paranoid_aac::voice::Voice>::play -> core::slice::index::slice_index_fail (through <[f32]>::copy_within)
+paranoid-aac: <paranoid_aac::window::Windows>::shorts -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <[f32]>::copy_from_slice)
+paranoid-aac: paranoid_aac::bands::widths -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[usize]>::sort_unstable)
+paranoid-aac: paranoid_aac::bands::widths -> llvm.trap (through <[usize]>::sort_unstable)
+paranoid-aac: paranoid_aac::grow::<f32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-aac: paranoid_aac::shape::fill -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::zip::Zip as core::iter::traits::iterator::Iterator>::next)
 paranoid-ac3: <paranoid_ac3::Decoder>::part -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::take::Take as core::iter::traits::iterator::Iterator>::position)
 paranoid-ac3: <paranoid_ac3::Decoder>::part -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::zip::Zip as core::iter::traits::iterator::Iterator>::next)
 paranoid-ac3: <paranoid_ac3::Decoder>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
@@ -226,7 +261,6 @@ paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::dwa::How>>::grow_one -> allo
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::dwa::Rule>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::head::Channel>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::head::Part>>::grow_one -> alloc::raw_vec::handle_error
-# Reviewed 2026-12-27, film with h264: the lines are those of film without it, and of its reader of H.264, each after a try_reserve.
 paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::mp4::Own>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::packets::Stream>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::pictures::Own>>::grow_one -> alloc::raw_vec::handle_error

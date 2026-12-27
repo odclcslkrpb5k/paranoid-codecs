@@ -291,6 +291,24 @@ plant_brotli_words_not_counted() {
 plant_brotli_any_window() {
   sed -i 's/^                    1 => return Err(Error::BadWindow),$/                    1 => 9,/' crates/brotli/src/meta.rs
 }
+plant_aac_echoes_go_on() {
+  # Where there are no high sounds any longer, those before are still heard.
+  sed -i 's/^            split\.hush(end);$/            split.hush(end.max(64));/' crates/aac/src/high.rs
+}
+plant_aac_last_mix_kept() {
+  # A frame that tells nothing of its two sides is taken to have changed nothing.
+  sed -i 's/^        self\.count = count\.max(1);$/        self.count = count;/' crates/aac/src/split.rs
+}
+plant_aac_old_levels_kept() {
+  # Levels of bands that a new header does not have are still there for the next one.
+  sed -i 's/^            own\.fill(0);$/            own.get_mut(..0).unwrap_or_default().fill(0);/' crates/aac/src/told.rs
+}
+plant_aac_noise_too_quiet() {
+  sed -i 's/quarters(loud\.into()) \/ all\.sqrt()/quarters(loud.into()) * 0.9 \/ all.sqrt()/' crates/aac/src/shape.rs
+}
+plant_aac_damage_not_told() {
+  sed -i 's/^            is_damaged: !self\.is_whole,$/            is_damaged: !self.is_whole \&\& at == u64::MAX,/' crates/aac/src/lib.rs
+}
 plant_ac3_row_of_strategies() {
   # Exponents that three blocks have are taken to be finer than they are.
   sed -i 's/^                2 | 3 => 2,$/                2 => 2,/' crates/ac3/src/plan.rs

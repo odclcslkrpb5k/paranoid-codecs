@@ -45,6 +45,7 @@ owner() { # path
     fuzz/seeds/inflate/*) echo paranoid-inflate ;;
     fuzz/seeds/brotli/*) echo paranoid-brotli ;;
     fuzz/seeds/film/*) echo paranoid-film ;;
+    fuzz/seeds/aac/*) echo paranoid-aac ;;
     fuzz/seeds/ac3/*) echo paranoid-ac3 ;;
     fuzz/seeds/mpa/*) echo paranoid-mpa ;;
     fuzz/seeds/h264/*) echo paranoid-h264 ;;

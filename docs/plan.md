@@ -259,6 +259,13 @@ cuts them, frames of samples come out, for all channels as they are stored. Held
 with every way of storing sound that it knows; the ISO's streams and real ones were compared by hand, as they come without a licence to pass
 them on. Decisions: crates/mpa/README.md, crates/ac3/README.md.
 
+### 4.1y paranoid-aac (2026-12-27)
+
+The sound of nearly every film in MP4, for a player: LC, Main, LTP and HE-AAC of both kinds, as frames that a film's file has cut or as a
+stream (ADTS, LOAS). Held to `FFmpeg` 8.0.1 on streams that the tests make by lot, bits by chance that the decoder's own tables take for codes, so
+that a table that is wrong is read otherwise by `FFmpeg`; the ISO's streams were compared by hand, as they come without a licence to pass them on. That
+comparison and 3GPP's text found what `FFmpeg` does otherwise. Decisions: crates/aac/README.md.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its

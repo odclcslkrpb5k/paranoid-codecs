@@ -85,6 +85,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-aac"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-ac3"
 version = "0.1.0"
 
@@ -125,6 +129,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "miniz_oxide",
+ "paranoid-aac",
  "paranoid-ac3",
  "paranoid-av1",
  "paranoid-avif",

@@ -161,6 +161,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-aac"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-ac3"
 version = "0.1.0"
 

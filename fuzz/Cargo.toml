@@ -21,6 +21,7 @@ paranoid-inflate = { path = "../crates/inflate" }
 paranoid-lzw = { path = "../crates/lzw" }
 paranoid-brotli = { path = "../crates/brotli" }
 paranoid-film = { path = "../crates/film", features = ["h264"] }
+paranoid-aac = { path = "../crates/aac" }
 paranoid-ac3 = { path = "../crates/ac3" }
 paranoid-mpa = { path = "../crates/mpa" }
 paranoid-mpeg2 = { path = "../crates/mpeg2", features = ["threads"] }
@@ -108,6 +109,13 @@ bench = false
 [[bin]]
 name = "mpa"
 path = "fuzz_targets/mpa.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "aac"
+path = "fuzz_targets/aac.rs"
 test = false
 doc = false
 bench = false

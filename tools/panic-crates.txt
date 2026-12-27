@@ -10,6 +10,7 @@ paranoid-brotli
 paranoid-film
 paranoid-film features=h264
 paranoid-reel
+paranoid-aac
 paranoid-ac3
 paranoid-mpa
 paranoid-h264
