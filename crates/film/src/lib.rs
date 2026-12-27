@@ -50,6 +50,9 @@ mod mkv;
 mod mp4;
 mod names;
 mod near;
+mod note;
+mod note_mkv;
+mod note_mp4;
 mod packed;
 mod packets;
 mod pictures;
@@ -57,6 +60,7 @@ mod tables;
 mod tape;
 mod way;
 
+pub use note::{About, Key, Note, Value};
 use std::fmt;
 use std::ops::Range;
 
@@ -88,6 +92,24 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// What kind of file a film is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Container {
+    Ivf,
+    Mp4,
+    /// `QuickTime`'s own, MOV: files that say so, or say nothing, as those from before there was MP4.
+    QuickTime,
+    Matroska,
+    WebM,
+    /// MPEG's, as on discs: `.mpg`, `.vob`.
+    ProgramStream,
+    /// MPEG's, as it is sent: `.ts`, `.m2ts`.
+    TransportStream,
+    /// None: pictures alone.
+    Bare,
+}
 
 /// What a film may cost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +317,51 @@ impl Film {
     #[must_use]
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+
+    /// What kind of file it is, once that is known: that is before its tracks are.
+    #[must_use]
+    pub fn container(&self) -> Option<Container> {
+        Some(match &self.source {
+            Source::None => return None,
+            Source::Ivf(_) => Container::Ivf,
+            Source::Mp4(own) if !own.is_told() => return None,
+            Source::Mp4(own) => match own.brands().first() {
+                Some(own) if own != b"qt  " => Container::Mp4,
+                _ => Container::QuickTime,
+            },
+            Source::Mkv(own) if own.is_web? => Container::WebM,
+            Source::Mkv(_) => Container::Matroska,
+            Source::Packed(own) => own.container(),
+        })
+    }
+
+    /// The kinds that an MP4 says it is, by four letters each (`isom`, `avc1`): the first is what it is above all, and may come again. Empty
+    /// for other films.
+    #[must_use]
+    pub fn brands(&self) -> &[[u8; 4]] {
+        if let Source::Mp4(own) = &self.source { own.brands() } else { &[] }
+    }
+
+    /// What the film says about itself and its tracks, as far as that was read: MP4 has it with its tracks, and Matroska partly at its end.
+    /// A film that is read from [`Reader::near`] a place has none, as the reader before it has them.
+    #[must_use]
+    pub fn notes(&self) -> &[Note] {
+        self.said().map_or(&[], |own| &own.all)
+    }
+
+    /// How many notes there are besides, for which there was no room. (Of tags in Matroska that are too many altogether, each list counts as one.)
+    #[must_use]
+    pub fn notes_left_out(&self) -> usize {
+        self.said().map_or(0, |own| own.left_out)
+    }
+
+    fn said(&self) -> Option<&note::Notes> {
+        match &self.source {
+            Source::Mp4(own) => Some(&own.notes),
+            Source::Mkv(own) => Some(&own.notes),
+            Source::None | Source::Ivf(_) | Source::Packed(_) => None,
+        }
     }
 
     /// Whether all is read that will be: no more samples come. (After an error too: there are none past it.)
@@ -559,6 +626,10 @@ impl Reader {
         let end = from.saturating_add(u64::try_from(size).unwrap_or(u64::MAX)).min(self.length);
         self.wants = from..end;
     }
+}
+
+fn wide(own: usize) -> u64 {
+    u64::try_from(own).unwrap_or(u64::MAX)
 }
 
 /// How far `rest`, which `bytes` ends in, is from their beginning.

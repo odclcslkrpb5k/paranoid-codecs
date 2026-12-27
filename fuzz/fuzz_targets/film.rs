@@ -49,6 +49,10 @@ fuzz_target!(|data: &[u8]| {
     }
     let (film, same) = (one.film(), other.film());
     assert_eq!(film.tracks(), same.tracks());
+    assert_eq!((film.container(), film.brands()), (same.container(), same.brands()));
+    // (As text, since a number may be none, which is not equal to itself.)
+    assert_eq!(format!("{:?}", film.notes()), format!("{:?}", same.notes()));
+    assert!(film.notes().len() <= 4096);
     for track in 0..film.tracks().len() {
         assert_eq!(film.count(track), same.count(track));
         // (A table can say that there are four thousand million.)

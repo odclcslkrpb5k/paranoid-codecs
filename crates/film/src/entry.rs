@@ -13,6 +13,8 @@ pub(crate) const SECOND: u64 = 1_000_000_000;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Entry {
     pub(crate) number: u64,
+    /// The one that it has for life, or 0.
+    pub(crate) for_life: u64,
     /// How long each sample is, or 0; and how much of the sound comes before what is to be heard: both in nanoseconds.
     pub(crate) each: u64,
     pub(crate) delay: u64,
@@ -123,6 +125,7 @@ pub(crate) fn entry(
     }
     let mut own = Entry {
         number,
+        for_life: said.whole(id::TRACK_FOR_LIFE).unwrap_or(0),
         each: said.whole(id::EACH).unwrap_or(0),
         delay: said.whole(id::DELAY).unwrap_or(0),
         lead: Vec::new(),

@@ -6,8 +6,10 @@ use crate::ebml::{HEADER, Head, broken, elements, far, first, floor, header, lon
 use crate::entry::{Entry, SECOND, cut, entry, reduced};
 use crate::id;
 use crate::line::{Line, One};
+use crate::note::Notes;
+use crate::note_mkv::{Attached, info, tags};
 use crate::way::{Cue, Way};
-use crate::{Error, Sample, Shown, Track};
+use crate::{Error, Sample, Shown, Track, wide};
 
 /// The most tracks a film may have, as of MP4: each block looks for its own among them.
 const MOST_TRACKS: usize = 256;
@@ -19,6 +21,12 @@ const TASTE: usize = 1 << 12;
 const LONGEST_HEAD: usize = 1 << 16;
 /// How much is looked through at once for the next cluster, after damage.
 const SEARCH: usize = 1 << 16;
+/// The most bytes of the file's own head, of which only the name of its kind is of use: that has some 40.
+const MOST_HEAD: u64 = 1 << 10;
+/// The most bytes of all tags together that are read. Those of a season of films, with every actor, have some 100 KB.
+const MOST_TAGS: usize = 1 << 22;
+/// The most bytes of the name and the kind of an attached file.
+const MOST_NAME: u64 = 1 << 12;
 
 /// Whether these are the first bytes of such a file.
 pub(crate) fn is_one(bytes: &[u8]) -> bool {
@@ -90,6 +98,7 @@ enum Step {
 
 /// A film of this family, as far as it is known.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a thing of its own that is so or not")]
 pub(crate) struct Mkv {
     at: u64,
     /// Where the film begins, from which all places in it are told, and where it ends if that is known.
@@ -120,14 +129,18 @@ pub(crate) struct Mkv {
     pub(crate) skipped: usize,
     room: usize,
     way: Option<Way>,
+    /// Whether the file's head was read, and says that it is `WebM`.
+    pub(crate) is_web: Option<bool>,
+    pub(crate) notes: Notes,
+    /// Notes are not looked for: this is read from its middle, after another.
+    is_silent: bool,
+    /// Tags that came before the tracks they may be of, and where each lies.
+    early: Vec<(Vec<u8>, u64)>,
+    attached: Option<Attached>,
 }
 
 fn size(own: u64) -> usize {
     usize::try_from(own).unwrap_or(usize::MAX)
-}
-
-fn wide(own: usize) -> u64 {
-    u64::try_from(own).unwrap_or(u64::MAX)
 }
 
 fn time(own: u64) -> i64 {
@@ -160,6 +173,11 @@ impl Mkv {
             skipped: 0,
             room,
             way: None,
+            is_web: None,
+            notes: Notes::default(),
+            is_silent: false,
+            early: Vec::new(),
+            attached: None,
         }
     }
 
@@ -191,6 +209,7 @@ impl Mkv {
         }
         (other.segment, other.scale, other.first) = (self.segment, self.scale, self.first);
         (other.is_told, other.cues_at) = (true, self.cues_at);
+        (other.is_silent, other.is_web) = (true, self.is_web);
         (other.skipped, other.long) = (self.skipped, self.long);
         let end = self.segment.and_then(|own| own.1).map_or(length, |end| end.min(length));
         let way = Way::new(track, entry.number, (time, stored), first, end, self.second());
@@ -342,6 +361,7 @@ impl Mkv {
     /// The end of the film.
     fn finish(&mut self, length: u64, tracks: &mut Vec<Track>) -> Result<(), Error> {
         self.close_group(length, tracks)?;
+        self.close_file()?;
         self.tell(tracks)?;
         let is_past = |own: Option<u64>| own.is_some_and(|end| end > length);
         let is_cut = self.is_cut
@@ -371,6 +391,17 @@ impl Mkv {
         let data = std::mem::take(&mut self.kept);
         let all = Span { from: 0, to: data.len() };
         match keep.id {
+            id::EBML => {
+                let kind = first(&data, all, id::DOC_TYPE).map(|own| own.of(&data));
+                self.is_web = Some(kind.is_some_and(|own| own.starts_with(b"webm")));
+            }
+            id::TAGS => return self.tagged(data, keep.from),
+            id::FILE_NAME | id::FILE_KIND => {
+                if let Some(own) = &mut self.attached {
+                    *(if keep.id == id::FILE_NAME { &mut own.name } else { &mut own.kind }) = data;
+                }
+                return Ok(Step::On);
+            }
             id::SEEK_HEAD => self.places(&data, all),
             id::INFO => {
                 let read = |id| first(&data, all, id).map(|own| own.of(&data));
@@ -380,6 +411,7 @@ impl Mkv {
                 }
                 self.long =
                     read(id::DURATION).and_then(broken).and_then(floor).filter(|own| *own > 0);
+                info(&mut self.notes, &data, all)?;
             }
             id::CUES => {
                 self.cue(&data, all)?;
@@ -405,6 +437,54 @@ impl Mkv {
             self.returned();
         }
         Ok(Step::On)
+    }
+
+    /// Reads tags, or keeps them until the tracks are known.
+    fn tagged(&mut self, data: Vec<u8>, at: u64) -> Result<Step, Error> {
+        if self.is_told {
+            let all = &self.own;
+            let track = |own| all.iter().position(|all| all.entry.for_life == own);
+            tags(&mut self.notes, (&data, at), track)?;
+        } else {
+            self.early.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
+            self.early.push((data, at));
+        }
+        Ok(Step::On)
+    }
+
+    /// How many bytes of tags there is room for.
+    fn tag_room(&self) -> usize {
+        let taken = self.early.iter().fold(0, |all: usize, own| all.saturating_add(own.0.len()));
+        self.room.min(MOST_TAGS).saturating_sub(taken)
+    }
+
+    /// Goes into what tells of attached files, or keeps what is to be read of that: whether it did.
+    fn attachment(&mut self, id: u32, (inside, end): (u64, u64)) -> Result<bool, Error> {
+        match (id, &mut self.attached) {
+            (id::ATTACHMENTS, _) => {}
+            (id::FILE, _) => {
+                self.close_file()?;
+                self.attached = Some(Attached { end, ..Attached::default() });
+            }
+            (id::FILE_DATA, Some(own)) => {
+                own.place = Some((inside, end.saturating_sub(inside)));
+                return Ok(false);
+            }
+            (id::FILE_NAME | id::FILE_KIND, Some(_)) => {
+                if end.saturating_sub(inside) > MOST_NAME {
+                    return Ok(false);
+                }
+                self.keep = Some(Keep { id, from: inside, end });
+            }
+            _ => return Ok(false),
+        }
+        self.at = inside;
+        Ok(true)
+    }
+
+    /// Tells of the attached file that ends here.
+    fn close_file(&mut self) -> Result<(), Error> {
+        self.attached.take().map_or(Ok(()), |own| own.tell(&mut self.notes))
     }
 
     /// Reads where the cues lie.
@@ -465,6 +545,7 @@ impl Mkv {
             };
             track.long = self.long.map(time);
             track.before = entry.delay;
+            crate::note_mkv::track(&mut self.notes, &data, own, tracks.len())?;
             tracks.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
             self.own.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
             tracks.push(track);
@@ -472,6 +553,9 @@ impl Mkv {
             self.own.push(Own { entry, line, lace: None, starts: Starts::Any });
         }
         self.is_told = true;
+        for (data, at) in std::mem::take(&mut self.early) {
+            self.tagged(data, at)?;
+        }
         if tracks.is_empty() { Err(Error::Invalid("a film without tracks")) } else { Ok(()) }
     }
 
@@ -502,6 +586,10 @@ impl Mkv {
     fn close(&mut self, length: u64, tracks: &mut [Track]) -> Result<bool, Error> {
         if self.back.is_some() {
             return Ok(false);
+        }
+        if self.attached.as_ref().is_some_and(|own| self.at >= own.end) {
+            self.close_file()?;
+            return Ok(true);
         }
         if self.group.is_some_and(|own| self.at >= own.end) {
             self.close_group(length, tracks)?;
@@ -580,6 +668,31 @@ impl Mkv {
             id::EBML | id::TAGS | id::CHAPTERS | id::ATTACHMENTS => {
                 self.close_group(length, tracks)?;
                 self.cluster = None;
+                let Some(end) = end else { return self.odd() };
+                let long = end.saturating_sub(inside);
+                let is_kept = match id {
+                    id::EBML => self.is_web.is_none() && long <= MOST_HEAD,
+                    id::TAGS => !self.is_silent && size(long) <= self.tag_room(),
+                    _ => false,
+                };
+                if is_kept {
+                    (self.at, self.keep) = (inside, Some(Keep { id, from: inside, end }));
+                    return Ok(Step::On);
+                }
+                if id == id::TAGS && !self.is_silent {
+                    self.notes.left_out = self.notes.left_out.saturating_add(1);
+                }
+                if id == id::ATTACHMENTS && !self.is_silent && self.attachment(id, (inside, end))? {
+                    return Ok(Step::On);
+                }
+            }
+            id::FILE | id::FILE_NAME | id::FILE_KIND | id::FILE_DATA
+                if self.cluster.is_none() && !self.is_silent =>
+            {
+                let Some(end) = end else { return self.odd() };
+                if self.attachment(id, (inside, end))? {
+                    return Ok(Step::On);
+                }
             }
             _ if self.cluster.is_some() => {
                 let Some(end) = end else { return Ok(self.lose()) };

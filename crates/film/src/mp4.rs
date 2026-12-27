@@ -2,8 +2,10 @@
 //! or, of films in fragments, in a `moof` before each.
 
 use crate::boxes::{HEADER, SHORT_HEADER, Span, boxes, eight, first, four, header, two};
+use crate::note::{About, Notes};
+use crate::note_mp4::{From, read as notes, times};
 use crate::tables::{Begin, Packet, Tables};
-use crate::{Colour, Crop, Error, Kind, Limits, Sample, Shown, Sound, Track};
+use crate::{Colour, Crop, Error, Kind, Limits, Sample, Shown, Sound, Track, wide as long};
 
 /// The most tracks a film may have: each is asked by its number, and a fragment looks for its track among them.
 const MOST_TRACKS: usize = 256;
@@ -11,6 +13,9 @@ const MOST_TRACKS: usize = 256;
 /// The most samples looked at for one that is shown at some time. Those of one time lie as near each other as a codec can
 /// put them out of order, which is 16 pictures; more are looked at only where a table says strange things.
 const MOST_LOOKED_AT: usize = 1 << 10;
+
+/// The most bytes that a file may have to name the kinds of film that it is: a thousand of them.
+const MOST_BRANDS: u64 = 1 << 12;
 
 /// The kinds of boxes a file of this family begins with.
 const BEGINNINGS: [[u8; 4]; 9] =
@@ -28,7 +33,18 @@ enum State {
     #[default]
     Between,
     /// Within a box that is kept, which begins at `from` and ends at `to`.
-    In { is_index: bool, from: u64, to: u64 },
+    In { part: Part, from: u64, to: u64 },
+}
+
+/// What is kept of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// `ftyp`: which kinds of film it is.
+    Brands,
+    /// `moov`.
+    Index,
+    /// `moof`.
+    Fragment,
 }
 
 /// A sample of a fragment.
@@ -81,6 +97,8 @@ pub(crate) struct Mp4 {
     index: Vec<u8>,
     /// A fragment's box, while it is read.
     fragment: Vec<u8>,
+    /// `ftyp`, whose second four bytes, a version, have the first name once more: so all names follow each other from there.
+    brands: Vec<u8>,
     is_known: bool,
     in_fragments: bool,
     own: Vec<Own>,
@@ -88,16 +106,13 @@ pub(crate) struct Mp4 {
     /// Where the last of the fragments' samples ends.
     farthest: u64,
     pub(crate) skipped: usize,
+    pub(crate) notes: Notes,
 }
 
 /// What `bytes`, which lie at `from`, have of what begins at `at`.
 fn past(bytes: &[u8], from: u64, at: u64) -> &[u8] {
     let skip = usize::try_from(at.saturating_sub(from)).unwrap_or(usize::MAX);
     bytes.get(skip..).unwrap_or_default()
-}
-
-fn long(own: usize) -> u64 {
-    u64::try_from(own).unwrap_or(u64::MAX)
 }
 
 fn size(own: u64) -> usize {
@@ -127,10 +142,14 @@ impl Mp4 {
                     }
                     self.enter(rest, length, limits)?;
                 }
-                State::In { is_index, from: begins, to } => {
+                State::In { part, from: begins, to } => {
                     let wanted = size(to.saturating_sub(self.at));
                     let there = rest.get(..wanted).unwrap_or(rest);
-                    let kept = if is_index { &mut self.index } else { &mut self.fragment };
+                    let kept = match part {
+                        Part::Brands => &mut self.brands,
+                        Part::Index => &mut self.index,
+                        Part::Fragment => &mut self.fragment,
+                    };
                     kept.try_reserve(there.len()).map_err(|_unavailable| Error::OutOfMemory)?;
                     kept.extend_from_slice(there);
                     self.at = self.at.saturating_add(long(there.len()));
@@ -138,16 +157,25 @@ impl Mp4 {
                         return Ok(Some((self.at, wanted.saturating_sub(there.len()))));
                     }
                     self.state = State::Between;
-                    if is_index {
-                        self.known(tracks)?;
-                        if !self.in_fragments {
-                            return Ok(None);
+                    match part {
+                        Part::Brands => {
+                            if let Some(own) = self.brands.first_chunk_mut::<8>() {
+                                let [a, b, c, d, ..] = *own;
+                                *own = [a, b, c, d, a, b, c, d];
+                            }
                         }
-                    } else {
-                        let data = std::mem::take(&mut self.fragment);
-                        self.add(&data, begins, limits)?;
-                        self.fragment = data;
-                        self.fragment.clear();
+                        Part::Index => {
+                            self.known(tracks)?;
+                            if !self.in_fragments {
+                                return Ok(None);
+                            }
+                        }
+                        Part::Fragment => {
+                            let data = std::mem::take(&mut self.fragment);
+                            self.add(&data, begins, limits)?;
+                            self.fragment = data;
+                            self.fragment.clear();
+                        }
                     }
                 }
             }
@@ -168,14 +196,21 @@ impl Mp4 {
         }
         let is_index = &kind == b"moov" && !self.is_known;
         let is_fragment = &kind == b"moof" && self.in_fragments;
-        if !(is_index || is_fragment) {
+        let has_brands = &kind == b"ftyp" && self.brands.is_empty() && !self.is_known;
+        let part = if is_index {
+            Part::Index
+        } else if is_fragment {
+            Part::Fragment
+        } else if has_brands && to.saturating_sub(inside) <= MOST_BRANDS {
+            Part::Brands
+        } else {
             self.at = to;
             return Ok(());
-        }
+        };
         if size(to.saturating_sub(inside)) > limits.index.saturating_sub(self.taken()) {
             return Err(Error::TooLarge);
         }
-        self.state = State::In { is_index, from: begins, to };
+        self.state = State::In { part, from: begins, to };
         self.at = inside;
         Ok(())
     }
@@ -192,6 +227,9 @@ impl Mp4 {
         let all = Span { from: 0, to: data.len() };
         let second = first(data, all, *b"mvhd").and_then(|own| clock(own.of(data))).unwrap_or(0);
         let more = first(data, all, *b"mvex");
+        let from = From { data, at: self.at.saturating_sub(long(data.len())) };
+        notes(&mut self.notes, from, all, (About::Film, (0, 0)))?;
+        let made = first(data, all, *b"mvhd").map(|own| times(own.of(data))).unwrap_or_default();
         self.in_fragments = more.is_some();
         for (_, own) in boxes(data, all).filter(|own| &own.0 == b"trak") {
             if tracks.len() >= MOST_TRACKS {
@@ -204,6 +242,7 @@ impl Mp4 {
             };
             tracks.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
             self.own.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
+            notes(&mut self.notes, from, own, (About::Track(tracks.len()), made))?;
             tracks.push(track);
             self.own.push(samples);
         }
@@ -256,6 +295,16 @@ impl Mp4 {
             }
         }
         Ok(())
+    }
+
+    /// The kinds of film that it says it is, the first of which it is above all.
+    pub(crate) fn brands(&self) -> &[[u8; 4]] {
+        self.brands.get(4..).unwrap_or_default().as_chunks().0
+    }
+
+    /// Whether something was read that tells what it is. (Files that were made before there were names of kinds have none.)
+    pub(crate) fn is_told(&self) -> bool {
+        self.is_known || !self.brands.is_empty()
     }
 
     pub(crate) fn count(&self, track: usize) -> usize {
@@ -535,7 +584,7 @@ fn track(data: &[u8], own: Span, film: u32) -> Result<Option<(Track, Own)>, Erro
 }
 
 /// Three letters of five bits each. (Below that range are Macintosh's own numbers for languages, which are not told.)
-fn letters(own: u16) -> Option<[u8; 3]> {
+pub(crate) fn letters(own: u16) -> Option<[u8; 3]> {
     let letter = |by: u32| (own.wrapping_shr(by) & 31).to_be_bytes()[1].saturating_add(0x60);
     let all = [letter(10), letter(5), letter(0)];
     all.iter().all(u8::is_ascii_lowercase).then_some(all)

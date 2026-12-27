@@ -1,4 +1,4 @@
-//! Prints what a film's file holds, how many reads its index took, and which samples are shown at some times.
+//! Prints what a film's file holds, what it says about itself, how many reads its index took, and which samples are shown at some times.
 //!     index FILM [TIME...]
 //!     index FILM samples         each: track, place, size, when shown, whether decoding can begin there
 #![expect(
@@ -52,6 +52,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "   last: {:?}",
             film.count(number).checked_sub(1).and_then(|n| film.sample(number, n))
         );
+    }
+    println!("{:?} {:?}", film.container(), film.brands().first().map(|own| own.escape_ascii()));
+    for own in film.notes() {
+        println!("   {own:?}");
+    }
+    if film.notes_left_out() > 0 {
+        println!("   and {} more", film.notes_left_out());
     }
     let times: Vec<_> = args.collect();
     if times.first().is_some_and(|own| own == "samples") {

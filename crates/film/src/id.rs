@@ -108,11 +108,59 @@ pub(crate) const CUE_PLACE: u32 = 0xB7;
 pub(crate) const CUE_TRACK: u32 = 0xF7;
 /// `CueClusterPosition`: how far its cluster is from the beginning of the segment.
 pub(crate) const CUE_CLUSTER: u32 = 0xF1;
-/// `Tags`: passed over.
+/// `Title`, of the whole film.
+pub(crate) const TITLE: u32 = 0x7BA9;
+/// `MuxingApp`: what put the film together.
+pub(crate) const MUXER: u32 = 0x4D80;
+/// `WritingApp`: what that was a part of.
+pub(crate) const WRITER: u32 = 0x5741;
+/// `DateUTC`: when, in nanoseconds since 2001.
+pub(crate) const DATE: u32 = 0x4461;
+/// `DocType`: `matroska` or `webm`.
+pub(crate) const DOC_TYPE: u32 = 0x4282;
+/// `TrackUID`: a number that a track has for life, by which tags have it.
+pub(crate) const TRACK_FOR_LIFE: u32 = 0x73C5;
+/// `Name`, of a track.
+pub(crate) const NAME: u32 = 0x536E;
+/// `CodecName`: in words.
+pub(crate) const CODEC_NAME: u32 = 0x25_8688;
+/// `Tag`: what is said of one thing.
+pub(crate) const TAG: u32 = 0x7373;
+/// `Targets`: of which.
+pub(crate) const TARGETS: u32 = 0x63C0;
+/// `TargetTypeValue`: 50 for a film, 30 for a track or chapter, and so on.
+pub(crate) const TAG_LEVEL: u32 = 0x68CA;
+/// `TagTrackUID`.
+pub(crate) const TAG_TRACK: u32 = 0x63C5;
+/// `TagEditionUID`.
+pub(crate) const TAG_EDITION: u32 = 0x63C9;
+/// `TagChapterUID`.
+pub(crate) const TAG_CHAPTER: u32 = 0x63C4;
+/// `TagAttachmentUID`.
+pub(crate) const TAG_FILE: u32 = 0x63C6;
+/// `SimpleTag`: one thing that is said, in which more may lie.
+pub(crate) const SIMPLE_TAG: u32 = 0x67C8;
+/// `TagName`.
+pub(crate) const TAG_NAME: u32 = 0x45A3;
+/// `TagLanguage`.
+pub(crate) const TAG_LANGUAGE: u32 = 0x447A;
+/// `TagString`.
+pub(crate) const TAG_TEXT: u32 = 0x4487;
+/// `TagBinary`.
+pub(crate) const TAG_DATA: u32 = 0x4485;
+/// `AttachedFile`.
+pub(crate) const FILE: u32 = 0x61A7;
+/// `FileName`.
+pub(crate) const FILE_NAME: u32 = 0x466E;
+/// `FileMediaType`.
+pub(crate) const FILE_KIND: u32 = 0x4660;
+/// `FileData`.
+pub(crate) const FILE_DATA: u32 = 0x465C;
+/// `Tags`: what is said of the film and its parts.
 pub(crate) const TAGS: u32 = 0x1254_C367;
 /// `Chapters`: passed over.
 pub(crate) const CHAPTERS: u32 = 0x1043_A770;
-/// `Attachments`: passed over.
+/// `Attachments`: files within the film.
 pub(crate) const ATTACHMENTS: u32 = 0x1941_A469;
 /// `Cluster`: some seconds of samples.
 pub(crate) const CLUSTER: u32 = 0x1F43_B675;

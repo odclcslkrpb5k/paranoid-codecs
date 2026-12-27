@@ -7,7 +7,9 @@
     reason = "a test: films written here and their comparison, where a failure is a test failure"
 )]
 
-use paranoid_film::{Colour, Crop, Error, Film, Kind, Limits, Reader, Sample, Shown};
+use paranoid_film::{
+    About, Colour, Container, Crop, Error, Film, Key, Kind, Limits, Reader, Sample, Shown, Value,
+};
 use proptest::prelude::*;
 use std::process::Command;
 
@@ -676,5 +678,111 @@ fn films_that_ffmpeg_writes() {
         }
         finds_all(&stored, &reader, 210);
         std::fs::remove_file(&path).unwrap();
+    }
+}
+
+/// A tag: its name, its text, and what lies in it.
+fn tag(name: &str, text: &str, more: &[Vec<u8>]) -> Vec<u8> {
+    let own = [put(0x45A3, name.as_bytes()), put(0x447A, b"eng"), put(0x4487, text.as_bytes())];
+    put(0x67C8, &[own.concat(), more.concat()].concat())
+}
+
+#[test]
+fn a_film_says_what_it_says() {
+    let sound = |id, kind, name: &str| {
+        track(id, kind, "A_OPUS", &[number(0x73C5, 1000 + id), put(0x536E, name.as_bytes())])
+    };
+    let level = |own| number(0x68CA, own);
+    let tags = |parts: &[Vec<u8>]| {
+        all(0x1254_C367, &parts.iter().map(|own| put(0x7373, own)).collect::<Vec<_>>())
+    };
+    let early = tags(&[
+        [all(0x63C0, &[level(30), number(0x63C5, 1002)]), tag("BPS", "64000", &[])].concat(),
+        [all(0x63C0, &[level(60)]), tag("PART_NUMBER", "2", &[])].concat(),
+    ]);
+    let actor = tag("ACTOR", "Zoë", &[tag("CHARACTER", "The Bear", &[])]);
+    let binary = all(0x67C8, &[put(0x45A3, b"BLOB"), put(0x4485, b"0123456")]);
+    let late = tags(&[
+        [actor, tag("LOCATION", "-10.5+020.25/", &[]), binary].concat(),
+        [all(0x63C0, &[number(0x63C4, 7)]), tag("TITLE", "Chapter", &[])].concat(),
+        [all(0x63C0, &[number(0x63C5, 9)]), tag("TITLE", "Nobody's", &[])].concat(),
+    ]);
+    let attached = |name: &str, kind: &str, own: &[u8]| {
+        // (What it holds comes first, as it may.)
+        all(0x61A7, &[put(0x465C, own), put(0x466E, name.as_bytes()), put(0x4660, kind.as_bytes())])
+    };
+    let files = all(
+        0x1941_A469,
+        &[
+            attached("cover.jpg", "image/jpeg", b"JPEGJPEG"),
+            attached("a.ttf", "font/ttf", &[7; 9000]),
+        ],
+    );
+    let info = all(
+        0x1549_A966,
+        &[
+            number(0x2A_D7B1, 1_000_000),
+            put(0x7BA9, "Märchen".as_bytes()),
+            put(0x4D80, b"by hand\0"),
+            put(0x5741, b"a test"),
+            put(0x4461, &(-1_500_000_000_i64).to_be_bytes()),
+        ],
+    );
+    let both = all(0x1654_AE6B, &[sound(1, 2, "German"), sound(2, 2, "Comment")]);
+    let block = put(0xA3, &[0x81, 0, 0, 0x80, 1, 2, 3]);
+    let cluster = all(0x1F43_B675, &[number(0xE7, 0), block]);
+    for (kind, container) in [("matroska", Container::Matroska), ("webm", Container::WebM)] {
+        let inside = [&info[..], &early, &both, &files, &cluster, &late].concat();
+        let head = put(0x1A45_DFA3, &put(0x4282, kind.as_bytes()));
+        let stored = [head, put(0x1853_8067, &inside)].concat();
+        let at = |own: &[u8]| wide(stored.windows(own.len()).position(|all| all == own).unwrap());
+        for range in [64, 100, 5000, 1 << 20] {
+            let (reader, ended) = read(&stored, range);
+            ended.unwrap();
+            let film = reader.film();
+            assert_eq!(film.container(), Some(container));
+            let text = |own: &str| Value::Text(own.into());
+            let (whole, eng) = (About::Film, Some(*b"eng"));
+            let time = Value::Time { seconds: 978_307_198, nanoseconds: 500_000_000 };
+            let place = Value::Place { latitude: -10.5, longitude: 20.25, altitude: None };
+            let font = Value::File { kind: "font/ttf".into(), at: at(&[7; 9]), size: 9000 };
+            let cover = Value::File { kind: "image/jpeg".into(), at: at(b"JPEG"), size: 8 };
+            let wanted = [
+                (whole, Key::Title, "Title", text("Märchen"), None, None),
+                (whole, Key::Software, "MuxingApp", text("by hand"), None, None),
+                (whole, Key::Software, "WritingApp", text("a test"), None, None),
+                (whole, Key::Created, "DateUTC", time, None, None),
+                (whole, Key::Cover, "cover.jpg", cover, None, None),
+                (whole, Key::Attachment, "a.ttf", font, None, None),
+                (About::Track(0), Key::Title, "TrackName", text("German"), None, None),
+                (About::Track(1), Key::Title, "TrackName", text("Comment"), None, None),
+                (About::Track(1), Key::Other, "BPS", text("64000"), eng, Some(30)),
+                (whole, Key::Number, "PART_NUMBER", text("2"), eng, Some(60)),
+                (whole, Key::Actor, "ACTOR", text("Zoë"), eng, Some(50)),
+                (whole, Key::Other, "ACTOR/CHARACTER", text("The Bear"), eng, Some(50)),
+                (whole, Key::Location, "LOCATION", place, eng, Some(50)),
+                (
+                    whole,
+                    Key::Other,
+                    "BLOB",
+                    Value::Data { at: at(b"0123456"), size: 7 },
+                    None,
+                    Some(50),
+                ),
+                (About::Other, Key::Title, "TITLE", text("Chapter"), eng, Some(50)),
+                (About::Other, Key::Title, "TITLE", text("Nobody's"), eng, Some(50)),
+            ];
+            for (own, wanted) in film.notes().iter().zip(&wanted) {
+                let value = own.value.clone();
+                let own = (own.about, own.key, own.name.as_str(), value, own.language, own.level);
+                assert_eq!(&own, wanted);
+            }
+            assert_eq!((film.notes().len(), film.notes_left_out()), (wanted.len(), 0));
+            // What is read from its middle says nothing twice.
+            let mut near = reader.near(0, 0).unwrap();
+            go(&mut near, &stored).1.unwrap();
+            assert_eq!(near.film().container(), Some(container));
+            assert_eq!(near.film().notes(), []);
+        }
     }
 }

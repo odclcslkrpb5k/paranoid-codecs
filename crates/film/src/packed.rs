@@ -3,7 +3,7 @@
 use crate::coded::Units;
 use crate::packets::{Form, Named, Next, Piece, Stream, Taker, Walk};
 use crate::pictures::{Found, HALF_SECOND, Own, Scan, Sequence, Turn};
-use crate::{Error, Kind, Sample, Shown, Track, distance};
+use crate::{Container, Error, Kind, Sample, Shown, Track, distance};
 
 /// Units of time in a second.
 const SECOND: u32 = 90_000;
@@ -646,6 +646,14 @@ impl Taker for Packed {
 }
 
 impl Packed {
+    pub(crate) fn container(&self) -> Container {
+        match self.form {
+            Form::Alone | Form::Hevc => Container::Bare,
+            Form::Disc => Container::ProgramStream,
+            Form::Sent(_) => Container::TransportStream,
+        }
+    }
+
     pub(crate) fn new((form, at): (Form, u64), length: u64, room: usize) -> Self {
         let mut own = Self {
             form,

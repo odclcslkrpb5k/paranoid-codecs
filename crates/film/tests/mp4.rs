@@ -10,7 +10,9 @@
     reason = "a test: films written here and their comparison, where a failure is a test failure"
 )]
 
-use paranoid_film::{Colour, Crop, Error, Film, Kind, Limits, Reader, Sample, Shown};
+use paranoid_film::{
+    About, Colour, Container, Crop, Error, Film, Key, Kind, Limits, Reader, Sample, Shown, Value,
+};
 use proptest::prelude::*;
 use std::process::Command;
 
@@ -771,4 +773,230 @@ proptest! {
             }
         }
     }
+}
+
+/// What a film says, without what all have: the thing, the name, the value, and the language.
+type Said = (About, Key, String, Value, Option<[u8; 3]>);
+
+fn said(film: &Film) -> Vec<Said> {
+    let all = film.notes().iter().cloned();
+    all.map(|own| (own.about, own.key, own.name, own.value, own.language)).collect()
+}
+
+/// A film with these boxes in `moov`, and these in its track.
+fn saying(moov_has: &[u8], trak_has: &[u8]) -> Vec<u8> {
+    let how = How::default();
+    let own = trak(1, &[one(3, 1, 0, true)], &how, &[9]);
+    let own = pack(b"trak", &[&own[8..], trak_has]);
+    [pack(b"ftyp", &[b"mp42\0\0\0\0isommp42"]), moov(&own, moov_has), pack(b"mdat", &[&[0; 9]])]
+        .concat()
+}
+
+fn data(kind: u32, own: &[u8]) -> Vec<u8> {
+    pack(b"data", &[&fours(&[kind, 0]), own])
+}
+
+#[test]
+fn a_film_says_what_it_says() {
+    let text = |own: &str| Value::Text(own.into());
+    // As QuickTime has it: two languages, the second one of Macintosh's own numbers, with its letters.
+    let word = |code: u16, own: &[u8]| {
+        [&u16::try_from(own.len()).unwrap().to_be_bytes()[..], &code.to_be_bytes(), own].concat()
+    };
+    // German: d, e, u in five bits each.
+    let name = pack(b"\xA9nam", &[&word(0x10B5, b"Titel"), &word(0, b"Caf\x8E")]);
+    let place = pack(b"\xA9xyz", &[&word(0x15C7, b"+40.5-074.25+012/\0")]);
+    // As telephones have it.
+    let title = pack(b"titl", &[&[0; 4], &[0x15, 0xC7], b"\xFE\xFF\0H\0i\0\0"]);
+    let spot = [
+        &[0; 4][..],
+        &[0x15, 0xC7],
+        b"Here\0\0",
+        &fours(&[0xFFFF_8000, 0x0001_4000, 0x0002_0000]),
+        b"earth\0by hand\0",
+    ];
+    let spot = pack(b"loci", &[&spot.concat()]);
+    let year = pack(b"yrrc", &[&[0, 0, 0, 0, 7, 0xE8]]);
+    let odd = pack(b"XYZW", &[b"12345"]);
+    // As iTunes has it.
+    let named = [
+        pack(b"mean", &[&[0; 4], b"com.example"]),
+        pack(b"name", &[&[0; 4], b"mood"]),
+        data(1, b"calm"),
+    ];
+    let list = [
+        pack(b"\xA9ART", &[&data(1, "Zoë".as_bytes())]),
+        pack(b"trkn", &[&data(0, &[0, 0, 0, 3, 0, 12, 0, 0])]),
+        pack(b"tmpo", &[&data(21, &[0, 120])]),
+        pack(b"covr", &[&data(13, b"\xFF\xD8\xFF\xE0abc")]),
+        pack(b"----", &[&named.concat()]),
+        pack(b"\xA9cmt", &[&data(1, b"bad \xFF")]),
+    ];
+    let kind = |own: &[u8; 4]| pack(b"hdlr", &[&[0; 8], own, &[0; 13]]);
+    let itunes = pack(b"meta", &[&[0; 4], &kind(b"mdir"), &pack(b"ilst", &[&list.concat()])]);
+    let user = pack(b"udta", &[&name, &place, &title, &spot, &year, &odd, &itunes, &[0; 4]]);
+    // As Apple's cameras have it: names in a list of their own, and no version.
+    let key = |own: &[u8]| pack(b"mdta", &[own]);
+    let keys = [
+        &[0; 4][..],
+        &fours(&[3]),
+        &key(b"com.apple.quicktime.make"),
+        &key(b"com.apple.quicktime.location.ISO6709"),
+        &key(b"com.android.capture.fps"),
+    ];
+    let list = [
+        pack(&[0, 0, 0, 2], &[&data(1, b"+01.5+002.5/")]),
+        pack(&[0, 0, 0, 1], &[&data(1, b"Apple")]),
+        pack(&[0, 0, 0, 3], &[&data(23, &240f32.to_be_bytes())]),
+    ];
+    let apple = [kind(b"mdta"), pack(b"keys", &[&keys.concat()]), pack(b"ilst", &[&list.concat()])];
+    let apple = pack(b"meta", &[&apple.concat()]);
+    let own_name = pack(b"udta", &[&pack(b"name", &[b"Left eye"])]);
+    let stored = saying(&[user, apple].concat(), &own_name);
+
+    let film = whole(&stored);
+    let film = film.film();
+    assert_eq!(film.container(), Some(Container::Mp4));
+    assert_eq!(film.brands(), [*b"mp42", *b"isom", *b"mp42"]);
+    let at = |own: &[u8]| {
+        u64::try_from(stored.windows(own.len()).position(|all| all == own).unwrap()).unwrap()
+    };
+    let spot = |latitude, longitude, altitude| Value::Place { latitude, longitude, altitude };
+    let (all, eng) = (About::Film, Some(*b"eng"));
+    let wanted: Vec<Said> = vec![
+        (all, Key::Title, "©nam".into(), text("Titel"), Some(*b"deu")),
+        (all, Key::Title, "©nam".into(), text("Café"), None),
+        (all, Key::Location, "©xyz".into(), spot(40.5, -74.25, Some(12.0)), eng),
+        (all, Key::Title, "titl".into(), text("Hi"), eng),
+        (all, Key::Place, "loci/name".into(), text("Here"), eng),
+        (all, Key::Location, "loci".into(), spot(1.25, -0.5, Some(2.0)), eng),
+        (all, Key::Other, "loci/notes".into(), text("by hand"), eng),
+        (all, Key::Date, "yrrc".into(), Value::Whole(2024), None),
+        (all, Key::Other, "XYZW".into(), Value::Data { at: at(b"12345"), size: 5 }, None),
+        (all, Key::Artist, "©ART".into(), text("Zoë"), None),
+        (all, Key::Number, "trkn".into(), Value::Part { number: 3, of: 12 }, None),
+        (all, Key::Other, "tmpo".into(), Value::Whole(120), None),
+        (
+            all,
+            Key::Cover,
+            "covr".into(),
+            Value::File { kind: "image/jpeg".into(), at: at(b"\xFF\xD8\xFF"), size: 7 },
+            None,
+        ),
+        (all, Key::Other, "com.example:mood".into(), text("calm"), None),
+        (all, Key::Comment, "©cmt".into(), text("bad \u{FFFD}"), None),
+        (
+            all,
+            Key::Location,
+            "com.apple.quicktime.location.ISO6709".into(),
+            spot(1.5, 2.5, None),
+            None,
+        ),
+        (all, Key::Make, "com.apple.quicktime.make".into(), text("Apple"), None),
+        (all, Key::Other, "com.android.capture.fps".into(), Value::Real(240.0), None),
+        (About::Track(0), Key::Title, "name".into(), text("Left eye"), None),
+    ];
+    let own = said(film);
+    for (own, wanted) in own.iter().zip(&wanted) {
+        assert_eq!(own, wanted);
+    }
+    assert_eq!((own.len(), film.notes_left_out()), (wanted.len(), 0));
+    let damaged: Vec<&str> =
+        film.notes().iter().filter(|own| own.is_damaged).map(|own| own.name.as_str()).collect();
+    assert_eq!(damaged, ["©cmt"]);
+}
+
+#[test]
+fn there_is_an_end_to_what_a_film_says() {
+    let word = |own: &[u8]| {
+        let long = u16::try_from(own.len()).unwrap().to_be_bytes();
+        pack(b"\xA9cmt", &[&long, &[0, 0], own])
+    };
+    // One text more than all together may have, and a longer list than there may be.
+    let long = vec![b'a'; 65_000];
+    let all = vec![word(&long); 20].concat();
+    let film = whole(&saying(&pack(b"udta", &[&all]), &[]));
+    let film = film.film();
+    assert_eq!((film.notes().len(), film.notes_left_out()), (16, 4));
+    let all = vec![word(b"a"); 5000].concat();
+    let film = whole(&saying(&pack(b"udta", &[&all]), &[]));
+    assert_eq!((film.film().notes().len(), film.film().notes_left_out()), (4096, 904));
+    let own = vec![b'a'; 70_000];
+    let list = pack(b"ilst", &[&pack(b"ldes", &[&data(1, &own)])]);
+    let film = whole(&saying(&pack(b"meta", &[&[0; 4], &pack(b"hdlr", &[&[0; 25]]), &list]), &[]));
+    let note = &film.film().notes()[0];
+    assert!(note.is_cut && !note.is_damaged && note.key == Key::Synopsis);
+    assert_eq!(note.value, Value::Text("a".repeat(65_535)));
+}
+
+#[test]
+fn times_are_told_once() {
+    // In a film of version 0: when it was made, and changed, since 1904.
+    let mut stored = saying(&[], &[]);
+    let find = |own: &[u8]| stored.windows(4).position(|all| all == own).unwrap() + 8;
+    let (film, track) = (find(b"mvhd"), find(b"tkhd"));
+    for (at, made, changed) in
+        [(film, 3_786_912_000_u32, 3_786_912_001_u32), (track, 3_786_912_000, 3_786_912_009)]
+    {
+        stored[at..at + 8].copy_from_slice(&fours(&[made, changed]));
+    }
+    let time = |seconds| Value::Time { seconds, nanoseconds: 0 };
+    // 2024-01-01.
+    let wanted: Vec<Said> = vec![
+        (About::Film, Key::Created, "created".into(), time(1_704_067_200), None),
+        (About::Film, Key::Modified, "modified".into(), time(1_704_067_201), None),
+        (About::Track(0), Key::Modified, "modified".into(), time(1_704_067_209), None),
+    ];
+    assert_eq!(said(whole(&stored).film()), wanted);
+}
+
+#[test]
+fn what_ffmpeg_writes_of_a_film_is_told() {
+    let folder = std::env::temp_dir().join(format!("paranoid-film-notes-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    for (name, more, container) in [
+        ("one.mp4", &[][..], Container::Mp4),
+        ("two.mov", &[][..], Container::QuickTime),
+        ("three.mov", &["-movflags", "use_metadata_tags"][..], Container::QuickTime),
+        ("four.3gp", &["-s", "176x144"][..], Container::Mp4),
+    ] {
+        let path = folder.join(name);
+        let ended = Command::new("ffmpeg")
+            .args([
+                "-y",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=s=64x64:d=0.2",
+                "-c:v",
+                "mpeg4",
+            ])
+            .args(["-metadata", "title=Ein Märchen", "-metadata", "location=+48.8577+002.2950/"])
+            .args([
+                "-metadata",
+                "comment=so what",
+                "-metadata",
+                "creation_time=2024-01-01T00:00:00Z",
+            ])
+            .args(more)
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(ended.status.success(), "{}", String::from_utf8_lossy(&ended.stderr));
+        let reader = whole(&std::fs::read(&path).unwrap());
+        let film = reader.film();
+        assert_eq!(film.container(), Some(container), "{name}");
+        let find =
+            |key| film.notes().iter().find(|own| own.key == key).map(|own| own.value.clone());
+        assert_eq!(find(Key::Title), Some(Value::Text("Ein Märchen".into())), "{name}");
+        let time = Value::Time { seconds: 1_704_067_200, nanoseconds: 0 };
+        assert_eq!(find(Key::Created), Some(time), "{name}");
+        let Some(Value::Place { latitude, longitude, .. }) = find(Key::Location) else {
+            panic!("{name}: {:?}", film.notes());
+        };
+        assert!((latitude - 48.8577).abs() < 0.001 && (longitude - 2.295).abs() < 0.001, "{name}");
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
 }

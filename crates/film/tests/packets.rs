@@ -8,7 +8,7 @@
     reason = "a test: small made films, where a failure is a test failure"
 )]
 
-use paranoid_film::{Error, Film, Kind, Limits, Reader, Shown};
+use paranoid_film::{Container, Error, Film, Kind, Limits, Reader, Shown};
 use std::process::Command;
 
 /// A picture of MPEG-2 as far as it is looked at here: headers, and slices of no sense.
@@ -894,6 +894,12 @@ fn films_that_ffmpeg_writes() {
         let (reader, result) = read(&data, 1 << 16);
         result.unwrap();
         let film = reader.film();
+        let container = match name.rsplit('.').next() {
+            Some("ts" | "m2ts") => Container::TransportStream,
+            Some("vob" | "mpg" | "dat") => Container::ProgramStream,
+            _ => Container::Bare,
+        };
+        assert_eq!(film.container(), Some(container), "{name}");
         if cfg!(not(feature = "h264")) && how.contains("libx264")
             || cfg!(not(feature = "hevc")) && how.contains("libx265")
         {

@@ -76,6 +76,7 @@ fn it_can_be_asked_before_it_is_whole() {
     // One is known, but not whether the next is shown at the same time.
     let film = reader.film();
     assert_eq!((film.count(0), film.at(0, 0), film.is_whole()), (1, Shown::NotYet, false));
+    assert_eq!(film.container(), Some(paranoid_film::Container::Ivf));
     assert_eq!(film.at(1, 0), Shown::Nothing);
     assert_eq!(reader.wants(), Some(144..156));
     reader.give(&bytes[144..156]).unwrap();

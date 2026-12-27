@@ -516,6 +516,14 @@ plant_film_pieces_not_joined() {
   # Only the frame that goes back is moved, and none after it.
   sed -i 's/^            self\.piece = shown\.saturating_sub(time);$//' crates/film/src/ivf.rs
 }
+plant_film_notes_without_end() {
+  # A film may say as much as it likes.
+  sed -i 's/^        self\.all\.len() >= MOST_NOTES || self\.room == 0$/        self.all.len() >= MOST_NOTES.wrapping_mul(8) || self.room == 0/' crates/film/src/note.rs
+}
+plant_film_notes_of_another_track() {
+  # A tag is taken to be of the track with that number, and not of the one that has it for life.
+  sed -i 's/all\.entry\.for_life == own/all.entry.number == own/' crates/film/src/mkv.rs
+}
 plant_film_mkv_not_certain() {
   # The picture that is known is taken for the one that is shown, though another may come that is shown before it.
   sed -i 's/^        if later <= self\.depth \&\& !is_whole {$/        if later == 0 \&\& !is_whole {/' crates/film/src/line.rs

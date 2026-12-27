@@ -28,6 +28,14 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Memory is bounded by `Limits::index`,** reserved fallibly as it fills. There is no meter: reading is linear in the
   bytes given, and a question looks at 16 entries of each table for a sample, and at 1,024 samples at the most.
 
+- **What a film says about itself is one list,** `Film::notes`: for each thing what it is about, a key that is the same for all kinds of films, the
+  film's own name for it, its language, and a value. *Why not a field for each:* nobody knows all names that programs have made up. What is not
+  known here has `Key::Other` and its name; what is no text and no number is `Value::Data`, with where it lies. Nothing is dropped unsaid.
+- **Places are numbers,** as every program would else read `+48.8577+002.295/` by itself; if that makes no sense, it is text.
+- **Text is given as it is,** with whatever characters it has: those that turn the direction of writing, or that nobody sees, are for the program
+  that shows it to deal with. It is UTF-8 in any case, and what was not is marked. Texts in the letters of old Macintosh computers are put right.
+- **There are at most 4,096 notes, 64 KiB of one text and 1 MiB of all.** What is cut off is marked, and what is left out is counted.
+
 ### MP4 and MOV
 
 - **Tables are looked up as they lie in the file.** Every 16th entry has a mark that says how far those before it go; no
@@ -50,6 +58,9 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **A list of places to begin at that is out of order is not believed:** `Sample::begins` is `None`.
 - **Not in it:** more than one description of a track's samples (`Sample::form` says which one it goes by), several
   parts of an edit list, and encryption, which is named (`encv`) and not undone.
+
+- **What it says is read from all the places that are used:** `udta` as QuickTime and as telephones write it, iTunes' list, and that of Apple's and
+  Android's cameras, which has names of its own.
 
 ### MPEG streams
 
@@ -123,7 +134,9 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **What is damaged is passed over up to the next cluster.** An element that is not known is no damage, if it ends within what it lies in.
 - **A language that is not said is `None`,** though the format says that it is English then. *Why:* most films that say nothing are not made with that in mind.
   Those that are said are in the older letters (`ger`, `fre`), where MP4 has `deu` and `fra`.
-- **Not in it:** chapters, tags, attachments, editions, more than one film in a file, and the light of HDR's mastering screen.
+- **Attached files are told by where they lie,** and so are covers: `Value::File`. *Why:* a font of 20 MB is read when a subtitle needs it, and not before.
+- **Tags at the film's end are read when the index gets there,** and not looked for before (Eliminate: nothing waits for them).
+- **Not in it:** chapters, editions, more than one film in a file, and the light of HDR's mastering screen.
 
 ### IVF
 
@@ -137,6 +150,8 @@ let film = reader.film();                      // tracks, samples, and which is 
 
 ## How it was tested
 
+- **What films say about themselves:** every kind of place it is in, written by the tests; four kinds of files that FFmpeg writes; and 107 public films,
+  of which all 197 notes that `ffprobe` 8.0.1 has are here as well (2026-12-27; not part of the tests).
 - **H.264 against its decoder:** all 292 streams that `paranoid-h264` was tested with have the same pictures here, in the same order, as
   there (2026-12-27; not part of the tests). Against `ffprobe` 8.0.1: 47 more public samples, most of them odd, and nine from television,
   cameras and discs. Pictures have the same bytes and times, but for those before the first that can be decoded, which are not given,
