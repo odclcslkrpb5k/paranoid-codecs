@@ -9,6 +9,8 @@ paranoid-lzw
 paranoid-brotli
 paranoid-film
 paranoid-reel
+paranoid-ac3
+paranoid-mpa
 paranoid-mpeg2
 paranoid-mpeg2 features=threads
 paranoid-png

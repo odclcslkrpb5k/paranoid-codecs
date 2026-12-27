@@ -240,6 +240,13 @@ them, is `paranoid-reel`, for the codecs of films to come. Decisions: crates/mpe
 Where such films lie in program and transport streams is found by `paranoid-film` (4.1w), which had MP4 and IVF. Such files have no index,
 so it reads all of the file once. Decisions: crates/film/README.md.
 
+### 4.1y paranoid-mpa and paranoid-ac3 (2026-12-26)
+
+The sound of DVDs and broadcasts for a player: MPEG layers I and II, and Dolby Digital with its Enhanced form. Bytes go in as the container
+cuts them, frames of samples come out, for all channels as they are stored. Held to `FFmpeg` 8.0.1 on streams that the tests make by lot
+with every way of storing sound that it knows; the ISO's streams and real ones were compared by hand, as they come without a licence to pass
+them on. Decisions: crates/mpa/README.md, crates/ac3/README.md.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its

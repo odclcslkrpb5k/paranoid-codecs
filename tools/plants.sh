@@ -291,6 +291,43 @@ plant_brotli_words_not_counted() {
 plant_brotli_any_window() {
   sed -i 's/^                    1 => return Err(Error::BadWindow),$/                    1 => 9,/' crates/brotli/src/meta.rs
 }
+plant_ac3_row_of_strategies() {
+  # Exponents that three blocks have are taken to be finer than they are.
+  sed -i 's/^                2 | 3 => 2,$/                2 => 2,/' crates/ac3/src/plan.rs
+}
+plant_ac3_borders_not_softened() {
+  # Only the first of the waves that are made of lower ones is softened, and not where they begin again.
+  sed -i 's/is_border: is_again || from == begin,/is_border: !is_again \&\& from == begin,/' crates/ac3/src/sound.rs
+}
+plant_ac3_turned_too_far() {
+  # Left and right are made of sum and difference where one of them has none.
+  sed -i 's/fold(END, |end, own| end\.min(own\.to))/fold(0, |end, own| own.to.max(end))/' crates/ac3/src/sound.rs
+}
+plant_ac3_noise_too_quiet() {
+  sed -i 's/^const NOISE: f32 = 0\.707;$/const NOISE: f32 = 0.5;/' crates/ac3/src/sound.rs
+}
+plant_ac3_changes_of_its_own_bands() {
+  # The shared channel's bands are counted from its own first.
+  sed -i 's/^    change(own\.changes, &mut mask);$/    change(own.changes, mask.get_mut(first..).unwrap_or_default());/; s/^fn change(changes: &\[Change\], mask: &mut \[i32; BANDS\]) {$/fn change(changes: \&[Change], mask: \&mut [i32]) {/' crates/ac3/src/allocation.rs
+}
+plant_ac3_wrong_sum_heard() {
+  sed -i 's/reading\.filter(|_| part\.is_whole)/reading.filter(|_| part.is_whole || part.header.size > 0)/' crates/ac3/src/lib.rs
+}
+plant_ac3_places_not_told() {
+  # Channels that come in a second frame are taken to be those of its mode.
+  sed -i 's/info\.map\.filter(|_| part\.is_whole)/info.map.filter(|_| !part.is_whole)/' crates/ac3/src/lib.rs
+}
+plant_mpa_joint_as_stereo() {
+  # Bands that both channels share are read for each.
+  sed -i 's/^            if channel == 0 || at < header\.joint {$/            if channel == 0 || at <= header.joint {/' crates/mpa/src/layers.rs
+}
+plant_mpa_wrong_sum_heard() {
+  sed -i 's/read\.sum != Some(false) || !self\.has_sums/read.sum != Some(false) || self.has_sums/' crates/mpa/src/lib.rs
+}
+plant_mpa_row_of_steps() {
+  # One number of a table is another.
+  sed -i 's/^const SMALL: \[u8; 16\] = \[0, 17, 18, 3, 19, 4, 5, 16,/const SMALL: [u8; 16] = [0, 17, 18, 3, 19, 5, 4, 16,/' crates/mpa/src/layers.rs
+}
 plant_mpeg2_numbers_not_cut_off() {
   # A number of a block can have more than 12 bits.
   sed -i 's/^    let v = v\.clamp(-2048, 2047) as i16;$/    let v = v.clamp(-32768, 32767) as i16;/' crates/mpeg2/src/slice.rs

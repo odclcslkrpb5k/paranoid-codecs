@@ -75,6 +75,19 @@
 # Reviewed 2026-12-26, mpeg2 and reel: samples, frames, sequences and weights are pushed after a try_reserve for one each, and so are slices;
 #   bands and rows as many as were reserved for; and the lines of woven and shown pictures come to what was reserved for the plane. Eliminated: the
 #   checks of open counters, and those of swap_remove. The rest is the threads of std, as in every crate that has them.
+# Reviewed 2026-12-26, ac3 and mpa: bytes are kept after a try_reserve for as many, and lists are filled up to what was reserved. The rest
+#   counts blocks, channels, bands, places and bins, of which there are 256 at the most, and the words of a frame, 2,048 at the most.
+paranoid-ac3: <paranoid_ac3::Decoder>::part -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::take::Take as core::iter::traits::iterator::Iterator>::position)
+paranoid-ac3: <paranoid_ac3::Decoder>::part -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::zip::Zip as core::iter::traits::iterator::Iterator>::next)
+paranoid-ac3: <paranoid_ac3::Decoder>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-ac3: <paranoid_ac3::header::Header>::places -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::sum)
+paranoid-ac3: <paranoid_ac3::plan::Plan>::read -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+paranoid-ac3: <paranoid_ac3::plan::Plan>::read -> core::panicking::panic_const::panic_const_add_overflow (through <usize>::next_power_of_two)
+paranoid-ac3: <paranoid_ac3::sound::Reading>::uncouple -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::filter::Filter as core::iter::traits::iterator::Iterator>::next)
+paranoid-ac3: paranoid_ac3::grow::<[f32; 256]> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-ac3: paranoid_ac3::grow::<f32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-ac3: paranoid_ac3::numbers::hybrid -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+paranoid-ac3: paranoid_ac3::sound::groups -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::sum)
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::lines::Strip>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::mend::Part>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <paranoid_av1::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -423,6 +436,9 @@ paranoid-jxl: paranoid_jxl::push::<paranoid_jxl::render::Plane> -> alloc::raw_ve
 paranoid-lzw: <paranoid_lzw::Output>::long -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-lzw: paranoid_lzw::run::<false> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-lzw: paranoid_lzw::run::<true> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-mpa: <paranoid_mpa::Decoder>::decode -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
+paranoid-mpa: <paranoid_mpa::Decoder>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-mpa: paranoid_mpa::layers::read -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
 paranoid-mpeg2 features=threads: <paranoid_mpeg2::frame::Frame>::woven -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-mpeg2 features=threads: <paranoid_mpeg2::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-mpeg2 features=threads: <paranoid_mpeg2::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

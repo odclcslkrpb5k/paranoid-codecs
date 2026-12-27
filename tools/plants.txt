@@ -9,6 +9,7 @@ uncounted: Cargo.lock
 # Those that need more than one edit: the same line for each way through the code, or a check and its second.
 places: crate_without_workspace_lints > 2
 places: mpeg2_stop_not_heard > 2
+places: ac3_changes_of_its_own_bands > 2
 places: disallowed_license_in_dev_dependency > 2
 places: jpeg_fill_read_again > 2
 places: png_failing_data_dropped > 2
@@ -104,6 +105,16 @@ png_strip_first_row_clobbered|tests|samples differ
 brotli_commands_free|tests|what_is_charged_is_what_is_done
 brotli_words_not_counted|tests|a_word_of_the_dictionary_is_shaped_as_its_number_says
 brotli_any_window|tests|every_size_of_window_is_read_and_a_large_one_refused
+ac3_row_of_strategies|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
+ac3_borders_not_softened|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
+ac3_turned_too_far|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
+ac3_noise_too_quiet|tests|FAIL .* noise_is_as_loud_as_that_of_ffmpeg
+ac3_changes_of_its_own_bands|tests|FAIL .* changes_are_of_bands_of_any_channel
+ac3_wrong_sum_heard|tests|FAIL .* a_wrong_sum_is_silent
+ac3_places_not_told|tests|FAIL .* eight_channels_are_two_frames
+mpa_joint_as_stereo|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
+mpa_wrong_sum_heard|tests|FAIL .* a_wrong_sum_is_silent
+mpa_row_of_steps|tests|FAIL .* (every_speed_and_rate|any_stream_is_as_ffmpeg)
 mpeg2_numbers_not_cut_off|tests|FAIL .* numbers_are_cut_off
 mpeg2_left_out_stands_still|tests|FAIL .* what_is_left_out_moves_as_the_last_did
 mpeg2_weights_of_the_last|tests|FAIL .* (any_order_gives_the_same|films_of_fields)

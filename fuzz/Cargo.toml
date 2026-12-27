@@ -21,6 +21,8 @@ paranoid-inflate = { path = "../crates/inflate" }
 paranoid-lzw = { path = "../crates/lzw" }
 paranoid-brotli = { path = "../crates/brotli" }
 paranoid-film = { path = "../crates/film" }
+paranoid-ac3 = { path = "../crates/ac3" }
+paranoid-mpa = { path = "../crates/mpa" }
 paranoid-mpeg2 = { path = "../crates/mpeg2", features = ["threads"] }
 paranoid-png = { path = "../crates/png" }
 paranoid-jxl = { path = "../crates/jxl" }
@@ -98,6 +100,20 @@ bench = false
 [[bin]]
 name = "avif"
 path = "fuzz_targets/avif.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mpa"
+path = "fuzz_targets/mpa.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ac3"
+path = "fuzz_targets/ac3.rs"
 test = false
 doc = false
 bench = false

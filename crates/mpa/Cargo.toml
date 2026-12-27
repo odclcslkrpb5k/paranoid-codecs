@@ -1,0 +1,12 @@
+[package]
+name = "paranoid-mpa"
+description = "MPEG sound of layers I and II (MP2) held to the Paranoid standard: bytes in any pieces, no panics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

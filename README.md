@@ -25,6 +25,9 @@ Each crate's folder has a README describing the crate and justifying the decisio
   results kept; compared with `google/brotli` (from Mainsheet).
 - **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (IVF, MPEG streams, MP4
   and MOV). It asks for the bytes it wants and reads nothing itself, and can be asked before it is done.
+- **[`paranoid-ac3`](crates/ac3/README.md)**: Dolby Digital sound, AC-3 and Enhanced AC-3, of all channels: bytes in any pieces, frames of
+  samples out.
+- **[`paranoid-mpa`](crates/mpa/README.md)**: MPEG sound of layers I and II (MP2), the same way.
 - **[`paranoid-mpeg2`](crates/mpeg2/README.md)**: MPEG-1 and MPEG-2 video: any picture of a film, in any order, decoding only what
   it needs; equal to `FFmpeg` to the last bit.
 - **[`paranoid-reel`](crates/reel/README.md)**: which frames of a film a picture is made of and which to keep, for codecs of films.

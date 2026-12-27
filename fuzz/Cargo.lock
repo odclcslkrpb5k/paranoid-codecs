@@ -85,6 +85,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-ac3"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-av1"
 version = "0.1.0"
 dependencies = [
@@ -120,6 +124,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "miniz_oxide",
+ "paranoid-ac3",
  "paranoid-av1",
  "paranoid-avif",
  "paranoid-bmp",
@@ -138,6 +143,7 @@ dependencies = [
  "paranoid-jpeg",
  "paranoid-jxl",
  "paranoid-lzw",
+ "paranoid-mpa",
  "paranoid-mpeg2",
  "paranoid-pixels",
  "paranoid-png",
@@ -243,6 +249,10 @@ dependencies = [
 
 [[package]]
 name = "paranoid-lzw"
+version = "0.1.0"
+
+[[package]]
+name = "paranoid-mpa"
 version = "0.1.0"
 
 [[package]]
