@@ -1,8 +1,8 @@
 # paranoid-reel
 
 Which frames of a film a picture is made of, and which decoded ones to keep: the part of seeking that is the same for all codecs of
-films. No `unsafe` code, no panic sites, no dependencies; it never sees a sample. `paranoid-av1` and
-`paranoid-mpeg2` use it.
+films. No `unsafe` code, no panic sites, no dependencies; it never sees a sample. `paranoid-av1`,
+`paranoid-mpeg2` and `paranoid-h264` use it.
 
 ```rust
 let plan = reel.plan(&film, wanted, (&mut work, limits.max_work))?;   // film: what each frame is made of, from headers alone

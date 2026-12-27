@@ -376,6 +376,50 @@ plant_mpeg2_one_on_threads() {
   # The rows of MPEG-1, whose slices go on in the next, are cut in two for two threads.
   sed -i '/^    let threads = *if sequence\.is_two/,/;$/s/else { 1 }/else { 2 }/' crates/mpeg2/src/frame.rs
 }
+plant_h264_side_not_limited() {
+  # A film can be wider than the caller allows.
+  sed -i 's/if width\.max(height) > self\.limits\.max_side || pixels/if pixels/' crates/h264/src/run.rs
+}
+plant_h264_own_field_not_filled() {
+  # What is missing in a second field is taken from lines that nothing was written to yet.
+  sed -i 's/^    if let Some(own) = \&mut before {$/    if let Some(own) = before.as_mut().filter(|_| shape.across > 999) {/' crates/h264/src/picture.rs
+}
+plant_h264_lower_kind_not_noted() {
+  # Of a pair that breaks off after its upper macroblock, the lower one is filled up as if it had lines of its own.
+  sed -i 's/^            own\.is_field = is_field;$/            own.is_field \&= is_field;/' crates/h264/src/slice.rs
+}
+plant_h264_false_code_read() {
+  # A code that is none is read as if it were one.
+  sed -i 's/^                        2 | 7 => Err(NO_CODE),$/                        2 | 7 => Ok((all.wrapping_add(1), 1)),/' crates/h264/src/codes.rs
+}
+plant_h264_sums_go_round() {
+  # A sample of 14 bits and what is added to it go round at 2^15.
+  sed -i 's/own\.cast_signed()\.saturating_add(more)/own.cast_signed().wrapping_add(more)/' crates/h264/src/make.rs
+}
+plant_h264_fields_cut_apart() {
+  # The two fields of a frame are cut into two samples.
+  sed -i 's/^                if is_other \&\& !is_second \&\& last\.is_some() {$/                if is_other \&\& last.is_some() {/' crates/h264/src/run.rs
+}
+plant_h264_damage_not_handed_on() {
+  # What is made of a damaged picture is said to be whole.
+  sed -i 's/^            own\.is_whole \&= uses\.all(/            own.is_whole |= uses.all(/' crates/h264/src/run.rs
+}
+plant_h264_doubt_not_handed_on() {
+  # What is made of a picture that is in doubt is said to be sound.
+  sed -i 's/^            entry\.doubt |= doubt \&\& !is_sure;$/            entry.doubt |= doubt \&\& is_sure;/' crates/h264/src/run.rs
+}
+plant_h264_slices_lie_elsewhere() {
+  # A slice is said to begin a byte after it does.
+  sed -i 's/^        let at = unit\.at\.\.unit\.at\.saturating_add(unit\.data\.len());$/        let at = unit.at.saturating_add(1)..unit.at.saturating_add(unit.data.len());/' crates/h264/src/picture.rs
+}
+plant_h264_worth_not_heard() {
+  # What the caller wants to keep is not looked at.
+  sed -i 's/let own = |own| worth(self\.known\.sample(own));/let own = |own| worth(self.known.sample(own)).min(1);/' crates/h264/src/run.rs
+}
+plant_h264_stop_not_heard() {
+  # Whoever wants the picture no more waits for it all the same.
+  sed -i 's/stop\.load(Ordering::Relaxed)/stop.load(Ordering::Acquire) \&\& usize::MAX == 9/' crates/h264/src/run.rs crates/h264/src/rows.rs crates/h264/src/picture.rs
+}
 plant_reel_newest_goes_first() {
   # What was just of use is let go of first.
   sed -i 's/spare\.min_by_key(/spare.max_by_key(/' crates/reel/src/lib.rs

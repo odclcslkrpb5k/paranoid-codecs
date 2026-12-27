@@ -267,6 +267,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-h264"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+]
+
+[[package]]
 name = "paranoid-hdr"
 version = "0.1.0"
 dependencies = [

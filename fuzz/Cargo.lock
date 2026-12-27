@@ -136,6 +136,7 @@ dependencies = [
  "paranoid-film",
  "paranoid-font",
  "paranoid-gif",
+ "paranoid-h264",
  "paranoid-hdr",
  "paranoid-heic",
  "paranoid-hevc",
@@ -193,6 +194,13 @@ version = "0.1.0"
 dependencies = [
  "paranoid-lzw",
  "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-h264"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
 ]
 
 [[package]]

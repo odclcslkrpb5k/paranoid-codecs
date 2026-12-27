@@ -9,6 +9,8 @@ uncounted: Cargo.lock
 # Those that need more than one edit: the same line for each way through the code, or a check and its second.
 places: crate_without_workspace_lints > 2
 places: mpeg2_stop_not_heard > 2
+places: h264_stop_not_heard > 4
+places: h264_worth_not_heard > 2
 places: mpeg2_worth_not_heard > 2
 places: av1_worth_not_heard > 2
 places: ac3_changes_of_its_own_bands > 2
@@ -134,6 +136,17 @@ reel_needed_frame_let_go|tests|FAIL .* paranoid-reel [a-z]
 reel_last_of_use_let_go|tests|FAIL .* what_was_of_no_use_for_longest_goes_first
 reel_worth_by_itself|tests|FAIL .* what_others_are_made_of_is_worth_as_much
 reel_worth_of_what_is_held|tests|FAIL .* what_others_are_made_of_is_worth_as_much
+h264_side_not_limited|tests|FAIL .* limits_hold
+h264_own_field_not_filled|tests|FAIL .* a_field_that_breaks_off_is_as_the_other
+h264_lower_kind_not_noted|tests|FAIL .* (threads_change_nothing_but_time|changed_films_are_read_as_far_as_they_go)
+h264_false_code_read|tests|FAIL .* films_of_
+h264_sums_go_round|tests|FAIL .* sums_stay_within_a_sample
+h264_fields_cut_apart|tests|FAIL .* samples_are_cut_where_frames_begin
+h264_damage_not_handed_on|tests|FAIL .* damage_is_handed_on
+h264_doubt_not_handed_on|tests|FAIL .* a_lost_sample_leaves_doubt_until_the_next_key
+h264_slices_lie_elsewhere|tests|FAIL .* what_headers_say
+h264_worth_not_heard|tests|FAIL .* what_is_kept_is_what_the_caller_wants
+h264_stop_not_heard|tests|FAIL .* it_stops_when_told
 mpeg2_worth_not_heard|tests|FAIL .* what_is_kept_is_what_the_caller_wants
 film_not_yet_unsaid|tests|it_can_be_asked_before_it_is_whole
 film_pieces_not_joined|tests|pieces_joined_are_one_film

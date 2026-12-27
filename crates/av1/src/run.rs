@@ -453,7 +453,8 @@ impl Run {
     fn room(&mut self, number: usize, plan: &Plan, worth: &Worth) -> Result<(), Error> {
         let most = self.limits.max_pixels;
         let own = self.reel.make_room(&self.film, (number, plan), most, worth);
-        own.map_err(|own| match own {
+        // (The memory of the one that goes is not used again here.)
+        own.map(|_gone| ()).map_err(|own| match own {
             paranoid_reel::Error::Full => {
                 let own = self.film.frames.get(number).map(|own| &own.frame);
                 let (width, height) = own.map_or((0, 0), |own| (own.full_width, own.size.1));

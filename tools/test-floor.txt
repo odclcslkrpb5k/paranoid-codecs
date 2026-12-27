@@ -19,6 +19,7 @@ paranoid-film 0
 paranoid-ac3 5
 paranoid-mpa 0
 paranoid-mpeg2 0
+paranoid-h264 5
 paranoid-reel 8
 paranoid-pixels 0
 paranoid-png 0
@@ -115,6 +116,8 @@ paranoid-film::mp4 16
 paranoid-film::packets 14
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
+paranoid-h264::meter 1
+paranoid-h264::run 15
 paranoid-mpeg2::conformance 7
 paranoid-mpeg2::meter 1
 paranoid-mpeg2::run 18

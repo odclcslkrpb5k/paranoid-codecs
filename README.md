@@ -30,6 +30,8 @@ Each crate's folder has a README describing the crate and justifying the decisio
 - **[`paranoid-mpa`](crates/mpa/README.md)**: MPEG sound of layers I and II (MP2), the same way.
 - **[`paranoid-mpeg2`](crates/mpeg2/README.md)**: MPEG-1 and MPEG-2 video: any picture of a film, in any order, decoding only what
   it needs; equal to `FFmpeg` to the last bit.
+- **[`paranoid-h264`](crates/h264/README.md)**: H.264 video: any picture of a film, in any order, decoding only what it needs; with all
+  that films use, up to 14 bits a sample, fields, and without loss.
 - **[`paranoid-reel`](crates/reel/README.md)**: which frames of a film a picture is made of and which to keep, for codecs of films.
 - **[`paranoid-png`](crates/png/README.md)**: PNG and APNG, equal to libpng's output (with `png_set_expand` and
   `png_set_strip_16`) on PngSuite and on 1470 generated images; ICC, EXIF, XMP and colour

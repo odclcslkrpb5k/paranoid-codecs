@@ -240,6 +240,13 @@ them, is `paranoid-reel`, for the codecs of films to come. Decisions: crates/mpe
 Where such films lie in program and transport streams is found by `paranoid-film` (4.1w), which had MP4 and IVF. Such files have no index,
 so it reads all of the file once. Decisions: crates/film/README.md.
 
+### 4.1y paranoid-h264 (2026-12-27)
+
+H.264 video for a player: any picture of a film in any order, with all that films use, up to 14 bits a sample. Held to the last bit to
+films that its tests draw by lot: twelve of each kind are read by `FFmpeg` 8.0.1 as the tests run, and 58 are kept with the digest of what JM 19.1, the
+reference decoder, made of them (`crates/h264/tests/films`; JM is not in the image). The ISO's streams were compared by hand, as they come without a
+licence to pass them on. It also tells what hardware has to know to decode a picture itself. Decisions: crates/h264/README.md.
+
 ### 4.1y paranoid-mpa and paranoid-ac3 (2026-12-26)
 
 The sound of DVDs and broadcasts for a player: MPEG layers I and II, and Dolby Digital with its Enhanced form. Bytes go in as the container

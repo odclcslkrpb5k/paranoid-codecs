@@ -135,7 +135,7 @@ RUN : paranoid-codecs-dev \
       prove-checks panic-sites rust-checks \
  && rm -rf /opt/cargo/registry /opt/cargo/git
 
-# FFmpeg (LGPL and GPL; run here only), the reference of paranoid-mpeg2's tests, which also makes some of the films they read. A step
+# FFmpeg (LGPL and GPL; run here only), the reference of paranoid-mpeg2's and paranoid-h264's tests, which also makes some of the films they read. A step
 # of its own, as it brings some 290 MB with it.
 RUN : paranoid-codecs-dev \
  && apt-get update --error-on=any --snapshot "${APT_SNAPSHOT}" \

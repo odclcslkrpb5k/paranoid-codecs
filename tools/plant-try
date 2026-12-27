@@ -10,6 +10,14 @@ export CARGO_TARGET_DIR="$PWD/.cache/plant-try-target"
 copy=.cache/plant-try
 missed=0
 
+# (Two at once would change the same copy, and say things of bugs that are not so.)
+mkdir -p .cache
+exec 9>.cache/plant-try.lock
+if ! flock --nonblock 9; then
+  printf 'plant-try: another one is running in this tree\n' >&2
+  exit 1
+fi
+
 # (All copies are built in one place. Files unpacked are as new as the copy, "m": with the times they had, cargo takes
 # what was built with the bug before for what is built of them.)
 
@@ -22,7 +30,7 @@ try() {
   local name=$1 crate
   rm -rf "$copy"
   mkdir -p "$copy"
-  tar c --exclude=./.cache --exclude=./.git . | tar xm -C "$copy"
+  tar c --exclude=./.cache --exclude=./.git --exclude=./target --exclude=./fuzz/target . | tar xm -C "$copy"
   cd "$copy"
   # (Compared with the copy as it was, not with the tree, which may have been changed since.)
   sums >sums.before
@@ -82,7 +90,7 @@ is_green() {
     cd ../..
     rm -rf "$copy-whole"
     mkdir -p "$copy-whole"
-    tar c --exclude=./.cache --exclude=./.git . | tar xm -C "$copy-whole"
+    tar c --exclude=./.cache --exclude=./.git --exclude=./target --exclude=./fuzz/target . | tar xm -C "$copy-whole"
     cd "$copy-whole"
     # shellcheck disable=SC2086
     cargo nextest run --no-fail-fast --package $1 >try.log 2>&1

@@ -236,7 +236,8 @@ impl<F> Reel<F> {
     }
 
     /// Lets go of frames until there is room for one more, with no more than `most` pixels held: of those that neither it nor one
-    /// after it needs, the one that is worth least, as [`Self::let_go`] has it.
+    /// after it needs, the one that is worth least, as [`Self::let_go`] has it. The last of them is given back: its memory is there, and
+    /// can be used for the one that comes.
     ///
     /// # Errors
     /// [`Error::Full`] if all are needed, [`Error::Missing`] if there is no such frame, and [`Error::OutOfMemory`].
@@ -246,16 +247,18 @@ impl<F> Reel<F> {
         (number, plan): (usize, &Plan),
         most: u64,
         worth: &Worth,
-    ) -> Result<(), Error> {
+    ) -> Result<Option<F>, Error> {
         let own = film.pixels(number).ok_or(Error::Missing)?;
+        let mut free = None;
         self.held.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
         while self.pixels().saturating_add(own) > most || self.held.len() >= HELD {
             let spare = self.held.iter().filter(|own| !plan.needs(own.number, number));
             let least = spare.min_by_key(|own| own.rank(worth));
             let gone = least.map(|own| own.number).ok_or(Error::Full)?;
-            self.forget(gone);
+            let at = self.held.iter().position(|own| own.number == gone).ok_or(Error::Full)?;
+            free = Some(self.held.swap_remove(at).frame);
         }
-        Ok(())
+        Ok(free)
     }
 
     /// Keeps a frame, for which there is room.

@@ -47,6 +47,7 @@ owner() { # path
     fuzz/seeds/film/*) echo paranoid-film ;;
     fuzz/seeds/ac3/*) echo paranoid-ac3 ;;
     fuzz/seeds/mpa/*) echo paranoid-mpa ;;
+    fuzz/seeds/h264/*) echo paranoid-h264 ;;
     fuzz/seeds/mpeg2/*) echo paranoid-mpeg2 ;;
     fuzz/seeds/hevc/*) echo paranoid-heic ;;
     docs/speed.txt) echo paranoid-codecs-bench ;;
