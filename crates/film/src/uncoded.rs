@@ -1,4 +1,4 @@
-//! What stands for [`Units`] where this crate is built without H.264: there is none.
+//! What stands for [`Units`] where this crate is built without H.264 and HEVC: there is none.
 
 use crate::Error;
 use crate::packets::Piece;
@@ -9,7 +9,7 @@ use crate::pictures::{Found, Sequence};
 pub(crate) enum Units {}
 
 impl Units {
-    pub(crate) const fn new() -> Option<Self> {
+    pub(crate) const fn new(_codec: [u8; 4]) -> Option<Self> {
         None
     }
 

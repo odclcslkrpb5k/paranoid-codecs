@@ -1,8 +1,12 @@
 //! Where a picture's squares are, in which order they are stored, and what is known of them (§6.3, §6.4, §6.5).
 
+use crate::frame::Turns;
 use crate::sets::{Sequence, Settings, Tiles};
 use crate::slice::Slice;
-use crate::{Error, at, many, size};
+use crate::vectors::{Area, Motion};
+use crate::works::Mark;
+use crate::{Error, at, many, renew, size};
+use std::num::NonZeroU32;
 
 /// The squares a picture is made of (`CTB`), and the tiles.
 pub(crate) struct Grid {
@@ -84,12 +88,24 @@ impl Grid {
     }
 }
 
+/// What a block is predicted from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// Its own picture.
+    #[default]
+    Own,
+    /// Other pictures.
+    Others,
+    /// The same, and nothing is said of how it differs (`cu_skip_flag`).
+    Skipped,
+}
+
 /// What is known of four by four samples of light.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Cell {
-    /// An edge that is filtered is at its left, or above it.
-    pub(crate) left: bool,
-    pub(crate) above: bool,
+    pub(crate) kind: Kind,
+    /// Some number is not nothing in the square that it was transformed in.
+    pub(crate) coded: bool,
     /// It stays as it is stored.
     pub(crate) kept: bool,
     /// How often its square was split.
@@ -114,19 +130,39 @@ pub(crate) enum Offsets {
 /// What is known of a square of the picture.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Square {
-    /// Its slice, once it is there.
-    pub(crate) slice: Option<Slice>,
+    /// Its slice, once it is there: its number in [`Map::slices`], and one more.
+    slice: Option<NonZeroU32>,
+    /// The first square of that.
+    begins: u32,
     pub(crate) offsets: [Offsets; 3],
+    /// What there is to do for its samples.
+    pub(crate) from: Mark,
+    pub(crate) to: Mark,
+}
+
+impl Square {
+    pub(crate) fn is_there(&self) -> bool {
+        self.slice.is_some()
+    }
 }
 
 /// What is known of a picture beside its samples.
 pub(crate) struct Map {
     pub(crate) grid: Grid,
     cells: Vec<Cell>,
+    /// For each cell how strong the edge at its left is, and that above it (`bS`): 0 for one that is not filtered, to 2.
+    edges: [Vec<u8>; 2],
     /// How many cells a row has, and how many rows there are.
     pub(crate) wide: u32,
     pub(crate) high: u32,
     pub(crate) squares: Vec<Square>,
+    slices: Vec<Slice>,
+    /// How many squares of each row are not there yet.
+    left: Vec<u32>,
+    /// What each cell is made of; nothing as long as no slice is made of other pictures.
+    motion: Vec<Motion>,
+    /// The pictures that slices are made of: [`Slice::lists`] says which.
+    pub(crate) lists: Vec<Turns>,
     /// Some cells are kept as they are.
     pub(crate) some_kept: bool,
     /// Filters go on over the edges of tiles.
@@ -134,25 +170,97 @@ pub(crate) struct Map {
 }
 
 impl Map {
-    pub(crate) fn new(sequence: &Sequence, settings: &Settings) -> Result<Self, Error> {
+    /// In the memory of another, if there is one.
+    pub(crate) fn new(
+        sequence: &Sequence,
+        settings: &Settings,
+        spare: Option<Self>,
+    ) -> Result<Self, Error> {
         let grid = Grid::new(sequence, settings.tiles.as_ref())?;
         let (wide, high) = (sequence.size.0.div_ceil(4), sequence.size.1.div_ceil(4));
         let count = size(wide).checked_mul(size(high)).ok_or(Error::OutOfMemory)?;
-        Ok(Self {
-            cells: many(count, Cell::default())?,
+        let squares = size(grid.count());
+        let mut own = Self {
             wide,
             high,
-            squares: many(size(grid.count()), Square::default())?,
             grid,
             some_kept: false,
             across_tiles: settings.tiles.is_none_or(|own| own.across),
-        })
+            cells: Vec::new(),
+            edges: [Vec::new(), Vec::new()],
+            squares: Vec::new(),
+            slices: Vec::new(),
+            left: Vec::new(),
+            motion: Vec::new(),
+            lists: Vec::new(),
+        };
+        if let Some(Self { cells, edges, squares, slices, left, motion, lists, .. }) = spare {
+            own = Self { cells, edges, squares, slices, left, motion, lists, ..own };
+        }
+        renew(&mut own.cells, count, Cell::default())?;
+        for own in &mut own.edges {
+            renew(own, count, 0)?;
+        }
+        renew(&mut own.squares, squares, Square::default())?;
+        renew(&mut own.left, size(own.grid.down), own.grid.across)?;
+        own.slices.clear();
+        own.motion.clear();
+        own.lists.clear();
+        Ok(own)
     }
 
     /// The cell of a sample of light.
     #[inline]
     pub(crate) fn cell(&self, x: u32, y: u32) -> Cell {
         at(&self.cells, size((y / 4).wrapping_mul(self.wide).wrapping_add(x / 4)))
+    }
+
+    /// How strong edges are at the left of so many cells in a row, or above them, from that of a sample of light on, as far as there are any.
+    pub(crate) fn edges(&self, x: u32, y: u32, count: usize, is_down: bool) -> &[u8] {
+        let from = size((y / 4).wrapping_mul(self.wide));
+        let [left, above] = &self.edges;
+        let all = if is_down { above } else { left };
+        let row = all.get(from..from.saturating_add(size(self.wide))).unwrap_or_default();
+        let own = row.get(size(x / 4)..).unwrap_or_default();
+        own.get(..count).unwrap_or(own)
+    }
+
+    /// An edge is at least so strong.
+    pub(crate) fn set_edge(&mut self, (x, y): (u32, u32), is_down: bool, own: u8) {
+        let at = size((y / 4).wrapping_mul(self.wide).wrapping_add(x / 4));
+        let [left, above] = &mut self.edges;
+        if let Some(slot) = (if is_down { above } else { left }).get_mut(at) {
+            *slot = own.max(*slot);
+        }
+    }
+
+    /// A slice that is made of other pictures begins: its number among them.
+    pub(crate) fn begin_lists(&mut self, own: Turns) -> Result<usize, Error> {
+        if self.motion.is_empty() {
+            renew(&mut self.motion, self.cells.len(), Motion::default())?;
+        }
+        self.lists.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+        self.lists.push(own);
+        Ok(self.lists.len().saturating_sub(1))
+    }
+
+    /// The pictures of the slice that a sample of light is in.
+    pub(crate) fn turns(&self, (x, y): (u32, u32)) -> Option<&Turns> {
+        self.lists.get(self.slice(self.square_of(x, y))?.lists)
+    }
+
+    /// What the cell of a sample of light is made of.
+    #[inline]
+    pub(crate) fn motion(&self, x: u32, y: u32) -> Motion {
+        at(&self.motion, size((y / 4).wrapping_mul(self.wide).wrapping_add(x / 4)))
+    }
+
+    pub(crate) fn set_motion(&mut self, own: Area, motion: Motion) {
+        for row in own.y / 4..own.y.wrapping_add(own.high) / 4 {
+            let from = size(row.wrapping_mul(self.wide).wrapping_add(own.x / 4));
+            let to = from.saturating_add(size(own.wide / 4));
+            self.motion.get_mut(from..to).unwrap_or_default().fill(motion);
+        }
     }
 
     /// Changes the cells of a square of so many samples.
@@ -175,8 +283,46 @@ impl Map {
         y.wrapping_shr(side).wrapping_mul(self.grid.across).wrapping_add(x.wrapping_shr(side))
     }
 
-    pub(crate) fn square(&self, which: u32) -> Square {
-        at(&self.squares, size(which))
+    /// A slice begins, or a part of one: its number.
+    pub(crate) fn begin_slice(&mut self, own: Slice) -> Result<NonZeroU32, Error> {
+        self.slices.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+        self.slices.push(own);
+        let count = u32::try_from(self.slices.len()).ok().and_then(NonZeroU32::new);
+        count.ok_or(Error::OutOfMemory)
+    }
+
+    /// Says of which slice a square is.
+    pub(crate) fn begin_square(&mut self, which: u32, slice: NonZeroU32, begins: u32, from: Mark) {
+        if let Some(own) = self.squares.get_mut(size(which)) {
+            (own.slice, own.begins, own.from, own.to) = (Some(slice), begins, from, from);
+        }
+    }
+
+    /// A square is read: its row, if that is the last of it.
+    pub(crate) fn end_square(&mut self, which: u32, to: Mark) -> Option<u32> {
+        self.squares.get_mut(size(which))?.to = to;
+        let row = which.checked_div(self.grid.across)?;
+        let left = self.left.get_mut(size(row))?;
+        *left = left.saturating_sub(1);
+        (*left == 0).then_some(row)
+    }
+
+    /// The slice of a square, once it is there.
+    pub(crate) fn slice(&self, which: u32) -> Option<&Slice> {
+        self.squares.get(size(which)).and_then(|own| self.slice_of(own))
+    }
+
+    pub(crate) fn slice_of(&self, own: &Square) -> Option<&Slice> {
+        self.slices.get(size(own.slice?.get()).wrapping_sub(1))
+    }
+
+    /// Whether two squares are of the same slice, or both of none.
+    pub(crate) fn is_same_slice(&self, one: u32, other: u32) -> bool {
+        let of = |which: u32| {
+            let own = self.squares.get(size(which));
+            own.map(|own| (own.slice.is_some(), own.begins))
+        };
+        of(one) == of(other)
     }
 
     /// §6.4.1: whether what is at `other` was there before what is at `own`, in the same slice and tile.
@@ -189,10 +335,9 @@ impl Map {
         if now == then {
             return zigzag(other) <= zigzag(own);
         }
-        let from = |which: u32| self.square(which).slice.map(|own| own.from);
         let (now_at, now_tile, _) = self.grid.place(now);
         let (then_at, then_tile, _) = self.grid.place(then);
-        then_at < now_at && then_tile == now_tile && from(then) == from(now)
+        then_at < now_at && then_tile == now_tile && self.is_same_slice(then, now)
     }
 }
 

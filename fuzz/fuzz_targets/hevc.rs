@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_hevc::{Limits, decode_metered, probe, units};
+use paranoid_hevc::{Limits, Samples, decode_metered, probe, units};
 
 fuzz_target!(|data: &[u8]| {
     let limits = Limits { max_side: 4096, max_pixels: 1 << 14, max_work: 1 << 22 };
@@ -27,6 +27,8 @@ fuzz_target!(|data: &[u8]| {
         );
         assert_eq!(plane.samples.len(), plane.width * plane.height);
         let depth = if number > 0 { format.colour_depth } else { format.depth };
-        assert!(plane.samples.iter().all(|&v| v < 1 << depth));
+        if let Samples::Wide(own) = &plane.samples {
+            assert!(own.iter().all(|&v| v < 1 << depth));
+        }
     }
 });

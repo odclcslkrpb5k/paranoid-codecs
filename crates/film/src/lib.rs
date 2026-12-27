@@ -36,9 +36,9 @@
 //! ```
 
 mod boxes;
-#[cfg(feature = "h264")]
+#[cfg(any(feature = "h264", feature = "hevc"))]
 mod coded;
-#[cfg(not(feature = "h264"))]
+#[cfg(not(any(feature = "h264", feature = "hevc")))]
 #[path = "uncoded.rs"]
 mod coded;
 mod ivf;

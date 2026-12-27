@@ -2,6 +2,7 @@
 
 use paranoid_heif::boxes::Bytes;
 use paranoid_heif::{Codec, Colours, Error, Format, FrameInfo, Layer, Limits, Picture, Said};
+use paranoid_hevc::Samples;
 
 /// HEVC.
 pub(crate) enum Hevc {}
@@ -33,21 +34,28 @@ impl Codec for Hevc {
         let depths = [own.format.depth, own.format.colour_depth, own.format.colour_depth];
         let mut planes = Vec::new();
         planes.try_reserve_exact(own.planes.len()).map_err(|_e| Error::OutOfMemory)?;
-        for (paranoid_hevc::Layer { width, height, mut samples }, depth) in
-            own.planes.into_iter().zip(depths)
-        {
+        for (own, depth) in own.planes.into_iter().zip(depths) {
+            let paranoid_hevc::Layer { width, height, samples } = own;
             // (Colours may have more bits than light has, or fewer; for all else here they are as many.)
-            let less = format.depth.saturating_sub(depth);
-            if less > 0 {
-                for v in &mut samples {
-                    *v = v.wrapping_shl(less.into());
-                }
-            }
+            let less = u32::from(format.depth.saturating_sub(depth));
+            let samples = match samples {
+                Samples::Narrow(own) => deeper(own.iter().map(|v| (*v).into()), less)?,
+                Samples::Wide(own) if less > 0 => deeper(own.iter().copied(), less)?,
+                Samples::Wide(own) => own,
+            };
             planes.push(Layer { width, height, samples });
         }
         let (width, height, complete) = (own.width, own.height, own.complete && whole);
         Ok(Picture { width, height, format, planes, complete, more: None })
     }
+}
+
+/// Samples of so many bits more.
+fn deeper(own: impl ExactSizeIterator<Item = u16>, bits: u32) -> Result<Vec<u16>, Error> {
+    let mut all = Vec::new();
+    all.try_reserve_exact(own.len()).map_err(|_e| Error::OutOfMemory)?;
+    all.extend(own.map(|v| v.wrapping_shl(bits)));
+    Ok(all)
 }
 
 /// How long what is before the lists of units is, in what is said of a frame (ISO/IEC 14496-15, 8.3.2.1).
@@ -110,6 +118,8 @@ fn why(own: paranoid_hevc::Error) -> Error {
         Own::TooLarge { width, height } => Error::TooLarge { width, height },
         Own::WorkLimit => Error::WorkLimit,
         Own::OutOfMemory => Error::OutOfMemory,
+        // (No one can stop it: nothing is given that says so.)
+        Own::Stopped => Error::Corrupt("a picture that was stopped"),
     }
 }
 
@@ -162,7 +172,8 @@ mod tests {
         let found = Hevc::decode(&data, &Said::default(), Limits::default(), &mut 0, 1).unwrap();
         assert_eq!((found.format.depth, found.planes.len(), found.complete), (9, 3, true));
         for ((own, wanted), by) in found.planes.iter().zip(&wanted.planes).zip([0, 1, 1]) {
-            assert!(own.samples.iter().zip(&wanted.samples).all(|(a, b)| *a == *b << by));
+            let paranoid_hevc::Samples::Wide(wanted) = &wanted.samples else { panic!("of 8 bits") };
+            assert!(own.samples.iter().zip(wanted).all(|(a, b)| *a == *b << by));
         }
         let info = Hevc::probe(&data, &Said::default(), Limits::default()).unwrap();
         assert_eq!(info.format, found.format);

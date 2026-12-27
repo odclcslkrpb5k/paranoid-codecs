@@ -2,8 +2,65 @@
 
 use crate::Error;
 use crate::bits::Bits;
-use crate::grid::Grid;
 use crate::sets::{Others, Sequence, Settings, Strengths, colour_steps};
+use crate::weights::Weights;
+
+/// The most pictures in a list.
+pub(crate) const MOST: usize = 16;
+/// The most pictures long before that a slice may say.
+const MOST_LONG: usize = 32;
+
+/// A picture long before (§7.4.7.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Long {
+    /// The lower bits of when it is; and how often they went round since, if that is said.
+    pub(crate) time: u32,
+    pub(crate) rounds: Option<u32>,
+    /// This picture may be made of it.
+    pub(crate) used: bool,
+}
+
+/// How a slice's blocks are made of other pictures. (It has two lists of them, one, or none.)
+#[derive(Clone, Default)]
+pub(crate) struct Between {
+    /// It is not to be shown.
+    pub(crate) is_hidden: bool,
+    /// The lower bits of when it is.
+    pub(crate) time: u32,
+    /// Pictures that are kept.
+    pub(crate) near: Others,
+    long: [Long; MOST_LONG],
+    long_count: usize,
+    /// How many lists there are: 0 for a slice made of no other picture.
+    pub(crate) lists: usize,
+    pub(crate) counts: [usize; 2],
+    /// Which of the pictures that it may be made of is at each place, where that is said.
+    pub(crate) orders: [Option<[u8; MOST]>; 2],
+    /// The second list's differences of vectors are nothing where both are used.
+    pub(crate) no_second: bool,
+    /// Its codes begin as those of the other kind of slice.
+    pub(crate) other_codes: bool,
+    /// Where vectors of another picture are taken from: its list, and its place there.
+    pub(crate) old: Option<(usize, usize)>,
+    pub(crate) weights: Option<Weights>,
+    /// How many vectors there are to choose from.
+    pub(crate) choices: u32,
+    /// Blocks in squares of this size do not know of each other's vectors, as a power of two.
+    pub(crate) apart: u32,
+}
+
+impl Between {
+    pub(crate) fn long(&self) -> &[Long] {
+        self.long.get(..self.long_count).unwrap_or_default()
+    }
+
+    /// How many pictures it may be made of.
+    pub(crate) fn used(&self) -> u32 {
+        let near = self.near.all().iter().map(|own| own.1);
+        let all = near.chain(self.long().iter().map(|own| own.used));
+        all.fold(0, |sum, own| sum.wrapping_add(own.into()))
+    }
+}
 
 /// What is said of a slice; parts of it that depend on the one before have the same.
 #[derive(Clone, Copy)]
@@ -18,10 +75,27 @@ pub(crate) struct Slice {
     pub(crate) strengths: Strengths,
     /// Filters go on over its upper and left edges.
     pub(crate) across: bool,
+    /// Which pictures it is made of, if of any: by their number in [`crate::grid::Map::lists`].
+    pub(crate) lists: usize,
 }
 
 /// The kinds of units (Table 7-1).
 pub(crate) mod kind {
+    /// Pictures that no other of their kind is made of have even numbers below this; and those of the lowest kind of these are of times that count.
+    pub(crate) const FREE: u8 = 16;
+    /// Pictures that come after one at which the film can be entered, and are shown before it: with those before that (`RASL`), or without them.
+    pub(crate) const EARLY: std::ops::Range<u8> = 6..10;
+    /// Of these those with.
+    pub(crate) const EARLY_WITH: std::ops::Range<u8> = 8..10;
+    /// Those which nothing that comes before the picture to enter with is needed for no longer (`BLA`).
+    pub(crate) const CUT: std::ops::Range<u8> = 16..19;
+    /// The film ends here, or a part of it: what comes is a new one (`EOS_NUT`, `EOB_NUT`).
+    pub(crate) const ENDS: [u8; 2] = [36, 37];
+    /// What is said before a picture (`PREFIX_SEI_NUT`).
+    pub(crate) const MESSAGE: u8 = 39;
+    /// What is said before a picture (Table 7-1): parameters, what tells where one begins, messages, and what is kept for later editions.
+    pub(crate) const BEFORE: [u8; 17] =
+        [32, 33, 34, 35, MESSAGE, 41, 42, 43, 44, 48, 49, 50, 51, 52, 53, 54, 55];
     /// The first that is no slice of a picture, or not one of those that are known.
     pub(crate) const NO_SLICE: u8 = 32;
     /// Pictures at which one can begin to read, and the first after them.
@@ -48,21 +122,22 @@ pub(crate) fn begin(bits: &mut Bits<'_>, kind: u8) -> Result<(bool, usize), Erro
 pub(crate) fn read(
     bits: &mut Bits<'_>,
     (kind, first): (u8, bool),
-    (sequence, settings, grid): (&Sequence, &Settings, &Grid),
+    (sequence, settings, count): (&Sequence, &Settings, u32),
     before: Option<Slice>,
+    between: &mut Between,
 ) -> Result<(u32, bool, Slice), Error> {
     let (mut dependent, mut from) = (false, 0);
     if !first {
         dependent = settings.dependent && bits.flag()?;
-        from = bits.number(ceil_log2(grid.count()))?;
-        if from >= grid.count() {
+        from = bits.number(ceil_log2(count))?;
+        if from >= count {
             return Err(Error::Corrupt("a slice after the picture"));
         }
     }
     let slice = if dependent {
         before.ok_or(Error::Corrupt("a part of a slice there is none of"))?
     } else {
-        whole(bits, kind, from, (sequence, settings))?
+        whole(bits, kind, from, (sequence, settings), between)?
     };
     if settings.tiles.is_some() || settings.rows_apart {
         let count = bits.long()?;
@@ -89,22 +164,24 @@ fn whole(
     kind: u8,
     from: u32,
     (sequence, settings): (&Sequence, &Settings),
+    between: &mut Between,
 ) -> Result<Slice, Error> {
+    *between = Between::default();
     bits.skip(settings.more_bits)?;
-    // (0 and 1 are of blocks from other pictures.)
-    if bits.most(2, "a kind of slice")? != 2 {
-        return Err(Error::Unsupported("pictures made of others"));
-    }
-    if settings.said_output {
-        bits.skip(1)?;
-    }
-    if !kind::ALL_NEW.contains(&kind) {
-        others(bits, sequence)?;
-    }
+    between.lists = match bits.most(2, "a kind of slice")? {
+        0 => 2,
+        1 => 1,
+        _ => 0,
+    };
+    between.is_hidden = settings.said_output && !bits.flag()?;
+    let old_vectors = !kind::ALL_NEW.contains(&kind) && others(bits, sequence, between)?;
     let mut offsets = (false, false);
     if sequence.offsets {
         offsets.0 = bits.flag()?;
         offsets.1 = !sequence.format.grey && bits.flag()?;
+    }
+    if between.lists > 0 {
+        made_of(bits, old_vectors, (sequence, settings), between)?;
     }
     let step = settings.step.wrapping_add(bits.signed((-100, 100), "a slice's steps")?);
     let least = i32::from(sequence.format.depth).wrapping_sub(8).wrapping_mul(-6);
@@ -126,35 +203,103 @@ fn whole(
         own_steps.0.wrapping_add(settings.colour_steps.0),
         own_steps.1.wrapping_add(settings.colour_steps.1),
     );
-    Ok(Slice { from, offsets, step, colour_steps, some_colour_steps, strengths, across })
+    Ok(Slice { from, offsets, step, colour_steps, some_colour_steps, strengths, across, lists: 0 })
 }
 
-/// Which pictures are kept for others, which is passed over.
-fn others(bits: &mut Bits<'_>, sequence: &Sequence) -> Result<(), Error> {
-    bits.skip(sequence.time_bits)?;
+/// Which pictures are kept, and whether vectors of one of them may be used.
+fn others(bits: &mut Bits<'_>, sequence: &Sequence, own: &mut Between) -> Result<bool, Error> {
+    own.time = bits.number(sequence.time_bits)?;
     let count = u32::try_from(sequence.others.len()).unwrap_or(0);
-    if !bits.flag()? {
-        Others::read(bits, &sequence.others, true)?;
-    } else if count > 1 {
-        bits.skip(ceil_log2(count))?;
-    }
+    own.near = if bits.flag()? {
+        let which = if count > 1 { bits.number(ceil_log2(count))? } else { 0 };
+        let which = usize::try_from(which).ok().and_then(|own| sequence.others.get(own));
+        *which.ok_or(Error::Corrupt("a set like none"))?
+    } else {
+        Others::read(bits, &sequence.others, true)?
+    };
     if let Some(listed) = sequence.long_before {
         let from_list = if listed > 0 { bits.most(32, "too many pictures")? } else { 0 };
         let all = bits.most(32, "too many pictures")?.wrapping_add(from_list);
+        let mut rounds = 0u32;
         for i in 0..all {
-            if i < from_list {
-                bits.skip(if listed > 1 { ceil_log2(listed) } else { 0 })?;
+            let (time, used) = if i < from_list {
+                let which = if listed > 1 { bits.number(ceil_log2(listed))? } else { 0 };
+                let which = usize::try_from(which).ok().filter(|_| which < listed);
+                let which = which.and_then(|own| sequence.listed.get(own));
+                *which.ok_or(Error::Corrupt("a picture that is not listed"))?
             } else {
-                bits.skip(sequence.time_bits.wrapping_add(1))?;
-            }
+                (bits.number(sequence.time_bits)?, bits.flag()?)
+            };
+            let mut said = None;
             if bits.flag()? {
-                bits.long()?;
+                let more = bits.most(1 << 28, "a time too far off")?;
+                // (Each says how much further back it is than the one before, among those listed and among the others.)
+                rounds = if i == 0 || i == from_list { more } else { rounds.saturating_add(more) };
+                said = Some(rounds);
+            } else if i == 0 || i == from_list {
+                rounds = 0;
             }
+            let slot = own.long.get_mut(own.long_count);
+            let slot = slot.ok_or(Error::Corrupt("too many pictures"))?;
+            *slot = Long { time, rounds: said, used };
+            own.long_count = own.long_count.saturating_add(1);
         }
     }
-    if sequence.old_vectors {
-        bits.skip(1)?;
+    Ok(sequence.old_vectors && bits.flag()?)
+}
+
+/// Which pictures a slice is made of, and how (from `num_ref_idx_active_override_flag` on).
+fn made_of(
+    bits: &mut Bits<'_>,
+    old_vectors: bool,
+    (sequence, settings): (&Sequence, &Settings),
+    own: &mut Between,
+) -> Result<(), Error> {
+    own.apart = settings.others.apart;
+    let said = bits.flag()?;
+    for (slot, usual) in own.counts.iter_mut().zip(settings.others.counts).take(own.lists) {
+        let count = if said {
+            bits.most(14, "how many pictures there are")?.wrapping_add(1)
+        } else {
+            usual.into()
+        };
+        *slot = usize::try_from(count).unwrap_or(1);
     }
+    let used = own.used();
+    if settings.others.said_orders && used > 1 {
+        for (slot, count) in own.orders.iter_mut().zip(own.counts).take(own.lists) {
+            if !bits.flag()? {
+                continue;
+            }
+            let mut order = [0u8; MOST];
+            for slot in order.iter_mut().take(count) {
+                *slot = bits.byte(ceil_log2(used))?;
+                if u32::from(*slot) >= used {
+                    return Err(Error::Corrupt("a picture that is not listed"));
+                }
+            }
+            *slot = Some(order);
+        }
+    }
+    own.no_second = own.lists == 2 && bits.flag()?;
+    own.other_codes = settings.others.said_codes && bits.flag()?;
+    if old_vectors {
+        let list = usize::from(own.lists == 2 && !bits.flag()?);
+        let count = own.counts.get(list).copied().unwrap_or(1);
+        let place = if count > 1 {
+            let place = bits.long()?;
+            usize::try_from(place).ok().filter(|own| *own < count)
+        } else {
+            Some(0)
+        };
+        own.old = Some((list, place.ok_or(Error::Corrupt("vectors of no picture"))?));
+    }
+    let is_weighted =
+        if own.lists == 2 { settings.others.weighted[1] } else { settings.others.weighted[0] };
+    if is_weighted {
+        own.weights = Some(Weights::read(bits, sequence, &own.counts)?);
+    }
+    own.choices = 5u32.wrapping_sub(bits.most(4, "how many vectors there are")?);
     Ok(())
 }
 
@@ -178,7 +323,8 @@ mod tests {
         let settings = Settings::read(&mut Bits::new(&data)).unwrap().1;
         let data = written(text);
         let mut bits = Bits::new(&data);
-        let own = super::whole(&mut bits, 21, 0, (&sequence, &settings)).ok()?;
+        let mut between = super::Between::default();
+        let own = super::whole(&mut bits, 21, 0, (&sequence, &settings), &mut between).ok()?;
         assert!(is_at_end(&mut bits), "{more}: {text}");
         Some(own.step)
     }

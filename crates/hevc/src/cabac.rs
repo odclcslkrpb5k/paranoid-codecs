@@ -75,23 +75,49 @@ pub(crate) const AFTER: [u8; 64] = [
     34, 35, 35, 35, 36, 36, 36, 37, 37, 37, 38, 38, 63,
 ];
 
-/// The states a slice begins with (`initValue` of `initType` 0, Tables 9-5 to 9-37), in the order of [`Codes`].
-const START: [u8; COUNT] = [
-    153, 200, 139, 141, 157, 154, 184, 184, 63, 153, 138, 138, 111, 141, 94, 138, 182, 154, 154,
-    154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 139, 139, //
-    110, 110, 124, 125, 140, 153, 125, 127, 140, 109, 111, 143, 127, 111, 79, 108, 123, 63, //
-    110, 110, 124, 125, 140, 153, 125, 127, 140, 109, 111, 143, 127, 111, 79, 108, 123, 63, //
-    91, 171, 134, 141, //
-    111, 111, 125, 110, 110, 94, 124, 108, 124, 107, 125, 141, 179, 153, 125, 107, 125, 141, 179,
-    153, 125, 107, 125, 141, 179, 153, 125, 140, 139, 182, 182, 152, 136, 152, 136, 153, 136, 139,
-    111, 136, 139, 111, 141, 111, //
-    140, 92, 137, 138, 140, 152, 138, 139, 153, 74, 149, 92, 139, 107, 122, 152, 140, 179, 166,
-    182, 140, 227, 122, 197, //
-    138, 153, 136, 167, 152, 152,
+/// The states a slice begins with (`initValue`, Tables 9-5 to 9-37), in the order of [`Codes`]: of one that is made of no other picture, and of those
+/// that are (`initType` 1 and 2). What comes from [`SKIPPED`] on is not used in the first.
+const START: [[u8; COUNT]; 3] = [
+    [
+        153, 200, 139, 141, 157, 154, 184, 184, 63, 153, 138, 138, 111, 141, 94, 138, 182, 154,
+        154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 139, 139, 110,
+        110, 124, 125, 140, 153, 125, 127, 140, 109, 111, 143, 127, 111, 79, 108, 123, 63, 110,
+        110, 124, 125, 140, 153, 125, 127, 140, 109, 111, 143, 127, 111, 79, 108, 123, 63, 91, 171,
+        134, 141, 111, 111, 125, 110, 110, 94, 124, 108, 124, 107, 125, 141, 179, 153, 125, 107,
+        125, 141, 179, 153, 125, 107, 125, 141, 179, 153, 125, 140, 139, 182, 182, 152, 136, 152,
+        136, 153, 136, 139, 111, 136, 139, 111, 141, 111, 140, 92, 137, 138, 140, 152, 138, 139,
+        153, 74, 149, 92, 139, 107, 122, 152, 140, 179, 166, 182, 140, 227, 122, 197, 138, 153,
+        136, 167, 152, 152, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154,
+        154, 154, 154, 154, 154, 154, 154, 154, 154, 154,
+    ],
+    [
+        153, 185, 107, 139, 126, 154, 154, 154, 152, 124, 138, 94, 153, 111, 149, 107, 167, 154,
+        154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 139, 139, 125,
+        110, 94, 110, 95, 79, 125, 111, 110, 78, 110, 111, 111, 95, 94, 108, 123, 108, 125, 110,
+        94, 110, 95, 79, 125, 111, 110, 78, 110, 111, 111, 95, 94, 108, 123, 108, 121, 140, 61,
+        154, 155, 154, 139, 153, 139, 123, 123, 63, 153, 166, 183, 140, 136, 153, 154, 166, 183,
+        140, 136, 153, 154, 166, 183, 140, 136, 153, 154, 170, 153, 123, 123, 107, 121, 107, 121,
+        167, 151, 183, 140, 151, 183, 140, 140, 140, 154, 196, 196, 167, 154, 152, 167, 182, 182,
+        134, 149, 136, 153, 121, 136, 137, 169, 194, 166, 167, 154, 167, 137, 182, 107, 167, 91,
+        122, 107, 167, 197, 185, 201, 149, 139, 154, 154, 79, 110, 122, 95, 79, 63, 31, 31, 153,
+        153, 168, 140, 198, 139, 139, 139, 139,
+    ],
+    [
+        153, 160, 107, 139, 126, 154, 154, 183, 152, 224, 167, 122, 153, 111, 149, 92, 167, 154,
+        154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 154, 139, 139, 125,
+        110, 124, 110, 95, 94, 125, 111, 111, 79, 125, 126, 111, 111, 79, 108, 123, 93, 125, 110,
+        124, 110, 95, 94, 125, 111, 111, 79, 125, 126, 111, 111, 79, 108, 123, 93, 121, 140, 61,
+        154, 170, 154, 139, 153, 139, 123, 123, 63, 124, 166, 183, 140, 136, 153, 154, 166, 183,
+        140, 136, 153, 154, 166, 183, 140, 136, 153, 154, 170, 153, 138, 138, 122, 121, 122, 121,
+        167, 151, 183, 140, 151, 183, 140, 140, 140, 154, 196, 167, 167, 154, 152, 167, 182, 182,
+        134, 149, 136, 153, 121, 136, 122, 169, 208, 166, 167, 154, 152, 167, 182, 107, 167, 91,
+        107, 107, 167, 197, 185, 201, 134, 139, 154, 154, 79, 154, 137, 95, 79, 63, 31, 31, 153,
+        153, 168, 169, 198, 139, 139, 139, 139,
+    ],
 ];
 
 /// How many states there are, and where those of each value begin among them.
-pub(crate) const COUNT: usize = 149;
+pub(crate) const COUNT: usize = 173;
 /// `sao_merge_left_flag` and `sao_merge_up_flag`.
 pub(crate) const SAO_MERGE: usize = 0;
 /// `sao_type_idx_luma` and `sao_type_idx_chroma`.
@@ -136,6 +162,33 @@ pub(crate) const THERE: usize = 75;
 pub(crate) const ABOVE_ONE: usize = 119;
 /// `coeff_abs_level_greater2_flag`, six.
 pub(crate) const ABOVE_TWO: usize = 143;
+/// From here on: what only blocks have that are made of other pictures.
+#[cfg(test)]
+pub(crate) const OF_OTHERS: usize = 149;
+/// `cu_skip_flag`, three.
+pub(crate) const SKIPPED: usize = 149;
+/// `pred_mode_flag`.
+pub(crate) const OWN: usize = 152;
+/// `part_mode` after its first bit, three.
+pub(crate) const PART_MORE: usize = 153;
+/// `rqt_root_cbf`.
+pub(crate) const SOME_THERE: usize = 156;
+/// `merge_flag`.
+pub(crate) const MERGED: usize = 157;
+/// `merge_idx`.
+pub(crate) const MERGED_WHICH: usize = 158;
+/// `inter_pred_idc`, five.
+pub(crate) const LISTS: usize = 159;
+/// `ref_idx_l0` and `ref_idx_l1`, two.
+pub(crate) const WHICH: usize = 164;
+/// `mvp_l0_flag` and `mvp_l1_flag`.
+pub(crate) const SECOND_GUESS: usize = 166;
+/// `abs_mvd_greater0_flag` and `abs_mvd_greater1_flag`.
+pub(crate) const FAR: usize = 167;
+/// `explicit_rdpcm_flag`: light, colours.
+pub(crate) const SAID_DIFFERENCES: usize = 169;
+/// `explicit_rdpcm_dir_flag`: light, colours.
+pub(crate) const SAID_DOWN: usize = 171;
 
 /// How likely each value is (twice how unlikely the less likely one is, and which is likelier), and how large numbers were
 /// (`StatCoeff`).
@@ -146,10 +199,11 @@ pub(crate) struct Codes {
 }
 
 impl Codes {
-    /// §9.3.2.2.
-    pub(crate) fn new(step: i32) -> Self {
+    /// §9.3.2.2: `kind` is `initType`.
+    pub(crate) fn new(kind: usize, step: i32) -> Self {
         let step = step.clamp(0, 51);
-        let states = START.map(|start| {
+        let start = START.get(kind).unwrap_or(&START[0]);
+        let states = start.map(|start| {
             let slope = i32::from(start.wrapping_shr(4)).wrapping_mul(5).wrapping_sub(45);
             let base = i32::from(start & 15).wrapping_mul(8).wrapping_sub(16);
             let v = slope.wrapping_mul(step).wrapping_shr(4).wrapping_add(base).clamp(1, 126);
@@ -191,7 +245,7 @@ impl<'a> Cabac<'a> {
             value: 0,
             have: 0,
             range: 0,
-            codes: Codes::new(0),
+            codes: Codes::new(0, 0),
             #[cfg(test)]
             pen: None,
         };

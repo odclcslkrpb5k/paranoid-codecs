@@ -9,36 +9,51 @@
     clippy::todo,
     clippy::unimplemented
 )]
-//! A decoder of HEVC pictures that are made of no others, as those of HEIC, held to the Paranoid standard (docs/plan.md):
-//! no `unsafe`, no panics, every limit enforced and all work paid for before it is done.
+//! A decoder of HEVC video, and of single pictures, as those of HEIC, held to the Paranoid standard (docs/plan.md): no `unsafe`, no panics,
+//! every limit enforced and all work paid for before it is done.
 //!
-//! [`probe`] says what a picture is, and [`decode`] gives its planes: how light it is, and two colours, as they are stored.
+//! A [`Run`] is given the samples of a film and gives any of its pictures, decoding only what that one is made of. For a picture that is made
+//! of no other, [`probe`] says what a picture is, and [`decode`] gives its planes: how light it is, and two colours, as they are stored.
 //! What of it is damaged or not there is grey, and [`Picture::complete`] says so.
 //!
 //! What is stored are units, each without what tells where it begins; [`units`] finds them in a stream. Sections (§) and
 //! tables are those of ITU-T H.265 (08/2021).
 
 mod bits;
+mod blend;
 mod cabac;
 mod edges;
+mod frame;
 mod grid;
+mod heads;
 #[cfg(test)]
 mod made;
+mod make;
 mod offsets;
+mod parallel;
+mod picture;
 mod predict;
 mod residual;
+mod rows;
+mod run;
 mod sets;
 mod slice;
 mod transform;
 mod tree;
+mod vectors;
+mod weights;
+mod works;
+
+pub use heads::{Head, Heads, Unit};
+pub use run::{Needs, Run, Said, cut};
 
 use bits::{Bits, plain};
-use cabac::Cabac;
-use grid::Map;
-use residual::Numbers;
+use frame::{Frame, Olds, Planes};
+use picture::{Making, Read, Spare, Ways, With};
 use sets::{Sequence, Settings};
 use slice::kind;
 use std::fmt;
+use std::sync::atomic::AtomicBool;
 
 /// Units of work a sample, whatever it is of; and a byte of what is stored.
 const SAMPLE_WORK: u64 = 50;
@@ -60,6 +75,8 @@ pub enum Error {
     WorkLimit,
     /// Memory for the decode could not be had.
     OutOfMemory,
+    /// It was told to stop.
+    Stopped,
 }
 
 impl fmt::Display for Error {
@@ -75,6 +92,7 @@ impl fmt::Display for Error {
                 f.write_str("the HEVC picture needs more work than the limits allow")
             }
             Self::OutOfMemory => f.write_str("no memory for the HEVC picture"),
+            Self::Stopped => f.write_str("the HEVC picture was not wanted any longer"),
         }
     }
 }
@@ -119,6 +137,12 @@ pub struct Format {
 }
 
 impl Format {
+    /// Whether samples of one can be put in the place of those of another.
+    fn is_like(&self, other: &Self) -> bool {
+        let of = |own: &Self| (own.depth, own.colour_depth, own.grey, own.halved);
+        of(self) == of(other)
+    }
+
     /// How often columns and rows of a plane are halved.
     fn shifts(&self, number: usize) -> (u32, u32) {
         if number > 0 { (self.halved.0.into(), self.halved.1.into()) } else { (0, 0) }
@@ -131,6 +155,34 @@ pub struct Info {
     pub width: u32,
     pub height: u32,
     pub format: Format,
+    /// How wide a pixel is, and how high, if that is said.
+    pub pixel: Option<(u32, u32)>,
+    /// Pictures a second, as a fraction, if that is said.
+    pub rate: Option<(u32, u32)>,
+}
+
+/// The samples of a plane, a row after the other.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Samples {
+    /// Of 8 bits.
+    Narrow(Vec<u8>),
+    /// Of as many as [`Format`] says, if light or colours have more than 8.
+    Wide(Vec<u16>),
+}
+
+impl Samples {
+    #[must_use]
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Narrow(own) => own.len(),
+            Self::Wide(own) => own.len(),
+        }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 /// One plane of a picture.
@@ -138,8 +190,7 @@ pub struct Info {
 pub struct Layer {
     pub width: usize,
     pub height: usize,
-    /// A row after the other, of as many bits as the format says.
-    pub samples: Vec<u16>,
+    pub samples: Samples,
 }
 
 /// A decoded picture.
@@ -154,25 +205,6 @@ pub struct Picture {
     pub complete: bool,
 }
 
-/// The samples of a plane, up to whole squares.
-struct Plane {
-    samples: Vec<u16>,
-    stride: usize,
-}
-
-impl Plane {
-    fn row(&mut self, x: usize, y: usize, count: usize) -> &mut [u16] {
-        let from = y.saturating_mul(self.stride).saturating_add(x);
-        self.samples.get_mut(from..from.saturating_add(count)).unwrap_or_default()
-    }
-
-    fn put(&mut self, x: usize, y: usize, v: u16) {
-        if let Some(slot) = self.samples.get_mut(y.wrapping_mul(self.stride).wrapping_add(x)) {
-            *slot = v;
-        }
-    }
-}
-
 fn size(v: u32) -> usize {
     usize::try_from(v).unwrap_or(usize::MAX)
 }
@@ -185,9 +217,16 @@ fn at<T: Copy + Default>(list: &[T], i: usize) -> T {
 
 fn many<T: Clone>(len: usize, one: T) -> Result<Vec<T>, Error> {
     let mut v = Vec::new();
-    v.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
-    v.resize(len, one);
+    renew(&mut v, len, one)?;
     Ok(v)
+}
+
+/// The same, in the memory of another list.
+fn renew<T: Clone>(own: &mut Vec<T>, len: usize, one: T) -> Result<(), Error> {
+    own.clear();
+    own.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
+    own.resize(len, one);
+    Ok(())
 }
 
 fn spend(work: &mut u64, limits: Limits, units: u64) -> Result<(), Error> {
@@ -221,15 +260,17 @@ pub fn units(stream: &[u8]) -> impl Iterator<Item = &[u8]> {
 /// Units of work a byte, that whoever calls [`probe`] is to count for it.
 pub const PROBE_WORK: u64 = BYTE_WORK;
 
-/// What a unit is and what is in it, unless it is of a layer that others need not have (§7.3.1.2).
+/// What a unit is and what is in it, unless it is of a layer that others need not have (§7.3.1.2), or of a kind that nothing is said of yet: those
+/// are to be passed over (Table 7-1).
 fn open<'a>(unit: &&'a [u8]) -> Option<(u8, &'a [u8])> {
     let (&[first, second], rest) = unit.split_first_chunk::<2>()?;
     let layer = first & 1 != 0 || second >= 8;
-    (!layer).then_some((first.wrapping_shr(1) & 63, rest))
+    let kind = first.wrapping_shr(1) & 63;
+    (!layer && !matches!(kind, 10..=15 | 22..=31)).then_some((kind, rest))
 }
 
 /// What is said before the first slice.
-struct Said {
+struct Begin {
     sequence: Sequence,
     settings: Settings,
     /// The number of these, and how many units there were before the slice.
@@ -238,7 +279,7 @@ struct Said {
 }
 
 /// Reads all up to the first slice.
-fn begin(all: &[&[u8]], limits: Limits) -> Result<Said, Error> {
+fn begin(all: &[&[u8]], limits: Limits) -> Result<Begin, Error> {
     let mut sequences: Vec<Option<Sequence>> = Vec::new();
     sequences.try_reserve_exact(16).map_err(|_e| Error::OutOfMemory)?;
     sequences.resize_with(16, || None);
@@ -286,7 +327,7 @@ fn begin(all: &[&[u8]], limits: Limits) -> Result<Said, Error> {
                 let sequence =
                     sequences.get_mut(own.sequence).and_then(Option::take).ok_or(missed)?;
                 check(&sequence, limits)?;
-                return Ok(Said { sequence, settings: own, number, before });
+                return Ok(Begin { sequence, settings: own, number, before });
             }
             _ => {}
         }
@@ -311,7 +352,8 @@ fn check(sequence: &Sequence, limits: Limits) -> Result<(), Error> {
 
 fn info(sequence: &Sequence) -> Info {
     let (width, height) = sequence.shown();
-    Info { width, height, format: sequence.format }
+    let sets::Screen { pixel, rate, .. } = sequence.screen;
+    Info { width, height, format: sequence.format, pixel, rate }
 }
 
 fn bytes(units: &[&[u8]]) -> u64 {
@@ -343,109 +385,75 @@ pub fn decode(units: &[&[u8]], limits: Limits) -> Result<Picture, Error> {
 pub fn decode_metered(units: &[&[u8]], limits: Limits, work: &mut u64) -> Result<Picture, Error> {
     *work = 0;
     spend(work, limits, bytes(units))?;
-    let Said { sequence, settings, number, before } = begin(units, limits)?;
-    let format = sequence.format;
+    let Begin { sequence, settings, number, before } = begin(units, limits)?;
     let samples = u64::from(sequence.size.0).saturating_mul(sequence.size.1.into());
     spend(work, limits, samples.saturating_mul(SAMPLE_WORK))?;
-    let mut map = Map::new(&sequence, &settings)?;
-    let mut planes = blank(format, &map)?;
-    let mut numbers = Numbers::new()?;
-    let mut carried = tree::Carried::default();
-    let (mut some, mut wrong) = (false, None);
-    let mut damaged = false;
+    let stop = AtomicBool::new(false);
+    let old = Olds::new(&sequence, 0)?;
+    let sets = (&sequence, &settings);
+    let mut making = Making::new(
+        (sets.0, sets.1, number),
+        None,
+        Read::default(),
+        Ways { old: &old, stop: &stop },
+    )?;
     for (kind, data) in units.iter().skip(before).filter_map(open) {
-        if kind >= kind::NO_SLICE {
-            continue;
-        }
-        let data = plain(data)?;
-        let mut bits = Bits::new(&data);
-        let own = slice::begin(&mut bits, kind).and_then(|(first, own)| {
-            // (What begins now is another picture.)
-            if first && (some || damaged) {
-                return Ok(None);
-            }
-            if own != number {
-                return Err(Error::Corrupt("a slice with other settings"));
-            }
-            slice::read(&mut bits, (kind, first), (&sequence, &settings, &map.grid), carried.slice)
-                .map(Some)
-        });
-        let done = match own {
-            Ok(None) => break,
-            Ok(Some((from, dependent, slice))) => {
-                carried.slice = Some(slice);
-                some = true;
-                let rest = data.get(bits.next_byte()..).unwrap_or_default();
-                tree::slice(
-                    (&sequence, &settings),
-                    (slice, from, dependent),
-                    Cabac::new(rest),
-                    (&mut map, &mut planes, &mut numbers),
-                    &mut carried,
-                )
-            }
-            Err(why) => Err(why),
-        };
-        match done {
-            Ok(()) => {}
-            Err(Error::OutOfMemory) => return Err(Error::OutOfMemory),
-            Err(why) => {
-                damaged = true;
-                // (Those that depend on it have nothing to go on from.)
-                carried = tree::Carried::default();
-                wrong = wrong.or(Some(why));
-            }
+        if !making.unit(kind, data)? {
+            break;
         }
     }
-    if !some {
-        return Err(wrong.unwrap_or(Error::Truncated));
-    }
-    let depths = (format.depth, format.colour_depth);
-    edges::filter(&map, &mut planes, depths, format.halved, settings.colour_steps);
-    offsets::add(&map, &mut planes, depths, format.halved)?;
-    let complete = !damaged && map.squares.iter().all(|own| own.slice.is_some());
+    let with = With { sets, get: &|_| None, spare: None, threads: 1, stop: &stop };
+    let told = making.end()?;
+    shown(&picture::make((told, old), &with, &mut Spare::default())?, &sequence)
+}
+
+/// What of a frame is to be seen.
+fn shown(frame: &Frame, sequence: &Sequence) -> Result<Picture, Error> {
     let mut out: Vec<Layer> = Vec::new();
     out.try_reserve_exact(3).map_err(|_e| Error::OutOfMemory)?;
-    for (number, plane) in (0..3usize).zip(planes.iter()).filter(|(_, own)| !own.samples.is_empty())
-    {
-        out.push(cut(plane, &sequence, format.shifts(number))?);
+    for number in 0..frame.shape.count() {
+        let (stride, _) = frame.shape.plane(number);
+        let part = Part::of(sequence, stride, frame.shape.format.shifts(number));
+        let samples = match &frame.planes {
+            Planes::Narrow(own) => Samples::Narrow(part.cut(own.get(number))?),
+            Planes::Wide(own) => Samples::Wide(part.cut(own.get(number))?),
+        };
+        out.push(Layer { width: part.width, height: part.height, samples });
     }
-    let Info { width, height, format } = info(&sequence);
-    Ok(Picture { width, height, format, planes: out, complete })
+    let Info { width, height, format, .. } = info(sequence);
+    Ok(Picture { width, height, format, planes: out, complete: frame.is_whole })
 }
 
-/// Planes of nothing yet: the middle of all levels.
-fn blank(format: Format, map: &Map) -> Result<[Plane; 3], Error> {
-    let one = |number: usize| {
-        if number > 0 && format.grey {
-            return Ok(Plane { samples: Vec::new(), stride: 0 });
+/// What of a plane is shown, whose rows are so long.
+struct Part {
+    left: usize,
+    above: usize,
+    width: usize,
+    height: usize,
+    stride: usize,
+}
+
+impl Part {
+    fn of(sequence: &Sequence, stride: usize, (x_by, y_by): (u32, u32)) -> Self {
+        let [left, _, above, _] = sequence.hidden;
+        let shown = sequence.shown();
+        let side = |v: u32, by: u32| size(v.wrapping_add(by).wrapping_shr(by));
+        let (width, height) = (side(shown.0, x_by), side(shown.1, y_by));
+        let (left, above) = (size(left.wrapping_shr(x_by)), size(above.wrapping_shr(y_by)));
+        Self { left, above, width, height, stride }
+    }
+
+    fn cut<T: Copy>(&self, plane: Option<&Vec<T>>) -> Result<Vec<T>, Error> {
+        let mut all = Vec::new();
+        let count = self.width.checked_mul(self.height).ok_or(Error::OutOfMemory)?;
+        all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+        let rows = plane.map_or(&[][..], Vec::as_slice).chunks_exact(self.stride.max(1));
+        for row in rows.skip(self.above).take(self.height) {
+            let to = self.left.saturating_add(self.width);
+            all.extend_from_slice(row.get(self.left..to).unwrap_or_default());
         }
-        let depth = if number == 0 { format.depth } else { format.colour_depth };
-        let (x_by, y_by) = format.shifts(number);
-        let side = |count: u32, by: u32| size(count.wrapping_shl(map.grid.side).wrapping_shr(by));
-        let (stride, rows) = (side(map.grid.across, x_by), side(map.grid.down, y_by));
-        let middle = 1u16.wrapping_shl(u32::from(depth).wrapping_sub(1));
-        let samples = many(stride.checked_mul(rows).ok_or(Error::OutOfMemory)?, middle)?;
-        Ok(Plane { samples, stride })
-    };
-    Ok([one(0)?, one(1)?, one(2)?])
-}
-
-/// What of a plane is shown.
-fn cut(plane: &Plane, sequence: &Sequence, (x_by, y_by): (u32, u32)) -> Result<Layer, Error> {
-    let [left, _, above, _] = sequence.hidden;
-    let shown = sequence.shown();
-    let side = |v: u32, by: u32| size(v.wrapping_add(by).wrapping_shr(by));
-    let (width, height) = (side(shown.0, x_by), side(shown.1, y_by));
-    let mut samples: Vec<u16> = Vec::new();
-    samples
-        .try_reserve_exact(width.checked_mul(height).ok_or(Error::OutOfMemory)?)
-        .map_err(|_e| Error::OutOfMemory)?;
-    let (left, above) = (size(left.wrapping_shr(x_by)), size(above.wrapping_shr(y_by)));
-    for row in plane.samples.chunks_exact(plane.stride.max(1)).skip(above).take(height) {
-        samples.extend_from_slice(row.get(left..left.saturating_add(width)).unwrap_or_default());
+        Ok(all)
     }
-    Ok(Layer { width, height, samples })
 }
 
 #[cfg(test)]

@@ -16,6 +16,10 @@ const FAR: i64 = 60 * 90_000;
 const MOST: i64 = 8;
 /// Pictures, whose codec nothing tells but they themselves.
 const PICTURES: [u8; 4] = *b"????";
+/// H.264 with its parameters among its pictures.
+const AVC: [u8; 4] = *b"avc3";
+/// The kind of a stream of HEVC, as lists of streams have it (ISO/IEC 13818-1, table 2-34).
+const HEVC: u8 = 0x24;
 /// The most streams that are looked at.
 const LINES: usize = 64;
 /// After so many samples of sound, some seconds of it, no picture is waited for to tell when the film begins.
@@ -90,6 +94,7 @@ enum Landing {
 /// neither finds any in what is the other's.
 #[derive(Debug, Default)]
 struct Seeker {
+    codec: [u8; 4],
     mpeg: Option<Scan>,
     coded: Option<Units>,
     /// How many bytes were counted of what the latter holds.
@@ -99,8 +104,9 @@ struct Seeker {
 impl Seeker {
     fn new(codec: [u8; 4]) -> Self {
         Self {
-            mpeg: (codec != *b"avc3").then(Scan::default),
-            coded: (codec != *b"mpgv").then(Units::new).flatten(),
+            codec,
+            mpeg: matches!(&codec, b"mpgv" | &PICTURES).then(Scan::default),
+            coded: Units::new(if codec == PICTURES { AVC } else { codec }),
             held: 0,
         }
     }
@@ -113,8 +119,11 @@ impl Seeker {
     /// For another place of the stream, or its beginning.
     fn again(&self, sequence: Option<Sequence>, is_first: bool) -> Result<Self, Error> {
         let scan = || if is_first { Scan::default() } else { Scan::within(sequence) };
-        let units = |own: &Units| if is_first { Ok(Units::new()) } else { own.again().map(Some) };
+        let codec = if self.codec == PICTURES { AVC } else { self.codec };
+        let units =
+            |own: &Units| if is_first { Ok(Units::new(codec)) } else { own.again().map(Some) };
         Ok(Self {
+            codec: self.codec,
             mpeg: self.mpeg.as_ref().map(|_| scan()),
             coded: self.coded.as_ref().map(units).transpose()?.flatten(),
             held: 0,
@@ -540,7 +549,8 @@ impl Taker for Packed {
                 (0x80, _) if own.is_disc => *b"lpcm",
                 // (The last is what some American broadcasts have.)
                 (1 | 2 | 0x80, _) => *b"mpgv",
-                (0x1B, _) => *b"avc3",
+                (0x1B, _) => AVC,
+                (HEVC, _) => *b"hev1",
                 (3 | 4, _) => *b"mpga",
                 (0x0F, _) => *b"adts",
                 (0x11, _) => *b"latm",
@@ -548,8 +558,8 @@ impl Taker for Packed {
                 (0x87, _) => *b"ec-3",
                 (6, Some(sound)) => sound,
                 (kind, _) => {
-                    // (MPEG-4, HEVC, VC-1: pictures all the same.)
-                    let is_picture = matches!(kind, 0x10 | 0x24 | 0xEA);
+                    // (MPEG-4, VC-1: pictures all the same.)
+                    let is_picture = matches!(kind, 0x10 | 0xEA);
                     if is_picture {
                         self.skip(stream);
                     }
@@ -563,7 +573,7 @@ impl Taker for Packed {
             (_, 0xBD, 0xA0..=0xA7) => *b"lpcm",
             _ => return false,
         };
-        let is_picture = matches!(&codec, b"mpgv" | b"avc3") || codec == PICTURES;
+        let is_picture = matches!(&codec, b"mpgv" | b"hev1" | &AVC | &PICTURES);
         let program = kind.map_or(0, |own| own.program);
         let clock = self.clocks.iter().position(|own| own.program == program);
         let clock = clock.unwrap_or(self.clocks.len());
@@ -645,11 +655,12 @@ impl Packed {
             whole_room: room,
             ..Self::default()
         };
-        if form == Form::Alone {
+        if form.is_alone() {
             // (One stream of pictures, in one piece.)
             let whole = Stream { id: 0xE0, part: 0 };
             let size = length.saturating_sub(at);
-            if own.wants(whole, None) {
+            let kind = (form == Form::Hevc).then(|| Named { kind: HEVC, ..Named::default() });
+            if own.wants(whole, kind) {
                 let piece = Piece { at, size, begins: true, time: None };
                 let _of_pictures = own.piece(whole, piece);
             }
@@ -710,7 +721,7 @@ impl Packed {
     /// What this time of a track is as the file counts it; and the last place before it that is known, with its time. `None` if the
     /// film has no times, or none is known yet.
     pub(crate) fn known(&self, track: usize, time: i64) -> Option<(i64, (u64, i64))> {
-        let (line, begins) = self.line(track).filter(|_| self.form != Form::Alone)?;
+        let (line, begins) = self.line(track).filter(|_| !self.form.is_alone())?;
         if self.clocks.get(line.clock)?.is_guess {
             return None;
         }
@@ -831,7 +842,9 @@ impl Packed {
                     continue;
                 }
                 let codec = match line.sequence {
-                    _ if matches!(line.scan, Some(Seeker { mpeg: None, .. })) => *b"avc3",
+                    _ if matches!(line.scan, Some(Seeker { mpeg: None, .. })) => {
+                        if line.codec == PICTURES { AVC } else { line.codec }
+                    }
                     Some(own) if own.is_two => *b"mpg2",
                     Some(_) => *b"mpg1",
                     None => line.codec,

@@ -1,6 +1,8 @@
 //! What a square is likely to be, by the samples round it (§8.4.4.2).
 
-use crate::{Plane, at};
+use crate::at;
+use crate::frame::{Sample, short};
+use crate::make::Plane;
 
 /// The most samples round a square: twice its side at its left and above it, and the corner.
 pub(crate) const MOST_ROUND: usize = 129;
@@ -36,6 +38,13 @@ pub(crate) struct Way {
     /// Its edges are made to go over into those next to it.
     pub(crate) edges: bool,
     pub(crate) depth: u8,
+}
+
+/// The lowest 16 bits: all there are of what is made of samples.
+#[inline]
+fn low(own: u32) -> u16 {
+    let [a, b, ..] = own.to_le_bytes();
+    u16::from_le_bytes([a, b])
 }
 
 fn mean3(a: u16, b: u16, c: u16) -> u16 {
@@ -79,8 +88,8 @@ fn smoothed(round: &mut Round, side: usize, way: Way) {
 }
 
 /// Puts what is predicted where it belongs.
-pub(crate) fn predict(
-    plane: &mut Plane,
+pub(crate) fn predict<T: Sample>(
+    plane: &mut Plane<T>,
     (x, y): (usize, usize),
     side: usize,
     mut round: Round,
@@ -110,41 +119,74 @@ pub(crate) fn predict(
         *slot = own;
     }
     match way.mode {
-        PLANAR => planar(plane, (x, y), side, (&left, &above)),
+        PLANAR => {
+            let round = (&left, &above);
+            match side {
+                4 => planar::<T, 4>(plane, (x, y), round),
+                8 => planar::<T, 8>(plane, (x, y), round),
+                16 => planar::<T, 16>(plane, (x, y), round),
+                _ => planar::<T, 32>(plane, (x, y), round),
+            }
+        }
         EVEN => even(plane, (x, y), side, (&left, &above), way.edges),
-        _ => direction(plane, (x, y), side, (&left, &above, corner), way),
+        _ => {
+            let round = (&left, &above, corner);
+            match side {
+                4 => direction::<T, 4>(plane, (x, y), round, way),
+                8 => direction::<T, 8>(plane, (x, y), round, way),
+                16 => direction::<T, 16>(plane, (x, y), round, way),
+                _ => direction::<T, 32>(plane, (x, y), round, way),
+            }
+        }
     }
 }
 
-/// §8.4.4.2.4.
-fn planar(
-    plane: &mut Plane,
+/// The first `N` of a list.
+#[inline]
+fn some<const N: usize>(own: &[u16]) -> [i16; N] {
+    own.first_chunk::<N>().map_or([0; N], |own| own.map(u16::cast_signed))
+}
+
+/// §8.4.4.2.4, for a side of `N`.
+fn planar<T: Sample, const N: usize>(
+    plane: &mut Plane<T>,
     (x, y): (usize, usize),
-    side: usize,
     (left, above): (&[u16; 64], &[u16; 64]),
 ) {
-    let shift = side.trailing_zeros().wrapping_add(1);
-    let count = u32::try_from(side).unwrap_or(0);
-    let (right, below) = (u32::from(at(above, side)), u32::from(at(left, side)));
-    for (row, i) in (0..side).zip(1..count.wrapping_add(1)) {
-        let own = u32::from(at(left, row));
-        let up = count.wrapping_sub(i);
-        let base = below.wrapping_mul(i).wrapping_add(count);
-        let slots = plane.row(x, y.wrapping_add(row), side).iter_mut();
-        for ((slot, &above), j) in slots.zip(above).zip(1..count.wrapping_add(1)) {
-            let sum = own
-                .wrapping_mul(count.wrapping_sub(j))
-                .wrapping_add(right.wrapping_mul(j))
-                .wrapping_add(up.wrapping_mul(above.into()))
-                .wrapping_add(base);
-            *slot = u16::try_from(sum.wrapping_shr(shift)).unwrap_or(0);
+    let shift = N.trailing_zeros().wrapping_add(1);
+    let half = N.trailing_zeros();
+    let right = at(above, N).cast_signed();
+    let below = i32::from(at(left, N));
+    // What is from above, times how near it is, and what is from below: each row has so much more of the one than of the other.
+    let mut down = [0i32; N];
+    let mut more = [0i32; N];
+    for ((down, more), above) in down.iter_mut().zip(&mut more).zip(some::<N>(above)) {
+        let above = i32::from(above);
+        *more = below.wrapping_sub(above);
+        *down = above.wrapping_shl(half).wrapping_add(1i32.wrapping_shl(half));
+    }
+    let mut steps = [0i16; N];
+    steps.iter_mut().zip(1..=i16::MAX).for_each(|(slot, step)| *slot = step);
+    for (row, own) in (0..N).zip(left) {
+        let own = own.cast_signed();
+        let far = i32::from(own).wrapping_shl(half);
+        let by = right.wrapping_sub(own);
+        let slots = plane.row(x, y.wrapping_add(row), N);
+        let Some(slots) = slots.first_chunk_mut::<N>() else { return };
+        for ((slot, step), (down, more)) in
+            slots.iter_mut().zip(&steps).zip(down.iter_mut().zip(&more))
+        {
+            *down = down.wrapping_add(*more);
+            let across = far.wrapping_add(i32::from(*step).wrapping_mul(by.into()));
+            // (Between the least and the most of what is round it.)
+            *slot = T::cut(across.wrapping_add(*down).wrapping_shr(shift));
         }
     }
 }
 
 /// §8.4.4.2.5.
-fn even(
-    plane: &mut Plane,
+fn even<T: Sample>(
+    plane: &mut Plane<T>,
     (x, y): (usize, usize),
     side: usize,
     (left, above): (&[u16; 64], &[u16; 64]),
@@ -154,16 +196,16 @@ fn even(
     let both = left.iter().take(side).chain(above.iter().take(side));
     let sum = both.fold(count, |sum, &v| sum.wrapping_add(v.into()));
     let mean = sum.wrapping_shr(side.trailing_zeros().wrapping_add(1));
-    let level = u16::try_from(mean).unwrap_or(0);
+    let level = low(mean);
     for row in 0..side {
-        plane.row(x, y.wrapping_add(row), side).fill(level);
+        plane.row(x, y.wrapping_add(row), side).fill(T::narrow(level));
     }
     if !edges || side >= 32 {
         return;
     }
     let near = |v: u16| {
         let sum = u32::from(v).wrapping_add(mean.wrapping_mul(3)).wrapping_add(2);
-        u16::try_from(sum.wrapping_shr(2)).unwrap_or(0)
+        T::narrow(low(sum.wrapping_shr(2)))
     };
     for (slot, &own) in plane.row(x, y, side).iter_mut().zip(above) {
         *slot = near(own);
@@ -174,15 +216,36 @@ fn even(
         }
     }
     if let Some(slot) = plane.row(x, y, 1).first_mut() {
-        *slot = mean3(left[0], level, above[0]);
+        *slot = T::narrow(mean3(left[0], level, above[0]));
     }
 }
 
-/// §8.4.4.2.6.
-fn direction(
-    plane: &mut Plane,
+/// `N` samples so many 32nds of a sample along a line, in which the corner is at 32.
+#[inline]
+fn slant<T: Sample, const N: usize>(line: &[u16; 97], far: i32) -> [T; N] {
+    let part = far & 31;
+    let from = usize::try_from(far.wrapping_shr(5).wrapping_add(33)).unwrap_or(0);
+    let mut to = [T::default(); N];
+    let one = some::<N>(line.get(from..).unwrap_or_default());
+    if part == 0 {
+        to.iter_mut().zip(one).for_each(|(to, own)| *to = T::cut(own.into()));
+        return to;
+    }
+    let two = some::<N>(line.get(from.wrapping_add(1)..).unwrap_or_default());
+    let part = short(part);
+    let rest = 32i16.wrapping_sub(part);
+    for (to, (one, two)) in to.iter_mut().zip(one.iter().zip(two)) {
+        let sum = i32::from(*one).wrapping_mul(rest.into());
+        let sum = sum.wrapping_add(i32::from(two).wrapping_mul(part.into()));
+        *to = T::cut(sum.wrapping_add(16).wrapping_shr(5));
+    }
+    to
+}
+
+/// §8.4.4.2.6, for a side of `N`.
+fn direction<T: Sample, const N: usize>(
+    plane: &mut Plane<T>,
     (x, y): (usize, usize),
-    side: usize,
     (left, above, corner): (&[u16; 64], &[u16; 64], u16),
     way: Way,
 ) {
@@ -200,47 +263,41 @@ fn direction(
         let back = i32::from(at(&BACK, which.wrapping_sub(11)));
         let mut far = 128i32;
         // (As far as the last row or column goes back.)
-        for slot in line.iter_mut().take(32).rev().take(side) {
+        for slot in line.iter_mut().take(32).rev().take(N) {
             far = far.wrapping_sub(back);
             let i = usize::try_from(far.wrapping_shr(8).wrapping_sub(1)).unwrap_or(0);
             *slot = at(other, i.min(63));
         }
     }
-    let mut out = [0u16; 32];
     let mut far = 0i32;
-    for i in 0..side {
-        far = far.wrapping_add(aside);
-        let part = u32::try_from(far & 31).unwrap_or(0);
-        let from = usize::try_from(far.wrapping_shr(5).wrapping_add(33)).unwrap_or(0);
-        let one = line.get(from..).unwrap_or_default();
-        let two = line.get(from.wrapping_add(1)..).unwrap_or_default();
-        let slots = if down { plane.row(x, y.wrapping_add(i), side) } else { &mut out[..] };
-        if part == 0 {
-            for (slot, &own) in slots.iter_mut().zip(one).take(side) {
-                *slot = own;
-            }
-        } else {
-            for ((slot, &one), &two) in slots.iter_mut().zip(one).zip(two).take(side) {
-                let sum = u32::from(one)
-                    .wrapping_mul(32u32.wrapping_sub(part))
-                    .wrapping_add(u32::from(two).wrapping_mul(part));
-                *slot = u16::try_from(sum.wrapping_add(16).wrapping_shr(5)).unwrap_or(0);
+    if down {
+        for i in 0..N {
+            far = far.wrapping_add(aside);
+            let row = plane.row(x, y.wrapping_add(i), N);
+            if let Some(row) = row.first_chunk_mut::<N>() {
+                *row = slant(&line, far);
             }
         }
-        if !down {
-            for (row, &own) in (0..side).zip(&out) {
-                plane.put(x.wrapping_add(i), y.wrapping_add(row), own);
+    } else {
+        let mut cols = [[T::default(); N]; N];
+        for col in &mut cols {
+            far = far.wrapping_add(aside);
+            *col = slant(&line, far);
+        }
+        for i in 0..N {
+            for (slot, col) in plane.row(x, y.wrapping_add(i), N).iter_mut().zip(&cols) {
+                *slot = at(col, i);
             }
         }
     }
-    if aside != 0 || !way.edges || side >= 32 {
+    if aside != 0 || !way.edges || N >= 32 {
         return;
     }
     let most = 1i32.wrapping_shl(way.depth.into()).wrapping_sub(1);
     let base = i32::from(main[0]);
-    for (i, &own) in (0..side).zip(other) {
+    for (i, &own) in (0..N).zip(other) {
         let change = i32::from(own).wrapping_sub(corner.into()).wrapping_shr(1);
-        let v = u16::try_from(base.wrapping_add(change).clamp(0, most)).unwrap_or(0);
+        let v = T::near(base.wrapping_add(change), most);
         if down {
             plane.put(x, y.wrapping_add(i), v);
         } else {

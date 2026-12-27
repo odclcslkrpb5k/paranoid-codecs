@@ -1,7 +1,22 @@
 # paranoid-hevc
 
-HEVC (H.265) pictures that are made of no others, as those of HEIC, for untrusted files, held to the Paranoid standard. The crate
-has no `unsafe` code, no panic sites of its own and no dependencies. It charges all work before doing it.
+HEVC (H.265) video, as of films from phones, discs and broadcasts, and the pictures of HEIC, for untrusted files, held to the Paranoid
+standard. The crate has no `unsafe` code and no panic sites of its own. It charges all work before doing it. Its only dependency is
+`paranoid-reel` from this workspace.
+
+A film, any picture of it in any order:
+
+```rust
+use paranoid_hevc::{Limits, Run};
+
+let mut run = Run::new(Limits::default());
+run.setup(&hvcc)?;                                       // what the container has apart from all samples: `hvcC`, or units with start codes
+let said = run.push(&sample)?;                           // for each: headers only, some microseconds
+let picture = run.picture(which, |i| &samples[i], &stop)?;   // any of them; `stop` may be set by another thread
+```
+
+A sample is one picture with the headers before it; `cut` makes them of a film without a container. One picture that is made of no
+other:
 
 ```rust
 use paranoid_hevc::{Limits, decode, decode_metered, probe, units};
@@ -12,18 +27,35 @@ let picture = decode(&units, Limits::default())?;      // picture.planes: light,
 let picture = decode_metered(&units, Limits::default(), &mut work)?;
 ```
 
-It has 8 to 12 bits a sample; colours at all places, half or a quarter of them, or none; and every tool such pictures may have in
-the first edition and the range extensions: tiles, rows that are apart, slices, lists of steps, samples as they are, blocks
-without loss, colours that follow light, and all filters. Planes are given as they are stored: what colours they are is for who
-reads the container.
+It has 8 to 12 bits a sample; colours at all places, half or a quarter of them, or none; and every tool of the first edition and the range
+extensions: pictures made of up to 16 others, also long before, with weights; tiles, rows that are apart, slices, lists of steps, samples as
+they are, blocks without loss, colours that follow light, and all filters. Planes are given as they are stored, a byte a sample or two:
+what colours they are is for who reads the container.
 
 HEVC is covered by patents in many countries, and this crate's licence gives no right to any of them. It is a crate of its own so
-that whoever does not want it does not have it: no other crate here depends on it but the one for HEIC.
+that whoever does not want it does not have it: no other crate here
+depends on it but the one for HEIC, and `paranoid-film` where it is asked to (its feature `hevc`).
 
 ## Decisions
 
-- **Refused as unsupported:** pictures made of others (films), more than 12 bits a sample and the tools for 16, colours coded
-  apart, layers over the first (passed over), and the tools of the edition for pictures of screens.
+- **Refused as unsupported:** more than 12 bits a sample and the tools for 16, colours coded apart, layers over the first (passed over), and the
+  tools of the edition for pictures of screens. `decode` also refuses a picture that is made of others: that is what `Run` is for.
+- **A picture in any order.** Headers alone say what each picture is made of: every slice lists the pictures that are held (§8.3.2), so `push`
+  needs no pixel. `paranoid-reel` says from that what is to be decoded and what is kept.
+- **`Said`** tells where a run can begin, and which pictures are not sound because something they may be made of was lost or never read. Where a
+  film is entered in the middle, those that come after the first picture and are shown before it (`RASL`) are such.
+- **Reading and making are two stages.** The numbers of a picture are read first, whole, into a list of what is to be done; then its samples are
+  made, row by row, each row some blocks behind the one above, on as many threads as there are. *Why:* reading can't be shared among threads
+  (CABAC is one chain for each slice), making can; and it is faster on one thread too, as each stage has its own memory at hand. *Cost:* up to
+  some MB for a picture, by how much is in it.
+- **Pictures are read at the same time** (`Run::read_ahead`), though they need the vectors of others: those are told row by row, and who needs one
+  waits for its row.
+- **What a picture shows does not hang on what was there before it.** What is lost is as it is in the first picture it is made of, or else grey;
+  `complete` is false then, and for all that is made of it. The same comes out in any order, with any memory, and on any number of threads
+  (`tests/threads.rs`, `tests/run.rs`, and fuzzing).
+- **`Heads` follows a stream by its headers alone,** for containers without an index (`paranoid-film`), and it is the same code that decodes.
+- **Threads only when the caller asks:** the `threads` feature is off by default, and only `src/parallel.rs` can make any.
+- **`decode`** takes one picture, as HEIC has them:
 - **The first picture is given;** those after it are not looked at.
 - **What of a picture is damaged or not there is grey,** and `complete` is false. A slice is read as far as it goes. A square that is there
   twice, a number larger than a stream may have, and a part without its end are damage.
@@ -38,3 +70,9 @@ that whoever does not want it does not have it: no other crate here depends on i
   of 127 streams, is as they say; of 51 more without a checksum the first is as libde265 has it.
   Four things no stream shows, and they are by the standard's text alone: the fifth state for colours, sizes of numbers that go on to a
   dependent slice, more than two steps of colours to choose from, and which of two slices is first at an edge with tiles.
+- **Films are checked against the sums that encoders put in them** (`decoded picture hash`, §D.3.19). `tests/sums.rs` has `x265` make films of all
+  its tools as the tests run, with an MD5 of each plane of each picture. On 2026-12-27 of ITU-T H.265.1's 205 streams for which this is
+  meant 176 were right in every picture that has a sum, or as a whole where they come with one; the other 29 are refused for what is
+  named above. They come without a licence to pass them on.
+- **Speed,** measured on 2026-12-27 on films of `x265` at 1920 by 1080: 26 ms a picture on one thread, 12 ms on four, 11 ms on eight; with 10 bits
+  32, 16 and 15 ms.

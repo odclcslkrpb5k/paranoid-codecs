@@ -23,16 +23,18 @@
 
 use crate::bits::Bits;
 use crate::cabac::{AFTER, Cabac, LESS};
+use crate::frame::Olds;
 use crate::grid::Map;
-use crate::residual::Numbers;
 use crate::sets::{Sequence, Settings};
 use crate::tree::{self, Carried};
-use crate::{Limits, Picture, blank, decode, slice};
+use crate::works::Works;
+use crate::{Limits, Picture, Samples, decode, slice};
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 
 /// Chance that is the same each time.
 #[derive(Clone)]
@@ -566,6 +568,18 @@ fn tell_parts(whole: &mut Header, data: &[u8], parts: &[usize]) {
     }
 }
 
+/// How often each question is answered with yes, of a hundred times.
+fn often(chance: &mut Chance) -> Vec<u32> {
+    let mut often: Vec<u32> = (0..crate::cabac::OF_OTHERS).map(|_| 10 + chance.below(70)).collect();
+    // (Steps that differ too much are of no stream.)
+    often[crate::cabac::STEP + 1] = 30;
+    // (Rough pictures are clipped everywhere: most have few numbers.)
+    if chance.yes(70) {
+        often[crate::cabac::THERE..crate::cabac::ABOVE_ONE].iter_mut().for_each(|own| *own /= 3);
+    }
+    often
+}
+
 /// A stream by this chance, and what it is; or nothing where chance made what no stream may have.
 fn stream(seed: u64, tools: Tools) -> Option<(Vec<u8>, String)> {
     let chance = &mut Chance(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -580,19 +594,13 @@ fn stream(seed: u64, tools: Tools) -> Option<(Vec<u8>, String)> {
     unit(34, &data, &mut out);
     let settings = Settings::read(&mut Bits::new(&data)).unwrap().1;
 
-    let mut map = Map::new(&sequence, &settings).unwrap();
-    let mut planes = blank(sequence.format, &map).unwrap();
-    let mut numbers = Numbers::new().unwrap();
+    let mut map = Map::new(&sequence, &settings, None).unwrap();
+    let mut works = Works::default();
+    let old = Olds::new(&sequence, 0).unwrap();
     let mut carried = Carried::default();
     let samples: Rc<Vec<u8>> =
         Rc::new((0..1 << 19).map(|_| chance.next().to_le_bytes()[0]).collect());
-    let mut often: Vec<u32> = (0..crate::cabac::COUNT).map(|_| 10 + chance.below(70)).collect();
-    // (Steps that differ too much are of no stream.)
-    often[crate::cabac::STEP + 1] = 30;
-    // (Rough pictures are clipped everywhere: most have few numbers.)
-    if chance.yes(70) {
-        often[crate::cabac::THERE..crate::cabac::ABOVE_ONE].iter_mut().for_each(|own| *own /= 3);
-    }
+    let often = often(chance);
     let even = 30 + chance.below(25);
     let count = map.grid.count();
     let map_places = places_of(&map, settings.rows_apart);
@@ -627,18 +635,25 @@ fn stream(seed: u64, tools: Tools) -> Option<(Vec<u8>, String)> {
         let read = read.bytes();
         let mut bits = Bits::new(&read);
         let (first, _) = slice::begin(&mut bits, 19).unwrap();
-        let sets = (&sequence, &settings, &map.grid);
-        let (_, _, own) = slice::read(&mut bits, (19, first), sets, carried.slice).unwrap();
+        let sets = (&sequence, &settings, map.grid.count());
+        let (_, _, own) = slice::read(
+            &mut bits,
+            (19, first),
+            sets,
+            carried.slice,
+            &mut slice::Between::default(),
+        )
+        .unwrap();
         carried.slice = Some(own);
         let pen = Pen::new(chance, (&often, even), &samples, slice_ends);
         let mut cabac = Cabac::new(&samples);
         cabac.pen = Some(pen.clone());
         tree::slice(
             (&sequence, &settings),
-            (own, from, dependent),
+            (own, from, dependent, None),
             cabac,
-            (&mut map, &mut planes, &mut numbers),
-            &mut carried,
+            (&mut map, &mut works),
+            (&mut carried, &old, &AtomicBool::new(false)),
         )
         .ok()?;
         let pen = pen.borrow();
@@ -651,7 +666,7 @@ fn stream(seed: u64, tools: Tools) -> Option<(Vec<u8>, String)> {
         whole.extend(data);
         unit(19, &whole, &mut out);
         slices += 1;
-        while after < count && map.square(stored(&map, after)).slice.is_some() {
+        while after < count && map.slice(stored(&map, after)).is_some() {
             after += 1;
         }
     }
@@ -684,8 +699,13 @@ fn written(ours: &Picture) -> Vec<u8> {
         format!("{} {} {} {layout}\n", ours.width, ours.height, format.depth).into_bytes();
     for (number, plane) in ours.planes.iter().enumerate() {
         let depth = if number == 0 { format.depth } else { format.colour_depth };
-        for v in &plane.samples {
-            all.extend(&v.to_le_bytes()[..if depth > 8 { 2 } else { 1 }]);
+        match &plane.samples {
+            Samples::Narrow(own) => all.extend(own),
+            Samples::Wide(own) => {
+                for v in own {
+                    all.extend(&v.to_le_bytes()[..if depth > 8 { 2 } else { 1 }]);
+                }
+            }
         }
     }
     all

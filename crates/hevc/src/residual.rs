@@ -3,15 +3,9 @@
 use crate::cabac::{self, Cabac};
 use crate::predict::{ACROSS, DOWN};
 use crate::sets::EVEN;
-use crate::transform::{Block, MOST, transform};
 use crate::tree::Tree;
-use crate::{Error, at, many, size};
-
-/// Room for one square, and for what light was off by.
-pub(crate) struct Numbers {
-    pub(crate) block: Vec<i32>,
-    light: Vec<i32>,
-}
+use crate::works::Rest;
+use crate::{at, size};
 
 /// A square, and what is known of it.
 #[derive(Clone, Copy)]
@@ -20,7 +14,17 @@ pub(crate) struct What {
     pub(crate) log2: u32,
     pub(crate) mode: u8,
     pub(crate) exact: bool,
+    /// It is of a block made of other pictures.
+    pub(crate) made: bool,
     pub(crate) step: u32,
+}
+
+/// What was read of a square: its numbers are with those of the picture.
+pub(crate) struct Told {
+    pub(crate) rest: Rest,
+    pub(crate) differences: Option<bool>,
+    pub(crate) far: (u8, u8),
+    pub(crate) count: u16,
 }
 
 /// Places in a square of eight, or of four or two in it, along rising lines (§6.5.3).
@@ -78,28 +82,6 @@ impl Order {
             }
             Self::Rows => (least, by(log2)),
             Self::Columns => (by(log2), least),
-        }
-    }
-}
-
-impl Numbers {
-    pub(crate) fn new() -> Result<Self, Error> {
-        Ok(Self { block: many(MOST, 0)?, light: many(MOST, 0)? })
-    }
-
-    /// Keeps how light was off, for colours.
-    pub(crate) fn keep(&mut self, there: bool, count: usize) {
-        for (slot, &own) in self.light.iter_mut().zip(&self.block).take(count) {
-            *slot = if there { own } else { 0 };
-        }
-    }
-
-    /// §8.6.6.
-    pub(crate) fn add_light(&mut self, there: bool, count: usize, scale: i32, depths: (u8, u8)) {
-        for (slot, &light) in self.block.iter_mut().zip(&self.light).take(count) {
-            let light = light.wrapping_shl(depths.1.into()).wrapping_shr(depths.0.into());
-            let own = if there { *slot } else { 0 };
-            *slot = own.wrapping_add(scale.wrapping_mul(light).wrapping_shr(3));
         }
     }
 }
@@ -175,8 +157,8 @@ fn whole(cabac: &mut Cabac<'_>, v: u32) -> u32 {
 }
 
 impl Tree<'_> {
-    /// Reads one square, and makes it what is to be added to what was predicted.
-    pub(crate) fn residual(&mut self, what: What) -> Result<(), &'static str> {
+    /// Reads one square.
+    pub(crate) fn residual(&mut self, what: What) -> Result<Told, &'static str> {
         let (range, format) = (self.sequence.range, self.sequence.format);
         let side = size(1u32.wrapping_shl(what.log2));
         let depth = if what.number == 0 { format.depth } else { format.colour_depth };
@@ -184,65 +166,54 @@ impl Tree<'_> {
             && !what.exact
             && what.log2 <= self.settings.largest_skip
             && self.cabac.yes(cabac::SKIP.wrapping_add(usize::from(what.number > 0)));
-        let Some(block) = self.numbers.block.first_chunk_mut::<MOST>() else { return Ok(()) };
-        block.iter_mut().take(side.wrapping_mul(side)).for_each(|slot| *slot = 0);
+        let bare = skipped || what.exact;
+        let colour = usize::from(what.number > 0);
+        // Each sample says how it differs from the one before it: above it, or at its left.
+        let differences = if what.made {
+            let said = range.said_differences
+                && bare
+                && self.cabac.yes(cabac::SAID_DIFFERENCES.wrapping_add(colour));
+            said.then(|| self.cabac.yes(cabac::SAID_DOWN.wrapping_add(colour)))
+        } else {
+            let along = what.mode == ACROSS || what.mode == DOWN;
+            (range.differences && bare && along).then_some(what.mode == DOWN)
+        };
         let list = self.settings.scaling.as_ref().filter(|_| self.sequence.scaling.is_some());
         let list = list.or(self.sequence.scaling.as_ref()).filter(|_| !(skipped && side > 4));
+        // (Those of blocks made of others come after the first three.)
+        let which = what.number.wrapping_add(if what.made { 3 } else { 0 });
         let power = what.step.checked_div(6).unwrap_or(0);
         let own = at(&STEPS, size(what.step.checked_rem(6).unwrap_or(0)));
         let steps = Steps {
-            list: list.map(|own| own.of(size(what.log2.wrapping_sub(2)), what.number)),
+            list: list.map(|own| own.of(size(what.log2.wrapping_sub(2)), which)),
             scale: i64::from(own).wrapping_shl(power),
             shift: u32::from(depth).wrapping_add(what.log2).wrapping_sub(5),
             by: what.log2.saturating_sub(3),
         };
-        let differences = range.differences
-            && (skipped || what.exact)
-            && (what.mode == ACROSS || what.mode == DOWN);
         let ways = Ways {
             skipped,
-            hidden: self.settings.signs_hidden && !what.exact && !differences,
-            skip_codes: range.skip_codes && (skipped || what.exact),
+            hidden: self.settings.signs_hidden && !what.exact && differences.is_none(),
+            skip_codes: range.skip_codes && bare,
             sizes_kept: range.sizes_kept,
             whole: !format.halved.0 && !format.grey,
         };
-        let far = numbers(&mut self.cabac, block, what, ways, |v, place| {
+        if !self.works.make_room() {
+            return Err("more than there is memory for");
+        }
+        let into = &mut self.works.numbers;
+        let before = into.len();
+        let far = numbers(&mut self.cabac, into, what, ways, |v, place| {
             if what.exact { v } else { steps.of(v, place, what.log2) }
         })?;
-        let shift = 20u32.wrapping_sub(depth.into());
-        if what.exact || skipped {
-            if let Some(all) = block.get_mut(..16).filter(|_| range.rotate && side == 4) {
-                all.reverse();
-            }
-            if skipped {
-                let half = 1i32.wrapping_shl(shift.wrapping_sub(1));
-                let up = what.log2.wrapping_add(5);
-                for slot in block.iter_mut().take(side.wrapping_mul(side)) {
-                    *slot = slot.wrapping_shl(up).wrapping_add(half).wrapping_shr(shift);
-                }
-            }
-            if differences {
-                add_up(block, side, what.mode == DOWN);
-            }
-            return Ok(());
-        }
-        transform(block, side, far, shift, what.number == 0 && side == 4);
-        Ok(())
-    }
-}
-
-/// Each sample says how it differs from the one before it (§8.6.5).
-fn add_up(block: &mut Block, side: usize, down: bool) {
-    let apart = if down { side } else { 1 };
-    for i in 0..side.wrapping_mul(side) {
-        let first = if down { i < side } else { i.checked_rem(side) == Some(0) };
-        if first {
-            continue;
-        }
-        let before = at(block, i.wrapping_sub(apart));
-        if let Some(slot) = block.get_mut(i) {
-            *slot = slot.wrapping_add(before);
-        }
+        let count = into.len().wrapping_sub(before);
+        let rest = if what.exact {
+            Rest::Exact
+        } else if skipped {
+            Rest::Steps
+        } else {
+            Rest::Waves
+        };
+        Ok(Told { rest, differences, far, count: u16::try_from(count).unwrap_or(0) })
     }
 }
 
@@ -261,11 +232,11 @@ struct Ways {
 /// Reads the numbers of a square; how far across and down the last ones are.
 fn numbers(
     cabac: &mut Cabac<'_>,
-    block: &mut Block,
+    into: &mut Vec<(u16, i16)>,
     what: What,
     ways: Ways,
     step: impl Fn(i32, (u32, u32)) -> i32,
-) -> Result<(usize, usize), &'static str> {
+) -> Result<(u8, u8), &'static str> {
     let log2 = what.log2;
     let straight = log2 == 2 || log2 == 3 && (what.number == 0 || ways.whole);
     let order = match what.mode {
@@ -286,7 +257,7 @@ fn numbers(
     let (last_part, last_place) = (find(parts, (x / 4, y / 4)), find(2, (x & 3, y & 3)));
     // Parts with something in them, with a row and a column more.
     let mut there = [[false; 9]; 9];
-    let mut far = (0, 0);
+    let mut far = (0u8, 0u8);
     let mut above = 1u32;
     for part in (0..=last_part).rev() {
         let (part_x, part_y) = order.place(parts, part);
@@ -313,16 +284,15 @@ fn numbers(
         if count == 0 {
             continue;
         }
-        far.0 = far.0.max(col.wrapping_mul(4).wrapping_add(3));
-        far.1 = far.1.max(row.wrapping_mul(4).wrapping_add(3));
+        let end = |own: u32| u8::try_from(own.wrapping_mul(4).wrapping_add(3)).unwrap_or(0);
+        far = (far.0.max(end(part_x)), far.1.max(end(part_y)));
         let values = sizes(cabac, (&list, count), (what, ways), part == 0, &mut above)?;
         for (&place, &v) in list.iter().zip(&values).take(count) {
             let (x, y) = order.place(2, place.into());
             let (x, y) =
                 (part_x.wrapping_mul(4).wrapping_add(x), part_y.wrapping_mul(4).wrapping_add(y));
-            if let Some(slot) = block.get_mut(size(y.wrapping_shl(log2).wrapping_add(x))) {
-                *slot = step(v, (x, y));
-            }
+            let place = u16::try_from(y.wrapping_shl(log2).wrapping_add(x)).unwrap_or(0);
+            into.push((place, i16::try_from(step(v, (x, y))).unwrap_or(0)));
         }
     }
     Ok(far)

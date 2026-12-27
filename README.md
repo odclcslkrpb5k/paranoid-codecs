@@ -23,7 +23,7 @@ Each crate's folder has a README describing the crate and justifying the decisio
   change), with bounded output and partial results kept (from Mainsheet, generalised).
 - **[`paranoid-brotli`](crates/brotli/README.md)**: Brotli (RFC 7932), with bounded output, metered work and partial
   results kept; compared with `google/brotli` (from Mainsheet).
-- **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (IVF, MPEG streams, H.264 too,
+- **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (IVF, MPEG streams, H.264 and HEVC too,
   MP4 and MOV). It asks for the bytes it wants and reads nothing itself, and can be asked before it is done.
 - **[`paranoid-aac`](crates/aac/README.md)**: AAC sound of films, broadcasts and music, with HE-AAC of both kinds: streams in any pieces, or
   frames that a film's file has cut; samples out.
@@ -56,7 +56,7 @@ Each crate's folder has a README describing the crate and justifying the decisio
 - **[`paranoid-heif`](crates/heif/README.md)**: what AVIF and HEIC have in common; not for use by itself.
 - **[`paranoid-av1`](crates/av1/README.md)**: AV1 frames: the pictures and films of AVIF.
 - **[`paranoid-heic`](crates/heic/README.md)**: HEIC, as phones make it: pictures of HEVC frames, with colours, alpha, grids and turns.
-- **[`paranoid-hevc`](crates/hevc/README.md)**: HEVC pictures: those of HEIC. (Patents: see there.)
+- **[`paranoid-hevc`](crates/hevc/README.md)**: HEVC video, any picture of a film in any order, and the pictures of HEIC. (Patents: see there.)
 - **[`paranoid-dds`](crates/dds/README.md)**: DirectDraw surfaces (DDS): BC1 to BC7 and all plain kinds, in any of the sizes a file has.
 - **[`paranoid-exr`](crates/exr/README.md)**: OpenEXR pictures (EXR), as light or as pictures to show.
 - **[`paranoid-hdr`](crates/hdr/README.md)**: Radiance pictures (HDR, RGBE), as light or as pictures to show.

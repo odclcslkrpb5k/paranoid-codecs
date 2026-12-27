@@ -13,7 +13,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
-use x265::{Asked, Drawn, stream};
+use x265::{Asked, Drawn, stream, wide};
 
 fn program() -> &'static Path {
     static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
@@ -64,7 +64,7 @@ fn written(ours: &Picture, all: &mut Vec<u8>) {
     };
     all.extend(format!("{} {} {} {layout}\n", ours.width, ours.height, format.depth).as_bytes());
     for plane in &ours.planes {
-        for v in &plane.samples {
+        for v in wide(plane) {
             all.extend(&v.to_le_bytes()[..if format.depth > 8 { 2 } else { 1 }]);
         }
     }

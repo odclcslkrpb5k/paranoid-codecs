@@ -82,6 +82,11 @@
 # Reviewed 2026-12-27, H.264 in paranoid-film: the nine new sites are the growing of a Vec by push or extend, each after a try_reserve for as much.
 # Reviewed 2026-12-27, h264: samples, frames, parameters, slices, lists, sets, sources, borders and strips are pushed after a try_reserve for one
 #   or all of them; the coefficients of a macroblock after one for the most it can have (3 times 256); a unit's bytes after one for its length.
+# Reviewed 2026-12-27, films in hevc, and film with hevc: samples, pictures, settings, lists, works, pieces, borders and strips are pushed after a
+#   try_reserve for one or all of them; numbers and stored samples after one for the most that a square can have. OnceLock is new here (the
+#   vectors of a row, once they are read): it is set once by a function that cannot fail, and when it is dropped std checks that its state is
+#   one of its own, which only std writes: that is panic_fmt through drop_glue, retain and filter. The rest is the threads of std, as in
+#   every crate that has them. Found and eliminated on the way: the overflow check of a range without end.
 # Reviewed 2026-12-27, film with h264: the lines are those of film without it, and of its reader of H.264, each after a try_reserve.
 # Reviewed 2026-12-27, opus: streams and places are pushed after a try_reserve_exact for all of them. Channels are sorted by their places, whose
 #   order is derived, and so total. Eliminated on the way: two rotations, a clamp, two enumerates and three chunks of a size computed.
@@ -289,6 +294,42 @@ paranoid-film features=h264: <paranoid_film::packets::Walk>::list::<paranoid_fil
 paranoid-film features=h264: <paranoid_film::packets::Walk>::programs -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::tables::Runs>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::tables::Sizes>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <*mut [paranoid_film::packed::Line]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
+paranoid-film features=hevc: <*mut [paranoid_reel::Held<paranoid_hevc::frame::Frame>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
+paranoid-film features=hevc: <alloc::raw_vec::RawVec<paranoid_film::mp4::Own>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-film features=hevc: <alloc::raw_vec::RawVec<paranoid_film::packets::Stream>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-film features=hevc: <paranoid_film::Film>::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=hevc: <paranoid_film::Track as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
+paranoid-film features=hevc: <paranoid_film::coded::Units>::bytes::<<paranoid_film::packed::Seeker>::read_all<<paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes::{closure#1}>::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::mp4::Own>::run -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packed::Line>::found -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packed::Line>::settle -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packed::Line>::show -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packed::One as paranoid_film::packets::Taker>::bytes -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=hevc: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-film features=hevc: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::wants -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::wants -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::wants -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-film features=hevc: <paranoid_film::packed::Packed>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=hevc: <paranoid_film::packed::Packed>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packed::Packed>::again -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packed::Packed>::again -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-film features=hevc: <paranoid_film::packed::Packed>::find -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packed::Packed>::finish -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-film features=hevc: <paranoid_film::packed::Packed>::tell -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::append)
+paranoid-film features=hevc: <paranoid_film::packed::Seeker>::read_all::<<paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes::{closure#1}> -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-film features=hevc: <paranoid_film::packed::Seeker>::read_all::<<paranoid_film::packed::Packed>::finish::{closure#0}> -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-film features=hevc: <paranoid_film::packets::Sent>::body -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=hevc: <paranoid_film::packets::Walk>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packets::Walk>::list::<paranoid_film::near::Probe> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=hevc: <paranoid_film::packets::Walk>::list::<paranoid_film::near::Probe> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::One> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=hevc: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::One> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::Packed> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=hevc: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::Packed> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::packets::Walk>::programs -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::tables::Runs>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::tables::Sizes>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::mp4::Own>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::packets::Stream>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::pictures::Own>>::grow_one -> alloc::raw_vec::handle_error
@@ -551,12 +592,108 @@ paranoid-heif: <paranoid_heif::derived::Canvas>::new -> alloc::raw_vec::handle_e
 paranoid-heif: <paranoid_heif::file::File>::data -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-heif: paranoid_heif::derived::parts -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-heif: paranoid_heif::make::blank -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: <*mut [paranoid_reel::Held<paranoid_hevc::frame::Frame>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
+paranoid-hevc features=threads: <<std::sync::once::Once>::call_once_force<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::initialize<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::get_or_init<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::try_insert::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} as core::ops::function::FnOnce<(&std::sync::once::OnceState,)>>::call_once::{shim:vtable#0} -> core::option::unwrap_failed
+paranoid-hevc features=threads: <alloc::raw_vec::RawVec<(paranoid_hevc::sets::Sequence, alloc::vec::Vec<u8>)>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-hevc features=threads: <alloc::raw_vec::RawVec<(paranoid_hevc::sets::Settings, alloc::vec::Vec<u8>)>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-hevc features=threads: <alloc::raw_vec::RawVec<paranoid_hevc::slice::Slice>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-hevc features=threads: <alloc::raw_vec::RawVec<paranoid_hevc::works::Work>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-hevc features=threads: <paranoid_hevc::Part>::cut::<u16> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-hevc features=threads: <paranoid_hevc::Part>::cut::<u8> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-hevc features=threads: <paranoid_hevc::frame::Olds>::new -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc features=threads: <paranoid_hevc::grid::Grid>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: <paranoid_hevc::grid::Map>::begin_lists -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: <paranoid_hevc::heads::Heads>::again -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc features=threads: <paranoid_hevc::picture::Making>::slice -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: <paranoid_hevc::rows::Lane<u16>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: <paranoid_hevc::rows::Lane<u8>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: <paranoid_hevc::run::Kinds>::listed -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-hevc features=threads: <paranoid_hevc::run::Run>::drop_spare -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc features=threads: <paranoid_hevc::run::Run>::make -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc features=threads: <paranoid_hevc::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: <paranoid_hevc::run::Run>::slice -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: <paranoid_hevc::tree::Tree>::stored -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: <paranoid_reel::Reel<paranoid_hevc::frame::Frame>>::forget -> core::panicking::panic_fmt (through <alloc::vec::Vec>::retain)
+paranoid-hevc features=threads: <paranoid_reel::Reel<paranoid_hevc::frame::Frame>>::make_room::<paranoid_hevc::run::Known> -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc features=threads: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::initialize<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::get_or_init<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::try_insert::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} -> core::option::unwrap_failed
+paranoid-hevc features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_hevc::parallel::run<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-hevc features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_hevc::parallel::run<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-hevc features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_hevc::parallel::run<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-hevc features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_hevc::parallel::run<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-hevc features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_hevc::parallel::run<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-hevc features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_hevc::parallel::run<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-hevc features=threads: paranoid_hevc::bits::plain -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: paranoid_hevc::decode_metered -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc features=threads: paranoid_hevc::grid::bounds -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u16>, paranoid_hevc::rows::make<u16>::{closure#3}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-hevc features=threads: paranoid_hevc::parallel::run::<paranoid_hevc::make::Maker<u8>, paranoid_hevc::rows::make<u8>::{closure#3}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-hevc features=threads: paranoid_hevc::picture::make -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: paranoid_hevc::picture::make -> core::panicking::panic_fmt (through <core::option::Option>::filter)
+paranoid-hevc features=threads: paranoid_hevc::picture::make -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc features=threads: paranoid_hevc::residual::numbers::<<paranoid_hevc::tree::Tree>::residual::{closure#4}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: paranoid_hevc::rows::make::<u16> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: paranoid_hevc::rows::make::<u8> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: paranoid_hevc::run::use_all -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: paranoid_hevc::sets::sets -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc features=threads: paranoid_hevc::shown -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: <*mut [paranoid_reel::Held<paranoid_hevc::frame::Frame>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
+paranoid-hevc: <<std::sync::once::Once>::call_once_force<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::initialize<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::get_or_init<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::try_insert::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} as core::ops::function::FnOnce<(&std::sync::once::OnceState,)>>::call_once::{shim:vtable#0} -> core::option::unwrap_failed
+paranoid-hevc: <alloc::raw_vec::RawVec<(paranoid_hevc::sets::Sequence, alloc::vec::Vec<u8>)>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-hevc: <alloc::raw_vec::RawVec<(paranoid_hevc::sets::Settings, alloc::vec::Vec<u8>)>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-hevc: <alloc::raw_vec::RawVec<paranoid_hevc::slice::Slice>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-hevc: <alloc::raw_vec::RawVec<paranoid_hevc::works::Work>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-hevc: <paranoid_hevc::Part>::cut::<u16> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-hevc: <paranoid_hevc::Part>::cut::<u8> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-hevc: <paranoid_hevc::frame::Olds>::new -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-hevc: <paranoid_hevc::grid::Grid>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: <paranoid_hevc::grid::Map>::begin_lists -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: <paranoid_hevc::heads::Heads>::again -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc: <paranoid_hevc::picture::Making>::slice -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: <paranoid_hevc::rows::Lane<u16>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: <paranoid_hevc::rows::Lane<u8>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: <paranoid_hevc::run::Kinds>::listed -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-hevc: <paranoid_hevc::run::Run>::drop_spare -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc: <paranoid_hevc::run::Run>::make -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc: <paranoid_hevc::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: <paranoid_hevc::run::Run>::slice -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: <paranoid_hevc::tree::Tree>::stored -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: <paranoid_reel::Reel<paranoid_hevc::frame::Frame>>::forget -> core::panicking::panic_fmt (through <alloc::vec::Vec>::retain)
+paranoid-hevc: <paranoid_reel::Reel<paranoid_hevc::frame::Frame>>::make_room::<paranoid_hevc::run::Known> -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::initialize<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::get_or_init<<std::sync::once_lock::OnceLock<alloc::vec::Vec<[core::option::Option<paranoid_hevc::vectors::Old>; 2]>>>::try_insert::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} -> core::option::unwrap_failed
 paranoid-hevc: paranoid_hevc::bits::plain -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-hevc: paranoid_hevc::cut -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
-paranoid-hevc: paranoid_hevc::decode_metered -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: paranoid_hevc::decode_metered -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-hevc: paranoid_hevc::grid::bounds -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: paranoid_hevc::picture::make -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: paranoid_hevc::picture::make -> core::panicking::panic_fmt (through <core::option::Option>::filter)
+paranoid-hevc: paranoid_hevc::picture::make -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-hevc: paranoid_hevc::residual::numbers::<<paranoid_hevc::tree::Tree>::residual::{closure#4}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: paranoid_hevc::rows::make::<u16> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: paranoid_hevc::rows::make::<u8> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: paranoid_hevc::run::use_all -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-hevc: paranoid_hevc::sets::sets -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-hevc: paranoid_hevc::shown -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-ico: paranoid_ico::decode_metered -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-ico: paranoid_ico::list -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-inflate: <paranoid_inflate::Output>::grow_to -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)

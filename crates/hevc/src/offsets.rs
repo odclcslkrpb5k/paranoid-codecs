@@ -1,7 +1,11 @@
 //! Offsets that are added to some samples of a square (§8.7.3).
 
+use crate::frame::Sample;
 use crate::grid::{Map, Offsets};
-use crate::{Error, Plane, at, many, size};
+use crate::make::{ABOVE, Plane, Whole};
+use crate::rows::LATE;
+use crate::{at, size};
+use std::ops::Range;
 
 /// What is next to a sample along each of four lines: across, down, and aslant (Table 8-13).
 const LINES: [(i8, i8); 4] = [(1, 0), (0, 1), (1, 1), (-1, 1)];
@@ -10,147 +14,194 @@ const LINES: [(i8, i8); 4] = [(1, 0), (0, 1), (1, 1), (-1, 1)];
 /// larger than smaller (8-411, 8-412).
 const WHICH: [i16; 4] = [-2, -1, 1, 2];
 
-/// Adds offsets to all of a picture.
-pub(crate) fn add(
-    map: &Map,
-    planes: &mut [Plane; 3],
-    depths: (u8, u8),
-    halved: (bool, bool),
-) -> Result<(), Error> {
-    for (number, plane) in
-        (0..3usize).zip(planes.iter_mut()).filter(|(_, own)| !own.samples.is_empty())
-    {
-        let some = |own: &crate::grid::Square| !matches!(at(&own.offsets, number), Offsets::None);
-        if !map.squares.iter().any(some) {
-            continue;
-        }
-        let mut old = many(0, 0u16)?;
-        old.try_reserve_exact(plane.samples.len()).map_err(|_e| Error::OutOfMemory)?;
-        old.extend_from_slice(&plane.samples);
-        let halved = if number > 0 { halved } else { (false, false) };
-        let depth = if number > 0 { depths.1 } else { depths.0 };
-        for (square, which) in map.squares.iter().zip(0..map.grid.count()) {
-            one(map, which, at(&square.offsets, number), (plane, &old), halved, depth);
-        }
-    }
-    Ok(())
-}
-
-fn one(
-    map: &Map,
-    which: u32,
-    offsets: Offsets,
-    (plane, old): (&mut Plane, &[u16]),
-    halved: (bool, bool),
-    depth: u8,
+/// Writes a row of the largest squares to a frame, with offsets: all but its last lines, and those of the row above that were left.
+pub(crate) fn write<T: Sample>(
+    whole: &Whole<'_>,
+    planes: &[Plane<T>; 3],
+    row: u32,
+    bands: [&mut [T]; 3],
 ) {
-    let across = map.grid.across.max(1);
-    let (col, row) =
-        (which.checked_rem(across).unwrap_or(0), which.checked_div(across).unwrap_or(0));
-    let (sub_x, sub_y) = (u32::from(halved.0), u32::from(halved.1));
-    let ends = |v: u32, sub: u32, all: u32| {
-        let side = map.grid.side.wrapping_sub(sub);
-        let all = all.wrapping_mul(4).wrapping_shr(sub);
-        let from = v.wrapping_shl(side);
-        (from, from.wrapping_add(1u32.wrapping_shl(side)).min(all), all)
-    };
-    let (left, right, wide) = ends(col, sub_x, map.wide);
-    let (top, bottom, high) = ends(row, sub_y, map.high);
-    let most = i16::MAX.wrapping_shr(15u32.wrapping_sub(depth.into()));
-    let count = size(right.wrapping_sub(left));
-    match offsets {
-        Offsets::None => return,
-        Offsets::Levels(first, list) => {
-            let shift = u32::from(depth).wrapping_sub(5);
-            let first = i16::from(first);
-            for y in top..bottom {
-                for slot in plane.row(size(left), size(y), count) {
-                    let v = slot.cast_signed();
-                    // (Of 32 levels, after the last of which comes the first again.)
-                    let level = v.wrapping_shr(shift).wrapping_sub(first) & 31;
-                    *slot = plus(v, picked(level, [0, 1, 2, 3], list), most);
-                }
+    let grid = &whole.map.grid;
+    for (number, (band, plane)) in (0..whole.shape.count()).zip(bands.into_iter().zip(planes)) {
+        let (wide, high) = whole.shape.plane(number);
+        let halved = whole.shape.format.shifts(number).1;
+        let tall = size(1u32.wrapping_shl(grid.side).wrapping_shr(halved));
+        let top = size(row).wrapping_mul(tall);
+        let first = if row == 0 { 0 } else { top.saturating_sub(LATE) };
+        let count = band.len().checked_div(wide).unwrap_or(0);
+        let own = plane.samples.chunks(plane.stride.max(1));
+        let skip = ABOVE.wrapping_add(first).wrapping_sub(top);
+        for (to, from) in band.chunks_mut(wide.max(1)).zip(own.skip(skip)) {
+            if let Some(from) = from.get(..to.len()) {
+                to.copy_from_slice(from);
             }
         }
-        Offsets::Lines(line, list) => {
-            let there = around(map, which);
-            let (by_x, by_y) = at(&LINES, usize::from(line));
-            for y in top..bottom {
-                let edge_y = side((top, bottom), y, by_y);
-                // Whether samples there are looked at; and there are any.
-                let open = |x: u32| {
-                    let edge_x = side((left, right), x, by_x);
-                    let is_open = |x: u32, by: (i8, i8), edge: (i32, i32)| {
-                        let i = edge.1.wrapping_mul(3).wrapping_add(edge.0).wrapping_add(4);
-                        // (Before the first is far after the last.)
-                        x.wrapping_add_signed(by.0.into()) < wide
-                            && y.wrapping_add_signed(by.1.into()) < high
-                            && at(&there, usize::try_from(i).unwrap_or(4))
-                    };
-                    is_open(x, (by_x, by_y), (edge_x.1, edge_y.1))
-                        && is_open(
-                            x,
-                            (by_x.wrapping_neg(), by_y.wrapping_neg()),
-                            (edge_x.0, edge_y.0),
-                        )
-                };
-                // All between the first and the last are alike.
-                let end = right.wrapping_sub(1);
-                let mut from = left;
-                let mut to = right;
-                if !open(left) {
-                    from = left.wrapping_add(1);
-                }
-                if end > left && !open(end) {
-                    to = end;
-                }
-                if end > left.wrapping_add(1) && !open(left.wrapping_add(1)) {
-                    // (Only the ends, if they are.)
-                    for x in [left, end] {
-                        if (from..to).contains(&x) {
-                            along(plane, old, (x, y, 1), (by_x, by_y), (list, most));
-                        }
-                    }
-                    continue;
-                }
-                let count = size(to.saturating_sub(from));
-                along(plane, old, (from, y, count), (by_x, by_y), (list, most));
+        let end = first.wrapping_add(count);
+        let all = Area { wide, high, top, first };
+        for col in 0..grid.across {
+            let below = row.wrapping_mul(grid.across).wrapping_add(col);
+            if row > 0 {
+                let above = below.wrapping_sub(grid.across);
+                one(whole, (above, number), all, first..top.min(end), (band, plane));
             }
+            one(whole, (below, number), all, top..end, (band, plane));
         }
-    }
-    if map.some_kept {
-        keep(map, (left..right, top..bottom), (plane, old), (sub_x, sub_y));
     }
 }
 
-/// Samples of a row that all have both neighbours along a line, as far as `by`: each is offset by how it differs from the two.
-fn along(
-    plane: &mut Plane,
-    old: &[u16],
-    (x, y, count): (u32, u32, usize),
-    (by_x, by_y): (i8, i8),
+/// A plane, and what of it is at hand.
+#[derive(Clone, Copy)]
+struct Area {
+    wide: usize,
+    high: usize,
+    /// The first line of the row that is made, and the first that is written.
+    top: usize,
+    first: usize,
+}
+
+/// Adds the offsets of a square to so many lines of it.
+fn one<T: Sample>(
+    whole: &Whole<'_>,
+    (which, number): (u32, usize),
+    all: Area,
+    lines: Range<usize>,
+    (band, plane): (&mut [T], &Plane<T>),
+) {
+    let map = whole.map;
+    let grid = &map.grid;
+    let offsets =
+        map.squares.get(size(which)).map_or(Offsets::None, |own| at(&own.offsets, number));
+    if matches!(offsets, Offsets::None) {
+        return;
+    }
+    let depth = u32::from(whole.shape.depth(number));
+    let (sub_x, sub_y) = whole.shape.format.shifts(number);
+    let side = |sub: u32| size(1u32.wrapping_shl(grid.side).wrapping_shr(sub));
+    let col = size(which.checked_rem(grid.across).unwrap_or(0));
+    let row = size(which.checked_div(grid.across).unwrap_or(0));
+    let left = col.wrapping_mul(side(sub_x));
+    let right = left.wrapping_add(side(sub_x)).min(all.wide);
+    let top = row.wrapping_mul(side(sub_y));
+    let bottom = top.wrapping_add(side(sub_y)).min(all.high);
+    let most = i16::MAX.wrapping_shr(15u32.wrapping_sub(depth));
+    let count = right.wrapping_sub(left);
+    let local = |y: usize| y.wrapping_add(ABOVE).wrapping_sub(all.top);
+    let there = around(map, which);
+    // Which samples of a line are looked at: of all between the first and the last line the same.
+    let mut known: Option<[Range<usize>; 3]> = None;
+    for y in lines {
+        let from = y.wrapping_sub(all.first).wrapping_mul(all.wide);
+        let to = band.get_mut(from..from.wrapping_add(all.wide)).unwrap_or_default();
+        match offsets {
+            Offsets::None => return,
+            Offsets::Levels(first, list) => {
+                let first = i16::from(first);
+                let own = plane.line(left, local(y), count);
+                let to = to.get_mut(left..right).unwrap_or_default();
+                for (to, own) in to.iter_mut().zip(own) {
+                    let v = own.wide();
+                    // (Of 32 levels, after the last of which comes the first again.)
+                    let level = v.wrapping_shr(depth.wrapping_sub(5)).wrapping_sub(first) & 31;
+                    let by = picked(level, [0, 1, 2, 3], list);
+                    *to = T::near_short(v.wrapping_add(by), most);
+                }
+            }
+            Offsets::Lines(line, list) => {
+                let (by_x, by_y) = at(&LINES, usize::from(line));
+                // Before the first row or after the last of the square, or in it: for what is before a sample, and what is after it.
+                let past = |v: usize, by: i8, from: usize, to: usize| {
+                    let v = v.wrapping_add_signed(by.into());
+                    // (Before the first is far after the last.)
+                    if v == from.wrapping_sub(1) {
+                        0
+                    } else {
+                        1usize.wrapping_add(usize::from(v >= to))
+                    }
+                };
+                let inside = |v: usize, by: i8, all: usize| v.wrapping_add_signed(by.into()) < all;
+                let open = |x: usize| {
+                    [(by_x, by_y), (by_x.wrapping_neg(), by_y.wrapping_neg())].iter().all(
+                        |&(by_x, by_y)| {
+                            let which = past(y, by_y, top, bottom)
+                                .wrapping_mul(3)
+                                .wrapping_add(past(x, by_x, left, right));
+                            inside(x, by_x, all.wide)
+                                && inside(y, by_y, all.high)
+                                && at(&there, which)
+                        },
+                    )
+                };
+                if y == top || y.wrapping_add(1) >= bottom || known.is_none() {
+                    known = Some(spans((left, right), &open));
+                }
+                let parts = known.clone().unwrap_or_default();
+                if y == top {
+                    known = None;
+                }
+                for part in parts {
+                    let own = |by_x: i8, by_y: i8| {
+                        let x = part.start.wrapping_add_signed(by_x.into());
+                        plane.line(x, local(y).wrapping_add_signed(by_y.into()), part.len())
+                    };
+                    let next = own(by_x, by_y);
+                    let before = own(by_x.wrapping_neg(), by_y.wrapping_neg());
+                    let now = own(0, 0);
+                    let to = to.get_mut(part.clone()).unwrap_or_default();
+                    along(to, now, (next, before), (list, most));
+                }
+            }
+        }
+        if map.some_kept {
+            let own = plane.line(left, local(y), count);
+            let to = to.get_mut(left..right).unwrap_or_default();
+            for (x, (to, own)) in (left..right).zip(to.iter_mut().zip(own)) {
+                let light = |v: usize, by: u32| u32::try_from(v.wrapping_shl(by)).unwrap_or(0);
+                if map.cell(light(x, sub_x), light(y, sub_y)).kept {
+                    *to = *own;
+                }
+            }
+        }
+    }
+}
+
+/// Which samples from the first to the last have both neighbours, as `open` says.
+fn spans((left, right): (usize, usize), open: &impl Fn(usize) -> bool) -> [Range<usize>; 3] {
+    // All between the first and the last are alike.
+    let end = right.wrapping_sub(1);
+    let middle = left.wrapping_add(1);
+    let is_open = end <= middle || open(middle);
+    let mut parts = [0..0, 0..0, 0..0];
+    if open(left) {
+        parts[0] = left..middle;
+    }
+    if is_open {
+        parts[1] = middle..end;
+    }
+    if end > left && open(end) {
+        parts[2] = end..right;
+    }
+    if is_open && !parts[0].is_empty() {
+        (parts[1].start, parts[0]) = (left, 0..0);
+    }
+    if is_open && !parts[2].is_empty() {
+        (parts[1].end, parts[2]) = (right, 0..0);
+    }
+    parts
+}
+
+/// Samples of a row that all have both neighbours along a line: each is offset by how it differs from the two.
+fn along<T: Sample>(
+    to: &mut [T],
+    own: &[T],
+    (after, before): (&[T], &[T]),
     (list, most): ([i16; 4], i16),
 ) {
-    let stride = plane.stride;
-    let row = |x: u32, y: u32| {
-        let from = size(y).wrapping_mul(stride).wrapping_add(size(x));
-        old.get(from..from.saturating_add(count)).unwrap_or_default()
-    };
-    let next = |by_x: i8, by_y: i8| {
-        row(x.wrapping_add_signed(by_x.into()), y.wrapping_add_signed(by_y.into()))
-    };
-    let (after, before) = (next(by_x, by_y), next(by_x.wrapping_neg(), by_y.wrapping_neg()));
-    // (Samples have 12 bits at most: they are compared, and added to, as numbers that may be less than 0.)
-    for (slot, (&after, &before)) in
-        plane.row(size(x), size(y), count).iter_mut().zip(after.iter().zip(before))
-    {
-        let v = slot.cast_signed();
-        let than = |other: u16| {
-            let other = other.cast_signed();
-            i16::from(v > other).wrapping_sub(i16::from(v < other))
-        };
-        let which = than(after).wrapping_add(than(before));
-        *slot = plus(v, picked(which, WHICH, list), most);
+    for ((slot, own), (after, before)) in to.iter_mut().zip(own).zip(after.iter().zip(before)) {
+        // (Samples have 12 bits at most: they are compared, and added to, as numbers that may be less than 0.)
+        let v = own.wide();
+        let than = |other: i16| i16::from(v > other).wrapping_sub(i16::from(v < other));
+        let which = than(after.wide()).wrapping_add(than(before.wide()));
+        *slot = T::near_short(v.wrapping_add(picked(which, WHICH, list)), most);
     }
 }
 
@@ -160,26 +211,10 @@ fn picked(which: i16, names: [i16; 4], offsets: [i16; 4]) -> i16 {
     names.iter().zip(offsets).fold(0, |all, (&name, by)| if which == name { by } else { all })
 }
 
-#[inline]
-fn plus(v: i16, by: i16, most: i16) -> u16 {
-    v.wrapping_add(by).clamp(0, most).cast_unsigned()
-}
-
-/// Whether what is before a sample, and what is after it, is in the square before this one (-1), or after it (1).
-fn side((from, to): (u32, u32), v: u32, by: i8) -> (i32, i32) {
-    let of = |by: i8| {
-        let v = v.wrapping_add_signed(by.into());
-        // (Before the first is far after the last.)
-        if v >= to.wrapping_add(1) || v < from { -1 } else { i32::from(v >= to) }
-    };
-    (of(by.wrapping_neg()), of(by))
-}
-
 /// For the nine squares round one and itself, whether samples of them are looked at.
 fn around(map: &Map, which: u32) -> [bool; 9] {
     let mut out = [true; 9];
     let grid = &map.grid;
-    let own = map.square(which);
     let (own_at, own_tile, _) = grid.place(which);
     let (col, row) =
         (which.checked_rem(grid.across).unwrap_or(0), which.checked_div(grid.across).unwrap_or(0));
@@ -192,28 +227,9 @@ fn around(map: &Map, which: u32) -> [bool; 9] {
         let other = row.wrapping_mul(grid.across).wrapping_add(col);
         let (other_at, other_tile, _) = grid.place(other);
         // Of two slices the later one says whether filters go on over the edge between them.
-        let later = if other_at < own_at { own.slice } else { map.square(other).slice };
-        let from = |which: u32| map.square(which).slice.map(|own| own.from);
+        let later = map.slice(if other_at < own_at { which } else { other });
         *slot = (own_tile == other_tile || map.across_tiles)
-            && (from(which) == from(other) || later.is_none_or(|own| own.across));
+            && (map.is_same_slice(which, other) || later.is_none_or(|own| own.across));
     }
     out
-}
-
-/// Puts samples back that are to stay as they were stored.
-fn keep(
-    map: &Map,
-    (cols, rows): (std::ops::Range<u32>, std::ops::Range<u32>),
-    (plane, old): (&mut Plane, &[u16]),
-    (sub_x, sub_y): (u32, u32),
-) {
-    let stride = plane.stride;
-    for y in rows {
-        for x in cols.clone() {
-            if map.cell(x.wrapping_shl(sub_x), y.wrapping_shl(sub_y)).kept {
-                let i = size(y).wrapping_mul(stride).wrapping_add(size(x));
-                plane.put(size(x), size(y), at(old, i));
-            }
-        }
-    }
 }

@@ -647,11 +647,13 @@ fn what_has_no_times_has_no_way() {
     assert!(read(&data, 0).0.near(0, 0).is_none());
 }
 
-/// A film of H.264, written by `FFmpeg` with these words.
-#[cfg(feature = "h264")]
-fn film_of_h264(name: &str, how: &str) -> Vec<u8> {
+/// A film of H.264 or HEVC, written by `FFmpeg` with these words.
+#[cfg(any(feature = "h264", feature = "hevc"))]
+fn film_of(codec: &str, name: &str, how: &str) -> Vec<u8> {
     let path = format!("{}/film-{}-{name}", env!("CARGO_TARGET_TMPDIR"), std::process::id());
-    let from = "-v error -y -f lavfi -i testsrc2=s=352x288:r=25:d=40 -c:v libx264 -b:v 600k";
+    let from = format!(
+        "-v error -y -f lavfi -i testsrc2=s=352x288:r=25:d=40 -c:v {codec} -preset ultrafast -b:v 600k"
+    );
     let all: Vec<_> = from.split(' ').chain(how.split(' ')).chain([path.as_str()]).collect();
     assert!(Command::new("ffmpeg").args(all).status().unwrap().success(), "{name}");
     let data = std::fs::read(&path).unwrap();
@@ -659,8 +661,7 @@ fn film_of_h264(name: &str, how: &str) -> Vec<u8> {
     data
 }
 
-/// The same of H.264: whatever of its pictures are shown before those they were stored before. What is found is what the whole
-/// index has, without what is made of a picture before the place.
+/// The same of H.264: whatever of its pictures are shown before those they were stored before.
 #[cfg(feature = "h264")]
 #[test]
 fn any_time_of_h264_is_found_without_an_index() {
@@ -670,41 +671,54 @@ fn any_time_of_h264_is_found_without_an_index() {
         ("closed.m2ts", format!("{usual}0 -f mpegts -mpegts_m2ts_mode 1")),
         ("fields.vob", format!("-flags +ildct+ilme {usual}1 -f vob")),
     ] {
-        let data = film_of_h264(name, &how);
-        let whole = read(&data, 1 << 20).0;
-        let whole = whole.film();
-        assert_eq!((whole.count(0), whole.tracks()[0].codec), (1000, *b"avc3"), "{name}");
-        let limits = Limits { range: 1 << 16, ..Limits::default() };
-        let mut first = Reader::new(data.len() as u64, limits);
-        while first.near(0, 0).is_none() {
-            let own = first.wants().unwrap();
-            first.give(&data[own.start as usize..own.end as usize]).unwrap();
-        }
-        for turn in (0..1000).step_by(37).chain([1, 2, 24, 25, 998, 999]) {
-            let time = turn * FRAME + 5;
-            let mut near = first.near(0, time).unwrap();
-            let (Shown::Sample(ours), bytes, _) = find(&mut near, &data, 0, time) else {
-                panic!("{name}, {turn}")
-            };
-            let Shown::Sample(theirs) = whole.at(0, time) else { panic!("{name}, {turn}") };
-            let film = near.film();
-            assert_eq!(film.tracks(), whole.tracks());
-            // (None is there that is shown before the first: it may be made of one that is not.)
-            let first = film.sample(0, 0).unwrap();
-            let is_led = |at| film.sample(0, at).unwrap().shown < first.shown;
-            assert!(first.begins == Some(true) && !(0..film.count(0)).any(is_led), "{name} {turn}");
-            let (one, two) = (film.sample(0, ours).unwrap(), whole.sample(0, theirs).unwrap());
-            assert_eq!(
-                (one.at, one.size, one.shown),
-                (two.at, two.size, two.shown),
-                "{name} {turn}"
-            );
-            assert_eq!(sample(film, &data, 0, ours), sample(whole, &data, 0, theirs));
-            assert!(
-                film.begin(0, ours).is_some_and(|own| film.sample(0, own).unwrap().shown <= time)
-            );
-            assert!(bytes < data.len() as u64 / 2, "{name}, {turn}: {bytes} of {}", data.len());
-        }
+        any_time_is_found(name, &film_of("libx264", name, &how), *b"avc3");
+    }
+}
+
+/// And of HEVC.
+#[cfg(feature = "hevc")]
+#[test]
+fn any_time_of_hevc_is_found_without_an_index() {
+    let usual = "-x265-params log-level=error:bframes=5:rc-lookahead=10:keyint=24:min-keyint=24:scenecut=0:b-adapt=0:open-gop=";
+    for (name, how) in [
+        ("open.ts", format!("{usual}1 -f mpegts")),
+        ("closed.m2ts", format!("{usual}0 -f mpegts -mpegts_m2ts_mode 1")),
+    ] {
+        any_time_is_found(name, &film_of("libx265", name, &how), *b"hev1");
+    }
+}
+
+/// What is found is what the whole index has, without what is made of a picture before the place.
+#[cfg(any(feature = "h264", feature = "hevc"))]
+#[expect(clippy::panic, reason = "a test: what is not found is a failure")]
+fn any_time_is_found(name: &str, data: &[u8], codec: [u8; 4]) {
+    let whole = read(data, 1 << 20).0;
+    let whole = whole.film();
+    assert_eq!((whole.count(0), whole.tracks()[0].codec), (1000, codec), "{name}");
+    let limits = Limits { range: 1 << 16, ..Limits::default() };
+    let mut first = Reader::new(data.len() as u64, limits);
+    while first.near(0, 0).is_none() {
+        let own = first.wants().unwrap();
+        first.give(&data[own.start as usize..own.end as usize]).unwrap();
+    }
+    for turn in (0..1000).step_by(37).chain([1, 2, 24, 25, 998, 999]) {
+        let time = turn * FRAME + 5;
+        let mut near = first.near(0, time).unwrap();
+        let (Shown::Sample(ours), bytes, _) = find(&mut near, data, 0, time) else {
+            panic!("{name}, {turn}")
+        };
+        let Shown::Sample(theirs) = whole.at(0, time) else { panic!("{name}, {turn}") };
+        let film = near.film();
+        assert_eq!(film.tracks(), whole.tracks());
+        // (None is there that is shown before the first: it may be made of one that is not.)
+        let first = film.sample(0, 0).unwrap();
+        let is_led = |at| film.sample(0, at).unwrap().shown < first.shown;
+        assert!(first.begins == Some(true) && !(0..film.count(0)).any(is_led), "{name} {turn}");
+        let (one, two) = (film.sample(0, ours).unwrap(), whole.sample(0, theirs).unwrap());
+        assert_eq!((one.at, one.size, one.shown), (two.at, two.size, two.shown), "{name} {turn}");
+        assert_eq!(sample(film, data, 0, ours), sample(whole, data, 0, theirs));
+        assert!(film.begin(0, ours).is_some_and(|own| film.sample(0, own).unwrap().shown <= time));
+        assert!(bytes < data.len() as u64 / 2, "{name}, {turn}: {bytes} of {}", data.len());
     }
 }
 
@@ -713,7 +727,7 @@ fn any_time_of_h264_is_found_without_an_index() {
 #[test]
 fn pictures_of_themselves_are_enough_where_nothing_else_is_told() {
     let how = "-bf 2 -x264-params keyint=25:scenecut=0:open-gop=1 -f h264";
-    let data = film_of_h264("seldom.h264", how);
+    let data = film_of("libx264", "seldom.h264", how);
     let keys = |data: &[u8]| -> Vec<usize> {
         let reader = read(data, 1 << 20).0;
         let film = reader.film();
@@ -759,7 +773,7 @@ fn a_rate_that_is_wrong_is_put_right_by_times() {
 #[cfg(feature = "h264")]
 #[test]
 fn parameters_are_within_the_limit() {
-    let data = film_of_h264("alone.h264", "-g 5 -f h264");
+    let data = film_of("libx264", "alone.h264", "-g 5 -f h264");
     let limits = Limits { index: 60_000, ..Limits::default() };
     let begins = data.windows(4).position(|own| own == [0, 0, 1, 0x67]).unwrap();
     let long = data[begins + 3..].windows(3).position(|own| own == [0, 0, 1]).unwrap();
@@ -796,13 +810,19 @@ fn probed(path: &str, which: &str, asked: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// Pictures of H.264 in a build without it: there is a track of them, which names them if the film does, and has no samples. The
+/// Pictures of H.264 or HEVC in a build without it: there is a track of them, which names them if the film does, and has no samples. The
 /// sound is all there.
 fn unread(film: &Film, name: &str) {
     let tracks: Vec<_> = film.tracks().iter().map(|own| (own.kind, own.codec)).collect();
-    let pictures = (Kind::Picture, if name == "g.ts" { *b"avc3" } else { *b"????" });
+    let codec = match name {
+        "g.ts" => b"avc3",
+        "j.ts" | "k.hevc" => b"hev1",
+        _ => b"????",
+    };
+    let pictures = (Kind::Picture, *codec);
     let sound = (Kind::Sound, *b"mpga");
-    let all = if name == "i.h264" { vec![pictures] } else { vec![pictures, sound] };
+    let all =
+        if name == "i.h264" || name == "k.hevc" { vec![pictures] } else { vec![pictures, sound] };
     assert_eq!(tracks, all, "{name}");
     assert_eq!((film.count(0), film.begin(0, 0), film.at(0, 0)), (0, None, Shown::Nothing));
     if all.len() > 1 {
@@ -852,6 +872,14 @@ fn films_that_ffmpeg_writes() {
             "-c:v libx264 -bf 3 -flags +ildct+ilme -x264-params keyint=20:scenecut=0:slices=3 -c:a mp2 -f vob",
         ),
         ("i.h264", "-c:v libx264 -preset ultrafast -g 10 -an -f h264"),
+        (
+            "j.ts",
+            "-c:v libx265 -x265-params log-level=error:bframes=4:keyint=20:min-keyint=20:scenecut=0:b-adapt=0:open-gop=1 -c:a mp2 -f mpegts",
+        ),
+        (
+            "k.hevc",
+            "-c:v libx265 -preset ultrafast -x265-params log-level=error:keyint=10:min-keyint=10:scenecut=0:ctu=16 -an -f hevc",
+        ),
     ] {
         let path = format!("{}/film-{}-{name}", env!("CARGO_TARGET_TMPDIR"), std::process::id());
         let from = "-v error -y -f lavfi -i testsrc2=s=352x288:r=25:d=3 -f lavfi -i sine=r=48000:d=3 -b:v 900k";
@@ -866,7 +894,9 @@ fn films_that_ffmpeg_writes() {
         let (reader, result) = read(&data, 1 << 16);
         result.unwrap();
         let film = reader.film();
-        if cfg!(not(feature = "h264")) && how.contains("libx264") {
+        if cfg!(not(feature = "h264")) && how.contains("libx264")
+            || cfg!(not(feature = "hevc")) && how.contains("libx265")
+        {
             unread(film, name);
             std::fs::remove_file(&path).unwrap();
             continue;
@@ -913,7 +943,7 @@ fn films_that_ffmpeg_writes() {
 #[cfg(feature = "h264")]
 #[test]
 fn what_a_stream_is_does_not_depend_on_how_it_is_read() {
-    let of_h264 = film_of_h264("both.h264", "-g 5 -bf 0 -frames:v 5 -f h264");
+    let of_h264 = film_of("libx264", "both.h264", "-g 5 -bf 0 -frames:v 5 -f h264");
     let of_mpeg = pictures("IPPP").concat();
     for (one, other, codec) in [(&of_h264, &of_mpeg, *b"avc3"), (&of_mpeg, &of_h264, *b"mpg2")] {
         let both = [one.clone(), other.clone()].concat();

@@ -6,6 +6,7 @@
     clippy::indexing_slicing,
     reason = "a test: made pictures and a program known to be good, where a failure is a test failure"
 )]
+#![allow(dead_code, reason = "each test uses some of it")]
 
 use std::io::Write as _;
 use std::process::{Command, Stdio};
@@ -51,8 +52,8 @@ fn sample(drawn: Drawn, (x, y): (u32, u32), plane: u32, chance: u32) -> u32 {
     }
 }
 
-/// A picture as a `y4m` file.
-fn picture(asked: Asked) -> Vec<u8> {
+/// A picture as a `y4m` file, of what is so many samples further left and up.
+fn picture(asked: Asked, (left, up): (u32, u32)) -> Vec<u8> {
     let Asked { drawn, size: (width, height), layout, depth, .. } = asked;
     let layout = LAYOUTS[layout];
     let more = if depth > 8 { format!("p{depth}") } else { String::new() };
@@ -67,7 +68,8 @@ fn picture(asked: Asked) -> Vec<u8> {
                 chance ^= chance << 13;
                 chance ^= chance >> 17;
                 chance ^= chance << 5;
-                let v = sample(drawn, (x << x_half, y << y_half), plane, chance >> 8);
+                let v =
+                    sample(drawn, ((x << x_half) + left, (y << y_half) + up), plane, chance >> 8);
                 let v = v << (depth - 8)
                     | if drawn == Drawn::Screen { 0 } else { chance >> 24 >> (16 - depth) };
                 if depth > 8 {
@@ -101,6 +103,15 @@ pub(crate) fn stream(asked: Asked) -> Vec<u8> {
 
 /// The stream of so many, all of the same picture; those after the first are made of it.
 pub(crate) fn film(asked: Asked, count: usize) -> Vec<u8> {
+    made(asked, count, (0, 0))
+}
+
+/// The same, but what is drawn moves by so many samples from each picture to the next.
+pub(crate) fn moving(asked: Asked, count: usize, by: (u32, u32)) -> Vec<u8> {
+    made(asked, count, by)
+}
+
+fn made(asked: Asked, count: usize, by: (u32, u32)) -> Vec<u8> {
     static NUMBER: AtomicUsize = AtomicUsize::new(0);
     let number = NUMBER.fetch_add(1, Ordering::Relaxed);
     let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -111,10 +122,12 @@ pub(crate) fn film(asked: Asked, count: usize) -> Vec<u8> {
     command.args(["--output-depth", &asked.depth.to_string(), "--qp", &asked.coarse.to_string()]);
     command.args(["--frames", &count.to_string(), "--keyint", &count.to_string()]);
     command.args(asked.more.split_whitespace()).arg("-o").arg(&out);
-    let mut pictures = picture(asked);
-    let frame = pictures.windows(6).position(|own| own == b"FRAME\n").unwrap();
-    let frame = pictures[frame..].to_vec();
-    (1..count).for_each(|_| pictures.extend(&frame));
+    let mut pictures = picture(asked, (0, 0));
+    for turn in 1..u32::try_from(count).unwrap() {
+        let next = picture(asked, (by.0 * turn, by.1 * turn));
+        let frame = next.windows(6).position(|own| own == b"FRAME\n").unwrap();
+        pictures.extend(&next[frame..]);
+    }
     let mut child = command.stdin(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     // (When it does not like what it is told it does not read: it then says why.)
     let _written = child.stdin.take().unwrap().write_all(&pictures);
@@ -123,4 +136,12 @@ pub(crate) fn film(asked: Asked, count: usize) -> Vec<u8> {
     let data = std::fs::read(&out).unwrap();
     std::fs::remove_file(&out).unwrap();
     data
+}
+
+/// The samples of a plane, of however many bits they are.
+pub(crate) fn wide(own: &paranoid_hevc::Layer) -> Vec<u16> {
+    match &own.samples {
+        paranoid_hevc::Samples::Narrow(own) => own.iter().map(|own| u16::from(*own)).collect(),
+        paranoid_hevc::Samples::Wide(own) => own.clone(),
+    }
 }

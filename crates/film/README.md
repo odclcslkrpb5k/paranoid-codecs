@@ -2,7 +2,7 @@
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies (but `paranoid-h264`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; MPEG
-program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2 and H.264, and these alone; and IVF.
+program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; and IVF.
 
 ```rust
 let mut reader = Reader::new(length_of_the_file, Limits::default());
@@ -69,14 +69,14 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **A sample's bytes lie among those of others,** so `Sample::at` and `size` say over which bytes it is strewn, and
   `Film::unpack` puts them together. For other films it only copies them, so that a player need not know which it has.
 - **A picture is a frame, or the two fields of one,** with the headers before it. That is what `paranoid-mpeg2` and `paranoid-h264` take.
-- **H.264 in MPEG streams is a feature, `h264`, and off.** Without it, such pictures are a track without samples: named `avc3` where the
-  file says what they are, and else `????`, once all of it was read. The sound is there. *Why:* the patents on H.264 are for each who
+- **H.264 and HEVC in MPEG streams are features, `h264` and `hevc`, and off.** Without them, such pictures are a track without samples: named `avc3`
+  or `hev1` where the file says what they are, and else `????`, once all of it was read. The sound is there. *Why:* the patents on both are for each who
   distributes a program to think of, so a build has nothing of it unless it asks. (MP4 needs none: its tables say where samples are.)
-- **H.264 is read by `paranoid-h264` itself** (`Heads`), as far as the beginning of each slice. *Why:* where a picture begins, and
+- **H.264 is read by `paranoid-h264` itself, and HEVC by `paranoid-hevc`** (`Heads`), as far as the beginning of each slice. *Why:* where a picture begins, and
   which is shown before which, depends on most of what its headers say. Read twice, by code of two kinds, the two would differ sometime
   (Eliminate).
-- **Which of the codecs a disc's stream is,** nothing in it says; nor of a stream alone. Both are looked for, and the first that finds a
-  picture is right. *Why:* a guess from the first bytes is wrong where a film was cut.
+- **Which of the codecs a disc's stream is,** nothing in it says; nor of a stream alone. MPEG and H.264 are looked for, and the first that finds a
+  picture is right. (HEVC is only read where a list says that it is there, or a stream alone begins with one of its headers.) *Why:* a guess from the first bytes is wrong where a film was cut.
 - **Decoding can begin with a picture of H.264** that is made of itself alone, if a sequence comes before it or it says that all is
   sound from there on. *Why not each made of itself:* what comes after may be made of one before it. Only where none is told in 300
   pictures is each of them taken, until one is told: else there would be no way into some films but from the beginning. Films that are
@@ -97,8 +97,8 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **What is damaged is looked past** to the next packet, or start code. A sample may then lack bytes, and its codec has to
   see that.
 - **Codecs are named as in MP4 where they are there:** `mpg1`, `mpg2`, `mpga` (layers 1 to 3), `ac-3`, `ec-3`, `dtsc`, `lpcm`
-  (as on discs), `adts` and `latm` (AAC). Pictures of H.264 are `avc3`, which has its parameters among them, and
-  start codes: there is no `avcC`. Those of other codecs are counted by `Film::skipped`.
+  (as on discs), `adts` and `latm` (AAC). Pictures of H.264 are `avc3` and those of HEVC `hev1`, which have their parameters among them, and
+  start codes: there is no `avcC` or `hvcC`. Those of other codecs are counted by `Film::skipped`.
 - **Not in it:** subtitles, encrypted packets, and choosing between angles of a DVD.
 
 ### IVF

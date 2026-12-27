@@ -66,6 +66,8 @@ paranoid-av1::meter 1
 paranoid-hevc::conformance 2
 paranoid-hevc::decode 9
 paranoid-hevc::meter 1
+paranoid-hevc::run 13
+paranoid-hevc::sums 2
 paranoid-dds::conformance 4
 paranoid-dds::decode 8
 paranoid-dds::meter 1

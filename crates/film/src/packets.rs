@@ -28,10 +28,19 @@ pub(crate) enum Form {
     /// One stream, and no packets.
     #[default]
     Alone,
+    /// The same, of HEVC.
+    Hevc,
     /// A "program stream", as on discs: packets of any length, each with a start code.
     Disc,
     /// A "transport stream", as it is sent: packets of 188 bytes, so far from each other.
     Sent(usize),
+}
+
+impl Form {
+    /// There is one stream, and no packets.
+    pub(crate) fn is_alone(self) -> bool {
+        matches!(self, Self::Alone | Self::Hevc)
+    }
 }
 
 /// Which stream a piece is of: the number the packets have, and that of a part of it, on DVDs.
@@ -50,6 +59,10 @@ pub(crate) fn form(bytes: &[u8]) -> Option<(Form, u64)> {
         match first.get(1) {
             // (Of MPEG a sequence; and of H.264 one, or what comes before a picture. Both are looked for.)
             Some(0xB3 | 0x06 | 0x09 | 0x27 | 0x47 | 0x67) => return Some((Form::Alone, at)),
+            // (Of HEVC what is said of all, or of the next picture, §7.3.1.2.)
+            Some(0x40 | 0x42 | 0x46 | 0x4E) if first.get(2) == Some(&1) => {
+                return Some((Form::Hevc, at));
+            }
             Some(0xBA..) => return Some((Form::Disc, at)),
             _ => {}
         }
@@ -89,7 +102,7 @@ pub(crate) trait Taker {
 }
 
 /// What a programme's list says of a stream.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Named {
     pub(crate) program: u16,
     /// Its kind (H.222.0, Table 2-34).
@@ -149,7 +162,7 @@ pub(crate) enum Next {
 impl Walk {
     /// Through a file from its first packet on.
     pub(crate) fn new((form, at): (Form, u64), length: u64) -> Self {
-        let left = if form == Form::Alone { length.saturating_sub(at) } else { 0 };
+        let left = if form.is_alone() { length.saturating_sub(at) } else { 0 };
         Self { form, at, first: Some(at), left, ..Self::default() }
     }
 
@@ -215,7 +228,7 @@ impl Walk {
             }
             // How many bytes there have to be, unless the file ends before.
             let least = match self.form {
-                Form::Alone => return Ok(Next::Done),
+                Form::Alone | Form::Hevc => return Ok(Next::Done),
                 Form::Disc => AHEAD,
                 Form::Sent(step) => step.saturating_add(PACKET),
             };
@@ -224,7 +237,7 @@ impl Walk {
                 return Ok(self.after(length, least));
             }
             let skip = match self.form {
-                Form::Alone => 0,
+                Form::Alone | Form::Hevc => 0,
                 Form::Disc => self.on_disc(rest, to)?,
                 Form::Sent(step) => match self.sent(rest, step, to)? {
                     Some(skip) => skip,

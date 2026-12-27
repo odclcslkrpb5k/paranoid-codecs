@@ -20,7 +20,7 @@ paranoid-pixels = { path = "../crates/pixels" }
 paranoid-inflate = { path = "../crates/inflate" }
 paranoid-lzw = { path = "../crates/lzw" }
 paranoid-brotli = { path = "../crates/brotli" }
-paranoid-film = { path = "../crates/film", features = ["h264"] }
+paranoid-film = { path = "../crates/film", features = ["h264", "hevc"] }
 paranoid-aac = { path = "../crates/aac" }
 paranoid-ac3 = { path = "../crates/ac3" }
 paranoid-mpa = { path = "../crates/mpa" }
@@ -31,7 +31,7 @@ paranoid-png = { path = "../crates/png" }
 paranoid-jxl = { path = "../crates/jxl" }
 paranoid-avif = { path = "../crates/avif", features = ["threads"] }
 paranoid-av1 = { path = "../crates/av1", features = ["threads"] }
-paranoid-hevc = { path = "../crates/hevc" }
+paranoid-hevc = { path = "../crates/hevc", features = ["threads"] }
 paranoid-heic = { path = "../crates/heic", features = ["threads"] }
 paranoid-dds = { path = "../crates/dds" }
 paranoid-exr = { path = "../crates/exr" }
@@ -152,6 +152,13 @@ bench = false
 [[bin]]
 name = "av1"
 path = "fuzz_targets/av1.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hevc_run"
+path = "fuzz_targets/hevc_run.rs"
 test = false
 doc = false
 bench = false

@@ -11,9 +11,12 @@ publish.workspace = true
 [features]
 # H.264 in MPEG streams: off, as its patents are for each who distributes a program to think of.
 h264 = ["dep:paranoid-h264"]
+# HEVC in MPEG streams: off for the same reason.
+hevc = ["dep:paranoid-hevc"]
 
 [dependencies]
 paranoid-h264 = { workspace = true, optional = true }
+paranoid-hevc = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

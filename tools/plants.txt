@@ -227,6 +227,11 @@ hevc_sizes_a_step_late|tests|FAIL .* made::tools_of_the_range
 hevc_offsets_over_slices|tests|FAIL .* made::tools_of_the_range
 hevc_strong_edges_everywhere|tests|FAIL .* paranoid-hevc::conformance
 hevc_samples_too_cheap|tests|FAIL .* limits_are_kept
+hevc_vectors_as_if_nearer|tests|FAIL .* films_are_what_their_encoder_says
+hevc_mean_rounded_down|tests|FAIL .* films_are_what_their_encoder_says
+hevc_doubt_not_handed_on|tests|FAIL .* a_lost_sample_leaves_doubt_until_the_next_key
+hevc_damage_not_handed_on|tests|FAIL .* damage_is_handed_on
+film_hevc_unasked|structure|paranoid-film: has paranoid-hevc without being asked for it
 av1_two_colours_wide|tests|FAIL .* copied_blocks_and_palettes
 av1_damage_unsaid|tests|FAIL .* a_frame_cut_short_is_shown_as_far_as_it_goes
 av1_end_not_seen|tests|FAIL .* paranoid-av1::decode

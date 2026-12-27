@@ -1,8 +1,9 @@
-//! The filter of edges between blocks (§8.7.2). All blocks here are predicted from the picture itself, so all edges are of the
-//! strongest kind (`bS` 2).
+//! The filter of edges between blocks (§8.7.2).
 
-use crate::grid::Map;
-use crate::{Plane, at, size};
+use crate::frame::Sample;
+use crate::make::{ABOVE, Plane, Whole};
+use crate::sets::Strengths;
+use crate::{at, size};
 
 /// How flat both sides are at most (`β′`), and by how much a sample changes at most (`tC′`), by how coarse steps are (Table 8-12).
 const FLAT: [u8; 52] = [
@@ -30,10 +31,12 @@ pub(crate) fn colour_step(step: i32, halved: bool) -> i32 {
 
 /// One edge of four samples (light) or some (colours).
 struct Edge {
-    /// Its first sample after it; how far it is to the next across it, and along it; how many there are along it.
+    /// Its first sample after it.
     from: usize,
-    step: usize,
-    along: usize,
+    /// It is between rows, and not between columns.
+    is_down: bool,
+    stride: usize,
+    /// How many samples there are along it.
     count: usize,
     flat: i32,
     change: i32,
@@ -42,117 +45,187 @@ struct Edge {
     most: i32,
 }
 
-fn get(samples: &[u16], i: usize) -> i32 {
-    i32::from(at(samples, i))
+/// How many samples along an edge are filtered at a time.
+const LONG: usize = 4;
+/// Four before an edge, and four after it, of each line across it.
+type Around = [Lanes; 8];
+
+fn get<T: Sample>(samples: &[T], i: usize) -> i32 {
+    at(samples, i).into()
+}
+
+fn load<T: Sample>(samples: &[T], edge: &Edge) -> Option<Around> {
+    let mut all = [[0; LONG]; 8];
+    if edge.is_down {
+        let mut from = edge.from.wrapping_sub(edge.stride.wrapping_mul(4));
+        for row in &mut all {
+            let own = samples.get(from..)?.first_chunk::<LONG>()?;
+            *row = own.map(Into::into);
+            from = from.wrapping_add(edge.stride);
+        }
+    } else {
+        let mut rows = [[0i32; 8]; LONG];
+        let mut from = edge.from.wrapping_sub(4);
+        for row in &mut rows {
+            *row = samples.get(from..)?.first_chunk::<8>()?.map(Into::into);
+            from = from.wrapping_add(edge.stride);
+        }
+        let [a, b, c, d] = &rows;
+        for (to, (((a, b), c), d)) in all.iter_mut().zip(a.iter().zip(b).zip(c).zip(d)) {
+            *to = [*a, *b, *c, *d];
+        }
+    }
+    Some(all)
+}
+
+fn store<T: Sample>(samples: &mut [T], edge: &Edge, all: &Around) {
+    if edge.is_down {
+        let mut from = edge.from.wrapping_sub(edge.stride.wrapping_mul(3));
+        for row in all.iter().skip(1).take(6) {
+            let own = samples.get_mut(from..).and_then(|own| own.first_chunk_mut::<LONG>());
+            let Some(own) = own else { return };
+            *own = row.map(|own| T::near(own, edge.most));
+            from = from.wrapping_add(edge.stride);
+        }
+    } else {
+        let mut from = edge.from.wrapping_sub(4);
+        for line in 0..LONG {
+            let own = samples.get_mut(from..).and_then(|own| own.first_chunk_mut::<8>());
+            let Some(own) = own else { return };
+            for (to, row) in own.iter_mut().zip(all) {
+                *to = T::near(at(row, line), edge.most);
+            }
+            from = from.wrapping_add(edge.stride);
+        }
+    }
 }
 
 /// §8.7.2.5.3, §8.7.2.5.7.
-fn light(samples: &mut [u16], edge: &Edge) {
-    let Edge { from, step, along, flat, change, most, .. } = *edge;
-    let line = |i: usize| from.wrapping_add(along.wrapping_mul(i));
-    let around = |samples: &[u16], line: usize| {
-        let mut own = [0i32; 8];
-        let mut i = line.wrapping_sub(step.wrapping_mul(4));
-        for slot in &mut own {
-            *slot = get(samples, i);
-            i = i.wrapping_add(step);
-        }
-        own
+fn light<T: Sample>(samples: &mut [T], edge: &Edge) {
+    let Edge { flat, change, .. } = *edge;
+    let Some(p) = load(samples, edge) else { return };
+    let bent = |a: &Lanes, b: &Lanes, c: &Lanes| {
+        let of = |a: i32, b: i32, c: i32| a.wrapping_sub(b.wrapping_mul(2)).wrapping_add(c).abs();
+        [of(a[0], b[0], c[0]), of(a[3], b[3], c[3])]
     };
-    let bent = |a: i32, b: i32, c: i32| a.wrapping_sub(b.wrapping_mul(2)).wrapping_add(c).abs();
-    let ends = [around(samples, line(0)), around(samples, line(3))];
-    let before = ends.map(|p| bent(p[1], p[2], p[3]));
-    let after = ends.map(|p| bent(p[6], p[5], p[4]));
+    // (Only the first and the last line are looked at.)
+    let (before, after) = (bent(&p[1], &p[2], &p[3]), bent(&p[6], &p[5], &p[4]));
     let (before_all, after_all) =
         (before[0].wrapping_add(before[1]), after[0].wrapping_add(after[1]));
     if before_all.wrapping_add(after_all) >= flat {
         return;
     }
-    let strong = ends.iter().zip(before.iter().zip(&after)).all(|(p, (before, after))| {
-        let far = p[0].wrapping_sub(p[3]).abs().wrapping_add(p[4].wrapping_sub(p[7]).abs());
-        before.wrapping_add(*after).wrapping_mul(2) < flat.wrapping_shr(2)
-            && far < flat.wrapping_shr(3)
-            && p[3].wrapping_sub(p[4]).abs()
-                < change.wrapping_mul(5).wrapping_add(1).wrapping_shr(1)
-    });
+    let is_strong = |line: usize, both: i32| {
+        let far =
+            |a: usize, b: usize| at(&at(&p, a), line).wrapping_sub(at(&at(&p, b), line)).abs();
+        both.wrapping_mul(2) < flat.wrapping_shr(2)
+            && far(0, 3).wrapping_add(far(4, 7)) < flat.wrapping_shr(3)
+            && far(3, 4) < change.wrapping_mul(5).wrapping_add(1).wrapping_shr(1)
+    };
     let side = flat.wrapping_add(flat.wrapping_shr(1)).wrapping_shr(3);
-    let more = (before_all < side, after_all < side);
-    for i in 0..4 {
-        let at = line(i);
-        let p = around(samples, at);
-        let new = if strong {
-            strongly(p, change)
-        } else if let Some(new) = weakly(p, change, more, most) {
-            new
-        } else {
-            continue;
-        };
-        let mut put = |back: usize, v: i32| {
-            let i = at.wrapping_add(step.wrapping_mul(back)).wrapping_sub(step.wrapping_mul(4));
-            if let Some(slot) = samples.get_mut(i) {
-                *slot = u16::try_from(v).unwrap_or(0);
-            }
-        };
-        if !edge.kept.0 {
-            (1..4).zip(new.iter().skip(1)).for_each(|(back, &v)| put(back, v));
-        }
-        if !edge.kept.1 {
-            (4..7).zip(new.iter().skip(4)).for_each(|(back, &v)| put(back, v));
-        }
+    let mut new = if is_strong(0, before[0].wrapping_add(after[0]))
+        && is_strong(3, before[1].wrapping_add(after[1]))
+    {
+        strongly(&p, change)
+    } else {
+        weakly(&p, change, (before_all < side, after_all < side), edge.most)
+    };
+    if edge.kept.0 {
+        new[..4].copy_from_slice(&p[..4]);
     }
+    if edge.kept.1 {
+        new[4..].copy_from_slice(&p[4..]);
+    }
+    store(samples, edge, &new);
+}
+
+type Lanes = [i32; LONG];
+
+#[inline]
+fn add(a: &Lanes, b: &Lanes) -> Lanes {
+    let mut to = *a;
+    to.iter_mut().zip(b).for_each(|(to, own)| *to = to.wrapping_add(*own));
+    to
 }
 
 /// Three samples on each side; `p` are four before it and four after it.
-fn strongly(p: [i32; 8], change: i32) -> [i32; 8] {
-    let [p3, p2, p1, p0, q0, q1, q2, q3] = p;
-    let sum = |parts: &[i32]| parts.iter().fold(0i32, |sum, v| sum.wrapping_add(*v));
+fn strongly(p: &Around, change: i32) -> Around {
     let most = change.wrapping_mul(2);
-    let near = |v: i32, own: i32| v.max(own.wrapping_sub(most)).min(own.wrapping_add(most));
-    let eighth = |v: i32| v.wrapping_add(4).wrapping_shr(3);
-    let quarter = |v: i32| v.wrapping_add(2).wrapping_shr(2);
+    // A sum with bits cut off, no further from what was there than is said.
+    let near = |sum: Lanes, shift: u32, own: &Lanes| {
+        let half = 1i32.wrapping_shl(shift).wrapping_shr(1);
+        let mut to = sum;
+        for (to, own) in to.iter_mut().zip(own) {
+            let v = to.wrapping_add(half).wrapping_shr(shift);
+            *to = v.max(own.wrapping_sub(most)).min(own.wrapping_add(most));
+        }
+        to
+    };
+    let twice = |own: &Lanes| add(own, own);
+    let [p3, p2, p1, p0, q0, q1, q2, q3] = p;
+    let middle = add(p0, q0);
+    let (left, right) = (add(&middle, p1), add(&middle, q1));
+    let (more_left, more_right) = (add(&left, p2), add(&right, q2));
     [
-        p3,
-        near(eighth(sum(&[p3, p3, p2, p2, p2, p1, p0, q0])), p2),
-        near(quarter(sum(&[p2, p1, p0, q0])), p1),
-        near(eighth(sum(&[p2, p1, p1, p0, p0, q0, q0, q1])), p0),
-        near(eighth(sum(&[p1, p0, p0, q0, q0, q1, q1, q2])), q0),
-        near(quarter(sum(&[p0, q0, q1, q2])), q1),
-        near(eighth(sum(&[p0, q0, q1, q2, q2, q2, q3, q3])), q2),
-        q3,
+        *p3,
+        near(add(&add(&twice(p3), &twice(p2)), &more_left), 3, p2),
+        near(more_left, 2, p1),
+        near(add(&add(p2, &twice(&left)), q1), 3, p0),
+        near(add(&add(q2, &twice(&right)), p1), 3, q0),
+        near(more_right, 2, q1),
+        near(add(&add(&twice(q3), &twice(q2)), &more_right), 3, q2),
+        *q3,
     ]
 }
 
 /// One sample on each side, and the next where that side is flat (`more`).
-fn weakly(p: [i32; 8], change: i32, more: (bool, bool), most: i32) -> Option<[i32; 8]> {
-    let [_, p2, p1, p0, q0, q1, q2, _] = p;
+fn weakly(p: &Around, change: i32, more: (bool, bool), most: i32) -> Around {
     let within = |v: i32, most: i32| v.max(most.wrapping_neg()).min(most);
-    let inner = q0.wrapping_sub(p0).wrapping_mul(9);
-    let outer = q1.wrapping_sub(p1).wrapping_mul(3);
-    let by = inner.wrapping_sub(outer).wrapping_add(8).wrapping_shr(4);
-    if by.abs() >= change.wrapping_mul(10) {
-        return None;
+    let [_, p2, p1, p0, q0, q1, q2, _] = p;
+    let mut by = [0i32; LONG];
+    let mut is_some = [0i32; LONG];
+    let far = change.wrapping_mul(10);
+    for (i, (by, is_some)) in (0..LONG).zip(by.iter_mut().zip(&mut is_some)) {
+        let inner = at(q0, i).wrapping_sub(at(p0, i));
+        let outer = at(q1, i).wrapping_sub(at(p1, i));
+        // (9 and 3 times.)
+        let inner = inner.wrapping_shl(3).wrapping_add(inner);
+        let outer = outer.wrapping_shl(1).wrapping_add(outer);
+        let own = inner.wrapping_sub(outer).wrapping_add(8).wrapping_shr(4);
+        // All bits of it, or none: a line that differs more is as it is meant to be.
+        *is_some = if own.abs() < far { -1 } else { 0 };
+        *by = within(own, change) & *is_some;
     }
-    let by = within(by, change);
-    let next = |far: i32, own: i32, near: i32, by: i32| {
-        let mean = far.wrapping_add(near).wrapping_add(1).wrapping_shr(1);
-        let by = mean.wrapping_sub(own).wrapping_add(by).wrapping_shr(1);
-        own.wrapping_add(within(by, change.wrapping_shr(1))).clamp(0, most)
+    let half = change.wrapping_shr(1);
+    let next = |far: &Lanes, own: &Lanes, near: &Lanes, sign: i32| {
+        let mut to = *own;
+        for (i, to) in (0..LONG).zip(&mut to) {
+            let mean = at(far, i).wrapping_add(at(near, i)).wrapping_add(1).wrapping_shr(1);
+            let by = (at(&by, i) ^ sign).wrapping_sub(sign);
+            let by = mean.wrapping_sub(*to).wrapping_add(by).wrapping_shr(1);
+            *to = to.wrapping_add(within(by, half) & at(&is_some, i)).max(0).min(most);
+        }
+        to
     };
-    let mut new = p;
-    new[3] = p0.wrapping_add(by).clamp(0, most);
-    new[4] = q0.wrapping_sub(by).clamp(0, most);
+    let mut new = *p;
     if more.0 {
-        new[2] = next(p2, p1, p0, by);
+        new[2] = next(p2, p1, p0, 0);
     }
     if more.1 {
-        new[5] = next(q2, q1, q0, by.wrapping_neg());
+        new[5] = next(q2, q1, q0, -1);
     }
-    Some(new)
+    let [_, _, _, p0, q0, ..] = &mut new;
+    for ((p0, q0), by) in p0.iter_mut().zip(q0).zip(by) {
+        *p0 = p0.wrapping_add(by).max(0).min(most);
+        *q0 = q0.wrapping_sub(by).max(0).min(most);
+    }
+    new
 }
 
 /// §8.7.2.5.8.
-fn colour(samples: &mut [u16], edge: &Edge) {
-    let Edge { from, step, along, count, change, most, .. } = *edge;
+fn colour<T: Sample>(samples: &mut [T], edge: &Edge) {
+    let Edge { from, is_down, stride, count, change, most, .. } = *edge;
+    let (step, along) = if is_down { (stride, 1) } else { (1, stride) };
     for i in 0..count {
         let at = from.wrapping_add(along.wrapping_mul(i));
         let before = at.wrapping_sub(step);
@@ -171,77 +244,118 @@ fn colour(samples: &mut [u16], edge: &Edge) {
             [(edge.kept.0, before, p0.wrapping_add(by)), (edge.kept.1, at, q0.wrapping_sub(by))]
         {
             if let Some(slot) = samples.get_mut(i).filter(|_| !kept) {
-                *slot = u16::try_from(v.clamp(0, most)).unwrap_or(0);
+                *slot = T::near(v, most);
             }
         }
     }
 }
 
-/// Filters all edges of a picture: up and down first, and then across. `steps`: how much coarser those of colours are for the
-/// whole picture.
-pub(crate) fn filter(
-    map: &Map,
-    planes: &mut [Plane; 3],
-    depths: (u8, u8),
-    halved: (bool, bool),
-    steps: (i8, i8),
-) {
-    let each = (0..3usize).zip(planes.iter_mut().zip([0, steps.0, steps.1]));
-    for (number, (plane, more)) in each.filter(|(_, (plane, _))| !plane.samples.is_empty()) {
-        let (sub_x, sub_y) =
-            if number > 0 { (u32::from(halved.0), u32::from(halved.1)) } else { (0, 0) };
-        let depth = if number > 0 { depths.1 } else { depths.0 };
+/// Filters the edges between columns of a row of the largest squares.
+pub(crate) fn columns<T: Sample>(whole: &Whole<'_>, planes: &mut [Plane<T>; 3], row: u32) {
+    filter(whole, planes, row, false);
+}
+
+/// Those between its rows, and that between it and the row above, once the edges between columns are filtered of both.
+pub(crate) fn rows<T: Sample>(whole: &Whole<'_>, planes: &mut [Plane<T>; 3], row: u32) {
+    filter(whole, planes, row, true);
+}
+
+fn filter<T: Sample>(whole: &Whole<'_>, planes: &mut [Plane<T>; 3], row: u32, is_down: bool) {
+    let grid = &whole.map.grid;
+    for col in 0..grid.across {
+        let which = row.wrapping_mul(grid.across).wrapping_add(col);
+        let Some(slice) = whole.map.slice(which) else { continue };
+        if slice.strengths.off {
+            continue;
+        }
+        let square = Square {
+            whole,
+            strengths: slice.strengths,
+            left: col.wrapping_shl(grid.side),
+            top: row.wrapping_shl(grid.side),
+            is_down,
+        };
+        for (number, plane) in (0..whole.shape.count()).zip(planes.iter_mut()) {
+            square.filter(number, plane);
+        }
+    }
+}
+
+/// One of the largest squares, and which of its edges are filtered.
+struct Square<'a> {
+    whole: &'a Whole<'a>,
+    strengths: Strengths,
+    left: u32,
+    top: u32,
+    is_down: bool,
+}
+
+impl Square<'_> {
+    fn filter<T: Sample>(&self, number: usize, plane: &mut Plane<T>) {
+        let Self { whole, left, top, is_down, .. } = *self;
+        let map = whole.map;
+        let format = whole.shape.format;
+        let (sub_x, sub_y) = format.shifts(number);
+        let depth = whole.shape.depth(number);
+        let more = [0, whole.settings.colour_steps.0, whole.settings.colour_steps.1];
+        let more = i32::from(at(&more, number));
+        let is_halved = format.halved.0 && format.halved.1;
         let shift = u32::from(depth).wrapping_sub(8);
         let most = 1i32.wrapping_shl(depth.into()).wrapping_sub(1);
-        for down in [false, true] {
-            // Edges are eight samples of the plane apart, and looked at four samples of light at a time.
-            let apart = |sub: u32, over: bool| if over { 8u32.wrapping_shl(sub) } else { 4 };
-            let (apart_x, apart_y) = (apart(sub_x, !down), apart(sub_y, down));
-            let begin = |over: bool, apart: u32| if over { apart } else { 0 };
-            for y in (begin(down, apart_y)..map.high.wrapping_mul(4)).step_by(size(apart_y)) {
-                for x in (begin(!down, apart_x)..map.wide.wrapping_mul(4)).step_by(size(apart_x)) {
-                    let own = map.cell(x, y);
-                    if !(if down { own.above } else { own.left }) {
-                        continue;
-                    }
-                    let other = if down {
-                        map.cell(x, y.wrapping_sub(1))
-                    } else {
-                        map.cell(x.wrapping_sub(1), y)
-                    };
-                    let Some(slice) = map.square(map.square_of(x, y)).slice else { continue };
-                    let mean = i32::from(own.step)
-                        .wrapping_add(other.step.into())
-                        .wrapping_add(1)
-                        .wrapping_shr(1);
-                    let step = if number > 0 {
-                        colour_step(mean.wrapping_add(more.into()), halved.0 && halved.1)
-                    } else {
-                        mean
-                    };
-                    let of = |table: &[u8], more: i32, most: i32| {
-                        let i = usize::try_from(step.wrapping_add(more).clamp(0, most));
-                        i32::from(at(table, i.unwrap_or(0))).wrapping_shl(shift)
-                    };
-                    let twice = |v: i8| i32::from(v).wrapping_mul(2);
-                    let from = size(y.wrapping_shr(sub_y))
-                        .wrapping_mul(plane.stride)
-                        .wrapping_add(size(x.wrapping_shr(sub_x)));
-                    let edge = Edge {
-                        from,
-                        step: if down { plane.stride } else { 1 },
-                        along: if down { 1 } else { plane.stride },
-                        count: size(4u32.wrapping_shr(if down { sub_x } else { sub_y })),
-                        flat: of(&FLAT, twice(slice.strengths.flat), 51),
-                        change: of(&CHANGE, twice(slice.strengths.change).wrapping_add(2), 53),
-                        kept: (other.kept, own.kept),
-                        most,
-                    };
-                    if number > 0 {
-                        colour(&mut plane.samples, &edge);
-                    } else {
-                        light(&mut plane.samples, &edge);
-                    }
+        // Edges are eight samples of the plane apart, and looked at four samples of light at a time.
+        let apart = |sub: u32, over: bool| if over { 8u32.wrapping_shl(sub) } else { 4 };
+        let (apart_x, apart_y) = (apart(sub_x, !is_down), apart(sub_y, is_down));
+        let side = 1u32.wrapping_shl(map.grid.side);
+        let bottom = top.wrapping_add(side).min(map.high.wrapping_mul(4));
+        let count = size(side / 4);
+        // (Of colours only the strongest are filtered: those of blocks that are predicted from the picture itself.)
+        let least = if number > 0 { 2 } else { 1 };
+        let twice = |v: i8| i32::from(v).wrapping_mul(2);
+        let (more_flat, more_change) = (twice(self.strengths.flat), twice(self.strengths.change));
+        for y in (top..bottom).step_by(size(apart_y).max(1)) {
+            let line = size(y.wrapping_sub(top).wrapping_shr(sub_y)).wrapping_add(ABOVE);
+            let first =
+                line.wrapping_mul(plane.stride).wrapping_add(size(left.wrapping_shr(sub_x)));
+            let strengths = map.edges(left, y, count, is_down);
+            let mut next = 0u32;
+            for own in strengths.chunks(size(apart_x / 4).max(1)) {
+                let strength = own.first().copied().unwrap_or(0);
+                let x = next;
+                next = next.wrapping_add(apart_x);
+                if strength < least {
+                    continue;
+                }
+                let x_all = left.wrapping_add(x);
+                let other = if is_down {
+                    map.cell(x_all, y.wrapping_sub(1))
+                } else {
+                    map.cell(x_all.wrapping_sub(1), y)
+                };
+                let own = map.cell(x_all, y);
+                let step = i32::from(own.step).wrapping_add(other.step.into());
+                let mut step = step.wrapping_add(1).wrapping_shr(1);
+                if number > 0 {
+                    step = colour_step(step.wrapping_add(more), is_halved);
+                }
+                let of = |table: &[u8], more: i32, most: i32| {
+                    let i = usize::try_from(step.wrapping_add(more).max(0).min(most));
+                    i32::from(at(table, i.unwrap_or(0))).wrapping_shl(shift)
+                };
+                let change = more_change.wrapping_add(if strength > 1 { 2 } else { 0 });
+                let edge = Edge {
+                    from: first.wrapping_add(size(x.wrapping_shr(sub_x))),
+                    is_down,
+                    stride: plane.stride,
+                    count: size(4u32.wrapping_shr(if is_down { sub_x } else { sub_y })),
+                    flat: of(&FLAT, more_flat, 51),
+                    change: of(&CHANGE, change, 53),
+                    kept: (other.kept, own.kept),
+                    most,
+                };
+                if number > 0 {
+                    colour(&mut plane.samples, &edge);
+                } else {
+                    light(&mut plane.samples, &edge);
                 }
             }
         }

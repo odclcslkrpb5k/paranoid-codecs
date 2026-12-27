@@ -3,12 +3,16 @@
 use crate::bits::Bits;
 use crate::cabac::{self, Cabac, Codes};
 use crate::edges::colour_step;
-use crate::grid::{Map, Offsets};
-use crate::predict::{self, MOST_ROUND, Round, Way};
-use crate::residual::{Numbers, What};
+use crate::frame::Olds;
+use crate::grid::{Kind, Map, Offsets};
+use crate::predict;
+use crate::residual::{Told, What};
 use crate::sets::{Sequence, Settings, Stored};
 use crate::slice::Slice;
-use crate::{Error, Plane, at, size};
+use crate::vectors::{Around, Made, Motion, Parts, is_edge};
+use crate::works::{One, Rest, Work, Works};
+use crate::{Error, at, size};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// How colours are predicted: these, or as light is (`intra_chroma_pred_mode`, Table 8-2).
 const COLOUR_MODES: [u8; 4] = [predict::PLANAR, predict::DOWN, predict::ACROSS, predict::EVEN];
@@ -35,9 +39,12 @@ pub(crate) struct Tree<'a> {
     pub(crate) sequence: &'a Sequence,
     pub(crate) settings: &'a Settings,
     pub(crate) slice: Slice,
+    /// The other pictures that it is made of, if it is.
+    made: Option<&'a Made<'a>>,
     pub(crate) map: &'a mut Map,
-    pub(crate) planes: &'a mut [Plane; 3],
-    pub(crate) numbers: &'a mut Numbers,
+    pub(crate) works: &'a mut Works,
+    /// The corner of the largest square at hand.
+    corner: (u32, u32),
     pub(crate) cabac: Cabac<'a>,
     /// How coarse steps are: of the block before this one, of this one, and what they are likely to be in this group.
     last_step: i32,
@@ -51,6 +58,7 @@ pub(crate) struct Tree<'a> {
 
 /// A block that is predicted.
 #[derive(Clone, Copy)]
+#[expect(clippy::struct_excessive_bools, reason = "what is said of a block, each apart")]
 struct Block {
     x: u32,
     y: u32,
@@ -59,6 +67,11 @@ struct Block {
     exact: bool,
     /// It has four parts, each predicted by itself.
     parted: bool,
+    /// It is made of other pictures.
+    made: bool,
+    /// Its transforms are split at least once, and at most so often.
+    split: bool,
+    splits: u32,
     modes: [u8; 4],
     /// How colours are, and whether that is as light is.
     colours: [(u8, bool); 4],
@@ -78,23 +91,28 @@ struct Part {
     colours: [[bool; 2]; 2],
 }
 
-/// Decodes a slice from the square that is `from` on; `dependent`: it goes on from the one before.
+/// Decodes a slice from the square that is `from` on; `dependent`: it goes on from the one before; `made`: the other pictures that it is made of.
 pub(crate) fn slice(
     (sequence, settings): (&Sequence, &Settings),
-    (slice, from, dependent): (Slice, u32, bool),
+    (slice, from, dependent, made): (Slice, u32, bool, Option<&Made<'_>>),
     cabac: Cabac<'_>,
-    (map, planes, numbers): (&mut Map, &mut [Plane; 3], &mut Numbers),
-    carried: &mut Carried,
+    (map, works): (&mut Map, &mut Works),
+    (carried, old, stop): (&mut Carried, &Olds, &AtomicBool),
 ) -> Result<(), Error> {
-    let fresh = Codes::new(slice.step);
+    // (`initType`: 1 for one list and 2 for two, or the other way round.)
+    let kind = made.map_or(0, |own| {
+        if own.own.other_codes { 3usize.wrapping_sub(own.own.lists) } else { own.own.lists }
+    });
+    let fresh = Codes::new(kind, slice.step);
     let codes = carried.codes.filter(|_| dependent).unwrap_or(fresh);
     let mut tree = Tree {
         sequence,
         settings,
         slice,
+        made,
         map,
-        planes,
-        numbers,
+        works,
+        corner: (0, 0),
         cabac,
         last_step: if dependent { carried.step } else { slice.step },
         step: slice.step,
@@ -105,9 +123,13 @@ pub(crate) fn slice(
         broken: None,
     };
     tree.cabac.codes = codes;
+    let number = tree.map.begin_slice(slice)?;
     let mut after = tree.map.grid.place(from).0;
     let mut first = true;
     loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Error::Stopped);
+        }
         let which = tree.map.grid.stored(after).ok_or(Error::Corrupt("a slice without an end"))?;
         let (_, tile, begins) = tree.map.grid.place(which);
         let across = tree.map.grid.across.max(1);
@@ -115,12 +137,10 @@ pub(crate) fn slice(
         let before = after.checked_sub(1).and_then(|own| tree.map.grid.stored(own));
         let new_tile = before.is_none_or(|own| tree.map.grid.place(own).1 != tile);
         let new_row = settings.rows_apart && col == begins;
-        if tree.map.square(which).slice.is_some() {
+        if tree.map.slice(which).is_some() {
             return Err(Error::Corrupt("a square that is there already"));
         }
-        if let Some(slot) = tree.map.squares.get_mut(size(which)) {
-            slot.slice = Some(slice);
-        }
+        tree.map.begin_square(which, number, slice.from, tree.works.mark());
         if new_tile || new_row {
             if !first {
                 let next = tree.cabac.next_byte();
@@ -138,7 +158,15 @@ pub(crate) fn slice(
             tree.last_step = slice.step;
         }
         first = false;
-        tree.square(which)?;
+        let done = tree.square(which);
+        let row = tree.map.end_square(which, tree.works.mark());
+        if tree.works.is_short {
+            return Err(Error::OutOfMemory);
+        }
+        done?;
+        if let Some(row) = row {
+            old.tell(row, tree.map)?;
+        }
         if let Some(why) = tree.broken {
             return Err(Error::Corrupt(why));
         }
@@ -179,6 +207,7 @@ impl Tree<'_> {
 
     fn square(&mut self, which: u32) -> Result<(), Error> {
         let corner = self.corner(which);
+        self.corner = corner;
         if self.slice.offsets.0 || self.slice.offsets.1 {
             self.offsets(which, corner);
         }
@@ -191,7 +220,8 @@ impl Tree<'_> {
         let above = (x, y.wrapping_sub(1));
         for other in [left, above] {
             if self.map.is_there((x, y), other) && self.cabac.yes(cabac::SAO_MERGE) {
-                let same = self.map.square(self.map.square_of(other.0, other.1)).offsets;
+                let same = self.map.squares.get(size(self.map.square_of(other.0, other.1)));
+                let same = same.map_or([Offsets::None; 3], |own| own.offsets);
                 if let Some(slot) = self.map.squares.get_mut(size(which)) {
                     slot.offsets = same;
                 }
@@ -312,6 +342,12 @@ impl Tree<'_> {
     fn block(&mut self, (x, y): (u32, u32), log2: u32, depth: u8) -> Result<(), Error> {
         let side = 1u32.wrapping_shl(log2);
         let exact = self.settings.exact && self.cabac.yes(cabac::BYPASS);
+        if let Some(made) = self.made {
+            let skipped = self.skipped((x, y));
+            if skipped || !self.cabac.yes(cabac::OWN) {
+                return self.made_block(made, (x, y), (log2, depth), (exact, skipped));
+            }
+        }
         let parted = log2 == self.sequence.blocks.0 && !self.cabac.yes(cabac::PART);
         let mut own = Block {
             x,
@@ -319,6 +355,9 @@ impl Tree<'_> {
             side,
             exact,
             parted,
+            made: false,
+            split: parted,
+            splits: self.sequence.splits.1.wrapping_add(parted.into()),
             modes: [predict::EVEN; 4],
             colours: [(predict::EVEN, false); 4],
         };
@@ -327,7 +366,7 @@ impl Tree<'_> {
             .stored
             .filter(|own| !parted && (own.sizes.0..=own.sizes.1).contains(&log2));
         let mut kept = exact;
-        self.edge((x, y), side);
+        self.edge((x, y), (side, side), true);
         if let Some(stored) = stored.filter(|_| self.cabac.ends()) {
             kept |= stored.kept;
             self.map.change((x, y), side, |cell| cell.mode = predict::EVEN);
@@ -338,6 +377,11 @@ impl Tree<'_> {
                 Part { x, y, side, depth: 0, base: (x, y), which: 0, colours: [[true; 2]; 2] };
             self.transforms(&own, part);
         }
+        self.end((x, y), side, depth, kept)
+    }
+
+    /// What is known of a block once it is there.
+    fn end(&mut self, place: (u32, u32), side: u32, depth: u8, kept: bool) -> Result<(), Error> {
         if let Some(why) = self.broken {
             return Err(Error::Corrupt(why));
         }
@@ -347,10 +391,97 @@ impl Tree<'_> {
         self.map.some_kept |= kept;
         self.last_step = self.step;
         let step = i8::try_from(self.step).unwrap_or(0);
-        self.map.change((x, y), side, |cell| {
+        self.map.change(place, side, |cell| {
             (cell.depth, cell.kept, cell.step) = (depth, kept, step);
         });
         Ok(())
+    }
+
+    /// Whether a block is like another and nothing else is said of it.
+    fn skipped(&mut self, (x, y): (u32, u32)) -> bool {
+        let near = |other: (u32, u32)| {
+            let is_there = self.map.is_there((x, y), other);
+            usize::from(is_there && self.map.cell(other.0, other.1).kind == Kind::Skipped)
+        };
+        let which = near((x.wrapping_sub(1), y)).wrapping_add(near((x, y.wrapping_sub(1))));
+        self.cabac.yes(cabac::SKIPPED.wrapping_add(which))
+    }
+
+    /// A block that is made of other pictures.
+    fn made_block(
+        &mut self,
+        made: &Made<'_>,
+        (x, y): (u32, u32),
+        (log2, depth): (u32, u8),
+        (exact, skipped): (bool, bool),
+    ) -> Result<(), Error> {
+        let side = 1u32.wrapping_shl(log2);
+        let kind = if skipped { Kind::Skipped } else { Kind::Others };
+        self.map.change((x, y), side, |cell| (cell.kind, cell.mode) = (kind, predict::EVEN));
+        let parts = if skipped { Parts::One } else { self.parts(log2) };
+        let mut is_merged = skipped;
+        for number in 0..4usize {
+            let Some(area) = parts.area((x, y), side, number) else { break };
+            let around = Around { map: self.map, made, block: (x, y, side), parts, number, area };
+            let motion = if skipped || self.cabac.yes(cabac::MERGED) {
+                is_merged = true;
+                Some(around.merged(crate::vectors::choice(&mut self.cabac, made.own.choices)))
+            } else {
+                around.read(&mut self.cabac, depth)
+            };
+            let motion = motion.ok_or(Error::Corrupt("a vector that is too long"))?;
+            self.map.set_motion(area, motion);
+            self.edge((area.x, area.y), (area.wide, area.high), false);
+            let within = |v: u32, from: u32| u8::try_from(v.wrapping_sub(from)).unwrap_or(0);
+            self.works.push(Work::Take {
+                x: within(area.x, self.corner.0),
+                y: within(area.y, self.corner.1),
+                wide: within(area.wide, 0),
+                high: within(area.high, 0),
+            });
+        }
+        self.edge((x, y), (side, side), true);
+        let is_whole = parts == Parts::One && is_merged;
+        if !skipped && (is_whole || self.cabac.yes(cabac::SOME_THERE)) {
+            let splits = self.sequence.splits.0;
+            let own = Block {
+                x,
+                y,
+                side,
+                exact,
+                parted: false,
+                made: true,
+                split: splits == 0 && parts != Parts::One,
+                splits,
+                // (Any that is along no line.)
+                modes: [predict::PLANAR; 4],
+                colours: [(predict::PLANAR, true); 4],
+            };
+            let part =
+                Part { x, y, side, depth: 0, base: (x, y), which: 0, colours: [[true; 2]; 2] };
+            self.transforms(&own, part);
+        }
+        self.end((x, y), side, depth, exact)
+    }
+
+    /// How a block is parted that is made of others (§9.3.3.7).
+    fn parts(&mut self, log2: u32) -> Parts {
+        if self.cabac.yes(cabac::PART) {
+            return Parts::One;
+        }
+        let rows = self.cabac.yes(cabac::PART_MORE);
+        let whole = |rows: bool, quarters: u8| {
+            if rows { Parts::Rows(quarters) } else { Parts::Columns(quarters) }
+        };
+        if log2 == self.sequence.blocks.0 {
+            // (Four parts only if they are not too small.)
+            let is_four = !rows && log2 > 3 && !self.cabac.yes(cabac::PART_MORE.wrapping_add(1));
+            return if is_four { Parts::Four } else { whole(rows, 2) };
+        }
+        if !self.sequence.uneven || self.cabac.yes(cabac::PART_MORE.wrapping_add(2)) {
+            return whole(rows, 2);
+        }
+        whole(rows, if self.cabac.bit() { 3 } else { 1 })
     }
 
     /// Samples as they are (§7.3.8.7).
@@ -358,23 +489,26 @@ impl Tree<'_> {
         let begin = self.cabac.next_byte();
         let mut bits = Bits::new(self.cabac.rest(begin));
         let format = self.sequence.format;
-        for (number, plane) in (0..if format.grey { 1usize } else { 3 }).zip(self.planes.iter_mut())
-        {
+        let area = side.wrapping_mul(side);
+        self.works.store(size(area.wrapping_mul(3)))?;
+        for number in 0..if format.grey { 1usize } else { 3 } {
             let (x_by, y_by) = format.shifts(number);
             let (own, depth) = if number == 0 {
                 (stored.depths.0, format.depth)
             } else {
                 (stored.depths.1, format.colour_depth)
             };
-            for row in 0..side.wrapping_shr(y_by) {
-                let y = size(y.wrapping_shr(y_by).wrapping_add(row));
-                let (x, count) = (size(x.wrapping_shr(x_by)), size(side.wrapping_shr(x_by)));
-                for slot in plane.row(x, y, count) {
-                    let v = u16::try_from(bits.number(own.into())?).unwrap_or(0);
-                    *slot = v.wrapping_shl(u32::from(depth.wrapping_sub(own)));
-                }
+            for _ in 0..area.wrapping_shr(x_by).wrapping_shr(y_by) {
+                let v = u16::try_from(bits.number(own.into())?).unwrap_or(0);
+                self.works.stored.push(v.wrapping_shl(u32::from(depth.wrapping_sub(own))));
             }
         }
+        let within = |v: u32, from: u32| u8::try_from(v.wrapping_sub(from)).unwrap_or(0);
+        self.works.push(Work::Stored {
+            x: within(x, self.corner.0),
+            y: within(y, self.corner.1),
+            side: within(side, 0),
+        });
         self.cabac.begin(begin.saturating_add(bits.next_byte()));
         Ok(())
     }
@@ -450,8 +584,34 @@ impl Tree<'_> {
         list.iter().fold(mode, |mode, own| mode.wrapping_add(u8::from(mode >= *own)))
     }
 
+    /// How strong the edge is between two cells (§8.7.2.4): `whole` is one between blocks that are transformed.
+    fn strength(&self, own: (u32, u32), other: (u32, u32), whole: bool) -> u8 {
+        let (a, b) = (self.map.cell(own.0, own.1), self.map.cell(other.0, other.1));
+        if a.kind == Kind::Own || b.kind == Kind::Own {
+            return 2;
+        }
+        if whole && (a.coded || b.coded) {
+            return 1;
+        }
+        let motions = (self.map.motion(own.0, own.1), self.map.motion(other.0, other.1));
+        // (In the same square both are of the same slice, and so are the numbers of pictures.)
+        let is_near = self.map.square_of(own.0, own.1) == self.map.square_of(other.0, other.1);
+        if is_near && motions.0 == motions.1 {
+            return 0;
+        }
+        let of = |(x, y): (u32, u32), motion: Motion| {
+            let mut turns = [0i32; 2];
+            let lists = self.map.turns((x, y)).into_iter().flatten().zip(motion.which);
+            for (slot, (list, which)) in turns.iter_mut().zip(lists) {
+                *slot = which.map_or(0, |which| at(list, which.into()).0);
+            }
+            (motion, turns)
+        };
+        u8::from(is_edge(of(own, motions.0), of(other, motions.1)))
+    }
+
     /// Notes the edges at the left of a block and above it that are to be filtered (§8.7.2).
-    fn edge(&mut self, (x, y): (u32, u32), side: u32) {
+    fn edge(&mut self, (x, y): (u32, u32), (wide, high): (u32, u32), whole: bool) {
         if self.slice.strengths.off {
             return;
         }
@@ -464,22 +624,24 @@ impl Tree<'_> {
                 return true;
             }
             let (now, then) = (self.map.square_of(x, y), self.map.square_of(other.0, other.1));
-            let Some(slice) = self.map.square(then).slice else { return false };
+            if self.map.slice(then).is_none() {
+                return false;
+            }
             let tile = |which: u32| self.map.grid.place(which).1;
             (tile(now) == tile(then) || self.map.across_tiles)
-                && (slice.from == self.slice.from || self.slice.across)
+                && (self.map.is_same_slice(now, then) || self.slice.across)
         };
         let left = x.is_multiple_of(8) && over(x, (x.wrapping_sub(1), y));
         let above = y.is_multiple_of(8) && over(y, (x, y.wrapping_sub(1)));
-        let ends = side / 4;
-        for i in 0..ends {
-            let by = i.wrapping_mul(4);
-            if left {
-                self.map.change((x, y.wrapping_add(by)), 4, |cell| cell.left = true);
-            }
-            if above {
-                self.map.change((x.wrapping_add(by), y), 4, |cell| cell.above = true);
-            }
+        for by in (0..if left { high } else { 0 }).step_by(4) {
+            let y = y.wrapping_add(by);
+            let own = self.strength((x, y), (x.wrapping_sub(1), y), whole);
+            self.map.set_edge((x, y), false, own);
+        }
+        for by in (0..if above { wide } else { 0 }).step_by(4) {
+            let x = x.wrapping_add(by);
+            let own = self.strength((x, y), (x, y.wrapping_sub(1)), whole);
+            self.map.set_edge((x, y), true, own);
         }
     }
 
@@ -488,15 +650,14 @@ impl Tree<'_> {
         let format = self.sequence.format;
         let log2 = part.side.trailing_zeros();
         let (least, largest) = self.sequence.transforms;
-        let most = self.sequence.splits.wrapping_add(u32::from(own.parted));
         let split = if log2 <= largest
             && log2 > least
-            && part.depth < most
-            && !(own.parted && part.depth == 0)
+            && part.depth < own.splits
+            && !(own.split && part.depth == 0)
         {
             self.cabac.yes(cabac::SPLIT_TRANSFORM.wrapping_add(size(5u32.wrapping_sub(log2))))
         } else {
-            log2 > largest || own.parted && part.depth == 0
+            log2 > largest || own.split && part.depth == 0
         };
         if format.grey {
             part.colours = [[false; 2]; 2];
@@ -529,16 +690,20 @@ impl Tree<'_> {
             }
             return;
         }
-        // (Blocks of the picture itself always say it.)
+        // (Where there is something, it is light if it is no colour.)
+        let some = part.colours.iter().any(|own| own[0] || own[1]);
         let which = cabac::LIGHT_THERE.wrapping_add(usize::from(part.depth == 0));
-        let light = self.cabac.yes(which);
+        let light = own.made && part.depth == 0 && !some || self.cabac.yes(which);
         self.unit(own, part, light);
     }
 
     /// §7.3.8.10.
     fn unit(&mut self, own: &Block, part: Part, light: bool) {
         let format = self.sequence.format;
-        self.edge((part.x, part.y), part.side);
+        if own.made {
+            self.map.change((part.x, part.y), part.side, |cell| cell.coded = light);
+        }
+        self.edge((part.x, part.y), (part.side, part.side), true);
         let some = part.colours.iter().any(|own| own[0] || own[1]);
         if light || some {
             self.steps(some && !own.exact);
@@ -656,7 +821,7 @@ impl Tree<'_> {
         colour_step(step, format.halved == (true, true)).wrapping_add(lower).max(0).cast_unsigned()
     }
 
-    /// Predicts one square of a plane, and adds what is said of how it differs.
+    /// Notes one square of a plane: how it is predicted, and how it differs.
     #[expect(clippy::too_many_arguments, reason = "a square, and all that is said of it")]
     fn one(
         &mut self,
@@ -668,129 +833,42 @@ impl Tree<'_> {
         there: bool,
         scale: i32,
     ) {
-        self.predict(own, number, place, side, mode);
+        let mut told = Told { rest: Rest::None, differences: None, far: (0, 0), count: 0 };
         if there {
             let what = What {
                 number,
                 log2: side.trailing_zeros(),
                 mode,
                 exact: own.exact,
+                made: own.made,
                 step: self.step_of(number),
             };
-            if let Err(why) = self.residual(what) {
-                self.broken = Some(why);
-                return;
+            match self.residual(what) {
+                Ok(own) => told = own,
+                Err(why) => {
+                    self.broken = Some(why);
+                    return;
+                }
             }
         }
-        let count = size(side).wrapping_mul(size(side));
-        if number == 0 && self.settings.from_light {
-            self.numbers.keep(there, count);
-        }
-        if scale != 0 {
-            let format = self.sequence.format;
-            self.numbers.add_light(there, count, scale, (format.depth, format.colour_depth));
-        }
-        if !there && scale == 0 {
+        if own.made && !there && scale == 0 {
             return;
         }
-        let format = self.sequence.format;
-        let depth = if number == 0 { format.depth } else { format.colour_depth };
-        let most = 1i32.wrapping_shl(depth.into()).wrapping_sub(1);
-        let Some(samples) = self.planes.get_mut(number) else { return };
-        let (x, y) = (size(place.0), size(place.1));
-        for (row, by) in (0..size(side)).zip(self.numbers.block.chunks_exact(size(side).max(1))) {
-            for (slot, &by) in samples.row(x, y.wrapping_add(row), size(side)).iter_mut().zip(by) {
-                *slot =
-                    u16::try_from(i32::from(*slot).wrapping_add(by).clamp(0, most)).unwrap_or(0);
-            }
-        }
-    }
-
-    fn predict(&mut self, own: &Block, number: usize, (x, y): (u32, u32), side: u32, mode: u8) {
-        let format = self.sequence.format;
-        let depth = if number == 0 { format.depth } else { format.colour_depth };
-        let range = self.sequence.range;
-        let round = self.round(number, (x, y), side, depth);
-        let way = Way {
-            mode,
-            smooth: !range.rough && (number == 0 || !format.halved.0),
-            line: self.sequence.smooth && number == 0,
-            edges: number == 0
-                && !self.sequence.hard_edges
-                && !(range.differences && own.exact && mode != predict::EVEN),
-            depth,
-        };
-        if let Some(plane) = self.planes.get_mut(number) {
-            predict::predict(plane, (size(x), size(y)), size(side), round, way);
-        }
-    }
-
-    /// The samples round a square; those that are not there are as the nearest that are (§8.4.4.2.2).
-    fn round(&self, number: usize, (x, y): (u32, u32), side: u32, depth: u8) -> Round {
         let (x_by, y_by) = self.sequence.format.shifts(number);
-        let mut round = [0u16; MOST_ROUND];
-        let Some(plane) = self.planes.get(number) else { return round };
-        let own = (x.wrapping_shl(x_by), y.wrapping_shl(y_by));
-        let there =
-            |x: u32, y: u32| self.map.is_there(own, (x.wrapping_shl(x_by), y.wrapping_shl(y_by)));
-        let get = |x: u32, y: u32| {
-            at(&plane.samples, size(y).wrapping_mul(plane.stride).wrapping_add(size(x)))
-        };
-        let (tall, long) = (4u32.wrapping_shr(y_by), 4u32.wrapping_shr(x_by));
-        let twice = side.wrapping_mul(2);
-        // How many there are up to now from the first, and the value of the last; before any: how many are not there.
-        let mut missing = 0usize;
-        let mut last = None;
-        let mut count = 0usize;
-        let mut put =
-            |round: &mut Round, some: Option<&mut dyn Iterator<Item = u16>>, len: usize| {
-                let slots = round.get_mut(count..count.wrapping_add(len)).unwrap_or_default();
-                match (some, last) {
-                    (Some(some), _) => {
-                        for slot in slots {
-                            *slot = some.next().unwrap_or(0);
-                            last = Some(*slot);
-                        }
-                    }
-                    (None, Some(last)) => slots.fill(last),
-                    (None, None) => missing = missing.wrapping_add(len),
-                }
-                count = count.wrapping_add(len);
-            };
-        // From below up, at the left; then the corner; then above.
-        for i in (0..twice.checked_div(tall).unwrap_or(0)).rev() {
-            let from = y.wrapping_add(i.wrapping_mul(tall));
-            let left = x.wrapping_sub(1);
-            let len = size(tall);
-            if x > 0 && there(left, from) {
-                let mut each = (0..tall).rev().map(|i| get(left, from.wrapping_add(i)));
-                put(&mut round, Some(&mut each), len);
-            } else {
-                put(&mut round, None, len);
-            }
-        }
-        let (left, above) = (x.wrapping_sub(1), y.wrapping_sub(1));
-        if x > 0 && y > 0 && there(left, above) {
-            put(&mut round, Some(&mut std::iter::once(get(left, above))), 1);
-        } else {
-            put(&mut round, None, 1);
-        }
-        for i in 0..twice.checked_div(long).unwrap_or(0) {
-            let from = x.wrapping_add(i.wrapping_mul(long));
-            if y > 0 && there(from, above) {
-                let mut each = (0..long).map(|i| get(from.wrapping_add(i), above));
-                put(&mut round, Some(&mut each), size(long));
-            } else {
-                put(&mut round, None, size(long));
-            }
-        }
-        let first = if missing >= size(twice).wrapping_mul(2).wrapping_add(1) {
-            1u16.wrapping_shl(u32::from(depth).wrapping_sub(1))
-        } else {
-            at(&round, missing)
-        };
-        round.iter_mut().take(missing).for_each(|slot| *slot = first);
-        round
+        let within = |v: u32, from: u32| u8::try_from(v.wrapping_sub(from)).unwrap_or(0);
+        self.works.push(Work::One(One {
+            x: within(place.0, self.corner.0.wrapping_shr(x_by)),
+            y: within(place.1, self.corner.1.wrapping_shr(y_by)),
+            plane: u8::try_from(number).unwrap_or(0),
+            log2: u8::try_from(side.trailing_zeros()).unwrap_or(0),
+            mode: (!own.made).then_some(mode),
+            rest: told.rest,
+            is_exact: own.exact,
+            differences: told.differences,
+            scale: i8::try_from(scale).unwrap_or(0),
+            far: told.far,
+            count: told.count,
+        }));
     }
 }
 

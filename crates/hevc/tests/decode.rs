@@ -3,7 +3,7 @@
 mod x265;
 
 use paranoid_hevc::{Error, Limits, Picture, decode, decode_metered, probe, units};
-use x265::{Asked, Drawn, stream};
+use x265::{Asked, Drawn, stream, wide};
 
 const PLAIN: Asked =
     Asked { drawn: Drawn::Waves, size: (150, 100), layout: 1, depth: 8, coarse: 30, more: "" };
@@ -87,7 +87,7 @@ fn a_picture_cut_short_is_shown_as_far_as_it_goes() {
                 (found.width, found.height, found.format),
                 (whole.width, whole.height, whole.format)
             );
-            let pairs = found.planes[0].samples.iter().zip(&whole.planes[0].samples);
+            let pairs = wide(&found.planes[0]).into_iter().zip(wide(&whole.planes[0]));
             shown = shown.max(pairs.filter(|(a, b)| a == b).count());
         }
         // Near the end nearly all of it is right.
@@ -122,7 +122,7 @@ fn changed_anywhere(data: &[u8]) {
                 assert!(found.planes.iter().all(|own| own.samples.len() == own.width * own.height));
                 let depths = [found.format.depth, found.format.colour_depth];
                 for (own, depth) in found.planes.iter().zip([depths[0], depths[1], depths[1]]) {
-                    assert!(own.samples.iter().all(|&v| v < 1 << depth));
+                    assert!(wide(own).iter().all(|&v| v < 1 << depth));
                 }
             }
         }
@@ -146,7 +146,7 @@ fn a_slice_that_is_not_there_is_grey_and_the_others_are_shown() {
         let found = decode(&others, Limits::default()).unwrap();
         assert!(!found.complete);
         let rows =
-            |own: &Picture, row: usize| own.planes[0].samples[row * 200..row * 200 + 200].to_vec();
+            |own: &Picture, row: usize| wide(&own.planes[0])[row * 200..row * 200 + 200].to_vec();
         let same = |row: usize| rows(&found, row) == rows(&whole, row);
         let place = [8, 72, 130];
         for (i, &row) in place.iter().enumerate() {

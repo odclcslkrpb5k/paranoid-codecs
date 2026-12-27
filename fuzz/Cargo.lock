@@ -188,6 +188,7 @@ name = "paranoid-film"
 version = "0.1.0"
 dependencies = [
  "paranoid-h264",
+ "paranoid-hevc",
 ]
 
 [[package]]
@@ -237,6 +238,9 @@ dependencies = [
 [[package]]
 name = "paranoid-hevc"
 version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+]
 
 [[package]]
 name = "paranoid-ico"

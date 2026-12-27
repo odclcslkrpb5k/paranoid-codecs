@@ -1,0 +1,1172 @@
+//! Pictures of a film in any order: which each is made of is known from their headers, before any is decoded.
+
+use crate::bits::{Bits, plain};
+use crate::frame::{Frame, Olds, Shape};
+use crate::parallel;
+use crate::picture::{self, Making, Others, Read, Spare, Told, Ways, With};
+use crate::sets::{Sequence, Settings};
+use crate::slice::{self, Between, MOST, kind};
+use crate::{
+    BYTE_WORK, Error, Info, Limits, Picture, SAMPLE_WORK, check, info, open, shown, spend,
+};
+use paranoid_reel::{Film, Plan, Reel, Worth};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+/// The most pictures of which it is known what they are made of: 9 hours at 30 a second.
+const PICTURES: usize = 1 << 20;
+/// The most times that sequences, or settings, may change.
+const CHANGES: usize = 1 << 12;
+/// The most bytes that the header of a slice has: 32 weights of 3 numbers and 3 more, of 3 bytes at the most, two sets of pictures, and 440 places
+/// where parts begin, of 4 bytes.
+pub(crate) const HEADER: usize = 4096;
+/// The work of a slice's header: its pictures are each looked for among 16, and laid out in two lists.
+const SLICE_WORK: u64 = 3000;
+/// The most pictures of a kind that one may be made of (§A.4.2).
+const HELD: usize = 16;
+/// The most that are held: 16 near and 32 long before, as many as can be said, and the last one.
+const MOST_HELD: usize = 49;
+/// About how many bytes the sets of pictures take that a sequence says: most have some ten, of 140 bytes.
+const MOST_SETS_BYTES: usize = 1400;
+/// The message that says from where on all is sound (§D.2.8).
+const RECOVERY: usize = 6;
+
+/// What is said of a sample.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Said {
+    /// It shows a picture.
+    pub shows: bool,
+    /// All that it is made of is there, as far as headers say. After a film was entered in the middle, or something was lost, that is so
+    /// again from the next picture on that is made of no other, or from where the film says so (`recovery_point`): by the order in
+    /// which they are shown. Those that come after it, but are shown before it, may be made of what was not read.
+    pub sound: bool,
+    /// Its picture needs nothing before it, nor should any that is shown after it: a [`Run`] can begin here.
+    pub begins: bool,
+    /// Pictures are shown in this order.
+    pub turn: i64,
+}
+
+/// A picture by its headers.
+#[derive(Debug)]
+pub(crate) struct Entry {
+    /// Which sample it is in.
+    pub(crate) sample: usize,
+    /// By our numbers; and the one that slices say.
+    pub(crate) settings: usize,
+    named: usize,
+    pub(crate) sequence: usize,
+    /// When it is shown: after all before a new beginning, and by its order from there.
+    pub(crate) turn: (u32, i32),
+    /// The pictures that it is made of, and those that its vectors come from.
+    pub(crate) uses: Vec<usize>,
+    /// What it may be made of.
+    listed: Listed,
+    /// How many lists its slices have at the most.
+    pub(crate) lists: usize,
+    is_hidden: bool,
+    /// Something is missing that it is made of.
+    doubt: bool,
+    /// The film can be entered with it.
+    begins: bool,
+}
+
+/// A picture that is held for those that come.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    order: i32,
+    number: usize,
+}
+
+/// A picture that one may be made of; or where there is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Other {
+    pub(crate) number: Option<usize>,
+    pub(crate) order: i32,
+    pub(crate) is_long: bool,
+}
+
+/// What a picture may be made of (§8.3.2): those shown before it, those after it, and those of long before; the nearest first.
+#[derive(Debug, Default)]
+pub(crate) struct Listed {
+    /// One kind after the other: a film has a hundred thousand pictures, which are made of three or four.
+    all: Vec<Other>,
+    /// Where the second kind begins, and the third.
+    ends: [usize; 2],
+}
+
+/// The same while it is found.
+#[derive(Default)]
+struct Kinds {
+    all: [[Other; HELD]; 3],
+    counts: [usize; 3],
+}
+
+impl Kinds {
+    fn push(&mut self, kind: usize, own: Other) -> Result<(), Error> {
+        let wrong = Error::Corrupt("too many pictures");
+        let (Some(all), Some(count)) = (self.all.get_mut(kind), self.counts.get_mut(kind)) else {
+            return Err(wrong);
+        };
+        *all.get_mut(*count).ok_or(wrong)? = own;
+        *count = count.saturating_add(1);
+        Ok(())
+    }
+
+    fn listed(&self) -> Result<Listed, Error> {
+        let [first, second, third] = self.counts;
+        let ends = [first, first.saturating_add(second)];
+        let mut all = Vec::new();
+        let count = ends[1].saturating_add(third);
+        all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+        for (own, count) in self.all.iter().zip(self.counts) {
+            all.extend(own.iter().take(count));
+        }
+        Ok(Listed { all, ends })
+    }
+}
+
+impl Listed {
+    fn of(&self, kind: usize) -> &[Other] {
+        let [first, second] = self.ends;
+        let own = match kind {
+            0 => self.all.get(..first),
+            1 => self.all.get(first..second),
+            _ => self.all.get(second..),
+        };
+        own.unwrap_or_default()
+    }
+
+    /// The lists of a slice (§8.3.4).
+    pub(crate) fn lists(&self, own: &Between) -> [[Other; MOST]; 2] {
+        let mut lists = [[Other::default(); MOST]; 2];
+        let kinds = [[0, 1, 2], [1, 0, 2]];
+        let each = lists.iter_mut().zip(kinds).zip(own.counts.iter().zip(&own.orders));
+        for ((list, kinds), (&count, order)) in each.take(own.lists) {
+            // (Where there are fewer than it wants they come again.)
+            let mut all = [Other::default(); 3 * HELD];
+            let listed = kinds.iter().flat_map(|kind| self.of(*kind));
+            let mut long = 0usize;
+            for (slot, own) in all.iter_mut().zip(listed) {
+                *slot = *own;
+                long = long.saturating_add(1);
+            }
+            for (slot, at) in list.iter_mut().zip(0..count) {
+                let at = order.map_or(at, |own| own.get(at).map_or(0, |own| usize::from(*own)));
+                let at = at.checked_rem(long).unwrap_or(0);
+                *slot = all.get(at).copied().unwrap_or_default();
+            }
+        }
+        lists
+    }
+}
+
+/// What was said of all pictures and of some, by numbers of ours: those in the order in which they came.
+#[derive(Default)]
+pub(crate) struct Known {
+    /// Each with the bytes that say it, so that one that is told again is known.
+    pub(crate) sequences: Vec<(Sequence, Vec<u8>)>,
+    pub(crate) settings: Vec<(Settings, Vec<u8>)>,
+    pub(crate) pictures: Vec<Entry>,
+}
+
+/// A film, or a part of one, whose pictures can be had in any order.
+pub struct Run {
+    limits: Limits,
+    work: u64,
+    /// Units have their length before them, in so many bytes; or start codes, if none.
+    long: usize,
+    /// Which sequences and settings slices mean now, by their numbers.
+    sequences: [Option<usize>; 16],
+    settings: [Option<usize>; 64],
+    /// Why the last of these that could not be read could not: it is what is wrong with a slice that misses one.
+    refused: Option<Error>,
+    held: Vec<Held>,
+    epoch: u32,
+    /// The order of the last picture from which times are counted (§8.3.1).
+    last: i32,
+    /// The film begins, or begins again, with what comes.
+    is_new: bool,
+    /// So it did with the last picture at which it can be entered: those that come after it, and need what was before it, are not there.
+    was_new: bool,
+    /// From this turn on all is sound, as far as is known.
+    sure: Option<i64>,
+    known: Known,
+    reel: Reel<Frame>,
+    threads: usize,
+    /// How many pictures after the one that is wanted may be read with it, and those that were, but are not made yet.
+    ahead: usize,
+    ready: Vec<(usize, (Told, Olds))>,
+    spare: Spare,
+    samples: Vec<(Said, Option<usize>)>,
+}
+
+impl std::fmt::Debug for Run {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Run").field("samples", &self.samples.len()).finish_non_exhaustive()
+    }
+}
+
+/// What the header of a slice says.
+struct Header {
+    /// It is the first of its picture.
+    first: bool,
+    /// The number of its settings as it says; and by our numbers, as that of the sequence.
+    named: usize,
+    settings: usize,
+    sequence: usize,
+    /// How many bits say when a picture is.
+    bits: u32,
+    between: Between,
+}
+
+/// The picture that is read.
+struct Open {
+    kind: u8,
+    number: usize,
+    lacks: bool,
+}
+
+pub(crate) fn turn((epoch, order): (u32, i32)) -> i64 {
+    i64::from(epoch).wrapping_shl(32).saturating_add(order.into())
+}
+
+/// The units of a sample: with start codes, or each after its length.
+pub(crate) struct Units<'a> {
+    pub(crate) data: &'a [u8],
+    pub(crate) long: usize,
+}
+
+impl<'a> Iterator for Units<'a> {
+    type Item = &'a [u8];
+
+    fn next(&mut self) -> Option<&'a [u8]> {
+        if self.long > 0 {
+            let (head, rest) = self.data.split_at_checked(self.long)?;
+            let long = head.iter().fold(0usize, |all, own| all << 8 | usize::from(*own));
+            // (What is cut off is read as far as it goes.)
+            let (own, rest) = rest.split_at_checked(long).unwrap_or((rest, &[]));
+            self.data = rest;
+            return Some(own);
+        }
+        let begin = |data: &[u8]| data.windows(3).position(|own| own == [0, 0, 1]);
+        let own = self.data.get(begin(self.data)?.saturating_add(3)..)?;
+        let end = begin(own).unwrap_or(own.len());
+        let (mut unit, rest) = own.split_at_checked(end)?;
+        self.data = rest;
+        while let Some((0, less)) = unit.split_last() {
+            unit = less;
+        }
+        Some(unit)
+    }
+}
+
+impl Run {
+    #[must_use]
+    pub fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            work: 0,
+            long: 0,
+            sequences: [None; 16],
+            settings: [None; 64],
+            refused: None,
+            held: Vec::new(),
+            epoch: 0,
+            last: 0,
+            is_new: true,
+            was_new: true,
+            sure: None,
+            known: Known::default(),
+            reel: Reel::default(),
+            threads: 1,
+            ahead: 0,
+            ready: Vec::new(),
+            spare: Spare::default(),
+            samples: Vec::new(),
+        }
+    }
+
+    /// On up to `threads` threads (the `threads` feature): they change nothing but time.
+    #[cfg(feature = "threads")]
+    #[must_use]
+    pub fn on_threads(self, threads: std::num::NonZeroUsize) -> Self {
+        Self { threads: threads.get(), ..self }
+    }
+
+    /// When a picture is asked for, up to so many pictures after it (as they are stored) may be read with it, by threads that would have
+    /// nothing to do; all but their samples, which are made when they are asked for. That is for one who wants the next pictures soon:
+    /// much of a picture can only be read by one thread. The data of samples up to so many later is asked for then; for one that is not
+    /// there it may be empty, if that sample is never asked for with other data. What is read so is held besides
+    /// [`Limits::max_pixels`]: for each 16 by 16 pixels about 700 bytes, and 4 for each number that is stored.
+    pub fn read_ahead(&mut self, frames: usize) {
+        self.ahead = frames;
+    }
+
+    /// How much work the last sample or picture was.
+    #[must_use]
+    pub fn spent(&self) -> u64 {
+        self.work
+    }
+
+    /// How many samples there are.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.samples.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.samples.is_empty()
+    }
+
+    /// Reads headers that the container has apart from all samples: those of MP4 and Matroska (`hvcC`, ISO/IEC 14496-15 §8.3.3.1), after
+    /// which units have their length before them, or units with start codes.
+    ///
+    /// # Errors
+    /// As [`Error`] says.
+    pub fn setup(&mut self, data: &[u8]) -> Result<(), Error> {
+        self.work = 0;
+        self.pay(data)?;
+        if data.starts_with(&[0, 0, 1]) || data.starts_with(&[0, 0, 0, 1]) {
+            self.long = 0;
+            return self.scan(data).map(|_| ());
+        }
+        let (head, mut rest) = data.split_first_chunk::<23>().ok_or(Error::Truncated)?;
+        self.long = usize::from(head[21] & 3).saturating_add(1);
+        // Units by their kind: how many of each, and each with its length before it.
+        for _ in 0..head[22] {
+            let (&[_, a, b], after) = rest.split_first_chunk().ok_or(Error::Truncated)?;
+            rest = after;
+            for _ in 0..u16::from_be_bytes([a, b]) {
+                let (long, after) = rest.split_first_chunk().ok_or(Error::Truncated)?;
+                let long = usize::from(u16::from_be_bytes(*long));
+                let (unit, after) = after.split_at_checked(long).ok_or(Error::Truncated)?;
+                rest = after;
+                if let Some((kind, body)) = open(&unit) {
+                    self.learn(kind, body)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn pay(&mut self, data: &[u8]) -> Result<(), Error> {
+        let cost = u64::try_from(data.len()).unwrap_or(u64::MAX).saturating_mul(BYTE_WORK);
+        spend(&mut self.work, self.limits, cost)
+    }
+
+    /// Reads the headers of the next sample, and says what it is. One whose data is missing has to be given too, as no data.
+    ///
+    /// # Errors
+    /// As [`Error`] says. The sample counts all the same, and those after it can still be read; but for [`Error::OutOfMemory`],
+    /// after which [`Run::len`] says whether it does.
+    pub fn push(&mut self, data: &[u8]) -> Result<Said, Error> {
+        self.work = 0;
+        self.samples.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+        let read = self.pay(data).and_then(|()| self.scan(data));
+        let number = read.unwrap_or(None);
+        let said = self.tell(number);
+        self.samples.push((said, number));
+        read.map(|_| said)
+    }
+
+    fn tell(&self, number: Option<usize>) -> Said {
+        let entry = number.and_then(|number| self.known.pictures.get(number));
+        entry.map_or(Said::default(), |own| Said {
+            shows: !own.is_hidden,
+            sound: !own.doubt,
+            begins: own.begins,
+            turn: turn(own.turn),
+        })
+    }
+
+    /// What was said of a sample.
+    #[must_use]
+    pub fn said(&self, sample: usize) -> Said {
+        self.samples.get(sample).map_or(Said::default(), |own| own.0)
+    }
+
+    /// The samples whose pictures one is made of.
+    pub fn uses(&self, sample: usize) -> impl Iterator<Item = usize> {
+        let number = self.samples.get(sample).and_then(|own| own.1);
+        let own = number.and_then(|own| self.known.pictures.get(own));
+        let own = own.map_or(&[][..], |own| &own.uses);
+        own.iter().filter_map(|own| Some(self.known.pictures.get(*own)?.sample))
+    }
+
+    /// How many lists of pictures the slices of a sample have at the most: 0 for one made of no other, 1 (P) or 2 (B).
+    #[must_use]
+    pub fn lists(&self, sample: usize) -> Option<usize> {
+        let number = self.samples.get(sample)?.1?;
+        self.known.pictures.get(number).map(|own| own.lists)
+    }
+
+    /// Keeps what a unit says of all pictures, or of some.
+    pub(crate) fn learn(&mut self, unit: u8, data: &[u8]) -> Result<(), Error> {
+        match unit {
+            kind::SEQUENCE | kind::SETTINGS => self.learn_plain(unit, plain(data)?),
+            _ => Ok(()),
+        }
+    }
+
+    /// The same without what keeps it from looking like a start code.
+    pub(crate) fn learn_plain(&mut self, unit: u8, plains: Vec<u8>) -> Result<(), Error> {
+        if unit == kind::SEQUENCE {
+            // (One that cannot be read may be in the place of any before it, so that none of those is certain any more.)
+            let read = Sequence::read(&mut Bits::new(&plains));
+            let Ok((number, own)) = read else {
+                self.sequences = [None; 16];
+                self.refused = read.as_ref().err().copied();
+                return read.map(|_| ());
+            };
+            let at = keep(&mut self.known.sequences, own, plains)?;
+            if let Some(slot) = self.sequences.get_mut(number) {
+                *slot = Some(at);
+            }
+        } else {
+            let read = Settings::read(&mut Bits::new(&plains));
+            let Ok((number, own)) = read else {
+                self.settings = [None; 64];
+                self.refused = read.as_ref().err().copied();
+                return read.map(|_| ());
+            };
+            let at = keep(&mut self.known.settings, own, plains)?;
+            if let Some(slot) = self.settings.get_mut(number) {
+                *slot = Some(at);
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the units of a sample: the number of its picture.
+    fn scan(&mut self, data: &[u8]) -> Result<Option<usize>, Error> {
+        let mut now: Option<Open> = None;
+        let mut recovers = None;
+        let mut wrong = None;
+        for unit in (Units { data, long: self.long }) {
+            let Some((kind, body)) = open(&unit) else { continue };
+            let layer = unit.get(1).copied().unwrap_or(0) & 7;
+            if kind < kind::NO_SLICE {
+                spend(&mut self.work, self.limits, SLICE_WORK)?;
+                let head = plain(body.get(..HEADER).unwrap_or(body))?;
+                match self.slice((kind, layer), &head, now.as_mut()) {
+                    Ok(Some(own)) => now = Some(own),
+                    Err(why) if now.is_none() => return Err(why),
+                    // (What the other slices say is worth more than none.)
+                    Err(Error::OutOfMemory) => return Err(Error::OutOfMemory),
+                    Ok(None) | Err(_) => {}
+                }
+            } else if kind::ENDS.contains(&kind) {
+                self.ends(kind);
+            } else if kind == kind::MESSAGE {
+                let head = plain(body.get(..HEADER).unwrap_or(body))?;
+                recovers = recovery(&head).or(recovers);
+            } else if let Err(why) = self.learn(kind, body) {
+                if why == Error::OutOfMemory {
+                    return Err(why);
+                }
+                wrong = Some(why);
+            }
+        }
+        let Some(own) = now else { return wrong.map_or(Ok(None), Err) };
+        self.judge(&own, recovers);
+        Ok(Some(own.number))
+    }
+
+    /// Reads the header of a slice: of the first the picture that it begins.
+    fn slice(
+        &mut self,
+        (unit, layer): (u8, u8),
+        head: &[u8],
+        now: Option<&mut Open>,
+    ) -> Result<Option<Open>, Error> {
+        let own = self.header(unit, head)?;
+        let Header { first, named, settings, sequence, bits, between } = own;
+        if let Some(now) = now {
+            // (A picture that a second one follows in a sample is the only one that is shown.)
+            if !first {
+                return use_all(self.known.pictures.get_mut(now.number), now, &between)
+                    .map(|()| None);
+            }
+            return Ok(None);
+        }
+        let order = self.order((unit, layer), bits, between.time);
+        let (listed, lacks) = self.hold(order, bits, &between)?;
+        let lacks = lacks || self.was_new && kind::EARLY_WITH.contains(&unit);
+        let pictures = &mut self.known.pictures;
+        if pictures.len() >= PICTURES {
+            return Err(Error::Unsupported("films of so many pictures"));
+        }
+        pictures.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+        self.held.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+        let number = pictures.len();
+        pictures.push(Entry {
+            sample: self.samples.len(),
+            settings,
+            named,
+            sequence,
+            turn: (self.epoch, order),
+            uses: Vec::new(),
+            listed,
+            lists: 0,
+            is_hidden: between.is_hidden,
+            doubt: false,
+            begins: false,
+        });
+        self.held.push(Held { order, number });
+        let mut now = Open { kind: unit, number, lacks };
+        use_all(pictures.last_mut(), &mut now, &between)?;
+        Ok(Some(now))
+    }
+
+    /// Reads the header of a slice, with what is said of its picture and of all.
+    fn header(&self, unit: u8, head: &[u8]) -> Result<Header, Error> {
+        let mut bits = Bits::new(head);
+        let (first, named) = slice::begin(&mut bits, unit)?;
+        let missed = Error::Corrupt("a slice of which nothing is said");
+        let missed = self.refused.unwrap_or(missed);
+        let settings = self.settings.get(named).copied().flatten().ok_or(missed)?;
+        let own = &self.known.settings.get(settings).ok_or(missed)?.0;
+        let sequence = self.sequences.get(own.sequence).copied().flatten().ok_or(missed)?;
+        let of = &self.known.sequences.get(sequence).ok_or(missed)?.0;
+        check(of, self.limits)?;
+        let side = |own: u32| own.div_ceil(1u32.wrapping_shl(of.blocks.1));
+        let count = side(of.size.0).saturating_mul(side(of.size.1));
+        let mut between = Between::default();
+        // (A part that depends on the slice before says nothing new: it is an error here, which is passed over.)
+        slice::read(&mut bits, (unit, first), (of, own, count), None, &mut between)?;
+        let bits = of.time_bits;
+        Ok(Header { first, named, settings, sequence, bits, between })
+    }
+
+    /// Of the first slice of a picture: when that is shown, and what is said of all.
+    pub(crate) fn first(
+        &mut self,
+        (unit, layer): (u8, u8),
+        head: &[u8],
+    ) -> Result<((u32, i32), &Sequence), Error> {
+        let own = self.header(unit, head)?;
+        let order = self.order((unit, layer), own.bits, own.between.time);
+        let sequence = self.known.sequences.get(own.sequence).ok_or(MISSING)?;
+        Ok(((self.epoch, order), &sequence.0))
+    }
+
+    /// A unit that is no slice may end the film, or a part of it.
+    pub(crate) fn ends(&mut self, unit: u8) {
+        self.is_new |= kind::ENDS.contains(&unit);
+    }
+
+    /// The parameters that hold now, with the kinds of their units.
+    pub(crate) fn told(&self) -> impl Iterator<Item = (u8, &[u8])> {
+        let sequences = self.sequences.iter().flatten();
+        let sequences = sequences.filter_map(|own| self.known.sequences.get(*own));
+        let settings = self.settings.iter().flatten();
+        let settings = settings.filter_map(|own| self.known.settings.get(*own));
+        let sequences = sequences.map(|own| (kind::SEQUENCE, &own.1[..]));
+        sequences.chain(settings.map(|own| (kind::SETTINGS, &own.1[..])))
+    }
+
+    /// About how many bytes all parameters take that were told.
+    pub(crate) fn held_told(&self) -> usize {
+        let (sequences, settings) = (&self.known.sequences, &self.known.settings);
+        let one = size_of::<Sequence>().saturating_add(MOST_SETS_BYTES);
+        let all = sequences.iter().map(|own| own.1.len().saturating_add(one));
+        let one = size_of::<Settings>();
+        let more = settings.iter().map(|own| own.1.len().saturating_add(one));
+        all.chain(more).fold(0, usize::saturating_add)
+    }
+
+    /// When a picture is shown (§8.3.1).
+    fn order(&mut self, (unit, layer): (u8, u8), bits: u32, time: u32) -> i32 {
+        let order = self.order_of(unit, bits, time);
+        // (From those of the lowest layer that others are made of.)
+        let is_free = unit < kind::FREE && unit & 1 == 0 || kind::EARLY.contains(&unit);
+        if layer == 1 && !is_free {
+            self.last = order;
+        }
+        order
+    }
+
+    fn order_of(&mut self, unit: u8, bits: u32, time: u32) -> i32 {
+        let is_first = kind::BEGINS.contains(&unit)
+            && (self.is_new || kind::ALL_NEW.contains(&unit) || kind::CUT.contains(&unit));
+        let time = time.cast_signed();
+        let round = 1i32.wrapping_shl(bits);
+        let order = if is_first || self.is_new {
+            self.epoch = self.epoch.saturating_add(1);
+            self.held.clear();
+            time
+        } else {
+            // (Nearest to the one before: times go round.)
+            let last = self.last & round.wrapping_sub(1);
+            let half = round.wrapping_shr(1);
+            let far = time.wrapping_sub(last);
+            let more = if far <= half.wrapping_neg() {
+                round
+            } else if far > half {
+                round.wrapping_neg()
+            } else {
+                0
+            };
+            self.last.wrapping_add(far).wrapping_add(more)
+        };
+        if kind::BEGINS.contains(&unit) {
+            self.was_new = is_first;
+        }
+        self.is_new = false;
+        order
+    }
+
+    /// Lets go of what is not to be held any longer, and lists what a picture may be made of (§8.3.2). It is also said whether any of it is missing.
+    fn hold(&mut self, order: i32, bits: u32, own: &Between) -> Result<(Listed, bool), Error> {
+        let mut listed = Kinds::default();
+        let mut lacks = false;
+        let mut kept = [false; MOST_HELD];
+        let mask = 1i32.wrapping_shl(bits).wrapping_sub(1);
+        let mut find = |held: &[Held], is_same: &dyn Fn(i32) -> bool| {
+            let at = held.iter().position(|own| is_same(own.order))?;
+            *kept.get_mut(at)? = true;
+            held.get(at).copied()
+        };
+        for own in own.long() {
+            let time = own.time.cast_signed();
+            // (Its lower bits alone, if no more is said.)
+            let whole = own.rounds.map(|rounds| {
+                let base = order.wrapping_sub(order & mask);
+                base.wrapping_sub(rounds.cast_signed().wrapping_shl(bits)).wrapping_add(time)
+            });
+            let there =
+                find(&self.held, &|own| whole.map_or(own & mask == time, |whole| own == whole));
+            if own.used {
+                lacks |= there.is_none();
+                let order = there.map_or(whole.unwrap_or(time), |own| own.order);
+                listed
+                    .push(2, Other { number: there.map(|own| own.number), order, is_long: true })?;
+            }
+        }
+        for &(later, used) in own.near.all() {
+            let order = order.wrapping_add(later);
+            let there = find(&self.held, &|own| own == order);
+            if used {
+                lacks |= there.is_none();
+                let own = Other { number: there.map(|own| own.number), order, is_long: false };
+                listed.push(usize::from(later > 0), own)?;
+            }
+        }
+        let mut kept = kept.iter();
+        self.held.retain(|_| kept.next().copied().unwrap_or(false));
+        Ok((listed.listed()?, lacks))
+    }
+
+    /// Whether a picture is sound, and the film can be entered with it.
+    fn judge(&mut self, own: &Open, recovers: Option<i32>) {
+        let pictures = &self.known.pictures;
+        let Some(entry) = pictures.get(own.number) else { return };
+        let begins = kind::BEGINS.contains(&own.kind);
+        let now = turn(entry.turn);
+        if own.lacks && self.sure.is_some_and(|own| now >= own) {
+            self.sure = None;
+        }
+        if self.sure.is_none() {
+            self.sure = match recovers {
+                _ if begins => Some(now),
+                Some(more) => Some(now.saturating_add(more.into())),
+                None => None,
+            };
+        }
+        let mut uses = entry.uses.iter();
+        let doubt = own.lacks || uses.any(|own| pictures.get(*own).is_none_or(|own| own.doubt));
+        let is_sure = self.sure.is_some_and(|own| now >= own);
+        if let Some(entry) = self.known.pictures.get_mut(own.number) {
+            entry.doubt = doubt && !is_sure;
+            entry.begins = begins;
+        }
+    }
+}
+
+/// What is still to be decoded for a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Needs {
+    /// Pictures, itself among them.
+    pub frames: usize,
+    /// The pixels that they have together.
+    pub pixels: u64,
+}
+
+/// A picture that was planned for is not there: of no film that is read as it should be.
+const MISSING: Error = Error::Corrupt("a picture that is not there");
+
+/// (Not by `From`: with a second kind of error that may become this one, each `?` in a closure would have to say which it means.)
+fn of_reel(own: paranoid_reel::Error) -> Error {
+    match own {
+        paranoid_reel::Error::WorkLimit => Error::WorkLimit,
+        paranoid_reel::Error::OutOfMemory => Error::OutOfMemory,
+        paranoid_reel::Error::Missing => MISSING,
+        paranoid_reel::Error::Full => Error::TooLarge { width: 0, height: 0 },
+    }
+}
+
+impl Film for Known {
+    fn uses(&self, number: usize) -> impl Iterator<Item = Option<usize>> {
+        let own = self.pictures.get(number).map_or(&[][..], |own| &own.uses);
+        own.iter().copied().map(Some)
+    }
+
+    fn pixels(&self, number: usize) -> Option<u64> {
+        let (wide, high) = self.sequence(number)?.size;
+        Some(u64::from(wide).saturating_mul(high.into()))
+    }
+}
+
+impl Known {
+    fn sequence(&self, number: usize) -> Option<&Sequence> {
+        let own = self.pictures.get(number)?.sequence;
+        self.sequences.get(own).map(|own| &own.0)
+    }
+
+    fn sample(&self, number: usize) -> usize {
+        self.pictures.get(number).map_or(usize::MAX, |own| own.sample)
+    }
+
+    /// The work of making a picture of so many bytes.
+    fn cost(&self, number: usize, bytes: usize) -> u64 {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX).saturating_mul(BYTE_WORK);
+        self.pixels(number).unwrap_or(0).saturating_mul(SAMPLE_WORK).saturating_add(bytes)
+    }
+}
+
+impl Run {
+    fn number(&self, sample: usize) -> Option<usize> {
+        self.samples.get(sample)?.1
+    }
+
+    /// What is said of the picture of a sample, if it has any.
+    #[must_use]
+    pub fn info(&self, sample: usize) -> Option<Info> {
+        self.known.sequence(self.number(sample)?).map(info)
+    }
+
+    /// The picture of a sample, if it shows any. `data` gives a sample, as it was given to [`Self::push`].
+    ///
+    /// # Errors
+    /// As [`Error`] says; [`Error::Stopped`] soon after `stop` is set, by any thread. What was decoded until then stays, so that
+    /// asking again goes on from there.
+    pub fn picture<'d>(
+        &mut self,
+        sample: usize,
+        data: impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+    ) -> Result<Option<Picture>, Error> {
+        self.show(sample, &data, stop, None::<fn(usize) -> u64>, &|_| {})
+    }
+
+    /// [`Self::picture`], where the caller knows better what to keep. `worth` is asked for the number of each sample there is: of frames
+    /// that this picture does not need, those go first that are worth least, and of these those that were of no use for longest. A
+    /// frame that is held counts as much as the most that is worth of its own sample and of those that would have to be decoded
+    /// from it: so a player says how near a sample is to what comes next, and need not know what it is made of.
+    ///
+    /// # Errors
+    /// As [`Self::picture`].
+    pub fn picture_by<'d>(
+        &mut self,
+        sample: usize,
+        data: impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+        worth: impl Fn(usize) -> u64,
+    ) -> Result<Option<Picture>, Error> {
+        self.show(sample, &data, stop, Some(worth), &|_| {})
+    }
+
+    /// [`Self::picture_by`], which tells of each frame just before it is made: how many there are still to make for the picture, itself
+    /// among them. So a player can show how far it is, or set `stop` after some of them: that one is not made then, and those before it
+    /// stay. (When and how often `data` is asked for a sample says nothing of that. If a frame turns out to need more than was
+    /// said, or there is no room but without all that is held, it begins again with another number.)
+    ///
+    /// # Errors
+    /// As [`Self::picture`].
+    pub fn picture_told<'d>(
+        &mut self,
+        sample: usize,
+        data: impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+        worth: impl Fn(usize) -> u64,
+        each: impl Fn(usize),
+    ) -> Result<Option<Picture>, Error> {
+        self.show(sample, &data, stop, Some(worth), &each)
+    }
+
+    fn show<'d>(
+        &mut self,
+        sample: usize,
+        data: &impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+        worth: Option<impl Fn(usize) -> u64>,
+        each: &impl Fn(usize),
+    ) -> Result<Option<Picture>, Error> {
+        self.work = 0;
+        let Some(wanted) = self.number(sample) else { return Ok(None) };
+        let mut ranks = Worth::default();
+        if let Some(worth) = worth {
+            let paid = (&mut self.work, self.limits.max_work);
+            let own = |own| worth(self.known.sample(own));
+            ranks = self
+                .reel
+                .worth(&self.known, (self.known.pictures.len(), own), paid)
+                .map_err(of_reel)?;
+        }
+        match self.decode(wanted, data, stop, (&ranks, each)) {
+            // With frames of earlier pictures there may be more that are needed than there is room for.
+            Err(Error::TooLarge { .. }) if !self.reel.is_empty() => {
+                self.reel.clear();
+                self.decode(wanted, data, stop, (&ranks, each))?;
+            }
+            own => own?,
+        }
+        let entry = self.known.pictures.get(wanted).ok_or(MISSING)?;
+        let sequence = self.known.sequence(wanted).ok_or(MISSING)?;
+        let mut own = shown(self.reel.get(wanted).ok_or(MISSING)?, sequence)?;
+        own.complete &= !entry.doubt;
+        Ok(Some(own))
+    }
+
+    /// What is still to be decoded for the picture of a sample, if it shows any, as long as nothing that is held is let go of.
+    /// Nothing is decoded, and no data is asked for: so a player can look for a picture that is quickly there.
+    ///
+    /// # Errors
+    /// [`Error::WorkLimit`] and [`Error::OutOfMemory`]: it takes a little work for each frame before it, a few bytes too.
+    pub fn needs(&self, sample: usize) -> Result<Option<Needs>, Error> {
+        let Some(wanted) = self.number(sample) else { return Ok(None) };
+        let plan =
+            self.reel.plan(&self.known, wanted, (&mut 0, self.limits.max_work)).map_err(of_reel)?;
+        Ok(Some(Needs { frames: plan.todo.len(), pixels: plan.pixels(&self.known) }))
+    }
+
+    /// How many pixels the frames have together that are held.
+    #[must_use]
+    pub fn held(&self) -> u64 {
+        self.reel.pixels()
+    }
+
+    /// Lets go of what was of no use for longest, until no more than so many pixels are held: for one who has several runs, and
+    /// room for all of them together. What is let go of is decoded again when it is needed.
+    pub fn let_go(&mut self, pixels: u64) {
+        self.reel.let_go(pixels, &Worth::default());
+        self.drop_spare();
+    }
+
+    /// The same, but what is worth least goes first, as [`Self::picture_by`] has it.
+    pub fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64) {
+        let own = |own| worth(self.known.sample(own));
+        let paid = (&mut 0, self.limits.max_work);
+        // (Without memory for that, by their last use.)
+        let ranks = self.reel.worth(&self.known, (self.known.pictures.len(), own), paid);
+        self.reel.let_go(pixels, &ranks.unwrap_or_default());
+        self.drop_spare();
+    }
+
+    /// Memory that is there for frames to come, and what was read ahead.
+    fn drop_spare(&mut self) {
+        self.spare = Spare::default();
+        self.ready = Vec::new();
+    }
+
+    /// Changes [`Limits::max_pixels`] for all that comes. Nothing is let go of until a picture is made: see [`Self::let_go`].
+    pub fn set_max_pixels(&mut self, pixels: u64) {
+        self.limits.max_pixels = pixels;
+    }
+
+    /// Decodes a frame, and before it all that is needed for it and is not held.
+    fn decode<'d>(
+        &mut self,
+        wanted: usize,
+        data: &impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+        (worth, each): (&Worth, &impl Fn(usize)),
+    ) -> Result<(), Error> {
+        let paid = (&mut self.work, self.limits.max_work);
+        let plan = self.reel.plan(&self.known, wanted, paid).map_err(of_reel)?;
+        self.reel.begin(&plan);
+        let ahead = wanted.saturating_add(self.ahead);
+        // (Pictures are not shown in the order in which they are stored: those that were read ahead for one that is stored later than this one
+        // are wanted soon.)
+        let kept = wanted..=ahead.saturating_add(self.ahead);
+        self.ready.retain(|(own, _)| plan.todo.contains(own) || kept.contains(own));
+        for (at, &number) in plan.todo.iter().enumerate() {
+            each(plan.todo.len().saturating_sub(at));
+            if stop.load(Ordering::Relaxed) {
+                return Err(Error::Stopped);
+            }
+            // (Each is paid for in its turn, whenever it is read and by how many threads: so that the same is refused for all.)
+            spend(
+                &mut self.work,
+                self.limits,
+                self.known.cost(number, data(self.known.sample(number)).len()),
+            )?;
+            if let Some(gone) = self.room(number, &plan, worth)? {
+                self.spare.frame = Some(gone);
+            }
+            if !self.ready.iter().any(|own| own.0 == number) {
+                let next = plan.todo.get(at..).unwrap_or_default();
+                self.read(
+                    next.iter().copied().chain(wanted.saturating_add(1)..=ahead),
+                    data,
+                    stop,
+                )?;
+            }
+            let own = self.ready.iter().position(|own| own.0 == number);
+            let own = own.map(|at| self.ready.swap_remove(at).1);
+            let mut own = self.make(number, own.ok_or(Error::OutOfMemory)?, stop)?;
+            // (What is made of a frame that is not whole is not either.)
+            let mut uses = self.known.uses(number).flatten();
+            own.is_whole &= uses.all(|used| self.reel.get(used).is_some_and(|own| own.is_whole));
+            self.reel.put(&self.known, number, own);
+        }
+        Ok(())
+    }
+
+    fn room(&mut self, number: usize, plan: &Plan, worth: &Worth) -> Result<Option<Frame>, Error> {
+        let most = self.limits.max_pixels;
+        let own = self.reel.make_room(&self.known, (number, plan), most, worth);
+        own.map_err(|own| match (own, self.known.sequence(number)) {
+            (paranoid_reel::Error::Full, Some(own)) => {
+                Error::TooLarge { width: own.size.0, height: own.size.1 }
+            }
+            _ => of_reel(own),
+        })
+    }
+
+    /// Reads frames, the first of those given and as many more at once as there are threads: all but their samples.
+    fn read<'d>(
+        &mut self,
+        numbers: impl Iterator<Item = usize>,
+        data: &impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+    ) -> Result<(), Error> {
+        let (known, reel, before) = (&self.known, &self.reel, &self.ready);
+        let mut work = self.work;
+        let mut jobs: Vec<Job<'_>> = Vec::new();
+        for number in numbers {
+            if jobs.len() >= self.threads {
+                break;
+            }
+            let is_had =
+                |own: usize| reel.get(own).is_some() || before.iter().any(|(at, _)| *at == own);
+            // (One that comes after what is wanted can only be read if all that it is made of is there.)
+            let mut uses = known.uses(number).flatten();
+            let is_ready = uses.all(|own| is_had(own) || jobs.iter().any(|job| job.number == own));
+            if is_had(number) || !(is_ready || jobs.is_empty()) {
+                continue;
+            }
+            // (The first is paid for. The others will be: now they only have to be such that they can be.)
+            if !jobs.is_empty()
+                && spend(
+                    &mut work,
+                    self.limits,
+                    known.cost(number, data(known.sample(number)).len()),
+                )
+                .is_err()
+            {
+                break;
+            }
+            let data = data(known.sample(number));
+            // (Of those that are read ahead of their time nothing is said where they are not there.)
+            if !jobs.is_empty() && data.is_empty() {
+                break;
+            }
+            let spare = Mutex::new(self.spare.reads.pop());
+            jobs.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+            let entry = known.pictures.get(number).ok_or(MISSING)?;
+            let old = Olds::new(known.sequence(number).ok_or(MISSING)?, entry.turn.1)?;
+            jobs.push(Job { number, data, old, told: OnceLock::new(), spare });
+        }
+        let next = AtomicUsize::new(0);
+        let past = |own: usize| {
+            if let Some(own) = reel.get(own) {
+                return Some((own.shape, &own.old));
+            }
+            if let Some((_, (told, old))) = before.iter().find(|(at, _)| *at == own) {
+                return Some((told.shape, old));
+            }
+            // (Jobs are begun in their order: so some thread is at it, or was, and what is asked for will be there.)
+            let job = jobs.iter().find(|job| job.number == own)?;
+            Some((Shape::of(known.sequence(own)?), &job.old))
+        };
+        let long = self.long;
+        let mut threads = Vec::new();
+        threads.try_reserve_exact(jobs.len()).map_err(|_e| Error::OutOfMemory)?;
+        threads.resize(jobs.len(), ());
+        parallel::run(&mut threads, |()| {
+            while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                // (Of one that it is not made of by its headers it is not said whether it is there: what comes of a damaged picture would hang
+                // on which ones happen to be held.)
+                let old = |own: usize| known.uses(job.number).flatten().find(|used| *used == own);
+                let old = |own: usize| old(own).and_then(past);
+                let _it_is_empty = job.told.set(known.read(job, long, &old, stop));
+                // (Whatever there was, no one waits for more.)
+                let _nothing_is_told = job.old.end(None);
+            }
+        });
+        let mut all = Vec::new();
+        all.try_reserve_exact(jobs.len()).map_err(|_e| Error::OutOfMemory)?;
+        for job in jobs {
+            match job.told.into_inner() {
+                Some(Ok(told)) => all.push((job.number, (told, job.old))),
+                // (Of the others it is said once they are wanted.)
+                Some(Err(own)) if all.is_empty() => return Err(own),
+                _ => break,
+            }
+        }
+        self.ready.try_reserve(all.len()).map_err(|_e| Error::OutOfMemory)?;
+        self.ready.append(&mut all);
+        Ok(())
+    }
+
+    /// Makes the samples of a picture that was read, of which all it is made of is held.
+    fn make(
+        &mut self,
+        number: usize,
+        told: (Told, Olds),
+        stop: &AtomicBool,
+    ) -> Result<Frame, Error> {
+        let (known, reel) = (&self.known, &self.reel);
+        let entry = known.pictures.get(number).ok_or(MISSING)?;
+        let sets = known.sets(entry).ok_or(MISSING)?;
+        let get = |own: usize| reel.get(own).filter(|_| entry.uses.contains(&own));
+        let spare = entry.uses.first().and_then(|own| reel.get(*own));
+        let with = With { sets, get: &get, spare, threads: self.threads, stop };
+        picture::make(told, &with, &mut self.spare)
+    }
+}
+
+/// A picture that is to be read, and what came of it.
+struct Job<'a> {
+    number: usize,
+    data: &'a [u8],
+    old: Olds,
+    told: OnceLock<Result<Told, Error>>,
+    /// Memory for it.
+    spare: Mutex<Option<Read>>,
+}
+
+impl Known {
+    fn sets(&self, entry: &Entry) -> Option<(&Sequence, &Settings)> {
+        let settings = self.settings.get(entry.settings)?;
+        Some((&self.sequences.get(entry.sequence)?.0, &settings.0))
+    }
+
+    /// Reads a picture: all but its samples.
+    fn read<'a>(
+        &'a self,
+        job: &'a Job<'_>,
+        long: usize,
+        old: &'a dyn Fn(usize) -> Option<(Shape, &'a Olds)>,
+        stop: &'a AtomicBool,
+    ) -> Result<Told, Error> {
+        let entry = self.pictures.get(job.number).ok_or(MISSING)?;
+        let (sequence, settings) = self.sets(entry).ok_or(MISSING)?;
+        let others = Others { listed: &entry.listed, order: entry.turn.1, old };
+        let spare = job.spare.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let sets = (sequence, settings, entry.named);
+        let ways = Ways { old: &job.old, stop };
+        let mut making = Making::new(sets, Some(others), spare.unwrap_or_default(), ways)?;
+        for unit in (Units { data: job.data, long }) {
+            let Some((kind, body)) = open(&unit) else { continue };
+            if !making.unit(kind, body)? {
+                break;
+            }
+        }
+        making.end()
+    }
+}
+
+/// Keeps one that was told, unless it is there already: its place.
+fn keep<T>(all: &mut Vec<(T, Vec<u8>)>, own: T, data: Vec<u8>) -> Result<usize, Error> {
+    // (The last ones are those that come again.)
+    let known = all.iter().rposition(|own| own.1 == data);
+    if let Some(at) = known {
+        return Ok(at);
+    }
+    if all.len() >= CHANGES {
+        return Err(Error::Unsupported("so many changes of settings"));
+    }
+    all.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+    all.push((own, data));
+    Ok(all.len().saturating_sub(1))
+}
+
+/// Notes the pictures that a slice may be made of.
+fn use_all(entry: Option<&mut Entry>, now: &mut Open, own: &Between) -> Result<(), Error> {
+    let Some(entry) = entry else { return Ok(()) };
+    let lists = entry.listed.lists(own);
+    entry.lists = entry.lists.max(own.lists);
+    for (list, count) in lists.iter().zip(own.counts).take(own.lists) {
+        for own in list.iter().take(count) {
+            let Some(number) = own.number else {
+                now.lacks = true;
+                continue;
+            };
+            if !entry.uses.contains(&number) {
+                entry.uses.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+                entry.uses.push(number);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// How much later all is sound that is shown, if the film is entered here: of the message that says so (§D.2.8, §D.3.8).
+fn recovery(data: &[u8]) -> Option<i32> {
+    let mut rest = data;
+    // (A number is as many bytes of 255 as there are, and the one after them.)
+    let number = |rest: &mut &[u8]| -> Option<usize> {
+        let long = rest.iter().position(|own| *own != 255)?;
+        let (own, after) = rest.split_at_checked(long.saturating_add(1))?;
+        *rest = after;
+        Some(own.iter().fold(0usize, |sum, own| sum.saturating_add(usize::from(*own))))
+    };
+    loop {
+        let (kind, long) = (number(&mut rest)?, number(&mut rest)?);
+        if kind == RECOVERY {
+            let own = rest.get(..long).unwrap_or(rest);
+            return Bits::new(own).signed((-(1 << 15), 1 << 15), "a time").ok();
+        }
+        rest = rest.get(long..)?;
+    }
+}
+
+/// The samples of a film without a container: each picture, with the headers before it.
+pub fn cut(film: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut rest = film;
+    std::iter::from_fn(move || {
+        let data = rest;
+        let begin = |from: usize| -> Option<usize> {
+            let more = data.get(from..)?;
+            Some(more.windows(3).position(|own| own == [0, 0, 1])?.saturating_add(from))
+        };
+        let mut at = begin(0)?;
+        let mut has_picture = false;
+        // Where what belongs to the next picture begins.
+        let end = loop {
+            let own = data.get(at.saturating_add(3)..).unwrap_or_default();
+            if let &[first, second, third, ..] = own {
+                let kind = first >> 1 & 63;
+                let is_first = kind < kind::NO_SLICE && third & 0x80 != 0;
+                // (Headers, what tells where a picture begins, and what is said before it: Table 7-1.)
+                let is_before = matches!(kind, 32..=35 | 39 | 41..=44 | 48..=55);
+                if first & 1 == 0 && second < 8 && has_picture && (is_first || is_before) {
+                    // (A start code may have one more zero.)
+                    let zero = at.checked_sub(1).filter(|at| data.get(*at) == Some(&0));
+                    break zero.unwrap_or(at);
+                }
+                has_picture |= is_first && second < 8;
+            }
+            match begin(at.saturating_add(3)) {
+                Some(next) => at = next,
+                None => break data.len(),
+            }
+        };
+        let (own, after) = data.split_at_checked(end)?;
+        rest = after;
+        Some(own)
+    })
+}

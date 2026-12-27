@@ -116,35 +116,48 @@ pub(crate) struct Range {
     pub(crate) rotate: bool,
     pub(crate) skip_codes: bool,
     pub(crate) differences: bool,
+    /// Blocks made of other pictures may say that they are stored as differences.
+    pub(crate) said_differences: bool,
     pub(crate) rough: bool,
+    /// What is added where pictures are weighted is of all the bits a sample has.
+    pub(crate) fine_weights: bool,
     pub(crate) sizes_kept: bool,
 }
 
-/// Pictures that others are made of, by how much later they are; only how many there are matters here (§7.3.7).
+/// Pictures that are kept for others, by how much later they are, and whether this one may be made of them (§7.3.7).
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Others {
-    later: [i32; MOST_OTHERS],
+    all: [(i32, bool); MOST_OTHERS],
     count: usize,
 }
 
 /// The most pictures one may be made of.
 const MOST_OTHERS: usize = 16;
+/// The most pictures long before that a sequence may list.
+const MOST_LISTED: usize = 32;
+/// The most pictures that may be kept until they are shown (§A.4.2).
+const MOST_LATE: u32 = 16;
 /// The most sets of these there may be.
 const MOST_SETS: u32 = 64;
 
 impl Others {
-    fn push(&mut self, later: i32) -> Result<(), Error> {
-        let slot = self.later.get_mut(self.count).ok_or(Error::Corrupt("too many pictures"))?;
-        *slot = later;
+    /// Those before the picture, the nearest first, and then those after it.
+    pub(crate) fn all(&self) -> &[(i32, bool)] {
+        self.all.get(..self.count).unwrap_or_default()
+    }
+
+    fn push(&mut self, own: (i32, bool)) -> Result<(), Error> {
+        let slot = self.all.get_mut(self.count).ok_or(Error::Corrupt("too many pictures"))?;
+        *slot = own;
         self.count = self.count.saturating_add(1);
         Ok(())
     }
 
     /// Put where it belongs: those before the picture, the nearest first, and then those after it.
-    fn insert(&mut self, later: i32) -> Result<(), Error> {
-        let place = |own: i32| (own > 0, own.unsigned_abs());
-        let mut last = later;
-        for slot in self.later.iter_mut().take(self.count) {
+    fn insert(&mut self, own: (i32, bool)) -> Result<(), Error> {
+        let place = |own: (i32, bool)| (own.0 > 0, own.0.unsigned_abs());
+        let mut last = own;
+        for slot in self.all.iter_mut().take(self.count) {
             if place(last) < place(*slot) {
                 std::mem::swap(slot, &mut last);
             }
@@ -162,11 +175,12 @@ impl Others {
             let less = bits.flag()?;
             let by = bits.most(1 << 15, "a time too far off")?.wrapping_add(1).cast_signed();
             let by = if less { by.wrapping_neg() } else { by };
-            for &later in from.later.iter().take(from.count).chain(&[0]) {
-                let taken = bits.flag()? || bits.flag()?;
+            for &(later, _) in from.all().iter().chain(&[(0, false)]) {
+                let used = bits.flag()?;
+                let taken = used || bits.flag()?;
                 let later = later.wrapping_add(by);
                 if taken && later != 0 {
-                    own.insert(later)?;
+                    own.insert((later, used))?;
                 }
             }
             return Ok(own);
@@ -177,8 +191,7 @@ impl Others {
             for _ in 0..count.min(17) {
                 let by = bits.most(1 << 15, "a time too far off")?.wrapping_add(1).cast_signed();
                 later = later.wrapping_add(if before { by.wrapping_neg() } else { by });
-                bits.flag()?;
-                own.push(later)?;
+                own.push((later, bits.flag()?))?;
             }
         }
         Ok(own)
@@ -196,21 +209,39 @@ pub(crate) struct Sequence {
     pub(crate) size: (u32, u32),
     pub(crate) hidden: [u32; 4],
     pub(crate) time_bits: u32,
+    /// The most pictures that come before one and are shown after it.
+    pub(crate) late: u8,
     /// Squares, as powers of two: the least and the largest that are predicted, and that are transformed.
     pub(crate) blocks: (u32, u32),
     pub(crate) transforms: (u32, u32),
-    /// How often a square may be split for its transforms.
-    pub(crate) splits: u32,
+    /// How often a square may be split for its transforms: one made of other pictures, and any other.
+    pub(crate) splits: (u32, u32),
+    /// Blocks made of other pictures may be parted unevenly.
+    pub(crate) uneven: bool,
     pub(crate) scaling: Option<Scaling>,
     pub(crate) offsets: bool,
     pub(crate) stored: Option<Stored>,
     pub(crate) others: Vec<Others>,
     /// How many pictures long before are listed, if there may be any.
     pub(crate) long_before: Option<u32>,
+    /// These: the lower bits of when they are, and whether pictures may be made of them.
+    pub(crate) listed: [(u32, bool); MOST_LISTED],
     pub(crate) old_vectors: bool,
     pub(crate) smooth: bool,
     pub(crate) range: Range,
     pub(crate) hard_edges: bool,
+    pub(crate) screen: Screen,
+}
+
+/// What is said of how pictures are to be shown, besides what their samples are.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Screen {
+    /// How wide a pixel is, and how high.
+    pub(crate) pixel: Option<(u32, u32)>,
+    /// Pictures a second, as a fraction.
+    pub(crate) rate: Option<(u32, u32)>,
+    /// Each picture is one of the two fields of a frame.
+    pub(crate) is_fields: bool,
 }
 
 /// Bits of a profile and what it is limited to (§7.3.3), without the level.
@@ -305,10 +336,12 @@ impl Sequence {
         }
         let time_bits = bits.most(12, "how long times are")?.wrapping_add(4);
         let from = if bits.flag()? { 0 } else { parts };
+        let mut late = 0;
         for _ in from..=parts {
-            for _ in 0..3 {
-                bits.long()?;
-            }
+            // (How many are kept, how many of these come before one that is shown before them, and how long they wait at the most.)
+            bits.long()?;
+            late = u8::try_from(bits.long()?.min(MOST_LATE)).unwrap_or(0);
+            bits.long()?;
         }
         let [blocks, transforms] = sides(bits)?;
         let whole = |v: u32| v > 0 && v & 1u32.wrapping_shl(blocks.0).wrapping_sub(1) == 0;
@@ -320,22 +353,22 @@ impl Sequence {
         {
             return Err(Error::Corrupt("a picture's size"));
         }
-        bits.long()?;
-        let splits = bits.most(4, "how often blocks are split")?;
+        let wrong = "how often blocks are split";
+        let splits = (bits.most(4, wrong)?, bits.most(4, wrong)?);
         let scaling = if bits.flag()? {
             Some(if bits.flag()? { Scaling::read(bits)? } else { Scaling::usual() })
         } else {
             None
         };
-        bits.skip(1)?;
+        let uneven = bits.flag()?;
         let offsets = bits.flag()?;
         let stored = if bits.flag()? { Some(Stored::read(bits, depths, blocks)?) } else { None };
         let others = sets(bits)?;
-        let mut long_before = None;
+        let (mut long_before, mut listed) = (None, [(0, false); MOST_LISTED]);
         if bits.flag()? {
             let count = bits.most(32, "too many pictures")?;
-            for _ in 0..count {
-                bits.skip(time_bits.wrapping_add(1))?;
+            for (slot, _) in listed.iter_mut().zip(0..count) {
+                *slot = (bits.number(time_bits)?, bits.flag()?);
             }
             long_before = Some(count);
         }
@@ -351,8 +384,9 @@ impl Sequence {
             full: false,
             place: 0,
         };
+        let mut screen = Screen::default();
         if bits.flag()? {
-            shown(bits, &mut format, parts)?;
+            shown(bits, (&mut format, &mut screen), parts)?;
         }
         let (range, hard_edges) =
             if bits.flag()? { more(bits)? } else { (Range::default(), false) };
@@ -361,18 +395,22 @@ impl Sequence {
             size,
             hidden,
             time_bits,
+            late,
             blocks,
             transforms,
             splits,
+            uneven,
             scaling,
             offsets,
             stored,
             others,
             long_before,
+            listed,
             old_vectors,
             smooth,
             range,
             hard_edges,
+            screen,
         };
         Ok((usize::try_from(number).unwrap_or(0), own))
     }
@@ -400,24 +438,61 @@ impl Stored {
 impl Range {
     fn read(bits: &mut Bits<'_>) -> Result<Self, Error> {
         let [rotate, skip_codes, differences] = [bits.flag()?, bits.flag()?, bits.flag()?];
-        bits.skip(1)?;
+        let said_differences = bits.flag()?;
         let long = bits.flag()?;
-        let rough = bits.flag()?;
-        bits.skip(1)?;
+        let (rough, fine_weights) = (bits.flag()?, bits.flag()?);
         let sizes_kept = bits.flag()?;
         if long || bits.flag()? {
             return Err(Error::Unsupported("tools for 16 bits a sample"));
         }
-        Ok(Self { rotate, skip_codes, differences, rough, sizes_kept })
+        Ok(Self {
+            rotate,
+            skip_codes,
+            differences,
+            said_differences,
+            rough,
+            fine_weights,
+            sizes_kept,
+        })
     }
 }
 
-/// How samples are to be shown (`vui_parameters`, §E.2.1): of it only what is said of colours is kept.
-fn shown(bits: &mut Bits<'_>, format: &mut Format, parts: u32) -> Result<(), Error> {
+/// Widths and heights of a pixel, by their numbers from 1 on (Table E-1).
+const SHAPES: [(u32, u32); 16] = [
+    (1, 1),
+    (12, 11),
+    (10, 11),
+    (16, 11),
+    (40, 33),
+    (24, 11),
+    (20, 11),
+    (32, 11),
+    (80, 33),
+    (18, 11),
+    (15, 11),
+    (64, 33),
+    (160, 99),
+    (4, 3),
+    (3, 2),
+    (2, 1),
+];
+
+/// How samples are to be shown (`vui_parameters`, §E.2.1).
+fn shown(
+    bits: &mut Bits<'_>,
+    (format, screen): (&mut Format, &mut Screen),
+    parts: u32,
+) -> Result<(), Error> {
     /// Sides of samples follow, and are not one of a list (`EXTENDED_SAR`).
     const OWN_SIDES: u32 = 255;
-    if bits.flag()? && bits.number(8)? == OWN_SIDES {
-        bits.skip(32)?;
+    if bits.flag()? {
+        let own = bits.number(8)?;
+        let sides = if own == OWN_SIDES {
+            Some((bits.number(16)?, bits.number(16)?))
+        } else {
+            usize::try_from(own).ok().and_then(|own| SHAPES.get(own.checked_sub(1)?).copied())
+        };
+        screen.pixel = sides.filter(|own| own.0 > 0 && own.1 > 0);
     }
     if bits.flag()? {
         bits.skip(1)?;
@@ -434,14 +509,18 @@ fn shown(bits: &mut Bits<'_>, format: &mut Format, parts: u32) -> Result<(), Err
         format.place = u8::try_from(bits.most(5, "where colours are")?).unwrap_or(0);
         bits.long()?;
     }
-    bits.skip(3)?;
+    bits.skip(1)?;
+    screen.is_fields = bits.flag()?;
+    bits.skip(1)?;
     if bits.flag()? {
         for _ in 0..4 {
             bits.long()?;
         }
     }
     if bits.flag()? {
-        bits.skip(64)?;
+        // (How long a unit of time is, as a part of a second; a picture is as long as one.)
+        let (unit, second) = (bits.number(32)?, bits.number(32)?);
+        screen.rate = (unit > 0 && second > 0).then_some((second, unit));
         if bits.flag()? {
             bits.long()?;
         }
@@ -558,6 +637,24 @@ pub(crate) struct Settings {
     pub(crate) from_light: bool,
     pub(crate) some_colour_steps: Option<ColourSteps>,
     pub(crate) offset_shifts: (u32, u32),
+    pub(crate) others: MadeOf,
+}
+
+/// What is said of pictures that are made of others.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct MadeOf {
+    /// How many there are in each list, where a slice does not say.
+    pub(crate) counts: [u8; 2],
+    /// Slices may say in which order they are.
+    pub(crate) said_orders: bool,
+    /// Slices may say that their codes begin as those of the other kind.
+    pub(crate) said_codes: bool,
+    /// They are weighted in slices of one list, and in those of two.
+    pub(crate) weighted: [bool; 2],
+    /// Blocks in squares of this size do not know of each other's vectors, as a power of two.
+    pub(crate) apart: u32,
+    /// Blocks that are predicted from their own picture are so only from others like them.
+    pub(crate) own_alone: bool,
 }
 
 impl Settings {
@@ -568,17 +665,19 @@ impl Settings {
         let (dependent, said_output) = (bits.flag()?, bits.flag()?);
         let more_bits = bits.number(3)?;
         let signs_hidden = bits.flag()?;
-        bits.skip(1)?;
-        bits.long()?;
-        bits.long()?;
+        let mut others = MadeOf { said_codes: bits.flag()?, ..MadeOf::default() };
+        for slot in &mut others.counts {
+            let own = bits.most(14, "how many pictures there are")?.wrapping_add(1);
+            *slot = u8::try_from(own).unwrap_or(1);
+        }
         let step = bits.signed((-50, 25), "how coarse steps are")?.wrapping_add(26);
-        bits.skip(1)?;
+        others.own_alone = bits.flag()?;
         let skips = bits.flag()?;
         let step_depth =
             if bits.flag()? { Some(bits.most(3, "how deep steps differ")?) } else { None };
         let colour_steps = colour_steps(bits)?;
         let slice_colour_steps = bits.flag()?;
-        bits.skip(2)?;
+        others.weighted = [bits.flag()?, bits.flag()?];
         let exact = bits.flag()?;
         let (tiled, rows_apart) = (bits.flag()?, bits.flag()?);
         let parts = if tiled { Some(Tiles::read(bits)?) } else { None };
@@ -589,8 +688,8 @@ impl Settings {
             strengths = Strengths::read(bits)?;
         }
         let scaling = if bits.flag()? { Some(Scaling::read(bits)?) } else { None };
-        bits.skip(1)?;
-        bits.long()?;
+        others.said_orders = bits.flag()?;
+        others.apart = bits.most(4, "sizes of blocks")?.wrapping_add(2);
         let header_more = bits.flag()?;
         let mut own = Self {
             sequence,
@@ -615,6 +714,7 @@ impl Settings {
             from_light: false,
             some_colour_steps: None,
             offset_shifts: (0, 0),
+            others,
         };
         if bits.flag()? {
             own.more(bits)?;
@@ -717,13 +817,14 @@ pub(crate) mod tests {
         let some = [3, -1, 7, -4, 1, -2, 7, -9, 2, -1, 12, 5, -30, 4, -3, 6];
         let mut own = Others::default();
         for (count, &later) in some.iter().enumerate() {
-            own.insert(later).unwrap();
+            own.insert((later, later % 2 == 0)).unwrap();
             let mut sorted = some[..=count].to_vec();
-            sorted.sort_by_key(|&own| (own > 0, own.abs()));
-            assert_eq!(own.later[..own.count], sorted);
+            sorted.sort_by_key(|&own: &i32| (own > 0, own.abs()));
+            let sorted: Vec<_> = sorted.into_iter().map(|own| (own, own % 2 == 0)).collect();
+            assert_eq!(own.all(), sorted);
         }
         assert_eq!(own.count, MOST_OTHERS);
-        assert!(own.insert(1).is_err());
+        assert!(own.insert((1, true)).is_err());
     }
 
     #[test]
@@ -751,7 +852,7 @@ pub(crate) mod tests {
 
     #[test]
     fn sets_of_others_are_as_they_are_said() {
-        let list = |own: Others| own.later[..own.count].to_vec();
+        let list = |own: Others| own.all().iter().map(|own| own.0).collect::<Vec<_>>();
         // Two before (1, and 3 more), and one after (5).
         let first = read("u2 u1 u0 1 u2 0 u4 1", |bits| Others::read(bits, &[], false)).unwrap();
         assert_eq!(list(first), [-1, -4, 5]);

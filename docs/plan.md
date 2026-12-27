@@ -227,7 +227,8 @@ source is not in the image. Decisions: crates/jxl/README.md.
 
 HEVC pictures that are made of no others, for HEIC. Held to libde265 1.0.16 (in the image, `libde265-dev`, through
 `tools/reference/hevc.c`) to the last bit, on pictures `x265` makes as the tests run and on streams made by chance from what the
-decoder asks for (`crates/hevc/src/made.rs`). Decisions: crates/hevc/README.md.
+decoder asks for (`crates/hevc/src/made.rs`). Films too since 2026-12-27, for a player: any picture in any order, held to the sums that `x265`
+puts in films as the tests run, and by hand to the ITU's streams, which come without a licence to pass them on. Decisions: crates/hevc/README.md.
 
 ### 4.1x paranoid-heif (C14, 2026-12-24)
 
@@ -242,8 +243,8 @@ compared by hand: they come without a licence to pass them on, and are not in th
 them, is `paranoid-reel`, for the codecs of films to come. Decisions: crates/mpeg2/README.md, crates/reel/README.md.
 
 Where such films lie in program and transport streams is found by `paranoid-film` (4.1w), which had MP4 and IVF. Such files have no index,
-so it reads all of the file once. H.264 in them, and alone, came the day after (2026-12-27): the codec itself tells where its pictures
-begin. Decisions: crates/film/README.md.
+so it reads all of the file once. H.264 and HEVC in them, and alone, came the day after (2026-12-27): the codec itself tells where its
+pictures begin. Decisions: crates/film/README.md.
 
 ### 4.1y paranoid-h264 (2026-12-27)
 

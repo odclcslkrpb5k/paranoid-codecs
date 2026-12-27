@@ -740,7 +740,7 @@ plant_heic_lengths_of_two_bytes() {
 }
 plant_heic_colours_left_dark() {
   # Colours with fewer bits than light stay as they are, and are taken for half as strong.
-  sed -i 's/^            if less > 0 {$/            if less > 7 {/' crates/heic/src/frames.rs
+  sed -i 's/Samples::Wide(own) if less > 0 =>/Samples::Wide(own) if less > 7 =>/' crates/heic/src/frames.rs
 }
 plant_heif_settings_unpaid() {
   # What is said of a frame is read for nothing.
@@ -764,7 +764,7 @@ plant_heif_other_kind_unsaid() {
 }
 plant_hevc_damage_unsaid() {
   # A picture whose squares are all there is called whole, though one of its slices was damaged.
-  sed -i 's/^    let complete = !damaged \&\& /    let complete = /' crates/hevc/src/lib.rs
+  sed -i 's/^        let is_whole = self\.wrong\.is_none() \&\& /        let is_whole = /' crates/hevc/src/picture.rs
 }
 plant_hevc_older_sequence_used() {
   # A sequence that cannot be read leaves the one before it as it is.
@@ -780,7 +780,7 @@ plant_hevc_sizes_a_step_late() {
 }
 plant_hevc_offsets_over_slices() {
   # Offsets look at the other side of an edge of slices that filters stop at.
-  sed -i 's/later\.is_none_or(|own| own\.across)/later.is_none_or(|own| own.across || own.from > 0)/' crates/hevc/src/offsets.rs
+  sed -i 's/later\.is_none_or(|own| own\.across)/later.is_some()/' crates/hevc/src/offsets.rs
 }
 plant_hevc_strong_edges_everywhere() {
   # A side counts as flat only when it is flatter than it has to be.
@@ -789,6 +789,26 @@ plant_hevc_strong_edges_everywhere() {
 plant_hevc_samples_too_cheap() {
   # Work for the samples of a picture is not paid.
   sed -i 's/^const SAMPLE_WORK: u64 = 50;/const SAMPLE_WORK: u64 = 5;/' crates/hevc/src/lib.rs
+}
+plant_hevc_vectors_as_if_nearer() {
+  # A vector to a picture further off is made to fit from the wrong of the two distances.
+  sed -i 's/by\.scaled(from, self\.made\.order\.wrapping_sub(target\.order))/by.scaled(from, other.order.wrapping_sub(target.order))/' crates/hevc/src/vectors.rs
+}
+plant_hevc_mean_rounded_down() {
+  # Where a block is the mean of two others a half is rounded down.
+  sed -i 's/^            let half = 1i16\.wrapping_shl(shift);$/            let half = 1i16.wrapping_shl(shift).wrapping_sub(1);/' crates/hevc/src/blend.rs
+}
+plant_hevc_doubt_not_handed_on() {
+  # A picture that is made of one that is missing is called whole.
+  sed -i 's/own\.complete &= !entry\.doubt;/own.complete \&= !entry.is_hidden;/' crates/hevc/src/run.rs
+}
+plant_hevc_damage_not_handed_on() {
+  # A picture that is made of a damaged one is called whole.
+  sed -i 's/self\.reel\.get(used)\.is_some_and(|own| own\.is_whole)/self.reel.get(used).is_some()/' crates/hevc/src/run.rs
+}
+plant_film_hevc_unasked() {
+  # The feature is on unless it is turned off, so that every player has the codec in it.
+  sed -i 's/^hevc = \["dep:paranoid-hevc"\]$/default = ["hevc"]\n&/' crates/film/Cargo.toml
 }
 plant_av1_two_colours_wide() {
   # Two columns or rows of colours of a palette are kept as two, not four: what comes after them is read wrong.

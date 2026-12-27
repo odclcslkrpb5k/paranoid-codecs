@@ -80,6 +80,7 @@ ways() {
     printf '%s\n' "$name"
     if grep -q '^threads = ' "$own"; then printf '%s --features threads\n' "$name"; fi
     if grep -q '^h264 = ' "$own"; then printf '%s --features h264\n' "$name"; fi
+    if grep -q '^hevc = ' "$own"; then printf '%s --features hevc\n' "$name"; fi
   done
 }
 

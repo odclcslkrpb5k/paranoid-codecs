@@ -808,7 +808,10 @@ impl Run {
         let plan = self.reel.plan(&self.known, wanted, paid)?;
         self.reel.begin(&plan);
         let ahead = wanted.saturating_add(self.ahead);
-        self.ready.retain(|(own, _)| plan.todo.contains(own) || (wanted..=ahead).contains(own));
+        // (Frames are not shown in the order in which they are stored: those that were read ahead for one that is stored later than this one
+        // are wanted soon.)
+        let kept = wanted..=ahead.saturating_add(self.ahead);
+        self.ready.retain(|(own, _)| plan.todo.contains(own) || kept.contains(own));
         for (at, &number) in plan.todo.iter().enumerate() {
             each(plan.todo.len().saturating_sub(at));
             if stop.load(Ordering::Relaxed) {
