@@ -8,6 +8,7 @@ paranoid-inflate
 paranoid-lzw
 paranoid-brotli
 paranoid-film
+paranoid-film features=h264
 paranoid-reel
 paranoid-ac3
 paranoid-mpa

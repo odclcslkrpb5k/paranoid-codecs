@@ -33,6 +33,11 @@ pub(crate) struct Units {
 }
 
 impl Units {
+    #[expect(clippy::unnecessary_wraps, reason = "in a build without H.264 there is none")]
+    pub(crate) fn new() -> Option<Self> {
+        Some(Self::default())
+    }
+
     /// From anywhere on in the same stream, whose parameters are known.
     pub(crate) fn again(&self) -> Result<Self, Error> {
         let heads = self.heads.again().map_err(|_unavailable| Error::OutOfMemory)?;

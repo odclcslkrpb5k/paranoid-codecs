@@ -148,6 +148,8 @@ h264_slices_lie_elsewhere|tests|FAIL .* what_headers_say
 h264_worth_not_heard|tests|FAIL .* what_is_kept_is_what_the_caller_wants
 h264_stop_not_heard|tests|FAIL .* it_stops_when_told
 mpeg2_worth_not_heard|tests|FAIL .* what_is_kept_is_what_the_caller_wants
+film_h264_unasked|structure|paranoid-film: has paranoid-h264 without being asked for it
+film_waits_for_lost_pictures|tests|FAIL .* sound_does_not_wait_for_pictures
 film_not_yet_unsaid|tests|it_can_be_asked_before_it_is_whole
 film_pieces_not_joined|tests|pieces_joined_are_one_film
 film_edit_ignored|tests|edits_say_when_a_track_begins_and_ends

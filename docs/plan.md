@@ -57,6 +57,10 @@ it. Measured with four threads (2026-12-20): baseline at half scale 75 → 69 ms
 scale 147 → 119 ms; deferring a sequential image's inverse DCTs as well cost more in memory
 traffic than it saved (74 → 89 ms at half scale) and was dropped.
 
+**H.264, only when the caller asks (2026-12-27).** `paranoid-film` reads H.264 in MPEG streams with `paranoid-h264` itself, and has
+it only with its `h264` feature, which is off: the patents are for each who distributes a program to think of. A codec whose patents
+may still be in force never comes with a crate that is not named after it; `tools/check-structure` looks at each crate's tree.
+
 ## 4. Crates
 
 ### 4.1 paranoid-pixels

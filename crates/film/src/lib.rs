@@ -36,6 +36,10 @@
 //! ```
 
 mod boxes;
+#[cfg(feature = "h264")]
+mod coded;
+#[cfg(not(feature = "h264"))]
+#[path = "uncoded.rs"]
 mod coded;
 mod ivf;
 mod mp4;
@@ -116,7 +120,7 @@ pub enum Kind {
 #[non_exhaustive]
 pub struct Track {
     pub kind: Kind,
-    /// The codec as the file names it (`AV01`), known here or not.
+    /// The codec as the file names it (`AV01`), known here or not. (`????` are pictures in an MPEG stream that nothing here can read.)
     pub codec: [u8; 4],
     /// The width and height of pictures as the file has them, which a codec's own headers may contradict.
     pub size: (u32, u32),

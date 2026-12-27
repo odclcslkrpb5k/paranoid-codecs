@@ -1,7 +1,7 @@
 # paranoid-film
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
-standard: no dependencies but `paranoid-h264`, no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; MPEG
+standard: no dependencies (but `paranoid-h264`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; MPEG
 program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2 and H.264, and these alone; and IVF.
 
 ```rust
@@ -67,6 +67,9 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **A sample's bytes lie among those of others,** so `Sample::at` and `size` say over which bytes it is strewn, and
   `Film::unpack` puts them together. For other films it only copies them, so that a player need not know which it has.
 - **A picture is a frame, or the two fields of one,** with the headers before it. That is what `paranoid-mpeg2` and `paranoid-h264` take.
+- **H.264 in MPEG streams is a feature, `h264`, and off.** Without it, such pictures are a track without samples: named `avc3` where the
+  file says what they are, and else `????`, once all of it was read. The sound is there. *Why:* the patents on H.264 are for each who
+  distributes a program to think of, so a build has nothing of it unless it asks. (MP4 needs none: its tables say where samples are.)
 - **H.264 is read by `paranoid-h264` itself** (`Heads`), as far as the beginning of each slice. *Why:* where a picture begins, and
   which is shown before which, depends on most of what its headers say. Read twice, by code of two kinds, the two would differ sometime
   (Eliminate).

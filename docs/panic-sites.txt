@@ -226,12 +226,38 @@ paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::dwa::How>>::grow_one -> allo
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::dwa::Rule>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::head::Channel>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-exr: <alloc::raw_vec::RawVec<paranoid_exr::head::Part>>::grow_one -> alloc::raw_vec::handle_error
+# Reviewed 2026-12-27, film with h264: the lines are those of film without it, and of its reader of H.264, each after a try_reserve.
+paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::mp4::Own>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::packets::Stream>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::pictures::Own>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-film features=h264: <paranoid_film::Film>::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=h264: <paranoid_film::Track as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
+paranoid-film features=h264: <paranoid_film::coded::Units>::bytes::<<paranoid_film::packed::Seeker>::read_all<<paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes::{closure#1}>::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::mp4::Own>::run -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::packed::Line>::found -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::packed::Line>::show -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::packed::One as paranoid_film::packets::Taker>::bytes -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=h264: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::wants -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::packed::Packed>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=h264: <paranoid_film::packed::Packed>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::packed::Packed>::find -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::packed::Packed>::tell -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::append)
+paranoid-film features=h264: <paranoid_film::packets::Sent>::body -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=h264: <paranoid_film::packets::Walk>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::packets::Walk>::list::<paranoid_film::near::Probe> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=h264: <paranoid_film::packets::Walk>::list::<paranoid_film::near::Probe> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::One> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=h264: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::One> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::Packed> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-film features=h264: <paranoid_film::packets::Walk>::list::<paranoid_film::packed::Packed> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::packets::Walk>::programs -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::tables::Runs>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::tables::Sizes>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::mp4::Own>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::packets::Stream>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::pictures::Own>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film: <paranoid_film::Film>::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: <paranoid_film::Track as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
-paranoid-film: <paranoid_film::coded::Units>::bytes::<<paranoid_film::packed::Seeker>::read_all<<paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes::{closure#1}>::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <paranoid_film::mp4::Own>::run -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <paranoid_film::packed::Line>::found -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <paranoid_film::packed::Line>::show -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

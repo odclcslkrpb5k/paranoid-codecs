@@ -20,7 +20,7 @@ paranoid-pixels = { path = "../crates/pixels" }
 paranoid-inflate = { path = "../crates/inflate" }
 paranoid-lzw = { path = "../crates/lzw" }
 paranoid-brotli = { path = "../crates/brotli" }
-paranoid-film = { path = "../crates/film" }
+paranoid-film = { path = "../crates/film", features = ["h264"] }
 paranoid-ac3 = { path = "../crates/ac3" }
 paranoid-mpa = { path = "../crates/mpa" }
 paranoid-mpeg2 = { path = "../crates/mpeg2", features = ["threads"] }

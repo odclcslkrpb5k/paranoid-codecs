@@ -86,6 +86,21 @@ for dir in crates/*/; do
     bad "tools/panic-crates.txt: $name features=threads is not listed"
 done
 
+# 1g. H.264 is only in a build that asks for it, in every crate but its own: its patents are for each who distributes a program to
+#     think of. And each crate that can have it is linted, tested and listed with it too.
+for dir in crates/*/; do
+  dir=${dir%/}
+  is_fixture "$dir" && continue
+  name=$(sed -nE 's/^name = "([^"]+)"$/\1/p' "$dir/Cargo.toml" | head -n1)
+  [[ "$name" == paranoid-h264 ]] && continue
+  tree=$(cargo tree --offline --locked -p "$name" -e normal --prefix none) || bad "$name: no tree of what it is built of"
+  if grep -q '^paranoid-h264 ' <<<"$tree"; then bad "$name: has paranoid-h264 without being asked for it"; fi
+  grep -qE '^h264 = ' "$dir/Cargo.toml" || continue
+  grep -qE "^with_h264=\((.* )?$name( .*)?\)$" check || bad "check: $name is not among the crates with H.264"
+  grep -qxF "$name features=h264" tools/panic-crates.txt ||
+    bad "tools/panic-crates.txt: $name features=h264 is not listed"
+done
+
 # 2. Every external requirement is an exact `=` pin (TC-3).
 awk '
   /^\[workspace\.dependencies\]$/ { deps = 1; next }

@@ -444,6 +444,14 @@ plant_mpeg2_worth_not_heard() {
   # What the caller wants to keep is not looked at.
   sed -i 's/let own = |own| worth(self\.known\.sample(own));/let own = |own| worth(self.known.sample(own)).min(1);/' crates/mpeg2/src/run.rs
 }
+plant_film_h264_unasked() {
+  # The feature is on unless it is turned off, so that every player has the codec in it.
+  sed -i 's/^h264 = \["dep:paranoid-h264"\]$/default = ["h264"]\n&/' crates/film/Cargo.toml
+}
+plant_film_waits_for_lost_pictures() {
+  # Sound is held back for the first picture of a stream that nothing here can read.
+  sed -i 's/^            own\.has_pictures |= scan\.as_ref()\.is_some_and(|own| !own\.is_blind());$/            own.has_pictures |= scan.is_some();/' crates/film/src/packed.rs
+}
 plant_film_not_yet_unsaid() {
   # What is not known yet is said not to be there, or to be the last that is.
   sed -i 's/^        if later == self\.all\.len() \&\& !whole {$/        if self.all.is_empty() \&\& !whole {/' crates/film/src/ivf.rs

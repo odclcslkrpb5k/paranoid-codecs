@@ -100,18 +100,23 @@ impl Seeker {
     fn new(codec: [u8; 4]) -> Self {
         Self {
             mpeg: (codec != *b"avc3").then(Scan::default),
-            coded: (codec != *b"mpgv").then(Units::default),
+            coded: (codec != *b"mpgv").then(Units::new).flatten(),
             held: 0,
         }
+    }
+
+    /// It cannot find any picture, whatever comes.
+    fn is_blind(&self) -> bool {
+        self.mpeg.is_none() && self.coded.is_none()
     }
 
     /// For another place of the stream, or its beginning.
     fn again(&self, sequence: Option<Sequence>, is_first: bool) -> Result<Self, Error> {
         let scan = || if is_first { Scan::default() } else { Scan::within(sequence) };
-        let units = |own: &Units| if is_first { Ok(Units::default()) } else { own.again() };
+        let units = |own: &Units| if is_first { Ok(Units::new()) } else { own.again().map(Some) };
         Ok(Self {
             mpeg: self.mpeg.as_ref().map(|_| scan()),
-            coded: self.coded.as_ref().map(units).transpose()?,
+            coded: self.coded.as_ref().map(units).transpose()?.flatten(),
             held: 0,
         })
     }
@@ -572,10 +577,11 @@ impl Taker for Packed {
         if clock == self.clocks.len() {
             self.clocks.push(Clock { program, ..Clock::default() });
         }
-        if let Some(own) = self.clocks.get_mut(clock) {
-            own.has_pictures |= is_picture;
-        }
         let scan = is_picture.then(|| Seeker::new(codec));
+        if let Some(own) = self.clocks.get_mut(clock) {
+            // (Sound waits for the first picture's time: not for one that never comes.)
+            own.has_pictures |= scan.as_ref().is_some_and(|own| !own.is_blind());
+        }
         let language = kind.and_then(|own| own.language);
         self.lines.push(Line { stream, clock, codec, language, scan, ..Line::default() });
         true
@@ -814,7 +820,13 @@ impl Packed {
         for has_pictures in [true, false] {
             for (which, line) in (0..usize::MAX).zip(&mut self.lines) {
                 let has_time = self.clocks.get(line.clock).is_some_and(|own| own.begins.is_some());
-                let is_new = !line.is_found && !line.all.is_empty() && has_time;
+                // (Pictures that nothing here can read are told of all the same, and have no samples: at once where the film says what
+                // they are, and else once all was looked at.)
+                let is_lost = line.scan.as_ref().is_some_and(|own| {
+                    own.is_blind()
+                        || self.is_whole && !cfg!(feature = "h264") && line.all.is_empty()
+                });
+                let is_new = !line.is_found && (is_lost || !line.all.is_empty() && has_time);
                 if line.scan.is_some() != has_pictures || !is_new {
                     continue;
                 }

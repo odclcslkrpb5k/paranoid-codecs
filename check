@@ -102,6 +102,8 @@ shell_scripts() {
 
 # The crates with the `threads` feature.
 threaded=(paranoid-jpeg paranoid-xcf paranoid-heif paranoid-av1 paranoid-avif paranoid-heic paranoid-mpeg2 paranoid-h264)
+# Those with the `h264` feature, which is off as its patents are for each who distributes a program to think of.
+with_h264=(paranoid-film)
 
 # -D warnings does not cover clippy's own configuration warnings, nor cargo's manifest warnings,
 # so any warning in the output fails the step.
@@ -110,10 +112,13 @@ clippy() {
   {
     cargo clippy --workspace --exclude paranoid-codecs-lint-canary --all-targets --locked \
       -- -D warnings 2>&1
-    # And with threads, the one optional feature (docs/plan.md §3): each crate by itself, as one's would turn on another's.
+    # And with each optional feature (docs/plan.md §3), threads and h264: each crate by itself, as one's would turn on another's.
     local name
     for name in "${threaded[@]}"; do
       cargo clippy -p "$name" --features threads --all-targets --locked -- -D warnings 2>&1
+    done
+    for name in "${with_h264[@]}"; do
+      cargo clippy -p "$name" --features h264 --all-targets --locked -- -D warnings 2>&1
     done
   } | tee "$log"
   if grep -q '^warning' "$log"; then
@@ -147,6 +152,11 @@ tests() {
   for name in "${threaded[@]}"; do
     if in_scope "$name"; then
       cargo nextest run --locked --no-fail-fast -p "$name" --features threads
+    fi
+  done
+  for name in "${with_h264[@]}"; do
+    if in_scope "$name"; then
+      cargo nextest run --locked --no-fail-fast -p "$name" --features h264
     fi
   done
 }

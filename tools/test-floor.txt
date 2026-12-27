@@ -113,7 +113,7 @@ paranoid-brotli::brotli 22
 paranoid-brotli::meter 1
 paranoid-film::ivf 7
 paranoid-film::mp4 16
-paranoid-film::packets 19
+paranoid-film::packets 16
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
 paranoid-h264::meter 1

@@ -52,6 +52,7 @@ pub(crate) enum Turn {
     /// It is not such a one, and shown as it comes.
     Within,
     /// They are shown in the order of these numbers; so many can come before one, and be shown after it.
+    #[cfg_attr(not(feature = "h264"), expect(dead_code, reason = "only H.264 has it"))]
     Told { turn: i64, late: usize },
 }
 
@@ -80,6 +81,7 @@ pub(crate) struct Sequence {
 
 impl Sequence {
     /// What a stream of H.264 says of itself.
+    #[cfg_attr(not(feature = "h264"), expect(dead_code, reason = "only H.264 has it"))]
     pub(crate) fn coded(size: (u32, u32), rate: (u32, u32)) -> Self {
         Self { size, rate, is_two: false, is_progressive: true }
     }

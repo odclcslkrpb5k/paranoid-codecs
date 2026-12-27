@@ -648,6 +648,7 @@ fn what_has_no_times_has_no_way() {
 }
 
 /// A film of H.264, written by `FFmpeg` with these words.
+#[cfg(feature = "h264")]
 fn film_of_h264(name: &str, how: &str) -> Vec<u8> {
     let path = format!("{}/film-{}-{name}", env!("CARGO_TARGET_TMPDIR"), std::process::id());
     let from = "-v error -y -f lavfi -i testsrc2=s=352x288:r=25:d=40 -c:v libx264 -b:v 600k";
@@ -660,6 +661,7 @@ fn film_of_h264(name: &str, how: &str) -> Vec<u8> {
 
 /// The same of H.264: whatever of its pictures are shown before those they were stored before. What is found is what the whole
 /// index has, without what is made of a picture before the place.
+#[cfg(feature = "h264")]
 #[test]
 fn any_time_of_h264_is_found_without_an_index() {
     let usual = "-bf 5 -x264-params keyint=24:scenecut=0:b-adapt=0:b-pyramid=normal:open-gop=";
@@ -707,6 +709,7 @@ fn any_time_of_h264_is_found_without_an_index() {
 }
 
 /// A stream that seldom says where it can be entered: from some seconds on, it can with each picture that is made of itself alone.
+#[cfg(feature = "h264")]
 #[test]
 fn pictures_of_themselves_are_enough_where_nothing_else_is_told() {
     let how = "-bf 2 -x264-params keyint=25:scenecut=0:open-gop=1 -f h264";
@@ -753,6 +756,7 @@ fn a_rate_that_is_wrong_is_put_right_by_times() {
 }
 
 /// Parameters that change with every picture are kept, and that is counted.
+#[cfg(feature = "h264")]
 #[test]
 fn parameters_are_within_the_limit() {
     let data = film_of_h264("alone.h264", "-g 5 -f h264");
@@ -792,6 +796,44 @@ fn probed(path: &str, which: &str, asked: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// Pictures of H.264 in a build without it: there is a track of them, which names them if the film does, and has no samples. The
+/// sound is all there.
+fn unread(film: &Film, name: &str) {
+    let tracks: Vec<_> = film.tracks().iter().map(|own| (own.kind, own.codec)).collect();
+    let pictures = (Kind::Picture, if name == "g.ts" { *b"avc3" } else { *b"????" });
+    let sound = (Kind::Sound, *b"mpga");
+    let all = if name == "i.h264" { vec![pictures] } else { vec![pictures, sound] };
+    assert_eq!(tracks, all, "{name}");
+    assert_eq!((film.count(0), film.begin(0, 0), film.at(0, 0)), (0, None, Shown::Nothing));
+    if all.len() > 1 {
+        assert!(film.count(1) > 10 && film.sample(1, 0).unwrap().shown == 0, "{name}");
+    }
+}
+
+/// Sound does not wait for pictures that nothing here can read, if the film says that they are such: here the same pictures as ever, in
+/// a list that has them as H.264.
+#[cfg(not(feature = "h264"))]
+#[test]
+fn sound_does_not_wait_for_pictures_that_are_not_read() {
+    let mut pieces = Vec::new();
+    for at in 0..600u64 {
+        pieces.push((0xE0, Some(FROM + at * 3600), vec![0; 900]));
+        pieces.push((0xC0, Some(FROM + at * 3600), vec![1; 300]));
+    }
+    let mut data = sent(&pieces, 188);
+    let list = data.windows(5).position(|own| own == [2, 0xE1, 0xE0, 0xF0, 6]).unwrap();
+    data[list] = 0x1B;
+    let most = data.len() as u64 * 3 / 4;
+    let mut reader = Reader::new(data.len() as u64, Limits { range: 1 << 14, ..Limits::default() });
+    while let Some(own) = reader.wants().filter(|own| own.end < most) {
+        reader.give(&data[own.start as usize..own.end as usize]).unwrap();
+    }
+    let film = reader.film();
+    let codecs: Vec<_> = film.tracks().iter().map(|own| own.codec).collect();
+    assert_eq!(codecs, [*b"avc3", *b"mpga"]);
+    assert!(film.count(1) > 200 && film.count(0) == 0);
+}
+
 #[test]
 fn films_that_ffmpeg_writes() {
     for (name, how) in [
@@ -824,6 +866,11 @@ fn films_that_ffmpeg_writes() {
         let (reader, result) = read(&data, 1 << 16);
         result.unwrap();
         let film = reader.film();
+        if cfg!(not(feature = "h264")) && how.contains("libx264") {
+            unread(film, name);
+            std::fs::remove_file(&path).unwrap();
+            continue;
+        }
         assert_eq!((film.count(0), film.tracks()[0].size), (75, (352, 288)), "{name}");
         let mut shown: Vec<_> = (0..75).map(|at| film.sample(0, at).unwrap().shown).collect();
         // (Its sound begins at another time than its pictures, as they are cut into parts of another length.)
@@ -863,6 +910,7 @@ fn films_that_ffmpeg_writes() {
 }
 
 /// Nor does the codec of a stream in which there is one of each kind: the one whose first picture ends sooner is right.
+#[cfg(feature = "h264")]
 #[test]
 fn what_a_stream_is_does_not_depend_on_how_it_is_read() {
     let of_h264 = film_of_h264("both.h264", "-g 5 -bf 0 -frames:v 5 -f h264");
