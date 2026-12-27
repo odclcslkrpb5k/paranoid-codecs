@@ -19,6 +19,7 @@ required-features = ["threads"]
 
 [dependencies]
 paranoid-pixels.workspace = true
+paranoid-reel.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

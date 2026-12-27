@@ -271,7 +271,7 @@ fn part(fours: u32, halved: bool) -> usize {
 /// Planes of nothing yet, for all of the frame that the map has: the middle of all levels.
 fn blank(format: Format, map: &Map) -> Result<[Plane; 3], Error> {
     let middle = 1u16.wrapping_shl(u32::from(format.depth).wrapping_sub(1));
-    let one = |number: usize| {
+    let one = |number: usize| -> Result<Plane, Error> {
         if number > 0 && format.grey {
             return Ok(Plane { samples: Vec::new(), stride: 0, before: 0, wide: 0, high: 0 });
         }

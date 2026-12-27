@@ -72,7 +72,12 @@ fuzz_target!(|data: &[u8]| {
         if spent > limits.max_work {
             break;
         }
-        let own = run.picture(which, |i| all[i], &go);
+        let near = |own: usize| 100 - own.abs_diff(which) as u64;
+        let own = if which % 2 == 0 {
+            run.picture(which, |i| all[i], &go)
+        } else {
+            run.picture_by(which, |i| all[i], &go, near)
+        };
         assert!(run.spent() <= limits.max_work);
         spent += run.spent();
         if let (Ok(Some(own)), Ok(Some(theirs))) = (own, &pictures[which]) {

@@ -1,13 +1,14 @@
 # paranoid-reel
 
 Which frames of a film a picture is made of, and which decoded ones to keep: the part of seeking that is the same for all codecs of
-films. No `unsafe` code, no panic sites, no dependencies; it never sees a sample. `paranoid-mpeg2` uses it.
+films. No `unsafe` code, no panic sites, no dependencies; it never sees a sample. `paranoid-av1` and
+`paranoid-mpeg2` use it.
 
 ```rust
 let plan = reel.plan(&film, wanted, (&mut work, limits.max_work))?;   // film: what each frame is made of, from headers alone
 reel.begin(&plan);
 for &number in &plan.todo {
-    reel.make_room(&film, (number, &plan), limits.max_pixels)?;
+    reel.make_room(&film, (number, &plan), limits.max_pixels, &Worth::default())?;
     reel.put(&film, number, decode(number, |used| reel.get(used))?);
 }
 let frame = reel.get(wanted);
@@ -19,6 +20,11 @@ let frame = reel.get(wanted);
   down to the first finds all that is needed, and for each the last that needs it. A film that says otherwise is refused.
 - **There are no saved states.** A frame depends on its own data and the frames it names, and on nothing else: so that going back,
   going on after a stop and jumping are the same thing.
-- **What is let go of** is, of what the frame at hand and those after it do not need, what was of no use for longest. Where all is
+- **What is let go of** is, of what the frame at hand and those after it do not need, what is worth least to the caller, and then
+  what was of no use for longest. *Why:* a film that goes back wants next what it used longest ago. Where all is
   needed and there is no room, that is an error: the caller may clear the reel and try again, or say that it is too much.
+- **What a frame is worth is also what others are worth that would be decoded from it.** The caller says how near each is to what comes
+  next. *Why:* by that alone, the frames that all those near it are made of went first, and it was worse than going by the last use:
+  13 frames decoded for 11, in a film of 20 that went back (2026-12-26). With it, in one of 61 frames of which only the first needs
+  no other: 87 for 127 with room for 6, 41 for 48 with room for 20, and the same 21 with room for 40.
 - **At most 512 frames are held,** as each is looked for among all of them; that search is paid for in the work.

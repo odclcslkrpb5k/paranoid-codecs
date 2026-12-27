@@ -32,7 +32,8 @@ frames that are stretched, and grain. Planes are given as they are stored: what 
   `stop` is looked at for each row of squares of 64 or 128. A `Said` tells where a run can begin, and which pictures there are
   made of frames that were never read; those are refused, not shown wrong. `Run::needs` says how many frames and pixels are still
   to be decoded for a picture, without decoding any; `Run::held` and `Run::let_go` are for one who has several runs and one budget
-  for them all. `max_work` is for each picture, as a film may be of any length. All films of the tests are read forwards,
+  for them all, and `Run::set_max_pixels` for one whose budget changes. With `Run::picture_by` and `Run::let_go_by` the caller says which
+  pictures it wants next, as in a film that goes back what comes next was of use longest ago (crates/reel/README.md). `max_work` is for each picture, as a film may be of any length. All films of the tests are read forwards,
   backwards and at random, with much room and little, and are the same as from a `Decoder`. Measured on 2026-12-26 on a busy
   machine, with 250 pictures of 1280 by 720 of which only the first needs no other (`tools/seek`): 0.4 ms for one that is held or
   whose neighbours are. One of which nothing is held takes as long as all before it: `aomenc` names nearly every frame as one that

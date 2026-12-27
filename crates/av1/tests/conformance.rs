@@ -243,6 +243,36 @@ fn what_a_picture_needs_is_said_before() {
     }
 }
 
+/// The caller says which pictures are worth keeping: they stay, whenever they were of use.
+#[test]
+fn what_is_worth_most_is_kept() {
+    let film = film(PLAIN, 12);
+    let go = AtomicBool::new(false);
+    let area = u64::from(PLAIN.size.0) * u64::from(PLAIN.size.1);
+    let of = |which: usize| &film[which][..];
+    let mut run = Run::new(Limits::default());
+    for own in &film {
+        run.push(own).unwrap();
+    }
+    for which in 0..film.len() {
+        run.picture(which, of, &go).unwrap();
+    }
+    let is_held = |run: &Run, which| run.needs(which).unwrap() == Some(Needs::default());
+    // The first pictures, which were of use longest ago.
+    let early = |which: usize| 100 - u64::try_from(which).unwrap();
+    run.let_go_by(4 * area, early);
+    assert_eq!((run.held(), is_held(&run, 0), is_held(&run, 11)), (4 * area, true, false));
+    // And while others are decoded there is only just room for what they need.
+    run.set_max_pixels(10 * area);
+    let last = run.picture_by(11, of, &go, early).unwrap();
+    assert!(is_held(&run, 0) && run.held() <= 10 * area);
+    let mut other = Run::new(Limits { max_pixels: 10 * area, ..Limits::default() });
+    for own in &film {
+        other.push(own).unwrap();
+    }
+    assert_eq!(other.picture(11, of, &go).unwrap(), last);
+}
+
 /// What comes after a sample that is lost is not sound, and not whole, until something begins anew.
 #[test]
 fn what_comes_after_a_loss_is_not_sound() {

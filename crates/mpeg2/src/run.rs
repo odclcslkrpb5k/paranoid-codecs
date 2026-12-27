@@ -7,7 +7,7 @@ use crate::header::{
     OF_WEIGHTS, PICTURE, SEQUENCE, SLICES, Sequence, Weights, reload,
 };
 use crate::{BLOCK_WORK, BYTE_WORK, Error, Info, Layer, Limits, Picture, many, spend};
-use paranoid_reel::{Film, Plan, Reel};
+use paranoid_reel::{Film, Plan, Reel, Worth};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The most frames of which it is known what they are made of, each of some 100 bytes: 9 hours at 30 a second.
@@ -96,6 +96,11 @@ impl Film for Known {
 impl Known {
     fn sequence(&self, entry: &Entry) -> Option<&Sequence> {
         self.sequences.get(entry.sequence)
+    }
+
+    /// Which sample a frame is in.
+    fn sample(&self, number: usize) -> usize {
+        self.frames.get(number).map_or(0, |own| own.sample)
     }
 
     /// Whether something was lost before a frame, or it is not there.
@@ -393,15 +398,48 @@ impl Run {
         data: impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
     ) -> Result<Option<Picture>, Error> {
+        self.show(sample, &data, stop, None::<fn(usize) -> u64>)
+    }
+
+    /// [`Self::picture`], where the caller knows better what to keep. `worth` is asked for the number of each sample there is: of frames
+    /// that this picture does not need, those go first that are worth least, and of these those that were of no use for longest. A
+    /// frame that is held counts as much as the most that is worth of its own sample and of those that would have to be decoded
+    /// from it: so a player says how near a sample is to what comes next, and need not know what it is made of.
+    ///
+    /// # Errors
+    /// As [`Self::picture`].
+    pub fn picture_by<'d>(
+        &mut self,
+        sample: usize,
+        data: impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+        worth: impl Fn(usize) -> u64,
+    ) -> Result<Option<Picture>, Error> {
+        self.show(sample, &data, stop, Some(worth))
+    }
+
+    fn show<'d>(
+        &mut self,
+        sample: usize,
+        data: &impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+        worth: Option<impl Fn(usize) -> u64>,
+    ) -> Result<Option<Picture>, Error> {
         self.work = 0;
         let Some(wanted) = self.samples.get(sample).and_then(|own| own.1) else {
             return Ok(None);
         };
-        match self.decode(wanted, &data, stop) {
+        let mut ranks = Worth::default();
+        if let Some(worth) = worth {
+            let paid = (&mut self.work, self.limits.max_work);
+            let own = |own| worth(self.known.sample(own));
+            ranks = self.reel.worth(&self.known, (self.known.frames.len(), own), paid)?;
+        }
+        match self.decode(wanted, data, stop, &ranks) {
             // With frames of earlier pictures there may be more that are needed than there is room for.
             Err(Error::TooLarge { .. }) if !self.reel.is_empty() => {
                 self.reel.clear();
-                self.decode(wanted, &data, stop)?;
+                self.decode(wanted, data, stop, &ranks)?;
             }
             own => own?,
         }
@@ -447,7 +485,21 @@ impl Run {
     /// Lets go of what was of no use for longest, until no more than so many pixels are held: for one who has several runs, and
     /// room for all of them together. What is let go of is decoded again when it is needed.
     pub fn let_go(&mut self, pixels: u64) {
-        self.reel.let_go(pixels);
+        self.reel.let_go(pixels, &Worth::default());
+    }
+
+    /// The same, but what is worth least goes first, as [`Self::picture_by`] has it.
+    pub fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64) {
+        let own = |own| worth(self.known.sample(own));
+        let paid = (&mut 0, self.limits.max_work);
+        // (Without memory for that, by their last use.)
+        let ranks = self.reel.worth(&self.known, (self.known.frames.len(), own), paid);
+        self.reel.let_go(pixels, &ranks.unwrap_or_default());
+    }
+
+    /// Changes [`Limits::max_pixels`] for all that comes. Nothing is let go of until a picture is made: see [`Self::let_go`].
+    pub fn set_max_pixels(&mut self, pixels: u64) {
+        self.limits.max_pixels = pixels;
     }
 
     /// Decodes a frame, and before it all that is needed for it and is not held.
@@ -456,6 +508,7 @@ impl Run {
         wanted: usize,
         data: &impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
+        worth: &Worth,
     ) -> Result<(), Error> {
         // (Each time round a frame is found to need another after all: once for each.)
         loop {
@@ -467,7 +520,7 @@ impl Run {
                 if stop.load(Ordering::Relaxed) {
                     return Err(Error::Stopped);
                 }
-                self.room(number, &plan)?;
+                self.room(number, &plan, worth)?;
                 let (frame, made) = self.frame(number, data, stop)?;
                 if stop.load(Ordering::Relaxed) {
                     return Err(Error::Stopped);
@@ -498,8 +551,9 @@ impl Run {
         }
     }
 
-    fn room(&mut self, number: usize, plan: &Plan) -> Result<(), Error> {
-        let own = self.reel.make_room(&self.known, (number, plan), self.limits.max_pixels);
+    fn room(&mut self, number: usize, plan: &Plan, worth: &Worth) -> Result<(), Error> {
+        let most = self.limits.max_pixels;
+        let own = self.reel.make_room(&self.known, (number, plan), most, worth);
         own.map_err(|own| match own {
             paranoid_reel::Error::Full => {
                 let entry = self.known.frames.get(number);

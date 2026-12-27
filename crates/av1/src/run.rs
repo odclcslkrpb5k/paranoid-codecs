@@ -8,15 +8,12 @@ use crate::obu::{
 };
 use crate::refs::{KEPT, Kind, Known8};
 use crate::sequence::Sequence;
-use crate::{Choice, Error, Limits, Picture, bytes, many, spend};
+use crate::{Choice, Error, Limits, Picture, bytes, spend};
+use paranoid_reel::{Film, Plan, Reel, Worth};
 use std::sync::atomic::AtomicBool;
 
 /// The most frames whose headers are held, each of some 2 KiB: 18 minutes at 60 a second.
 const FRAMES: usize = 1 << 16;
-/// The most frames that are held decoded, however small they are, as each is looked for among all.
-const HELD: usize = 512;
-/// Work for each frame that is needed, as it is looked for among all that are held (at most [`HELD`], a nanosecond each).
-const LOOK_WORK: u64 = 512;
 
 /// A frame, by its header.
 struct Entry {
@@ -26,6 +23,8 @@ struct Entry {
     sample: usize,
     unit: usize,
     long: usize,
+    /// The first sample that shows it.
+    shown: Option<usize>,
     /// What was in each of the eight places when it came.
     places: [Option<usize>; KEPT],
     /// Whether something was lost before it, so that it may be made of what it should not.
@@ -41,6 +40,41 @@ impl Entry {
 
     fn pixels(&self) -> u64 {
         u64::from(self.frame.full_width).saturating_mul(self.frame.size.1.into())
+    }
+}
+
+/// All frames whose headers were read.
+#[derive(Default)]
+struct Known {
+    frames: Vec<Entry>,
+}
+
+impl Film for Known {
+    fn uses(&self, number: usize) -> impl Iterator<Item = Option<usize>> {
+        self.frames.get(number).into_iter().flat_map(Entry::uses)
+    }
+
+    fn pixels(&self, number: usize) -> Option<u64> {
+        self.frames.get(number).map(Entry::pixels)
+    }
+}
+
+impl Known {
+    /// The sample that a frame is there for.
+    fn sample(&self, number: usize) -> usize {
+        self.frames.get(number).map_or(0, |own| own.shown.unwrap_or(own.sample))
+    }
+}
+
+impl From<paranoid_reel::Error> for Error {
+    fn from(own: paranoid_reel::Error) -> Self {
+        match own {
+            paranoid_reel::Error::WorkLimit => Self::WorkLimit,
+            paranoid_reel::Error::OutOfMemory => Self::OutOfMemory,
+            paranoid_reel::Error::Missing => NOT_THERE,
+            // (Told with its size where that is known.)
+            paranoid_reel::Error::Full => Self::TooLarge { width: 0, height: 0 },
+        }
     }
 }
 
@@ -87,17 +121,15 @@ pub struct Run {
     places: [Option<usize>; KEPT],
     /// Places that may hold another frame than they should.
     doubt: [bool; KEPT],
-    frames: Vec<Entry>,
+    film: Known,
     samples: Vec<Sample>,
-    /// Frames that are decoded: the number of each, when it was last of use, and itself.
-    held: Vec<(usize, u64, Trail)>,
-    turn: u64,
+    reel: Reel<Trail>,
 }
 
 impl std::fmt::Debug for Run {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut own = f.debug_struct("Run");
-        own.field("samples", &self.samples.len()).field("held", &self.held.len());
+        own.field("samples", &self.samples.len()).field("reel", &self.reel);
         own.finish_non_exhaustive()
     }
 }
@@ -115,10 +147,9 @@ impl Run {
             known: Known8::default(),
             places: [None; KEPT],
             doubt: [false; KEPT],
-            frames: Vec::new(),
+            film: Known::default(),
             samples: Vec::new(),
-            held: Vec::new(),
-            turn: 0,
+            reel: Reel::default(),
         }
     }
 
@@ -168,7 +199,11 @@ impl Run {
             self.doubt = [true; KEPT];
         }
         own.said.shows = own.shown.is_some();
-        own.said.sound = own.shown.and_then(|at| self.frames.get(at)).is_some_and(|own| !own.doubt);
+        own.said.sound =
+            own.shown.and_then(|at| self.film.frames.get(at)).is_some_and(|own| !own.doubt);
+        if let Some(entry) = own.shown.and_then(|at| self.film.frames.get_mut(at)) {
+            entry.shown = entry.shown.or(Some(self.samples.len()));
+        }
         let said = own.said;
         self.samples.push(own);
         // (What there is already is better than nothing.)
@@ -209,7 +244,7 @@ impl Run {
                     let long = unit.data.len().saturating_sub(bits.rest().len());
                     let place = (self.samples.len(), at, long);
                     let number = self.add(&sequence, frame, place)?;
-                    let entry = self.frames.get(number).ok_or(NOT_THERE)?;
+                    let entry = self.film.frames.get(number).ok_or(NOT_THERE)?;
                     if entry.frame.shown {
                         own.said.begins |= entry.frame.kind == Kind::Key && own.shown.is_none();
                         own.shown = Some(number);
@@ -222,14 +257,14 @@ impl Run {
                 }
                 TILES => {
                     if let Some((number, tiles)) = &mut now {
-                        let entry = self.frames.get(*number).ok_or(NOT_THERE)?;
+                        let entry = self.film.frames.get(*number).ok_or(NOT_THERE)?;
                         group(&entry.frame, tiles, unit.data)?;
                     }
                 }
                 _ => {}
             }
             let is_whole = |number: usize, tiles: &[&[u8]]| {
-                self.frames.get(number).is_none_or(|own| count_of(&own.frame) == tiles.len())
+                self.film.frames.get(number).is_none_or(|own| count_of(&own.frame) == tiles.len())
             };
             now.take_if(|(number, tiles)| is_whole(*number, tiles));
         }
@@ -257,23 +292,31 @@ impl Run {
         frame: Frame,
         (sample, unit, long): (usize, usize, usize),
     ) -> Result<usize, Error> {
-        let number = self.frames.len();
+        let number = self.film.frames.len();
         if number >= FRAMES {
             return Err(Error::Unsupported("so many frames with none that begins anew"));
         }
-        self.frames.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+        self.film.frames.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
         self.known.keep(frame.takes, &frame.known(sequence));
         let takes = frame.takes;
         let places = self.places;
-        let mut own =
-            Entry { sequence: *sequence, frame, sample, unit, long, places, doubt: false };
-        let used = own.uses().map(|used| self.frames.get(used?));
+        let mut own = Entry {
+            sequence: *sequence,
+            frame,
+            sample,
+            unit,
+            long,
+            shown: None,
+            places,
+            doubt: false,
+        };
+        let used = own.uses().map(|used| self.film.frames.get(used?));
         // (Its header could not be read if one of them were not there.)
         let mut doubt = used.into_iter().flatten().any(|own| own.doubt);
         let asked = own.frame.uses.iter().flat_map(|own| own.which).chain(own.frame.codes_of);
         doubt |= asked.into_iter().any(|which| self.doubt.get(which).copied().unwrap_or(true));
         own.doubt = doubt;
-        self.frames.push(own);
+        self.film.frames.push(own);
         let slots = self.places.iter_mut().zip(&mut self.doubt).zip(0..u32::MAX);
         for ((slot, lost), i) in slots {
             if takes.wrapping_shr(i) & 1 == 1 {
@@ -294,22 +337,54 @@ impl Run {
         data: impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
     ) -> Result<Option<Picture>, Error> {
+        self.show(sample, &data, stop, None::<fn(usize) -> u64>)
+    }
+
+    /// [`Self::picture`], where the caller knows better what to keep. `worth` is asked for the number of each sample there is: of frames
+    /// that this picture does not need, those go first that are worth least, and of these those that were of no use for longest. A
+    /// frame that is held counts as much as the most that is worth of its own sample and of those that would have to be decoded
+    /// from it: so a player says how near a sample is to what comes next, and need not know what it is made of.
+    ///
+    /// # Errors
+    /// As [`Self::picture`].
+    pub fn picture_by<'d>(
+        &mut self,
+        sample: usize,
+        data: impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+        worth: impl Fn(usize) -> u64,
+    ) -> Result<Option<Picture>, Error> {
+        self.show(sample, &data, stop, Some(worth))
+    }
+
+    fn show<'d>(
+        &mut self,
+        sample: usize,
+        data: &impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+        worth: Option<impl Fn(usize) -> u64>,
+    ) -> Result<Option<Picture>, Error> {
         self.work = 0;
         let Some(wanted) = self.samples.get(sample).and_then(|own| own.shown) else {
             return Ok(None);
         };
-        self.turn = self.turn.saturating_add(1);
-        match self.decode(wanted, &data, stop) {
+        let mut ranks = Worth::default();
+        if let Some(worth) = worth {
+            let paid = (&mut self.work, self.limits.max_work);
+            let own = |own| worth(self.film.sample(own));
+            ranks = self.reel.worth(&self.film, (self.film.frames.len(), own), paid)?;
+        }
+        match self.decode(wanted, data, stop, &ranks) {
             // With frames of earlier pictures there may be more that are needed than there is room for; without, there are
             // never more than eight, and the one that is made.
-            Err(Error::TooLarge { .. }) if !self.held.is_empty() => {
-                self.held.clear();
-                self.decode(wanted, &data, stop)?;
+            Err(Error::TooLarge { .. }) if !self.reel.is_empty() => {
+                self.reel.clear();
+                self.decode(wanted, data, stop, &ranks)?;
             }
             own => own?,
         }
-        let doubt = self.frames.get(wanted).is_none_or(|own| own.doubt);
-        let own = held(&self.held, wanted).ok_or(NOT_THERE)?;
+        let doubt = self.film.frames.get(wanted).is_none_or(|own| own.doubt);
+        let own = self.reel.get(wanted).ok_or(NOT_THERE)?;
         let mut picture = own.picture((&mut self.work, self.limits), None)?;
         picture.complete &= !doubt;
         Ok(Some(picture))
@@ -324,25 +399,34 @@ impl Run {
         let Some(wanted) = self.samples.get(sample).and_then(|own| own.shown) else {
             return Ok(None);
         };
-        let (todo, _) = self.needed(wanted, &mut 0)?;
-        let each = todo.iter().filter_map(|&number| self.frames.get(number)).map(Entry::pixels);
-        Ok(Some(Needs { frames: todo.len(), pixels: each.fold(0, u64::saturating_add) }))
+        let plan = self.reel.plan(&self.film, wanted, (&mut 0, self.limits.max_work))?;
+        Ok(Some(Needs { frames: plan.todo.len(), pixels: plan.pixels(&self.film) }))
     }
 
     /// How many pixels the frames have together that are held.
     #[must_use]
     pub fn held(&self) -> u64 {
-        self.held.iter().fold(0, |sum, own| sum.saturating_add(own.2.pixels()))
+        self.reel.pixels()
     }
 
     /// Lets go of what was of no use for longest, until no more than so many pixels are held: for one who has several runs, and
     /// room for all of them together. What is let go of is decoded again when it is needed.
     pub fn let_go(&mut self, pixels: u64) {
-        while self.held() > pixels {
-            let oldest = (0..usize::MAX).zip(&self.held).min_by_key(|(_, own)| (own.1, own.0));
-            let Some((at, _)) = oldest else { return };
-            self.held.swap_remove(at);
-        }
+        self.reel.let_go(pixels, &Worth::default());
+    }
+
+    /// The same, but what is worth least goes first, as [`Self::picture_by`] has it.
+    pub fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64) {
+        let own = |own| worth(self.film.sample(own));
+        let paid = (&mut 0, self.limits.max_work);
+        // (Without memory for that, by their last use.)
+        let ranks = self.reel.worth(&self.film, (self.film.frames.len(), own), paid);
+        self.reel.let_go(pixels, &ranks.unwrap_or_default());
+    }
+
+    /// Changes [`Limits::max_pixels`] for all that comes. Nothing is let go of until a picture is made: see [`Self::let_go`].
+    pub fn set_max_pixels(&mut self, pixels: u64) {
+        self.limits.max_pixels = pixels;
     }
 
     /// Decodes a frame, and before it all that is needed for it and is not held.
@@ -351,75 +435,34 @@ impl Run {
         wanted: usize,
         data: &impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
+        worth: &Worth,
     ) -> Result<(), Error> {
-        let mut spent = self.work;
-        let (todo, last) = self.needed(wanted, &mut spent)?;
-        self.work = spent;
-        // (All that are held and of use for it: those let go of are others, as long as there are.)
-        let is_used = |number: usize| last.get(number).is_some_and(|own| *own != 0);
-        for own in self.held.iter_mut().filter(|own| is_used(own.0)) {
-            own.1 = self.turn;
-        }
-        for number in todo {
+        let plan = self.reel.plan(&self.film, wanted, (&mut self.work, self.limits.max_work))?;
+        self.reel.begin(&plan);
+        for &number in &plan.todo {
             if stopped(Some(stop)) {
                 return Err(Error::Stopped);
             }
-            self.make_room(number, &last)?;
+            self.room(number, &plan, worth)?;
             let own = self.frame(number, data, stop)?;
-            self.held.push((number, self.turn, own));
+            self.reel.put(&self.film, number, own);
         }
         Ok(())
     }
 
-    /// Frames that are to be decoded for one, in their order; and for each frame, the last of those that needs it.
-    fn needed(&self, wanted: usize, work: &mut u64) -> Result<(Vec<usize>, Vec<usize>), Error> {
-        // (A unit for each frame before it, for its place in this list.)
-        spend(work, self.limits, u64::try_from(wanted).unwrap_or(u64::MAX))?;
-        let mut last: Vec<usize> = many(wanted.saturating_add(1), 0)?;
-        let mut todo = Vec::new();
-        if let Some(slot) = last.last_mut() {
-            *slot = usize::MAX;
-        }
-        // (Each is only made of some before it: so all that need it are seen before it is.)
-        for number in (0..=wanted).rev() {
-            if last.get(number).is_none_or(|own| *own == 0) {
-                continue;
+    fn room(&mut self, number: usize, plan: &Plan, worth: &Worth) -> Result<(), Error> {
+        let most = self.limits.max_pixels;
+        let own = self.reel.make_room(&self.film, (number, plan), most, worth);
+        own.map_err(|own| match own {
+            paranoid_reel::Error::Full => {
+                let own = self.film.frames.get(number).map(|own| &own.frame);
+                let (width, height) = own.map_or((0, 0), |own| (own.full_width, own.size.1));
+                Error::TooLarge { width, height }
             }
-            spend(work, self.limits, LOOK_WORK)?;
-            if held(&self.held, number).is_some() {
-                continue;
-            }
-            let entry = self.frames.get(number).ok_or(NOT_THERE)?;
-            for used in entry.uses() {
-                let slot = used.and_then(|used| last.get_mut(used)).ok_or(NOT_THERE)?;
-                *slot = (*slot).max(number);
-            }
-            todo.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
-            todo.push(number);
-        }
-        todo.reverse();
-        Ok((todo, last))
-    }
-
-    /// Lets go of frames until there is room for one more: of those that neither it nor one after it needs, the one that was of
-    /// no use for longest.
-    fn make_room(&mut self, number: usize, last: &[usize]) -> Result<(), Error> {
-        let entry = self.frames.get(number).ok_or(NOT_THERE)?;
-        let (width, height) = (entry.frame.full_width, entry.frame.size.1);
-        let own = entry.pixels();
-        self.held.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
-        loop {
-            let all = self.held.iter().fold(own, |sum, own| sum.saturating_add(own.2.pixels()));
-            if all <= self.limits.max_pixels && self.held.len() < HELD {
-                return Ok(());
-            }
-            let is_needed = |which: usize| last.get(which).is_some_and(|own| *own >= number);
-            let spare = (0..usize::MAX).zip(&self.held).filter(|(_, own)| !is_needed(own.0));
-            let Some((at, _)) = spare.min_by_key(|(_, own)| (own.1, own.0)) else {
-                return Err(Error::TooLarge { width, height });
-            };
-            self.held.swap_remove(at);
-        }
+            paranoid_reel::Error::WorkLimit
+            | paranoid_reel::Error::OutOfMemory
+            | paranoid_reel::Error::Missing => own.into(),
+        })
     }
 
     /// Decodes a frame of which all it is made of is held.
@@ -429,7 +472,7 @@ impl Run {
         data: &impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
     ) -> Result<Trail, Error> {
-        let entry = self.frames.get(number).ok_or(NOT_THERE)?;
+        let entry = self.film.frames.get(number).ok_or(NOT_THERE)?;
         let (frame, sequence) = (&entry.frame, &entry.sequence);
         let mut tiles = Vec::new();
         let units = Units { rest: data(entry.sample) }.skip(entry.unit);
@@ -451,11 +494,7 @@ impl Run {
             }
         }
         spend(&mut self.work, self.limits, cost(frame, sequence, tiles.len()))?;
-        let refs = entry.places.map(|own| held(&self.held, own?));
+        let refs = entry.places.map(|own| self.reel.get(own?));
         make((sequence, frame, &tiles), &refs, frame.takes != 0, (self.threads, Some(stop)))
     }
-}
-
-fn held(all: &[(usize, u64, Trail)], number: usize) -> Option<&Trail> {
-    all.iter().find(|own| own.0 == number).map(|own| &own.2)
 }

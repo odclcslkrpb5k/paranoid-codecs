@@ -380,6 +380,26 @@ plant_reel_newest_goes_first() {
   # What was just of use is let go of first.
   sed -i 's/spare\.min_by_key(/spare.max_by_key(/' crates/reel/src/lib.rs
 }
+plant_reel_needed_frame_let_go() {
+  # Where there is little room, a frame is let go of just before the one that needs it.
+  sed -i 's/\*own >= number\.max(1)/*own > number.max(1)/' crates/reel/src/lib.rs
+}
+plant_reel_last_of_use_let_go() {
+  # For room elsewhere what was of use last goes first.
+  sed -i 's/self\.held\.iter()\.min_by_key(/self.held.iter().max_by_key(/' crates/reel/src/lib.rs
+}
+plant_reel_worth_by_itself() {
+  # What is made of a frame does not count for what it is worth.
+  sed -i 's/^                    to\.0 = to\.0\.max(worth);$/                    to.0 = to.0.max(worth.min(1));/' crates/reel/src/lib.rs
+}
+plant_reel_worth_of_what_is_held() {
+  # What is made of a frame counts for it, though it is there itself.
+  sed -i 's/^            let Some(&(worth, false)) = all\.get(number) else { continue };$/            let Some(\&(worth, _)) = all.get(number) else { continue };/' crates/reel/src/lib.rs
+}
+plant_mpeg2_worth_not_heard() {
+  # What the caller wants to keep is not looked at.
+  sed -i 's/let own = |own| worth(self\.known\.sample(own));/let own = |own| worth(self.known.sample(own)).min(1);/' crates/mpeg2/src/run.rs
+}
 plant_film_not_yet_unsaid() {
   # What is not known yet is said not to be there, or to be the last that is.
   sed -i 's/^        if later == self\.all\.len() \&\& !whole {$/        if self.all.is_empty() \&\& !whole {/' crates/film/src/ivf.rs
@@ -683,17 +703,13 @@ plant_av1_next_picture_instead() {
   # A picture that comes after the first takes its place.
   sed -i 's/^                TIME if found\.is_some() || now\.is_some() => break,$/                TIME if found.is_none() \&\& now.is_some() => break,/' crates/av1/src/obu.rs
 }
-plant_av1_needed_frame_let_go() {
-  # Where there is little room, a frame is let go of just before the one that needs it.
-  sed -i 's/is_some_and(|own| \*own >= number);/is_some_and(|own| *own > number);/' crates/av1/src/run.rs
-}
 plant_av1_refused_uncounted() {
   # The numbers of all samples after it are one less than the caller's.
   sed -i 's/^        let paid = spend(&mut self\.work, self\.limits, bytes(data));$/        let paid = Ok::<(), Error>(spend(\&mut self.work, self.limits, bytes(data))?);/' crates/av1/src/run.rs
 }
-plant_av1_last_of_use_let_go() {
-  # For room elsewhere what was of use last goes first.
-  sed -i 's/zip(&self\.held)\.min_by_key(/zip(\&self.held).max_by_key(/' crates/av1/src/run.rs
+plant_av1_worth_not_heard() {
+  # What the caller wants to keep is not looked at.
+  sed -i 's/let own = |own| worth(self\.film\.sample(own));/let own = |own| worth(self.film.sample(own)).min(1);/' crates/av1/src/run.rs
 }
 plant_av1_samples_past_16_bits() {
   # What a sharp filter makes of deep samples goes round.
@@ -701,7 +717,7 @@ plant_av1_samples_past_16_bits() {
 }
 plant_av1_unsound_unsaid() {
   # What comes after a sample that is lost is called sound.
-  sed -i 's/^\(.*\)\.is_some_and(|own| !own\.doubt);$/\1.is_some_and(|_own| true);/' crates/av1/src/run.rs
+  sed -i 's/\.is_some_and(|own| !own\.doubt);$/.is_some_and(|own| own.long > 0);/' crates/av1/src/run.rs
 }
 plant_av1_vectors_of_ten_bits_low() {
   # Of samples of ten bits the upper two are filtered with the lower eight, for which there is no room.

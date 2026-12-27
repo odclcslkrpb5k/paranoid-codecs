@@ -60,9 +60,15 @@ fuzz_target!(|data: &[u8]| {
         }
         pictures.push(own);
     }
-    // The last first. (Where there was no limit in the way, all are the same, damaged or not.)
+    // The last first, and those near it kept. (Where there was no limit in the way, all are the same, damaged or not.)
     for at in (0..samples.len()).rev() {
-        let own = other.picture(at, |at| samples[at], &go);
+        let near = |own: usize| 100 - own.abs_diff(at) as u64;
+        let own = other.picture_by(at, |at| samples[at], &go, near);
+        assert!(other.spent() <= limits.max_work && other.held() <= limits.max_pixels);
+        if at % 4 == 3 {
+            other.let_go_by(limits.max_pixels / 2, near);
+            assert!(other.held() <= limits.max_pixels / 2);
+        }
         if let (Ok(own), Ok(first)) = (&own, &pictures[at]) {
             assert!(own == first, "another picture in another order");
         }

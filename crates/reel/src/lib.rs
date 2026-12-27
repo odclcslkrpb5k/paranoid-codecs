@@ -73,6 +73,20 @@ struct Held<F> {
     frame: F,
 }
 
+impl<F> Held<F> {
+    /// What is lowest goes first.
+    fn rank(&self, worth: &Worth) -> (u64, u64, usize) {
+        let worth = worth.all.get(self.number).copied().unwrap_or(0);
+        (worth, self.turn, self.number)
+    }
+}
+
+/// What each frame is worth: see [`Reel::worth`]. By default all are the same, so that only their last use counts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Worth {
+    all: Vec<u64>,
+}
+
 /// Frames that are decoded.
 pub struct Reel<F> {
     held: Vec<Held<F>>,
@@ -118,11 +132,11 @@ impl<F> Reel<F> {
         self.held.clear();
     }
 
-    /// Lets go of what was of no use for longest, until no more than so many pixels are held.
-    pub fn let_go(&mut self, pixels: u64) {
+    /// Lets go of what is worth least, and of that what was of no use for longest, until no more than so many pixels are held.
+    pub fn let_go(&mut self, pixels: u64, worth: &Worth) {
         while self.pixels() > pixels {
-            let oldest = self.held.iter().min_by_key(|own| (own.turn, own.number));
-            let Some(number) = oldest.map(|own| own.number) else { return };
+            let least = self.held.iter().min_by_key(|own| own.rank(worth));
+            let Some(number) = least.map(|own| own.number) else { return };
             self.forget(number);
         }
     }
@@ -172,6 +186,47 @@ impl<F> Reel<F> {
         Ok(Plan { todo, last })
     }
 
+    /// What frames are worth, `own` saying what each of the first so many is worth by itself. One that is held is also worth as much
+    /// as any that is not, and would be decoded from it: or, of those near to what is wanted, the frames that all others are made
+    /// of would go first. `work` grows by one for each frame, to `most` at the most.
+    ///
+    /// # Errors
+    /// [`Error::WorkLimit`] and [`Error::OutOfMemory`].
+    pub fn worth(
+        &self,
+        film: &impl Film,
+        (count, own): (usize, impl Fn(usize) -> u64),
+        (work, most): (&mut u64, u64),
+    ) -> Result<Worth, Error> {
+        let units = u64::try_from(count).unwrap_or(u64::MAX);
+        *work = work.checked_add(units).filter(|own| *own <= most).ok_or(Error::WorkLimit)?;
+        let mut all = Vec::new();
+        all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+        all.resize(count, (0, false));
+        for (number, to) in (0..usize::MAX).zip(&mut all) {
+            to.0 = own(number);
+        }
+        for own in &self.held {
+            if let Some(to) = all.get_mut(own.number) {
+                to.1 = true;
+            }
+        }
+        for number in (0..count).rev() {
+            let Some(&(worth, false)) = all.get(number) else { continue };
+            for used in film.uses(number).flatten().filter(|used| *used < number) {
+                if let Some(to) = all.get_mut(used) {
+                    to.0 = to.0.max(worth);
+                }
+            }
+        }
+        let mut worth = Worth::default();
+        worth.all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+        for own in all {
+            worth.all.push(own.0);
+        }
+        Ok(worth)
+    }
+
     /// Those that are held and needed are of use now, and all that are put in until the next call.
     pub fn begin(&mut self, plan: &Plan) {
         self.turn = self.turn.saturating_add(1);
@@ -181,7 +236,7 @@ impl<F> Reel<F> {
     }
 
     /// Lets go of frames until there is room for one more, with no more than `most` pixels held: of those that neither it nor one
-    /// after it needs, the one that was of no use for longest.
+    /// after it needs, the one that is worth least, as [`Self::let_go`] has it.
     ///
     /// # Errors
     /// [`Error::Full`] if all are needed, [`Error::Missing`] if there is no such frame, and [`Error::OutOfMemory`].
@@ -190,13 +245,14 @@ impl<F> Reel<F> {
         film: &impl Film,
         (number, plan): (usize, &Plan),
         most: u64,
+        worth: &Worth,
     ) -> Result<(), Error> {
         let own = film.pixels(number).ok_or(Error::Missing)?;
         self.held.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
         while self.pixels().saturating_add(own) > most || self.held.len() >= HELD {
             let spare = self.held.iter().filter(|own| !plan.needs(own.number, number));
-            let oldest = spare.min_by_key(|own| (own.turn, own.number));
-            let gone = oldest.map(|own| own.number).ok_or(Error::Full)?;
+            let least = spare.min_by_key(|own| own.rank(worth));
+            let gone = least.map(|own| own.number).ok_or(Error::Full)?;
             self.forget(gone);
         }
         Ok(())
@@ -241,7 +297,7 @@ mod tests {
         let plan = reel.plan(film, wanted, (&mut 0, NO_LIMIT)).unwrap();
         reel.begin(&plan);
         for &number in &plan.todo {
-            reel.make_room(film, (number, &plan), most).unwrap();
+            reel.make_room(film, (number, &plan), most, &Worth::default()).unwrap();
             let used: Vec<_> = film.uses(number).flatten().collect();
             assert!(used.iter().all(|&used| reel.get(used).is_some()), "{number} needs {used:?}");
             reel.put(film, number, used);
@@ -280,11 +336,13 @@ mod tests {
         let mut reel = Reel::<Vec<usize>>::default();
         let plan = reel.plan(&film, 5, (&mut 0, NO_LIMIT)).unwrap();
         for number in 0..3 {
-            reel.make_room(&film, (number, &plan), 20).unwrap();
+            reel.make_room(&film, (number, &plan), 20, &Worth::default()).unwrap();
             reel.put(&film, number, Vec::new());
         }
-        assert_eq!(reel.make_room(&film, (3, &plan), 20), Err(Error::Full));
-        assert_eq!(reel.make_room(&film, (7, &plan), 20), Err(Error::Missing));
+        for (number, wanted) in [(3, Error::Full), (7, Error::Missing)] {
+            let room = reel.make_room(&film, (number, &plan), 20, &Worth::default());
+            assert_eq!(room, Err(wanted));
+        }
     }
 
     #[test]
@@ -297,12 +355,52 @@ mod tests {
         // (The first was of use again.)
         decode(&mut reel, &film, 3, 30);
         assert_eq!([0, 1, 2, 3].map(|own| reel.get(own).is_some()), [true, false, true, true]);
-        reel.let_go(20);
+        reel.let_go(20, &Worth::default());
         assert_eq!([0, 2, 3].map(|own| reel.get(own).is_some()), [true, false, true]);
-        reel.let_go(19);
+        reel.let_go(19, &Worth::default());
         assert_eq!(reel.pixels(), 10);
-        reel.let_go(0);
+        reel.let_go(0, &Worth::default());
         assert!(reel.is_empty());
+    }
+
+    /// What is worth least goes first, whenever it was of use; but never what is needed.
+    #[test]
+    fn what_is_worth_least_goes_first() {
+        let film = made(&[&[], &[], &[], &[], &[0], &[]]);
+        let mut reel = Reel::default();
+        for wanted in 0..4 {
+            decode(&mut reel, &film, wanted, NO_LIMIT);
+        }
+        // (As when a film goes back: what comes next was of use longest ago.)
+        let far = |own: usize| u64::try_from(own).unwrap();
+        let near = |own: usize| 9 - far(own);
+        let plan = reel.plan(&film, 4, (&mut 0, NO_LIMIT)).unwrap();
+        let worth = reel.worth(&film, (6, far), (&mut 0, NO_LIMIT)).unwrap();
+        reel.make_room(&film, (4, &plan), 40, &worth).unwrap();
+        assert_eq!([0, 1, 2, 3].map(|own| reel.get(own).is_some()), [true, false, true, true]);
+        let worth = reel.worth(&film, (6, near), (&mut 0, NO_LIMIT)).unwrap();
+        reel.let_go(20, &worth);
+        assert_eq!([0, 2, 3].map(|own| reel.get(own).is_some()), [true, true, false]);
+        reel.let_go(10, &worth);
+        assert!(reel.get(0).is_some());
+        let mut work = 0;
+        assert_eq!(reel.worth(&film, (6, far), (&mut work, 5)), Err(Error::WorkLimit));
+        assert!(reel.worth(&film, (6, far), (&mut work, 6)).is_ok());
+        assert_eq!(work, 6);
+    }
+
+    /// One is worth as much as what would have to be decoded from it, and is not held.
+    #[test]
+    fn what_others_are_made_of_is_worth_as_much() {
+        let film = made(&[&[], &[0], &[1], &[2], &[3], &[]]);
+        let mut reel = Reel::default();
+        decode(&mut reel, &film, 3, NO_LIMIT);
+        let own = |number: usize| [1, 2, 3, 4, 9, 5][number];
+        let worth = |reel: &Reel<_>| reel.worth(&film, (6, own), (&mut 0, NO_LIMIT)).unwrap().all;
+        // (All that the fifth needs before the fourth is of no more use for it.)
+        assert_eq!(worth(&reel), [1, 2, 3, 9, 9, 5]);
+        reel.forget(3);
+        assert_eq!(worth(&reel), [1, 2, 9, 9, 9, 5]);
     }
 
     #[test]

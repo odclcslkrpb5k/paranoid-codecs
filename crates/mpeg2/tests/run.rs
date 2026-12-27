@@ -86,6 +86,58 @@ fn only_what_is_needed_is_decoded() {
     assert_eq!(get(&mut run, &samples, 11), Ok(None));
 }
 
+/// How many frames are decoded while a film goes back from its end, with room for so many, after it was played.
+fn going_back(samples: &[Vec<u8>], whole: &[Picture], room: u64, is_told: bool) -> (usize, usize) {
+    let frame = 96 * 64;
+    let mut run = given(samples, Limits::default());
+    for at in 0..samples.len() {
+        get(&mut run, samples, at).unwrap();
+    }
+    // (What was passed is worth less than what comes.)
+    let near = |now: usize| {
+        move |own: usize| {
+            let far = u64::try_from(now.abs_diff(own)).unwrap();
+            if own <= now { 2000 - far } else { 1000 - far }
+        }
+    };
+    run.set_max_pixels(room * frame);
+    if is_told {
+        run.let_go_by(room * frame, near(samples.len() - 1));
+    } else {
+        run.let_go(room * frame);
+    }
+    assert_eq!(run.held(), room * frame);
+    let (mut all, mut most) = (0, 0);
+    for at in (0..samples.len()).rev() {
+        let frames = run.needs(at).unwrap().unwrap().frames;
+        (all, most) = (all + frames, most.max(frames));
+        let data = |at: usize| &samples[at][..];
+        let own = if is_told {
+            run.picture_by(at, data, &GO, near(at))
+        } else {
+            run.picture(at, data, &GO)
+        };
+        assert!(own.unwrap().unwrap() == whole[at], "{at}");
+        assert!(run.held() <= room * frame);
+    }
+    (all, most)
+}
+
+/// A film that is played, and then goes back: the caller knows what comes next, and says so. What was of use longest ago comes first.
+#[test]
+fn what_is_kept_is_what_the_caller_wants() {
+    let kinds = "IPBBPBBPBBPBBPBBPBBPBBPBBPBBPBBPBBPBBPBBPBBPBBPBBPBBPBBPBBPBB";
+    let samples = film(Asked { kinds, ..Asked::default() });
+    let whole = all(&samples);
+    for (room, gain) in [(6, 30), (10, 20), (20, 5), (40, 0)] {
+        let used = going_back(&samples, &whole, room, false);
+        let told = going_back(&samples, &whole, room, true);
+        // (Once for a long way it may be one more.)
+        let is_better = told.0 + gain <= used.0 && told.1 <= used.1 + 1;
+        assert!(is_better, "{room}: {told:?} and {used:?}");
+    }
+}
+
 /// Where a film is entered in the middle, and what is said of what comes then.
 #[test]
 fn it_begins_at_any_key() {
