@@ -107,9 +107,16 @@ pub(crate) struct Scan {
     /// The picture whose slices are awaited, and the one that is read.
     next: Option<Open>,
     open: Option<Open>,
+    /// It began anywhere: which of two fields comes first is not known yet.
+    is_adrift: bool,
 }
 
 impl Scan {
+    /// From anywhere on in a stream, of which this header is known.
+    pub(crate) fn within(sequence: Option<Sequence>) -> Self {
+        Self { sequence, is_adrift: true, ..Self::default() }
+    }
+
     /// The next bytes are those of a piece.
     pub(crate) fn piece(&mut self, own: Piece) {
         let [_, others @ ..] = self.pieces;
@@ -184,6 +191,10 @@ impl Scan {
                 self.mark = None;
                 // (Where a group or a sequence begins, so does a picture.)
                 let is_headed = std::mem::replace(&mut self.is_headed, false);
+                self.is_adrift &= !is_headed && next.lines != 3;
+                if self.is_adrift {
+                    return Ok(());
+                }
                 if let Some(own) = self.open.as_mut().filter(|own| {
                     !is_headed && !own.is_pair && matches!((own.lines, next.lines), (1, 2) | (2, 1))
                 }) {

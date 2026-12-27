@@ -328,6 +328,22 @@ plant_mpa_row_of_steps() {
   # One number of a table is another.
   sed -i 's/^const SMALL: \[u8; 16\] = \[0, 17, 18, 3, 19, 4, 5, 16,/const SMALL: [u8; 16] = [0, 17, 18, 3, 19, 5, 4, 16,/' crates/mpa/src/layers.rs
 }
+plant_film_near_too_late() {
+  # A place after the time that is looked for is taken all the same.
+  sed -i 's/^                Shown::Nothing if self\.from > self\.base\.first => {$/                Shown::Nothing if self.from > u64::MAX.wrapping_shr(1) => {/' crates/film/src/near.rs
+}
+plant_film_near_from_any_picture() {
+  # The index of a part begins with whatever picture comes first.
+  sed -i 's/let landing = if is_first { Landing::Done } else { Landing::Key };/let landing = if is_first { Landing::Key } else { Landing::Done };/' crates/film/src/packed.rs
+}
+plant_film_near_reads_all() {
+  # No place is tried: it reads on from the last that is known.
+  sed -i 's/if span <= SMALL || far <= NEAR {/if span <= SMALL || far > NEAR {/' crates/film/src/near.rs
+}
+plant_film_near_sound_as_packets() {
+  # What looks like a packet is taken for one, wherever reading begins.
+  sed -i 's/lists, is_adrift: !is_first,/lists, is_adrift: is_first,/' crates/film/src/packets.rs
+}
 plant_mpeg2_numbers_not_cut_off() {
   # A number of a block can have more than 12 bits.
   sed -i 's/^    let v = v\.clamp(-2048, 2047) as i16;$/    let v = v.clamp(-32768, 32767) as i16;/' crates/mpeg2/src/slice.rs

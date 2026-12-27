@@ -52,6 +52,16 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **All of the file is read once,** as nothing in it says where its pictures are. The index is made at some 2 GB a second, so
   the disk decides how long it takes; the film can be asked and shown meanwhile. *Why not less:* the player is to come to any
   picture without jitter, and a guess from the size of the file is off by seconds.
+- **A time that the index has not come to is found by trying places** (`Reader::near`): guessed from the bytes a second has, then
+  halved, by the times that pieces have. What comes of it is another reader that goes on from there, with the same tracks and times,
+  but numbers of its own: give its samples to another `Run`, with the film's first sample as its `setup`, as headers may come only once.
+  In three films of four minutes and up to 450 MB it read 0.6 to 2.7 MB for a picture on average (200 times each, 2026-12-26), and always
+  came to the picture that the whole index has.
+- **What cannot be decoded from there is not in it:** neither what comes before the first picture to begin with, nor those after it that are
+  shown before it, as they are made of one that is missing. Where no such picture with a time comes early enough, it goes further back,
+  at the worst to the beginning.
+- **Where a file's times jump, a place can only be found by what they say.** The whole index puts it right. *Why not refuse:* whether
+  they jump is not known before all is read.
 - **A sample's bytes lie among those of others,** so `Sample::at` and `size` say over which bytes it is strewn, and
   `Film::unpack` puts them together. For other films it only copies them, so that a player need not know which it has.
 - **A picture is a frame, or the two fields of one,** with the headers before it. That is what `paranoid-mpeg2` takes.

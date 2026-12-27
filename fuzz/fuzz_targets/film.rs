@@ -20,11 +20,33 @@ fn read(data: &[u8], more: usize, range: usize) -> (Reader, Option<Error>) {
     (reader, None)
 }
 
+/// Looks for a time without the index: that ends, having read no more than some times the file, and what is found is there.
+fn look(reader: &Reader, data: &[u8], track: usize, time: i64) {
+    let Some(mut near) = reader.near(track, time) else { return };
+    let mut bytes = 0;
+    while let Some(own) = near.wants() {
+        assert!(own.start < own.end && own.end <= data.len() as u64);
+        bytes += own.end - own.start;
+        assert!(bytes < 1_000_000 + 40 * data.len() as u64, "{bytes}");
+        if near.give(&data[own.start as usize..own.end as usize]).is_err() {
+            break;
+        }
+    }
+    let film = near.film();
+    assert!(film.is_whole());
+    if let Shown::Sample(shown) = film.at(track, time) {
+        assert!(film.sample(track, shown).unwrap().shown <= time);
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
     let length = data.len() as u64;
     let (one, first) = read(data, 0, 0);
     let (other, second) = read(data, 1000, 1 << 16);
     assert_eq!(first, second);
+    for (track, time) in [(0, 0), (0, 90_000), (1, 400_000), (0, i64::MAX)] {
+        look(&one, data, track, time);
+    }
     let (film, same) = (one.film(), other.film());
     assert_eq!(film.tracks(), same.tracks());
     for track in 0..film.tracks().len() {

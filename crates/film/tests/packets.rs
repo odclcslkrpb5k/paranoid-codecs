@@ -497,6 +497,153 @@ fn the_index_is_no_larger_than_allowed() {
     assert!(count > 200 && count < 625, "{count}");
 }
 
+/// A film of some megabytes: by the kinds of its pictures, with a header before each `I` or before the first only. Times are told of
+/// some pictures, from this one on; and there is sound.
+fn long_film(kinds: &str, has_headers: bool, told: usize, from: u64) -> Vec<Piece> {
+    let turns = turns(kinds);
+    let mut pieces = Vec::new();
+    for (at, kind) in kinds.chars().enumerate() {
+        let long = if kind.eq_ignore_ascii_case(&'i') { 9000 } else { 1500 + at * 97 % 900 };
+        let big = kind.to_ascii_uppercase();
+        let mut own = if kind == big {
+            picture(big, 3, false, long)
+        } else {
+            let other = if big == 'I' { 'P' } else { big };
+            [picture(big, 1, false, long), picture(other, 2, false, long / 2)].concat()
+        };
+        if at > 0 && big == 'I' && !has_headers {
+            own.drain(..30);
+        }
+        let time = (from + u64::try_from(turns[at]).unwrap() * 3600) % (1 << 33);
+        // (No piece of a disc is longer than 65,535 bytes.)
+        for (part, own) in own.chunks(20_000).enumerate() {
+            let is_told = part == 0 && at % told == 0;
+            pieces.push((0xE0, is_told.then_some(time), own.to_vec()));
+        }
+        // (Sound in which there is what looks like packets of pictures, hours later.)
+        let like = [head(0xE0, Some(FROM + 900_000_000), 3000), vec![at as u8; 86]].concat();
+        pieces.push((0xC0, Some((from + at as u64 * 3600) % (1 << 33)), like.repeat(5)));
+    }
+    pieces
+}
+
+/// Reads until it is known what is shown then: that, and how many bytes were read, in how many parts.
+fn find(reader: &mut Reader, data: &[u8], track: usize, time: i64) -> (Shown, u64, usize) {
+    let (mut bytes, mut parts) = (0, 0);
+    loop {
+        let shown = reader.film().at(track, time);
+        let Some(own) = reader.wants().filter(|_| shown == Shown::NotYet) else {
+            return (shown, bytes, parts);
+        };
+        assert!(own.start < own.end && own.end <= data.len() as u64, "{own:?}");
+        reader.give(&data[own.start as usize..own.end as usize]).unwrap();
+        bytes += own.end - own.start;
+        parts += 1;
+    }
+}
+
+/// Any time is found by reading little, as soon as the film's beginning is known; and what is found is what the index of the whole
+/// has there.
+#[test]
+fn any_time_is_found_without_an_index() {
+    for (name, kinds, has_headers, told, from) in [
+        ("usual", "IBBPBBPBBPBB".repeat(60) + "IP", true, 1, FROM),
+        ("few times", "IBBPBBPBBPBB".repeat(60) + "IP", true, 24, FROM),
+        ("one header", "IBBPBBPBBPBB".repeat(60) + "IP", false, 1, FROM),
+        ("fields", "ibbpbbpbbpbb".repeat(40) + "ip", true, 1, FROM),
+        (
+            "over the end of all numbers",
+            "IBBPBBPBBPBB".repeat(60) + "IP",
+            true,
+            1,
+            (1 << 33) - 900_000,
+        ),
+    ] {
+        for (kind, data) in packed(&long_film(&kinds, has_headers, told, from)) {
+            let whole = read(&data, 1 << 20).0;
+            let whole = whole.film();
+            let limits = Limits { range: 1 << 16, ..Limits::default() };
+            let mut first = Reader::new(data.len() as u64, limits);
+            assert!(first.near(0, 0).is_none());
+            while first.near(0, 0).is_none() || first.film().tracks().len() < 2 {
+                let own = first.wants().unwrap();
+                first.give(&data[own.start as usize..own.end as usize]).unwrap();
+            }
+            let count = i64::try_from(whole.count(0)).unwrap();
+            let mut most = 0;
+            for turn in (0..count).step_by(23).chain([1, 2, 3, count - 2, count - 1]) {
+                for track in [0, 1] {
+                    let time = turn * FRAME + 5;
+                    let mut near = first.near(track, time).unwrap();
+                    let (shown, bytes, parts) = find(&mut near, &data, track, time);
+                    let film = near.film();
+                    assert_eq!(film.tracks(), whole.tracks());
+                    let (Shown::Sample(ours), Shown::Sample(theirs)) =
+                        (shown, whole.at(track, time))
+                    else {
+                        panic!("{name}, {kind}, {turn}, {track}: {shown:?}")
+                    };
+                    let begins = film.begin(track, ours).unwrap();
+                    let key = whole.begin(track, theirs).unwrap();
+                    // (After the first there may be two missing that are shown before it: they are made of one that is not here.)
+                    let missing = (theirs - key) - (ours - begins);
+                    let is_first = begins == 0 && track == 0;
+                    assert!(missing == 0 || is_first && missing == 2, "{name}, {kind}, {turn}");
+                    for own in begins..=ours {
+                        let other = if own == begins { key } else { theirs - (ours - own) };
+                        let (one, two) =
+                            (film.sample(track, own).unwrap(), whole.sample(track, other).unwrap());
+                        let known = (one.at, one.size, one.shown);
+                        assert_eq!(known, (two.at, two.size, two.shown), "{name}, {kind}, {turn}");
+                        let known = sample(film, &data, track, own);
+                        assert_eq!(known, sample(whole, &data, track, other));
+                    }
+                    assert!(parts < 40, "{name}, {kind}, {turn}: {parts}");
+                    most = most.max(bytes);
+                }
+            }
+            assert!(most < data.len() as u64 / 2, "{name}, {kind}: {most} of {}", data.len());
+            // Past the end is the end. And all that comes after a place is there.
+            let mut near = first.near(0, i64::MAX).unwrap();
+            let (shown, ..) = find(&mut near, &data, 0, i64::MAX);
+            assert!(near.film().is_whole());
+            let Shown::Sample(last) = shown else { panic!("{name}, {kind}: {shown:?}") };
+            let end = (near.film().count(0), whole.count(0));
+            let theirs = whole.sample(0, end.1 - (end.0 - last)).unwrap();
+            assert_eq!(near.film().sample(0, last), Some(theirs), "{name}, {kind}");
+        }
+    }
+}
+
+/// Where no time is told after the first, or packets are lost, it is found by reading from the beginning at the worst.
+#[test]
+fn a_time_that_nothing_tells_is_found_all_the_same() {
+    let kinds = "IBBPBBPBBPBB".repeat(20);
+    let mut pieces = long_film(&kinds, true, 100_000, FROM);
+    pieces.retain(|own| own.0 == 0xE0);
+    for (name, data) in packed(&pieces) {
+        let whole = read(&data, 1 << 20).0;
+        let mut first =
+            Reader::new(data.len() as u64, Limits { range: 1 << 16, ..Limits::default() });
+        while first.near(0, 0).is_none() {
+            let own = first.wants().unwrap();
+            first.give(&data[own.start as usize..own.end as usize]).unwrap();
+        }
+        let time = 200 * FRAME;
+        let mut near = first.near(0, time).unwrap();
+        let (shown, bytes, _) = find(&mut near, &data, 0, time);
+        assert_eq!(shown, whole.film().at(0, time), "{name}");
+        assert!(bytes < 6 * data.len() as u64, "{name}: {bytes} of {}", data.len());
+    }
+}
+
+/// Films that have an index, or no times at all, are not looked through.
+#[test]
+fn what_has_no_times_has_no_way() {
+    let data = pictures(KINDS).concat();
+    assert!(read(&data, 0).0.near(0, 0).is_none());
+}
+
 /// What `ffprobe` tells of a file's first stream of a kind: a line for each, with its fields.
 fn probed(path: &str, which: &str, asked: &str) -> Vec<Vec<String>> {
     let more =

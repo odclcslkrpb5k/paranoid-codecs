@@ -132,6 +132,8 @@ pub(crate) struct Walk {
     sent: Vec<Sent>,
     /// The packets that have the list of a programme, with what was read of it.
     lists: Vec<(u16, u16, Vec<u8>)>,
+    /// It began anywhere, and has not come to a place yet where a packet begins for certain.
+    is_adrift: bool,
 }
 
 /// What to do after some bytes were read.
@@ -156,7 +158,28 @@ impl Walk {
         let mut sent = Vec::new();
         sent.try_reserve(1).ok()?;
         sent.push(Sent { id: whose.id, head: None, is_open: true });
-        Some(Self { form, at, first: None, whose, left, sent, lists: Vec::new() })
+        Some(Self { form, at, first: None, whose, left, sent, lists: Vec::new(), is_adrift: false })
+    }
+
+    /// From another place on, or from the first packet, with what is known of the streams: of all, or of one only.
+    pub(crate) fn again(
+        &self,
+        (form, at): (Form, u64),
+        one: Option<Stream>,
+        is_first: bool,
+    ) -> Option<Self> {
+        let is_one = |id: u16| one.is_none_or(|own| own.id == id);
+        let mut sent = Vec::new();
+        sent.try_reserve(self.sent.len()).ok()?;
+        for own in self.sent.iter().filter(|own| is_one(own.id)) {
+            sent.push(Sent { id: own.id, head: None, is_open: false });
+        }
+        let mut lists = Vec::new();
+        lists.try_reserve(self.lists.len()).ok()?;
+        for (program, id, _) in self.lists.iter().filter(|_| one.is_none()) {
+            lists.push((*program, *id, Vec::new()));
+        }
+        Some(Self { form, at, sent, lists, is_adrift: !is_first, ..Self::default() })
     }
 
     /// Reads the packets in `bytes`, which are those from its place on: as far as the file's `length`.
@@ -224,12 +247,16 @@ impl Walk {
 
     /// Looks at what lies here on a disc: how many bytes to go on, to the bytes of a stream or to what may be the next packet.
     fn on_disc<T: Taker>(&mut self, bytes: &[u8], to: &mut T) -> Result<usize, T::Error> {
+        // (What sound has in it can look like a packet, but hardly like the head of a pack.)
+        let is_adrift = self.is_adrift;
+        let code = |own: &[u8]| code(own).filter(|_| !is_adrift || is_pack(own));
         let Some(code) = code(bytes) else {
             // Not where one begins: on to the next that does. (At the end, what is left can be none.)
-            let next = bytes.windows(4).position(|own| code(own).is_some());
-            let few = if bytes.len() < AHEAD { bytes.len() } else { bytes.len().saturating_sub(3) };
+            let next = bytes.windows(5).position(|own| code(own).is_some());
+            let few = if bytes.len() < AHEAD { bytes.len() } else { bytes.len().saturating_sub(4) };
             return Ok(next.unwrap_or(few));
         };
+        self.is_adrift = false;
         let long = bytes.get(4..6).and_then(|own| own.first_chunk());
         let long = usize::from(long.map_or(0, |own| u16::from_be_bytes(*own)));
         let all = long.saturating_add(6);
@@ -427,6 +454,11 @@ impl Sent {
 fn code(bytes: &[u8]) -> Option<u8> {
     let &[0, 0, 1, code, ..] = bytes else { return None };
     (code >= 0xB9).then_some(code)
+}
+
+/// Whether this is the head of a pack, of MPEG-2 or MPEG-1: after its code come two bits, or four, that are always the same.
+fn is_pack(bytes: &[u8]) -> bool {
+    matches!(bytes, [0, 0, 1, 0xBA, 0x40..=0x7F | 0x20..=0x2F, ..])
 }
 
 /// A table, in the first of a list's packets: a byte says how far it is to its beginning, and it says how long it is itself,

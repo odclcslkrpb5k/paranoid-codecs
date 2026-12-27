@@ -46,10 +46,37 @@ impl Clock {
         self.time(0, written, self.about.unwrap_or(written))
     }
 
+    /// The same for another place in the file, of which it is only known that it comes later. (Times are told apart up to 26 hours after
+    /// the film's beginning; and sound can be some seconds before it.)
+    fn again(&self, is_first: bool) -> Self {
+        let middle = ROUND.wrapping_div(2).saturating_sub(FAR);
+        let about = self.begins.map(|own| own.saturating_add(middle));
+        Self {
+            program: self.program,
+            has_pictures: self.has_pictures,
+            more: if is_first { [0, 0] } else { self.more },
+            begins: self.begins,
+            is_guess: false,
+            about: about.filter(|_| !is_first),
+        }
+    }
+
     /// From here on this written time is that one.
     fn set(&mut self, written: i64, time: i64) {
         self.more = [time.saturating_sub(written), self.more[0]];
     }
+}
+
+/// How far a line has come that began anywhere in the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Landing {
+    /// It waits for a picture that decoding can begin with, and that has a time.
+    Key,
+    /// It has that one. Those that are shown before it, but come after it, may be made of one that is not here.
+    Next,
+    /// All that comes can be decoded.
+    #[default]
+    Done,
 }
 
 /// The samples of a stream.
@@ -61,6 +88,7 @@ struct Line {
     language: Option<[u8; 3]>,
     /// What looks for pictures, if it is of pictures.
     scan: Option<Scan>,
+    landing: Landing,
     /// What the header before the first picture says; and whether there is a track for this.
     sequence: Option<Sequence>,
     is_found: bool,
@@ -87,6 +115,8 @@ struct Line {
 #[derive(Debug, Default)]
 pub(crate) struct Packed {
     form: Form,
+    /// Where the first packet is.
+    pub(crate) first: u64,
     walk: Walk,
     lines: Vec<Line>,
     clocks: Vec<Clock>,
@@ -96,6 +126,7 @@ pub(crate) struct Packed {
     has: (bool, bool),
     /// Bytes that the index may still take.
     room: usize,
+    whole_room: usize,
     /// The file is read.
     is_whole: bool,
     pub(crate) skipped: usize,
@@ -207,6 +238,12 @@ impl Line {
 
     /// One more picture.
     fn found(&mut self, own: Found, clock: &mut Clock, room: &mut usize) -> Result<(), Error> {
+        self.landing = match self.landing {
+            Landing::Key if own.own.begins && own.time.is_some() => Landing::Next,
+            Landing::Next if own.is_anchor => Landing::Done,
+            Landing::Done => Landing::Done,
+            Landing::Key | Landing::Next => return Ok(()),
+        };
         if own.is_anchor || self.group.is_empty() || self.group.len() >= GROUP {
             self.close_group(clock, room)?;
         }
@@ -425,7 +462,14 @@ impl Taker for Packed {
 
 impl Packed {
     pub(crate) fn new((form, at): (Form, u64), length: u64, room: usize) -> Self {
-        let mut own = Self { form, walk: Walk::new((form, at), length), room, ..Self::default() };
+        let mut own = Self {
+            form,
+            first: at,
+            walk: Walk::new((form, at), length),
+            room,
+            whole_room: room,
+            ..Self::default()
+        };
         if form == Form::Alone {
             // (One stream of pictures, in one piece.)
             let whole = Stream { id: 0xE0, part: 0 };
@@ -437,6 +481,96 @@ impl Packed {
             own.walk = Walk::within(form, at, whole, size).unwrap_or_default();
         }
         own
+    }
+
+    /// The same film without its samples, to be read from another place on; or from the first, as if nothing was known of its times.
+    pub(crate) fn again(&self, at: u64, is_first: bool) -> Result<Self, Error> {
+        let none = |_unavailable| Error::OutOfMemory;
+        let walk = self.walk.again((self.form, at), None, is_first).ok_or(Error::OutOfMemory)?;
+        let mut lines = Vec::new();
+        lines.try_reserve(self.lines.len()).map_err(none)?;
+        for own in &self.lines {
+            let scan = if is_first { Scan::default() } else { Scan::within(own.sequence) };
+            let landing = if is_first { Landing::Done } else { Landing::Key };
+            lines.push(Line {
+                stream: own.stream,
+                clock: own.clock,
+                codec: own.codec,
+                language: own.language,
+                scan: own.scan.is_some().then_some(scan),
+                landing,
+                sequence: own.sequence,
+                is_found: own.is_found,
+                ..Line::default()
+            });
+        }
+        let mut clocks = Vec::new();
+        clocks.try_reserve(self.clocks.len()).map_err(none)?;
+        clocks.extend(self.clocks.iter().map(|own| own.again(is_first)));
+        let mut tracks = Vec::new();
+        tracks.try_reserve(self.tracks.len()).map_err(none)?;
+        tracks.extend_from_slice(&self.tracks);
+        let mut others = Vec::new();
+        others.try_reserve(self.others.len()).map_err(none)?;
+        others.extend_from_slice(&self.others);
+        let (form, first, room) = (self.form, self.first, self.whole_room);
+        let (has, skipped) = (self.has, self.skipped);
+        Ok(Self {
+            form,
+            first,
+            walk,
+            lines,
+            clocks,
+            tracks,
+            has,
+            room,
+            whole_room: room,
+            skipped,
+            others,
+            ..Self::default()
+        })
+    }
+
+    /// What this time of a track is as the file counts it; and the last place before it that is known, with its time. `None` if the
+    /// film has no times, or none is known yet.
+    pub(crate) fn known(&self, track: usize, time: i64) -> Option<(i64, (u64, i64))> {
+        let (line, begins) = self.line(track).filter(|_| self.form != Form::Alone)?;
+        if self.clocks.get(line.clock)?.is_guess {
+            return None;
+        }
+        let time = time.saturating_add(begins);
+        let shown = |own: usize| line.all.get(own).map_or(i64::MAX, |own| own.shown);
+        let last = if line.scan.is_some() {
+            let keys = line.keys.partition_point(|own| shown(place(*own)) <= time);
+            keys.checked_sub(1).and_then(|own| line.keys.get(own)).map(|own| place(*own))
+        } else {
+            line.all.partition_point(|own| own.shown <= time).checked_sub(1)
+        };
+        let last = last.and_then(|own| line.all.get(own));
+        Some((time, last.map_or((self.first, begins), |own| (own.at, own.shown))))
+    }
+
+    /// Where the packet begins that this place is in, if they are all of one length.
+    pub(crate) fn packet(&self, at: u64) -> u64 {
+        let Form::Sent(step) = self.form else { return at };
+        let into = at.saturating_sub(self.first).checked_rem(u64::try_from(step).unwrap_or(1));
+        at.saturating_sub(into.unwrap_or(0))
+    }
+
+    /// What goes through the packets of a track alone, from a place on.
+    pub(crate) fn walk_of(&self, track: usize, at: u64) -> Option<(Walk, Stream)> {
+        let stream = self.line(track)?.0.stream;
+        Some((self.walk.again((self.form, at), Some(stream), false)?, stream))
+    }
+
+    /// What a written time of a track is, anywhere in the file.
+    pub(crate) fn time(&self, track: usize, written: u64) -> Option<i64> {
+        let clock = self.clocks.get(self.line(track)?.0.clock)?;
+        Some(clock.first(i64::try_from(written).ok()?))
+    }
+
+    pub(crate) fn count_tracks(&self) -> usize {
+        self.tracks.len()
     }
 
     /// Counts a stream that is left out, once.
@@ -569,8 +703,13 @@ impl Packed {
     }
 
     pub(crate) fn at(&self, track: usize, time: i64, is_whole: bool) -> Shown {
-        self.line(track)
-            .map_or(Shown::Nothing, |(line, begins)| line.at(time.saturating_add(begins), is_whole))
+        let begins = self.line(track).map_or(0, |own| own.1);
+        self.shown(track, time.saturating_add(begins), is_whole)
+    }
+
+    /// The same at a time as the file counts it.
+    pub(crate) fn shown(&self, track: usize, time: i64, is_whole: bool) -> Shown {
+        self.line(track).map_or(Shown::Nothing, |(line, _)| line.at(time, is_whole))
     }
 
     /// Adds a sample's own bytes to `to`, out of those of the file that it is strewn over.

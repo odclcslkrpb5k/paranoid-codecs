@@ -38,6 +38,7 @@
 mod boxes;
 mod ivf;
 mod mp4;
+mod near;
 mod packed;
 mod packets;
 mod pictures;
@@ -364,6 +365,8 @@ pub struct Reader {
     wants: Range<u64>,
     /// The kind of file is not told by its first few bytes.
     is_odd: bool,
+    /// The way to the place that it is to begin at.
+    near: Option<near::Near>,
 }
 
 impl Reader {
@@ -371,9 +374,35 @@ impl Reader {
     #[must_use]
     pub fn new(length: u64, limits: Limits) -> Self {
         let film = Film { whole: length == 0, ..Film::default() };
-        let mut reader = Self { length, limits, film, wants: 0..0, is_odd: false };
+        let mut reader = Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
         reader.want(0, LEAST_RANGE);
         reader
+    }
+
+    /// Another reader of the same film, that begins near this time of a track: for a film in packets, whose index is made by reading all
+    /// of it, so that a player need not wait for that. It tries some places of the file, and reads on from the one that is right. Until
+    /// that is found, [`Film::at`] says [`Shown::NotYet`].
+    ///
+    /// Its tracks are those of this one, and its times too, but its samples have numbers of their own: the first of a track of pictures
+    /// is one to begin with, and all after it can be decoded from there. A time past the film's end finds its end.
+    ///
+    /// Where a file's times jump, this can only go by what they say, and only the index of all of it knows better.
+    ///
+    /// `None` if the film needs no such thing or has no times to go by, if none is known yet, and if there is no memory for it.
+    #[must_use]
+    pub fn near(&self, track: usize, time: i64) -> Option<Self> {
+        let Source::Packed(own) = &self.film.source else { return None };
+        let (mut near, next) = near::Near::new(own, (track, time), self.length)?;
+        let mut tracks = Vec::new();
+        tracks.try_reserve(self.film.tracks.len()).ok()?;
+        tracks.extend_from_slice(&self.film.tracks);
+        let mut packed = own.again(own.first, true).ok()?;
+        let (from, size) = near.start(&mut packed, &mut tracks, next).ok()?;
+        let film = Film { tracks, whole: self.length == 0, source: Source::Packed(packed) };
+        let (length, limits) = (self.length, self.limits);
+        let mut reader = Self { length, limits, film, wants: 0..0, is_odd: true, near: Some(near) };
+        reader.want(from, size);
+        Some(reader)
     }
 
     /// Which bytes of the file it wants next: never none, and none past the file's end. `None` if it is done.
@@ -431,7 +460,10 @@ impl Reader {
             };
         }
         let next = match &mut self.film.source {
-            Source::Packed(own) => own.read(bytes, self.length, &mut self.film.tracks)?,
+            Source::Packed(own) => match &mut self.near {
+                Some(near) => near.read(own, bytes, self.length, &mut self.film.tracks)?,
+                None => own.read(bytes, self.length, &mut self.film.tracks)?,
+            },
             Source::None => None,
             Source::Ivf(own) => {
                 own.read((from, bytes), self.length, self.limits.index, &mut self.film.tracks)?
