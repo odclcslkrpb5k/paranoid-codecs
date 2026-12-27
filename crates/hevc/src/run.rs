@@ -21,7 +21,7 @@ const CHANGES: usize = 1 << 12;
 /// where parts begin, of 4 bytes.
 pub(crate) const HEADER: usize = 4096;
 /// The work of a slice's header: its pictures are each looked for among 16, and laid out in two lists.
-const SLICE_WORK: u64 = 3000;
+pub(crate) const SLICE_WORK: u64 = 3000;
 /// The most pictures of a kind that one may be made of (§A.4.2).
 const HELD: usize = 16;
 /// The most that are held: 16 near and 32 long before, as many as can be said, and the last one.
@@ -53,14 +53,14 @@ pub(crate) struct Entry {
     pub(crate) sample: usize,
     /// By our numbers; and the one that slices say.
     pub(crate) settings: usize,
-    named: usize,
+    pub(crate) named: usize,
     pub(crate) sequence: usize,
     /// When it is shown: after all before a new beginning, and by its order from there.
     pub(crate) turn: (u32, i32),
     /// The pictures that it is made of, and those that its vectors come from.
     pub(crate) uses: Vec<usize>,
     /// What it may be made of.
-    listed: Listed,
+    pub(crate) listed: Listed,
     /// How many lists its slices have at the most.
     pub(crate) lists: usize,
     is_hidden: bool,
@@ -85,20 +85,24 @@ pub(crate) struct Other {
     pub(crate) is_long: bool,
 }
 
-/// What a picture may be made of (§8.3.2): those shown before it, those after it, and those of long before; the nearest first.
+/// What a picture may be made of (§8.3.2): those shown before it, those after it, and those of long before; the nearest first. And those
+/// that are only held for others.
 #[derive(Debug, Default)]
 pub(crate) struct Listed {
     /// One kind after the other: a film has a hundred thousand pictures, which are made of three or four.
     all: Vec<Other>,
-    /// Where the second kind begins, and the third.
-    ends: [usize; 2],
+    /// Where each kind but the first begins.
+    ends: [usize; 3],
 }
+
+/// The kind of those in [`Listed`] that the picture itself is not made of.
+pub(crate) const ONLY_HELD: usize = 3;
 
 /// The same while it is found.
 #[derive(Default)]
 struct Kinds {
-    all: [[Other; HELD]; 3],
-    counts: [usize; 3],
+    all: [[Other; HELD]; 4],
+    counts: [usize; 4],
 }
 
 impl Kinds {
@@ -113,10 +117,12 @@ impl Kinds {
     }
 
     fn listed(&self) -> Result<Listed, Error> {
-        let [first, second, third] = self.counts;
-        let ends = [first, first.saturating_add(second)];
+        let [first, second, third, last] = self.counts;
+        let second = first.saturating_add(second);
+        let third = second.saturating_add(third);
+        let ends = [first, second, third];
         let mut all = Vec::new();
-        let count = ends[1].saturating_add(third);
+        let count = third.saturating_add(last);
         all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
         for (own, count) in self.all.iter().zip(self.counts) {
             all.extend(own.iter().take(count));
@@ -126,12 +132,17 @@ impl Kinds {
 }
 
 impl Listed {
-    fn of(&self, kind: usize) -> &[Other] {
-        let [first, second] = self.ends;
+    pub(crate) fn len(&self) -> usize {
+        self.all.len()
+    }
+
+    pub(crate) fn of(&self, kind: usize) -> &[Other] {
+        let [first, second, third] = self.ends;
         let own = match kind {
             0 => self.all.get(..first),
             1 => self.all.get(first..second),
-            _ => self.all.get(second..),
+            2 => self.all.get(second..third),
+            _ => self.all.get(third..),
         };
         own.unwrap_or_default()
     }
@@ -637,20 +648,21 @@ impl Run {
             });
             let there =
                 find(&self.held, &|own| whole.map_or(own & mask == time, |whole| own == whole));
-            if own.used {
-                lacks |= there.is_none();
+            lacks |= own.used && there.is_none();
+            if own.used || there.is_some() {
                 let order = there.map_or(whole.unwrap_or(time), |own| own.order);
-                listed
-                    .push(2, Other { number: there.map(|own| own.number), order, is_long: true })?;
+                let number = there.map(|own| own.number);
+                let kind = if own.used { 2 } else { ONLY_HELD };
+                listed.push(kind, Other { number, order, is_long: true })?;
             }
         }
         for &(later, used) in own.near.all() {
             let order = order.wrapping_add(later);
             let there = find(&self.held, &|own| own == order);
-            if used {
-                lacks |= there.is_none();
+            lacks |= used && there.is_none();
+            if used || there.is_some() {
                 let own = Other { number: there.map(|own| own.number), order, is_long: false };
-                listed.push(usize::from(later > 0), own)?;
+                listed.push(if used { usize::from(later > 0) } else { ONLY_HELD }, own)?;
             }
         }
         let mut kept = kept.iter();
@@ -724,7 +736,7 @@ impl Known {
         self.sequences.get(own).map(|own| &own.0)
     }
 
-    fn sample(&self, number: usize) -> usize {
+    pub(crate) fn sample(&self, number: usize) -> usize {
         self.pictures.get(number).map_or(usize::MAX, |own| own.sample)
     }
 
@@ -736,7 +748,12 @@ impl Known {
 }
 
 impl Run {
-    fn number(&self, sample: usize) -> Option<usize> {
+    /// What [`Self::coded`] needs: what is known, how units are told apart, and what is spent and may be.
+    pub(crate) fn parts(&mut self) -> (&Known, usize, &mut u64, Limits) {
+        (&self.known, self.long, &mut self.work, self.limits)
+    }
+
+    pub(crate) fn number(&self, sample: usize) -> Option<usize> {
         self.samples.get(sample)?.1
     }
 
@@ -1049,7 +1066,7 @@ struct Job<'a> {
 }
 
 impl Known {
-    fn sets(&self, entry: &Entry) -> Option<(&Sequence, &Settings)> {
+    pub(crate) fn sets(&self, entry: &Entry) -> Option<(&Sequence, &Settings)> {
         let settings = self.settings.get(entry.settings)?;
         Some((&self.sequences.get(entry.sequence)?.0, &settings.0))
     }

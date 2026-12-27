@@ -41,16 +41,42 @@ fn bounds(count: usize, sizes: Option<&[u32]>, all: u32) -> Result<Vec<u32>, Err
     Ok(out)
 }
 
-impl Grid {
+/// How many squares a picture has across and down, and where its tiles begin and the last ends.
+pub(crate) struct Tiled {
+    pub(crate) across: u32,
+    pub(crate) down: u32,
+    cols: Vec<u32>,
+    rows: Vec<u32>,
+}
+
+impl Tiled {
     pub(crate) fn new(sequence: &Sequence, tiles: Option<&Tiles>) -> Result<Self, Error> {
-        let side = sequence.blocks.1;
-        let squares = |v: u32| v.div_ceil(1u32.wrapping_shl(side));
+        let squares = |v: u32| v.div_ceil(1u32.wrapping_shl(sequence.blocks.1));
         let (across, down) = (squares(sequence.size.0), squares(sequence.size.1));
-        let count = size(across.checked_mul(down).ok_or(Error::OutOfMemory)?);
         let counts = tiles.map_or((1, 1), |own| own.counts);
         let sizes = tiles.and_then(|own| own.sizes.as_ref());
         let cols = bounds(counts.0, sizes.map(|own| own.0.as_slice()), across)?;
         let rows = bounds(counts.1, sizes.map(|own| own.1.as_slice()), down)?;
+        Ok(Self { across, down, cols, rows })
+    }
+
+    /// How wide tiles are, and how high.
+    pub(crate) fn sizes(&self) -> Result<[Vec<u32>; 2], Error> {
+        let mut out = [Vec::new(), Vec::new()];
+        for (to, bounds) in out.iter_mut().zip([&self.cols, &self.rows]) {
+            to.try_reserve_exact(bounds.len()).map_err(|_e| Error::OutOfMemory)?;
+            let each = bounds.iter().zip(bounds.iter().skip(1));
+            to.extend(each.map(|(from, to)| to.saturating_sub(*from)));
+        }
+        Ok(out)
+    }
+}
+
+impl Grid {
+    pub(crate) fn new(sequence: &Sequence, tiles: Option<&Tiles>) -> Result<Self, Error> {
+        let side = sequence.blocks.1;
+        let Tiled { across, down, cols, rows } = Tiled::new(sequence, tiles)?;
+        let count = size(across.checked_mul(down).ok_or(Error::OutOfMemory)?);
         let mut order: Vec<u32> = many(0, 0)?;
         order.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
         let mut places = many(count, (0, 0, 0))?;

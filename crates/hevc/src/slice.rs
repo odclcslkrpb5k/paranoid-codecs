@@ -20,6 +20,16 @@ pub(crate) struct Long {
     pub(crate) used: bool,
 }
 
+/// Where parts of a slice's header lie, for others who decode it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Marks {
+    /// How many bits say which pictures are kept, if no set of the sequence does; and which of those long before.
+    pub(crate) near: usize,
+    pub(crate) long: usize,
+    /// Where it is told how long parts are: how many, each in so many bits, after so many.
+    pub(crate) parts: (u32, u32, usize),
+}
+
 /// How a slice's blocks are made of other pictures. (It has two lists of them, one, or none.)
 #[derive(Clone, Default)]
 pub(crate) struct Between {
@@ -47,6 +57,7 @@ pub(crate) struct Between {
     pub(crate) choices: u32,
     /// Blocks in squares of this size do not know of each other's vectors, as a power of two.
     pub(crate) apart: u32,
+    pub(crate) marks: Marks,
 }
 
 impl Between {
@@ -139,11 +150,13 @@ pub(crate) fn read(
     } else {
         whole(bits, kind, from, (sequence, settings), between)?
     };
+    between.marks.parts = (0, 0, 0);
     if settings.tiles.is_some() || settings.rows_apart {
         let count = bits.long()?;
         if count > 0 {
             // (Where parts begin is known once those before them are read.)
             let len = bits.most(31, "where parts begin")?.wrapping_add(1);
+            between.marks.parts = (count, len, bits.at());
             for _ in 0..count {
                 bits.skip(len)?;
             }
@@ -215,8 +228,12 @@ fn others(bits: &mut Bits<'_>, sequence: &Sequence, own: &mut Between) -> Result
         let which = usize::try_from(which).ok().and_then(|own| sequence.others.get(own));
         *which.ok_or(Error::Corrupt("a set like none"))?
     } else {
-        Others::read(bits, &sequence.others, true)?
+        let from = bits.at();
+        let near = Others::read(bits, &sequence.others, true)?;
+        own.marks.near = bits.at().saturating_sub(from);
+        near
     };
+    let from = bits.at();
     if let Some(listed) = sequence.long_before {
         let from_list = if listed > 0 { bits.most(32, "too many pictures")? } else { 0 };
         let all = bits.most(32, "too many pictures")?.wrapping_add(from_list);
@@ -245,6 +262,7 @@ fn others(bits: &mut Bits<'_>, sequence: &Sequence, own: &mut Between) -> Result
             own.long_count = own.long_count.saturating_add(1);
         }
     }
+    own.marks.long = bits.at().saturating_sub(from);
     Ok(sequence.old_vectors && bits.flag()?)
 }
 

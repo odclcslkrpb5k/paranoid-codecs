@@ -768,7 +768,7 @@ plant_hevc_damage_unsaid() {
 }
 plant_hevc_older_sequence_used() {
   # A sequence that cannot be read leaves the one before it as it is.
-  sed -i '/^                    for slot in &mut sequences {$/,/^                    }$/d' crates/hevc/src/lib.rs
+  sed -i '/^                    sequences\.fill(None);$/d' crates/hevc/src/lib.rs
 }
 plant_hevc_colours_too_coarse() {
   # Steps of whole colours are not kept to 51, as in libde265 1.0.16, which therefore does not show it.
@@ -805,6 +805,18 @@ plant_hevc_doubt_not_handed_on() {
 plant_hevc_damage_not_handed_on() {
   # A picture that is made of a damaged one is called whole.
   sed -i 's/self\.reel\.get(used)\.is_some_and(|own| own\.is_whole)/self.reel.get(used).is_some()/' crates/hevc/src/run.rs
+}
+plant_hevc_slices_begin_elsewhere() {
+  # Bytes that are only there as guards are left out where it is told where a slice's squares begin.
+  sed -i 's/^        let skip = UNIT_HEAD\.saturating_add(bits\.next_byte())\.saturating_add(guards);$/        let skip = UNIT_HEAD.saturating_add(bits.next_byte());/' crates/hevc/src/coded.rs
+}
+plant_hevc_slices_lie_elsewhere() {
+  # Where a unit lies is told without what tells where it begins.
+  sed -i 's/^            let from = data\.len()\.saturating_sub(left\.len())\.saturating_add(before);$/            let from = data.len().saturating_sub(left.len()).saturating_add(before.min(3));/' crates/hevc/src/coded.rs
+}
+plant_hevc_sets_too_long() {
+  # What is told of the pictures that are held is said to be a bit longer than it is.
+  sed -i 's/^        own\.marks\.near = bits\.at()\.saturating_sub(from);$/        own.marks.near = bits.at().saturating_sub(from).saturating_add(1);/' crates/hevc/src/slice.rs
 }
 plant_film_hevc_unasked() {
   # The feature is on unless it is turned off, so that every player has the codec in it.

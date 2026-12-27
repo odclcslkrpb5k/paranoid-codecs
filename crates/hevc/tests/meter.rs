@@ -126,6 +126,21 @@ fn read(samples: &[Vec<u8>]) -> u64 {
     units
 }
 
+/// The headers of all pictures of a film, as others that decode it want them.
+fn told(samples: &[Vec<u8>]) -> u64 {
+    let mut run = Run::new(Limits::default());
+    let mut units = 0;
+    for sample in samples {
+        let _said = run.push(sample);
+        units += run.spent();
+    }
+    for (at, sample) in samples.iter().enumerate() {
+        let _own = std::hint::black_box(run.coded(at, sample));
+        units += run.spent();
+    }
+    units
+}
+
 #[test]
 fn every_class_of_input_costs_about_the_same_per_unit() {
     if cfg!(debug_assertions) {
@@ -142,6 +157,7 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
     }
     for (name, samples) in films() {
         timed(&name, &|| read(&samples));
+        timed(&format!("headers of {name}"), &|| told(&samples));
     }
 }
 

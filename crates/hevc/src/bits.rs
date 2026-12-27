@@ -88,6 +88,16 @@ impl<'a> Bits<'a> {
         if v < least || v > most { Err(Error::Corrupt(wrong)) } else { Ok(v) }
     }
 
+    /// How many bits were read.
+    pub(crate) fn at(&self) -> usize {
+        self.at
+    }
+
+    /// Goes on so many bits further.
+    pub(crate) fn pass(&mut self, count: usize) {
+        self.at = self.at.saturating_add(count);
+    }
+
     /// The byte after the one the last bit read was in.
     pub(crate) fn next_byte(&self) -> usize {
         self.at.div_ceil(8)

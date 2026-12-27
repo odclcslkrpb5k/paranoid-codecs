@@ -22,6 +22,7 @@
 mod bits;
 mod blend;
 mod cabac;
+mod coded;
 mod edges;
 mod frame;
 mod grid;
@@ -44,13 +45,18 @@ mod vectors;
 mod weights;
 mod works;
 
+pub use coded::{Coded, CodedSlice, Kept, Kind, Reference, SliceHeader};
 pub use heads::{Head, Heads, Unit};
 pub use run::{Needs, Run, Said, cut};
+pub use sets::{
+    ColourSteps, MadeOf, Others, Profile, Range, Scaling, Screen, Sequence, Settings, Stored,
+    Strengths, Tiles,
+};
+pub use weights::{Weight, Weights};
 
 use bits::{Bits, plain};
 use frame::{Frame, Olds, Planes};
 use picture::{Making, Read, Spare, Ways, With};
-use sets::{Sequence, Settings};
 use slice::kind;
 use std::fmt;
 use std::sync::atomic::AtomicBool;
@@ -299,9 +305,7 @@ fn begin(all: &[&[u8]], limits: Limits) -> Result<Begin, Error> {
                     }
                 }
                 Err(why) => {
-                    for slot in &mut sequences {
-                        *slot = None;
-                    }
+                    sequences.fill(None);
                     wrong = Some(why);
                 }
             },
@@ -312,9 +316,7 @@ fn begin(all: &[&[u8]], limits: Limits) -> Result<Begin, Error> {
                     }
                 }
                 Err(why) => {
-                    for slot in &mut settings {
-                        *slot = None;
-                    }
+                    settings.fill(None);
                     wrong = Some(why);
                 }
             },

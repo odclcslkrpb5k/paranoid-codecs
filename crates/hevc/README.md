@@ -54,6 +54,10 @@ depends on it but the one for HEIC, and `paranoid-film` where it is asked to (it
   `complete` is false then, and for all that is made of it. The same comes out in any order, with any memory, and on any number of threads
   (`tests/threads.rs`, `tests/run.rs`, and fuzzing).
 - **`Heads` follows a stream by its headers alone,** for containers without an index (`paranoid-film`), and it is the same code that decodes.
+- **`Run::coded`** says all that hardware has to be told: parameters, where each slice and its parts lie, how long what drivers skip is, and
+  what it is made of by our numbers. Checked against what `FFmpeg` reads in the same headers (`trace_headers`), in the tests on films of
+  `x265`, and by hand on 171 of the ITU's streams. (`FFmpeg` does not begin with the other five that are decoded here.) No hardware
+  was tried yet.
 - **Threads only when the caller asks:** the `threads` feature is off by default, and only `src/parallel.rs` can make any.
 - **`decode`** takes one picture, as HEIC has them:
 - **The first picture is given;** those after it are not looked at.

@@ -7,17 +7,19 @@ use crate::slice::MOST;
 
 /// By what samples are multiplied, in parts of a power of two, and what is added then, in steps of a sample's own depth.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Weight {
-    pub(crate) by: i16,
-    pub(crate) more: i16,
+pub struct Weight {
+    pub by: i16,
+    pub more: i16,
 }
 
-#[derive(Clone)]
-pub(crate) struct Weights {
+/// The weights of a slice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Weights {
     /// The powers of two, for light and for colours.
-    pub(crate) shifts: [u32; 2],
+    pub shifts: [u32; 2],
     /// For each list and each picture in it: of light and both colours.
-    pub(crate) all: [[[Weight; 3]; MOST]; 2],
+    pub all: [[[Weight; 3]; MOST]; 2],
 }
 
 impl Weights {

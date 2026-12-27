@@ -39,6 +39,25 @@ fn follow(data: &[u8]) {
     assert!(heads.again().unwrap().held() <= heads.held());
 }
 
+/// What is told of a picture for others to decode lies in its sample, and is made of samples before it.
+fn told(run: &mut Run, at: usize, sample: &[u8]) {
+    let Ok(Some(own)) = run.coded(at, sample) else { return };
+    let (wide, high) = own.sequence.size;
+    let side = |long: u32| long.div_ceil(1 << own.sequence.blocks.1);
+    let tiles = own.tiles.each_ref().map(|own| own.iter().sum::<u32>());
+    assert_eq!(tiles, [side(wide), side(high)]);
+    assert!(own.held.iter().all(|own| own.sample.is_none_or(|own| own < at)));
+    assert!(own.is_whole <= !own.slices.is_empty());
+    for slice in &own.slices {
+        assert!(slice.at.end <= sample.len() && slice.skip <= slice.at.len());
+        assert!(slice.guards < slice.skip && slice.first < tiles[0] * tiles[1]);
+        for (list, count) in slice.lists.iter().zip(slice.header.counts) {
+            assert_eq!(list.len(), usize::from(count));
+            assert!(list.iter().all(|own| own.sample.is_none_or(|own| own < at)));
+        }
+    }
+}
+
 /// Pieces, each with its length in two bytes before it.
 fn pieces(mut data: &[u8]) -> Vec<&[u8]> {
     let mut all = Vec::new();
@@ -88,6 +107,8 @@ fuzz_target!(|data: &[u8]| {
         if let Ok(Some(own)) = &own {
             check(own);
         }
+        told(&mut run, at, samples[at]);
+        assert!(run.spent() <= limits.max_work);
         pictures.push(own);
     }
     // The last first, and those near it kept. (Where there was no limit in the way, all are the same, damaged or not.)

@@ -231,6 +231,9 @@ hevc_vectors_as_if_nearer|tests|FAIL .* films_are_what_their_encoder_says
 hevc_mean_rounded_down|tests|FAIL .* films_are_what_their_encoder_says
 hevc_doubt_not_handed_on|tests|FAIL .* a_lost_sample_leaves_doubt_until_the_next_key
 hevc_damage_not_handed_on|tests|FAIL .* damage_is_handed_on
+hevc_slices_begin_elsewhere|tests|FAIL .* (headers_are_as_ffmpeg_reads_them|squares_begin_after_all_that_is_said)
+hevc_slices_lie_elsewhere|tests|FAIL .* where_slices_lie_and_what_is_missing
+hevc_sets_too_long|tests|FAIL .* headers_are_as_ffmpeg_reads_them
 film_hevc_unasked|structure|paranoid-film: has paranoid-hevc without being asked for it
 av1_two_colours_wide|tests|FAIL .* copied_blocks_and_palettes
 av1_damage_unsaid|tests|FAIL .* a_frame_cut_short_is_shown_as_far_as_it_goes

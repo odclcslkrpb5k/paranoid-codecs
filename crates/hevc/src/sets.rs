@@ -4,8 +4,9 @@ use crate::bits::Bits;
 use crate::{Error, Format, at};
 
 /// How strong steps are for each place, by size, for light, two colours, and the same of blocks from other pictures (§7.3.4).
-#[derive(Clone, Copy)]
-pub(crate) struct Scaling {
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct Scaling {
     lists: [[[u8; 64]; 6]; 4],
     /// The first place, of the two larger sizes.
     first: [[u8; 6]; 2],
@@ -33,6 +34,11 @@ impl Scaling {
         let [own, other] = LISTS;
         let each = [own, own, own, other, other, other];
         Self { lists: [[[EVEN; 64]; 6], each, each, each], first: [[EVEN; 6]; 2] }
+    }
+
+    /// Those that are told, or else the usual ones.
+    fn said(bits: &mut Bits<'_>) -> Result<Self, Error> {
+        if bits.flag()? { Self::read(bits) } else { Ok(Self::usual()) }
     }
 
     fn read(bits: &mut Bits<'_>) -> Result<Self, Error> {
@@ -89,46 +95,53 @@ impl Scaling {
         }
     }
 
-    /// The list of a size (0 is 4 by 4) for light or a colour, and the first place of the larger ones.
-    pub(crate) fn of(&self, size: usize, colour: usize) -> ([u8; 64], Option<u8>) {
+    /// The list of a size (0 is 4 by 4) for light or a colour (0 to 2; 3 to 5 in blocks made of other pictures), in the order in which it is
+    /// stored: 16 numbers of the first size. And the first place of the two larger ones (`scaling_list_dc_coef_minus8` + 8).
+    #[must_use]
+    pub fn of(&self, size: usize, colour: usize) -> ([u8; 64], Option<u8>) {
         let first = size.checked_sub(2).map(|size| at(&at(&self.first, size), colour));
         (self.list(size, colour), first)
     }
 }
 
 /// Samples stored as they are (§7.3.8.7).
-#[derive(Clone, Copy)]
-pub(crate) struct Stored {
-    pub(crate) depths: (u8, u8),
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct Stored {
+    pub depths: (u8, u8),
     /// The least and the largest square, as powers of two.
-    pub(crate) sizes: (u32, u32),
+    pub sizes: (u32, u32),
     /// They are not filtered.
-    pub(crate) kept: bool,
+    pub kept: bool,
 }
 
 /// Tools for pictures with more depth or colours (§7.3.2.2.2).
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "tools that are used or not, as the header has them"
 )]
-pub(crate) struct Range {
-    pub(crate) rotate: bool,
-    pub(crate) skip_codes: bool,
-    pub(crate) differences: bool,
+#[non_exhaustive]
+pub struct Range {
+    pub rotate: bool,
+    pub skip_codes: bool,
+    pub differences: bool,
     /// Blocks made of other pictures may say that they are stored as differences.
-    pub(crate) said_differences: bool,
-    pub(crate) rough: bool,
+    pub said_differences: bool,
+    pub rough: bool,
     /// What is added where pictures are weighted is of all the bits a sample has.
-    pub(crate) fine_weights: bool,
-    pub(crate) sizes_kept: bool,
+    pub fine_weights: bool,
+    pub sizes_kept: bool,
 }
 
 /// Pictures that are kept for others, by how much later they are, and whether this one may be made of them (§7.3.7).
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Others {
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
+pub struct Others {
     all: [(i32, bool); MOST_OTHERS],
     count: usize,
+    /// How many pictures the set has that this one is told by, as what differs from it; 0 if it is told by itself.
+    pub like: u8,
 }
 
 /// The most pictures one may be made of.
@@ -142,7 +155,8 @@ const MOST_SETS: u32 = 64;
 
 impl Others {
     /// Those before the picture, the nearest first, and then those after it.
-    pub(crate) fn all(&self) -> &[(i32, bool)] {
+    #[must_use]
+    pub fn all(&self) -> &[(i32, bool)] {
         self.all.get(..self.count).unwrap_or_default()
     }
 
@@ -172,6 +186,7 @@ impl Others {
             let back = if last { bits.long()? } else { 0 };
             let back = usize::try_from(back).unwrap_or(usize::MAX);
             let from = sets.iter().rev().nth(back).ok_or(Error::Corrupt("a set like none"))?;
+            own.like = u8::try_from(from.count).unwrap_or(0);
             let less = bits.flag()?;
             let by = bits.most(1 << 15, "a time too far off")?.wrapping_add(1).cast_signed();
             let by = if less { by.wrapping_neg() } else { by };
@@ -199,56 +214,88 @@ impl Others {
 }
 
 /// What is said of all pictures (`seq_parameter_set_rbsp`, §7.3.2.2).
+#[derive(Clone, Debug)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "tools that are used or not, as the header has them"
 )]
-pub(crate) struct Sequence {
-    pub(crate) format: Format,
+#[non_exhaustive]
+pub struct Sequence {
+    /// Its number, and that of what is said of the whole film (`VPS`).
+    pub id: u8,
+    pub film: u8,
+    pub profile: Profile,
+    pub format: Format,
     /// How large pictures are as they are stored; and what is not shown of them: left, right, above, below.
-    pub(crate) size: (u32, u32),
-    pub(crate) hidden: [u32; 4],
-    pub(crate) time_bits: u32,
+    pub size: (u32, u32),
+    pub hidden: [u32; 4],
+    pub time_bits: u32,
+    /// The most pictures that are held at once, the one that is decoded among them.
+    pub kept: u8,
     /// The most pictures that come before one and are shown after it.
-    pub(crate) late: u8,
+    pub late: u8,
+    /// How long one waits at the most, as `sps_max_latency_increase_plus1` says it.
+    pub waits: u32,
+    /// How many layers of time there are, of which each can be left out with those over it.
+    pub layers: u8,
     /// Squares, as powers of two: the least and the largest that are predicted, and that are transformed.
-    pub(crate) blocks: (u32, u32),
-    pub(crate) transforms: (u32, u32),
+    pub blocks: (u32, u32),
+    pub transforms: (u32, u32),
     /// How often a square may be split for its transforms: one made of other pictures, and any other.
-    pub(crate) splits: (u32, u32),
+    pub splits: (u32, u32),
     /// Blocks made of other pictures may be parted unevenly.
-    pub(crate) uneven: bool,
-    pub(crate) scaling: Option<Scaling>,
-    pub(crate) offsets: bool,
-    pub(crate) stored: Option<Stored>,
-    pub(crate) others: Vec<Others>,
+    pub uneven: bool,
+    pub scaling: Option<Scaling>,
+    pub offsets: bool,
+    pub stored: Option<Stored>,
+    pub others: Vec<Others>,
     /// How many pictures long before are listed, if there may be any.
-    pub(crate) long_before: Option<u32>,
+    pub long_before: Option<u32>,
     /// These: the lower bits of when they are, and whether pictures may be made of them.
-    pub(crate) listed: [(u32, bool); MOST_LISTED],
-    pub(crate) old_vectors: bool,
-    pub(crate) smooth: bool,
-    pub(crate) range: Range,
-    pub(crate) hard_edges: bool,
-    pub(crate) screen: Screen,
+    pub listed: [(u32, bool); MOST_LISTED],
+    pub old_vectors: bool,
+    pub smooth: bool,
+    pub range: Range,
+    pub hard_edges: bool,
+    pub screen: Screen,
 }
 
 /// What is said of how pictures are to be shown, besides what their samples are.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Screen {
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
+pub struct Screen {
     /// How wide a pixel is, and how high.
-    pub(crate) pixel: Option<(u32, u32)>,
+    pub pixel: Option<(u32, u32)>,
     /// Pictures a second, as a fraction.
-    pub(crate) rate: Option<(u32, u32)>,
+    pub rate: Option<(u32, u32)>,
     /// Each picture is one of the two fields of a frame.
-    pub(crate) is_fields: bool,
+    pub is_fields: bool,
+}
+
+/// Which tools a film may have, and how much of what (§7.3.3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Profile {
+    /// `general_profile_idc`, with what is above it.
+    pub number: u8,
+    /// Which profiles' decoders can read it: the highest bit is that of number 0.
+    pub like: u32,
+    /// The level is of the high tier.
+    pub is_high: bool,
+    /// 30 times the level.
+    pub level: u8,
 }
 
 /// Bits of a profile and what it is limited to (§7.3.3), without the level.
 const PROFILE_BITS: u32 = 88;
+/// Of these the ones that say more of what it is limited to, after its number and what it is like.
+const LIMIT_BITS: u32 = 48;
 
-fn profile(bits: &mut Bits<'_>, parts: u32) -> Result<(), Error> {
-    bits.skip(PROFILE_BITS.wrapping_add(8))?;
+fn profile(bits: &mut Bits<'_>, parts: u32) -> Result<Profile, Error> {
+    bits.skip(2)?;
+    let (is_high, number, like) = (bits.flag()?, bits.byte(5)?, bits.number(32)?);
+    bits.skip(LIMIT_BITS)?;
+    let own = Profile { number, like, is_high, level: bits.byte(8)? };
     let mut there = [(false, false); 8];
     for (slot, i) in there.iter_mut().zip(0..8u32) {
         if parts > 0 {
@@ -260,7 +307,7 @@ fn profile(bits: &mut Bits<'_>, parts: u32) -> Result<(), Error> {
         bits.skip(if own { PROFILE_BITS } else { 0 })?;
         bits.skip(if level { 8 } else { 0 })?;
     }
-    Ok(())
+    Ok(own)
 }
 
 /// The tools of later editions (§7.3.2.2.1): those of the range extensions, and whether edges stay hard.
@@ -283,6 +330,28 @@ fn more(bits: &mut Bits<'_>) -> Result<(Range, bool), Error> {
     }
     bits.skip(2)?;
     Ok((range, bits.flag()?))
+}
+
+/// What samples are, before anything is said of colours.
+fn plain_format(depths: (u8, u8), layout: u32, halved: (bool, bool)) -> Format {
+    Format {
+        depth: depths.0,
+        colour_depth: depths.1,
+        grey: layout == 0,
+        halved,
+        primaries: 2,
+        transfer: 2,
+        matrix: 2,
+        full: false,
+        place: 0,
+    }
+}
+
+/// How many pictures are held, how many of these come before one that is shown before them, and how long they wait at the most.
+fn holding(bits: &mut Bits<'_>) -> Result<(u8, u8, u32), Error> {
+    let mut one = || Ok(u8::try_from(bits.long()?.min(MOST_LATE)).unwrap_or(0));
+    let (kept, late) = (one()?.wrapping_add(1), one()?);
+    Ok((kept, late, bits.long()?))
 }
 
 /// The least and the largest side of blocks, and of transforms, as powers of two.
@@ -312,10 +381,10 @@ fn sets(bits: &mut Bits<'_>) -> Result<Vec<Others>, Error> {
 impl Sequence {
     /// It and its number.
     pub(crate) fn read(bits: &mut Bits<'_>) -> Result<(usize, Self), Error> {
-        bits.skip(4)?;
+        let film = bits.byte(4)?;
         let parts = bits.number(3)?;
         bits.skip(1)?;
-        profile(bits, parts)?;
+        let profile = profile(bits, parts)?;
         let number = bits.most(15, "a sequence's number")?;
         let layout = bits.most(3, "colours of no known layout")?;
         if layout == 3 && bits.flag()? {
@@ -336,13 +405,11 @@ impl Sequence {
         }
         let time_bits = bits.most(12, "how long times are")?.wrapping_add(4);
         let from = if bits.flag()? { 0 } else { parts };
-        let mut late = 0;
+        let mut last = (0, 0, 0);
         for _ in from..=parts {
-            // (How many are kept, how many of these come before one that is shown before them, and how long they wait at the most.)
-            bits.long()?;
-            late = u8::try_from(bits.long()?.min(MOST_LATE)).unwrap_or(0);
-            bits.long()?;
+            last = holding(bits)?;
         }
+        let (kept, late, waits) = last;
         let [blocks, transforms] = sides(bits)?;
         let whole = |v: u32| v > 0 && v & 1u32.wrapping_shl(blocks.0).wrapping_sub(1) == 0;
         let [left, right, above, below] = hidden;
@@ -355,11 +422,7 @@ impl Sequence {
         }
         let wrong = "how often blocks are split";
         let splits = (bits.most(4, wrong)?, bits.most(4, wrong)?);
-        let scaling = if bits.flag()? {
-            Some(if bits.flag()? { Scaling::read(bits)? } else { Scaling::usual() })
-        } else {
-            None
-        };
+        let scaling = if bits.flag()? { Some(Scaling::said(bits)?) } else { None };
         let uneven = bits.flag()?;
         let offsets = bits.flag()?;
         let stored = if bits.flag()? { Some(Stored::read(bits, depths, blocks)?) } else { None };
@@ -373,17 +436,7 @@ impl Sequence {
             long_before = Some(count);
         }
         let (old_vectors, smooth) = (bits.flag()?, bits.flag()?);
-        let mut format = Format {
-            depth: depths.0,
-            colour_depth: depths.1,
-            grey: layout == 0,
-            halved,
-            primaries: 2,
-            transfer: 2,
-            matrix: 2,
-            full: false,
-            place: 0,
-        };
+        let mut format = plain_format(depths, layout, halved);
         let mut screen = Screen::default();
         if bits.flag()? {
             shown(bits, (&mut format, &mut screen), parts)?;
@@ -391,11 +444,17 @@ impl Sequence {
         let (range, hard_edges) =
             if bits.flag()? { more(bits)? } else { (Range::default(), false) };
         let own = Self {
+            id: u8::try_from(number).unwrap_or(0),
+            film,
+            profile,
             format,
             size,
             hidden,
             time_bits,
+            kept,
             late,
+            waits,
+            layers: u8::try_from(parts).unwrap_or(0).wrapping_add(1),
             blocks,
             transforms,
             splits,
@@ -572,20 +631,22 @@ fn timing(bits: &mut Bits<'_>, parts: u32) -> Result<(), Error> {
 const MOST_TILES: usize = 44;
 
 /// How a picture is parted (§7.3.2.3.1): how many across and down, and where they are not even how large all are but the last.
-#[derive(Clone, Copy)]
-pub(crate) struct Tiles {
-    pub(crate) counts: (usize, usize),
-    pub(crate) sizes: Option<([u32; MOST_TILES], [u32; MOST_TILES])>,
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct Tiles {
+    pub counts: (usize, usize),
+    pub sizes: Option<([u32; MOST_TILES], [u32; MOST_TILES])>,
     /// Filters go on over their edges.
-    pub(crate) across: bool,
+    pub across: bool,
 }
 
 /// How filters of edges differ from what they are by the steps, halved: of what is flat, and of how far a sample changes.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Strengths {
-    pub(crate) off: bool,
-    pub(crate) flat: i8,
-    pub(crate) change: i8,
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
+pub struct Strengths {
+    pub off: bool,
+    pub flat: i8,
+    pub change: i8,
 }
 
 impl Strengths {
@@ -600,61 +661,83 @@ impl Strengths {
 }
 
 /// Steps of colours that a square may choose from (§7.3.2.3.2).
-#[derive(Clone, Copy)]
-pub(crate) struct ColourSteps {
-    pub(crate) depth: u32,
-    pub(crate) count: usize,
-    pub(crate) list: [(i8, i8); 6],
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct ColourSteps {
+    /// How often a square is split before the parts choose for themselves.
+    pub depth: u32,
+    pub count: usize,
+    pub list: [(i8, i8); 6],
 }
 
 /// What is said of some pictures (`pic_parameter_set_rbsp`, §7.3.2.3).
+#[derive(Clone, Debug)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "tools that are used or not, as the header has them"
 )]
-pub(crate) struct Settings {
-    pub(crate) sequence: usize,
-    pub(crate) dependent: bool,
-    pub(crate) said_output: bool,
-    pub(crate) more_bits: u32,
-    pub(crate) signs_hidden: bool,
-    pub(crate) step: i32,
-    pub(crate) skips: bool,
+#[non_exhaustive]
+pub struct Settings {
+    pub id: u8,
+    /// The number of the sequence that they are for.
+    pub sequence: usize,
+    /// There may be parts of slices that depend on the one before.
+    pub dependent: bool,
+    /// Slices say whether their picture is to be shown.
+    pub said_output: bool,
+    /// So many bits of a slice's header are kept for later editions.
+    pub more_bits: u32,
+    /// The sign of one coefficient may be told by the sum of all.
+    pub signs_hidden: bool,
+    /// The steps that slices begin with (`init_qp_minus26` + 26).
+    pub step: i32,
+    /// Blocks may have no transform.
+    pub skips: bool,
     /// How often a square is split before the parts have steps of their own, if any have.
-    pub(crate) step_depth: Option<u32>,
-    pub(crate) colour_steps: (i8, i8),
-    pub(crate) slice_colour_steps: bool,
-    pub(crate) exact: bool,
-    pub(crate) tiles: Option<Tiles>,
-    pub(crate) rows_apart: bool,
-    pub(crate) across_slices: bool,
-    pub(crate) own_strengths: bool,
-    pub(crate) strengths: Strengths,
-    pub(crate) scaling: Option<Scaling>,
-    pub(crate) header_more: bool,
+    pub step_depth: Option<u32>,
+    /// What is added to them for each colour; and slices say more of that.
+    pub colour_steps: (i8, i8),
+    pub slice_colour_steps: bool,
+    /// Blocks may be stored without loss.
+    pub exact: bool,
+    pub tiles: Option<Tiles>,
+    /// Each row of squares can be read when the one above is two squares ahead (`entropy_coding_sync_enabled_flag`).
+    pub rows_apart: bool,
+    /// Filters go on over the edges of slices.
+    pub across_slices: bool,
+    /// Something is said of the filters of edges; and slices may say it otherwise.
+    pub said_strengths: bool,
+    pub own_strengths: bool,
+    pub strengths: Strengths,
+    pub scaling: Option<Scaling>,
+    /// Headers of slices have a part for later editions.
+    pub header_more: bool,
     /// The largest square without a transform, as a power of two.
-    pub(crate) largest_skip: u32,
-    pub(crate) from_light: bool,
-    pub(crate) some_colour_steps: Option<ColourSteps>,
-    pub(crate) offset_shifts: (u32, u32),
-    pub(crate) others: MadeOf,
+    pub largest_skip: u32,
+    /// Colours may be told as what differs from light.
+    pub from_light: bool,
+    pub some_colour_steps: Option<ColourSteps>,
+    /// Offsets of light and of colours are multiplied by these powers of two.
+    pub offset_shifts: (u32, u32),
+    pub others: MadeOf,
 }
 
 /// What is said of pictures that are made of others.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct MadeOf {
+#[derive(Clone, Copy, Debug, Default)]
+#[non_exhaustive]
+pub struct MadeOf {
     /// How many there are in each list, where a slice does not say.
-    pub(crate) counts: [u8; 2],
+    pub counts: [u8; 2],
     /// Slices may say in which order they are.
-    pub(crate) said_orders: bool,
+    pub said_orders: bool,
     /// Slices may say that their codes begin as those of the other kind.
-    pub(crate) said_codes: bool,
+    pub said_codes: bool,
     /// They are weighted in slices of one list, and in those of two.
-    pub(crate) weighted: [bool; 2],
+    pub weighted: [bool; 2],
     /// Blocks in squares of this size do not know of each other's vectors, as a power of two.
-    pub(crate) apart: u32,
+    pub apart: u32,
     /// Blocks that are predicted from their own picture are so only from others like them.
-    pub(crate) own_alone: bool,
+    pub own_alone: bool,
 }
 
 impl Settings {
@@ -683,7 +766,8 @@ impl Settings {
         let parts = if tiled { Some(Tiles::read(bits)?) } else { None };
         let across_slices = bits.flag()?;
         let (mut own_strengths, mut strengths) = (false, Strengths::default());
-        if bits.flag()? {
+        let said_strengths = bits.flag()?;
+        if said_strengths {
             own_strengths = bits.flag()?;
             strengths = Strengths::read(bits)?;
         }
@@ -692,6 +776,7 @@ impl Settings {
         others.apart = bits.most(4, "sizes of blocks")?.wrapping_add(2);
         let header_more = bits.flag()?;
         let mut own = Self {
+            id: u8::try_from(number).unwrap_or(0),
             sequence,
             dependent,
             said_output,
@@ -706,6 +791,7 @@ impl Settings {
             tiles: parts,
             rows_apart,
             across_slices,
+            said_strengths,
             own_strengths,
             strengths,
             scaling,
