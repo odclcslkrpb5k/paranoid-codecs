@@ -126,9 +126,9 @@ fn a_picture_of_a_kind_that_is_not_known_is_told_of() {
     assert!(found.missing.left_out && !found.missing.damaged);
     let nothing = decode(&file(&[other], 1), Limits::default());
     assert_eq!(nothing, Err(Error::Unsupported("no picture of HEVC frames")));
-    let film = build::boxed("ftyp", b"hevc\0\0\0\0hevc");
-    let film = decode(&film, Limits::default());
-    assert_eq!(film, Err(Error::Unsupported("a film, and no picture by itself")));
+    // Nor is there one, or a film, in a file that says only what it is.
+    let empty = decode(&build::boxed("ftyp", b"hevc\0\0\0\0hevc"), Limits::default());
+    assert_eq!(empty, Err(Error::Truncated));
 }
 
 #[test]

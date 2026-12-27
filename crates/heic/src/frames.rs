@@ -25,29 +25,43 @@ impl Codec for Hevc {
         said: &Said<'_>,
         limits: Limits,
         work: &mut u64,
-        // (A frame of HEVC is read on one.)
-        _threads: usize,
+        threads: usize,
     ) -> Result<Picture, Error> {
         let (units, whole) = units(said.config, data)?;
-        let own = paranoid_hevc::decode_metered(&units, as_hevc(limits), work).map_err(why)?;
-        let format = format(own.format);
-        let depths = [own.format.depth, own.format.colour_depth, own.format.colour_depth];
-        let mut planes = Vec::new();
-        planes.try_reserve_exact(own.planes.len()).map_err(|_e| Error::OutOfMemory)?;
-        for (own, depth) in own.planes.into_iter().zip(depths) {
-            let paranoid_hevc::Layer { width, height, samples } = own;
-            // (Colours may have more bits than light has, or fewer; for all else here they are as many.)
-            let less = u32::from(format.depth.saturating_sub(depth));
-            let samples = match samples {
-                Samples::Narrow(own) => deeper(own.iter().map(|v| (*v).into()), less)?,
-                Samples::Wide(own) if less > 0 => deeper(own.iter().copied(), less)?,
-                Samples::Wide(own) => own,
-            };
-            planes.push(Layer { width, height, samples });
-        }
-        let (width, height, complete) = (own.width, own.height, own.complete && whole);
-        Ok(Picture { width, height, format, planes, complete, more: None })
+        let limits = as_hevc(limits);
+        #[cfg(feature = "threads")]
+        let own = match std::num::NonZeroUsize::new(threads) {
+            Some(threads) => paranoid_hevc::decode_metered_threads(&units, limits, work, threads),
+            None => paranoid_hevc::decode_metered(&units, limits, work),
+        };
+        #[cfg(not(feature = "threads"))]
+        let own = {
+            let _: usize = threads;
+            paranoid_hevc::decode_metered(&units, limits, work)
+        };
+        picture(own.map_err(why)?, whole)
     }
+}
+
+/// The same picture, whose data was all there or not; its samples as `paranoid-heif` has them.
+pub(crate) fn picture(own: paranoid_hevc::Picture, whole: bool) -> Result<Picture, Error> {
+    let format = format(own.format);
+    let depths = [own.format.depth, own.format.colour_depth, own.format.colour_depth];
+    let mut planes = Vec::new();
+    planes.try_reserve_exact(own.planes.len()).map_err(|_e| Error::OutOfMemory)?;
+    for (own, depth) in own.planes.into_iter().zip(depths) {
+        let paranoid_hevc::Layer { width, height, samples } = own;
+        // (Colours may have more bits than light has, or fewer; for all else here they are as many.)
+        let less = u32::from(format.depth.saturating_sub(depth));
+        let samples = match samples {
+            Samples::Narrow(own) => deeper(own.iter().map(|v| (*v).into()), less)?,
+            Samples::Wide(own) if less > 0 => deeper(own.iter().copied(), less)?,
+            Samples::Wide(own) => own,
+        };
+        planes.push(Layer { width, height, samples });
+    }
+    let (width, height, complete) = (own.width, own.height, own.complete && whole);
+    Ok(Picture { width, height, format, planes, complete, more: None })
 }
 
 /// Samples of so many bits more.
@@ -104,12 +118,12 @@ fn part<'a>(from: &mut Bytes<'a>, len: u32) -> (&'a [u8], bool) {
     (rest, false)
 }
 
-fn as_hevc(own: Limits) -> paranoid_hevc::Limits {
+pub(crate) fn as_hevc(own: Limits) -> paranoid_hevc::Limits {
     let Limits { max_side, max_pixels, max_work } = own;
     paranoid_hevc::Limits { max_side, max_pixels, max_work }
 }
 
-fn why(own: paranoid_hevc::Error) -> Error {
+pub(crate) fn why(own: paranoid_hevc::Error) -> Error {
     use paranoid_hevc::Error as Own;
     match own {
         Own::Truncated => Error::Truncated,

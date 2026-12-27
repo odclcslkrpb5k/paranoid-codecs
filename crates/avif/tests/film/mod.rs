@@ -4,6 +4,7 @@
     clippy::arithmetic_side_effects,
     reason = "a test: small files made here, where a failure is a test failure"
 )]
+#![allow(dead_code, reason = "each test uses some of it")]
 
 use crate::build::{boxed, frame};
 
@@ -30,6 +31,16 @@ pub(crate) fn samples(file: &[u8]) -> Vec<Vec<u8>> {
 /// A film of samples in parts that hold so many each, the last of which come first in the file; where they are is said in 8
 /// bytes or 4. Each is shown for as many ticks as `times` has for it, of 100 in a second.
 pub(crate) fn film(samples: &[Vec<u8>], parts: &[u32], times: &[u32], wide: bool) -> Vec<u8> {
+    made(&boxed("av01", &[0; 78]), samples, (parts, wide), (times, &[]))
+}
+
+/// The same with frames as `entry` says, of which each is shown so many ticks later than it is stored, if that is told.
+pub(crate) fn made(
+    entry: &[u8],
+    samples: &[Vec<u8>],
+    (parts, wide): (&[u32], bool),
+    (times, later): (&[u32], &[i32]),
+) -> Vec<u8> {
     let table = |rows: &[Vec<u32>]| {
         let count = u32::try_from(rows.len()).unwrap();
         let all = [0, count].into_iter().chain(rows.concat());
@@ -62,9 +73,10 @@ pub(crate) fn film(samples: &[Vec<u8>], parts: &[u32], times: &[u32], wide: bool
         let sizes = [&[0; 8][..], &lens.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<_>>()];
         let mut sizes = sizes.concat();
         sizes.splice(8..8, u32::try_from(lens.len()).unwrap().to_be_bytes());
-        let entry = boxed("av01", &[0; 78]);
+        let later: Vec<_> = later.iter().map(|own| vec![1, own.cast_unsigned()]).collect();
         let tables = [
-            boxed("stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1][..], &entry].concat()),
+            boxed("ctts", &table(&later)),
+            boxed("stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1][..], entry].concat()),
             boxed("stts", &table(&times.iter().map(|&own| vec![1, own]).collect::<Vec<_>>())),
             boxed("stsc", &table(&rows)),
             boxed("stsz", &sizes),

@@ -19,6 +19,7 @@ pub mod boxes;
 mod colour;
 mod derived;
 mod file;
+pub mod film;
 mod make;
 mod missing;
 mod parallel;
@@ -186,6 +187,11 @@ pub struct Info {
     pub colours: Colours,
     /// Whether there may be light brighter than white in it (PQ and HLG).
     pub bright: bool,
+    /// Whether there is a film, and how often it plays then: 0 is for ever.
+    pub plays: Option<u32>,
+    /// How large the pictures of the film are to be shown, all of them, if it says so and the limits allow it. Some may be
+    /// stored smaller, the first too, and are given as they are stored.
+    pub film_size: Option<(u32, u32)>,
 }
 
 /// A decoded picture.
@@ -314,7 +320,8 @@ impl Info {
         let colours = colours(said, own.format);
         let (depth, grey, bright) = (own.format.depth, own.format.grey, colours.is_bright());
         let (width, height) = (own.width, own.height);
-        Self { width, height, depth, grey, alpha, colours, bright }
+        let (plays, film_size) = (None, None);
+        Self { width, height, depth, grey, alpha, colours, bright, plays, film_size }
     }
 }
 

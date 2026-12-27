@@ -887,6 +887,11 @@ impl Run {
         self.ready = Vec::new();
     }
 
+    /// How much work each call may take from now on ([`Limits::max_work`]).
+    pub fn set_max_work(&mut self, work: u64) {
+        self.limits.max_work = work;
+    }
+
     /// Changes [`Limits::max_pixels`] for all that comes. Nothing is let go of until a picture is made: see [`Self::let_go`].
     pub fn set_max_pixels(&mut self, pixels: u64) {
         self.limits.max_pixels = pixels;

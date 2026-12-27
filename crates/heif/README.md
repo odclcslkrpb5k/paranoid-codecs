@@ -24,7 +24,8 @@ mirrors. How each is done is told where it is seen: in the README of `paranoid-a
 - **One reader of boxes,** taken out of `paranoid-avif` on 2026-12-24, before there was a second: two of one structure would come to
   differ, and one of them would be wrong.
 - **Frames are read by who uses it,** through the trait `Codec`, so that a program with AVIF has no HEVC in it.
-- **Films are not here:** only AVIF's are read, and what they need of the frames' decoder is not in the trait.
+- **Films are here too** (`film`), since there are two that have them: tracks, their tables, alpha, times and how often they play. What reads the
+  pictures of a track is a `Player`, which each of the two has: AV1's come in the order in which they are stored, HEVC's do not.
 - **Threads only when the caller asks:** the `threads` feature is off by default, and only `src/parallel.rs` can make any. It is turned on by the
   feature of the same name of the crates that use this one.
 - **Checked by the tests of the crates that use it,** and by its own unit tests. When it was taken out, all sample files of AVIF gave the same

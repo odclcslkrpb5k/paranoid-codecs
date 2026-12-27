@@ -25,7 +25,7 @@ package() { sed -nE 's/^name = "([^"]+)"$/\1/p' "crates/$1/Cargo.toml" | head -n
 owner() { # path
   local crate
   case $1 in
-    crates/avif/tests/build/*) printf '%s\n' paranoid-avif paranoid-heic ;;
+    crates/avif/tests/build/* | crates/avif/tests/film/*) printf '%s\n' paranoid-avif paranoid-heic ;;
     crates/*/*)
       crate=${1#crates/}
       crate=${crate%%/*}

@@ -4,6 +4,7 @@
     clippy::arithmetic_side_effects,
     reason = "a test: small files made here, where a failure is a test failure"
 )]
+#![allow(dead_code, reason = "each test uses some of it")]
 
 pub(crate) fn boxed(kind: &str, data: &[u8]) -> Vec<u8> {
     let len = u32::try_from(data.len() + 8).unwrap();

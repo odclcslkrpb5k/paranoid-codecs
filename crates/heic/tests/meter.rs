@@ -12,10 +12,12 @@ mod build;
 #[path = "../../../tools/on-processor.rs"]
 mod clock;
 mod enc;
+#[path = "../../avif/tests/film/mod.rs"]
+mod film;
 
-use build::{Item, file, frame};
+use build::{Item, boxed, file, frame};
 use clock::Clock;
-use paranoid_heic::{Limits, Way, decode_metered};
+use paranoid_heic::{Frames, Limits, Way, decode_metered};
 use std::time::Duration;
 
 fn cases() -> Vec<(String, Vec<u8>)> {
@@ -67,6 +69,26 @@ fn cases() -> Vec<(String, Vec<u8>)> {
         all.push((name.to_owned(), file(&[grid, one], 1)));
     }
     all.extend(made_of_others());
+    all.extend(films());
+    all
+}
+
+/// Films: as they are made, and of many samples with nothing in them, of which the last is shown first.
+fn films() -> Vec<(String, Vec<u8>)> {
+    let mut all = Vec::new();
+    for (channels, size) in [(3, (400, 300)), (4, (64, 64)), (1, (16, 16))] {
+        let data = enc::film(channels, size, 8, 9, "--gop-structure unrestricted");
+        all.push((format!("film {channels} {size:?}"), data));
+    }
+    let entry = boxed("hvc1", &[0; 78]);
+    for (name, one) in [("nothing", &[][..]), ("a byte", &[7]), ("a unit", &[0, 0, 0, 2, 2, 1])] {
+        let count = 200_000u32;
+        let samples = vec![one.to_vec(); usize::try_from(count).unwrap_or(0)];
+        let times = vec![1; samples.len()];
+        let later: Vec<i32> = (0..200_000).map(|at| 400_000 - 2 * at).collect();
+        let data = film::made(&entry, &samples, (&[count], false), (&times, &later));
+        all.push((format!("film of samples with {name}"), data));
+    }
     all
 }
 
@@ -139,8 +161,16 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
             }
             for _ in 0..3 {
                 let start = Clock::now();
-                let image = decode_metered(&data, Way::default(), Limits::default(), &mut units);
-                let _image = std::hint::black_box(image);
+                if name.starts_with("film") {
+                    let frames = Frames::new(&data, Way::default(), Limits::default());
+                    let mut frames = frames.expect("a film");
+                    while std::hint::black_box(frames.next_frame()) != Ok(None) {}
+                    units = frames.spent();
+                } else {
+                    let image =
+                        decode_metered(&data, Way::default(), Limits::default(), &mut units);
+                    let _image = std::hint::black_box(image);
+                }
                 best = best.min(start.elapsed().as_nanos() as f64);
             }
         }

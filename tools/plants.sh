@@ -712,7 +712,7 @@ plant_av1_mended_on_one() {
 }
 plant_avif_film_threads_forgotten() {
   # A film asked for on threads is read on one, and only its colours are made on more.
-  sed -i 's/^        let on = |own: Own| Own { decoder: on_threads(own\.decoder, threads), \.\.own };$/        let on = |own: Own| Own { decoder: on_threads(own.decoder, threads.min(1)), ..own };/' crates/avif/src/film.rs
+  sed -i 's/^        Own { decoder: on_threads(own\.decoder, threads), \.\.own }$/        Own { decoder: on_threads(own.decoder, threads.min(1)), ..own }/' crates/avif/src/film.rs
 }
 plant_avif_threads_never_begun() {
   # There is never room for a thread: all is as it was, and takes as long as with one.
@@ -724,15 +724,27 @@ plant_avif_layers_unasked() {
 }
 plant_avif_film_parts_uneven() {
   # Each row of the table of parts is for one part too many.
-  sed -i 's/is_some_and(|first| size(first) <= self\.part)/is_some_and(|first| size(first) < self.part)/' crates/avif/src/film.rs
+  sed -i 's/is_some_and(|first| size(first) <= self\.part)/is_some_and(|first| size(first) < self.part)/' crates/heif/src/film.rs
 }
 plant_avif_film_work_uncounted() {
   # What a film's frames cost is not paid.
-  sed -i 's/^        meter\.spend(self\.decoder\.spent()\.saturating_sub(before))?;$/        meter.spend(self.decoder.spent().min(before) \/ 1000)?;/' crates/avif/src/film.rs
+  sed -i 's/^        meter\.spend(own\.decoder\.spent()\.saturating_sub(before))?;$/        meter.spend(own.decoder.spent().min(before) \/ 1000)?;/' crates/avif/src/film.rs
 }
 plant_avif_film_plays_for_ever() {
   # A film that is to play once does not say so.
-  sed -i 's/^        return Some(1);$/        return Some(0);/' crates/avif/src/film.rs
+  sed -i 's/^        return Some(1);$/        return Some(0);/' crates/heif/src/film.rs
+}
+plant_heic_film_as_stored() {
+  # Pictures of a film come in the order in which they are stored.
+  sed -i 's/^        self\.turns\.sort_unstable();$/        self.turns.sort_unstable_by_key(|own| own.1);/' crates/heic/src/film.rs
+}
+plant_heic_film_early_shown() {
+  # Pictures that are made of what comes before the film's first are shown, damaged as they are.
+  sed -i 's/(!said\.shows || is_early)/(!said.shows \&\& is_early)/' crates/heic/src/film.rs
+}
+plant_heic_film_work_uncounted() {
+  # What the pictures of a film cost is not paid.
+  sed -i 's/^            let found = own\.run\.picture(number, data, &GO);$/&\n            let _spent = own.run.setup(\&NO_CONFIG);/' crates/heic/src/film.rs
 }
 plant_heic_lengths_of_two_bytes() {
   # How many bytes are before each unit is taken for 1 or 2, never more.
@@ -1154,7 +1166,7 @@ plant_scope_misses_what_a_test_reads() {
   sed -i 's/^    tools\/reference\/tiff\.c) echo paranoid-tiff ;;$/    tools\/reference\/tiff.c) ;;/' tools/scope
 }
 plant_scope_misses_another_crates_tests() {
-  sed -i '/^    crates\/avif\/tests\/build\/\*) /d' tools/scope
+  sed -i '/^    crates\/avif\/tests\/build\/\* | /d' tools/scope
 }
 # XML (docs/plan.md §4.1g).
 plant_xml_entities_unasked() {

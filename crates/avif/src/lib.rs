@@ -19,12 +19,11 @@
 mod film;
 mod frames;
 
-use film::Reel;
 use frames::Av1;
 pub use paranoid_heif::{
-    Channels, Colours, Image, Light, Limits, Look, Missing, Raster, Size, Way,
+    Channels, Colours, Image, Info, Light, Limits, Look, Missing, Raster, Size, Way,
 };
-use paranoid_heif::{File, Found, Meter, check_begin};
+use paranoid_heif::{Meter, film as films};
 use std::fmt;
 
 /// Why an AVIF file could not be read.
@@ -75,26 +74,6 @@ impl From<paranoid_heif::Error> for Error {
     }
 }
 
-/// What a file says of its picture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Info {
-    /// As it is to be shown: turned, and only the part that is to be seen.
-    pub width: u32,
-    pub height: u32,
-    /// Bits a sample.
-    pub depth: u8,
-    pub grey: bool,
-    pub alpha: bool,
-    pub colours: Colours,
-    /// Whether there may be light brighter than white in it (PQ and HLG).
-    pub bright: bool,
-    /// Whether there is a film ([`Frames`]), and how often it plays then: 0 is for ever.
-    pub plays: Option<u32>,
-    /// How large the pictures of the film are to be shown, all of them, if it says so and the limits allow it. Some may be
-    /// stored smaller, the first too, and [`Frames`] gives them as they are stored.
-    pub film_size: Option<(u32, u32)>,
-}
-
 /// What the file says of its picture.
 ///
 /// # Errors
@@ -102,23 +81,7 @@ pub struct Info {
 pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
     let mut spent = 0;
     let mut meter = Meter::new(&mut spent, limits, 1);
-    let Some((info, _)) = paranoid_heif::probe::<Av1>(data, &mut meter)? else {
-        let film = film::probe(data, &mut meter)?;
-        let info = film.first;
-        meter.allow(info.width, info.height)?;
-        let info = paranoid_heif::Info::new(&film.track.said, info, film.alpha);
-        return Ok(Info::new(info, Some(film.track.film(&meter))));
-    };
-    let film = film::Track::both(data, &mut meter)?.map(|(track, _)| track.film(&meter));
-    Ok(Info::new(info, film))
-}
-
-impl Info {
-    fn new(own: paranoid_heif::Info, film: Option<film::Film>) -> Self {
-        let paranoid_heif::Info { width, height, depth, grey, alpha, colours, bright } = own;
-        let (plays, film_size) = (film.map(|own| own.plays), film.and_then(|own| own.size));
-        Self { width, height, depth, grey, alpha, colours, bright, plays, film_size }
-    }
+    Ok(films::probe::<Av1>(data, &mut meter)?)
 }
 
 /// The ICC profile of the picture's colours, if it has one. It is as the file has it, and not looked at.
@@ -128,10 +91,7 @@ impl Info {
 pub fn profile(data: &[u8], limits: Limits) -> Result<Option<&[u8]>, Error> {
     let mut spent = 0;
     let mut meter = Meter::new(&mut spent, limits, 1);
-    match File::read::<Av1>(data, &mut meter)? {
-        Some(file) => Ok(file.profile(&mut meter)?),
-        None => Ok(film::Track::both(data, &mut meter)?.and_then(|(track, _)| track.said.profile)),
-    }
+    Ok(films::profile::<Av1>(data, &mut meter)?)
 }
 
 /// The picture to show: grey or RGB, with straight alpha last where there is some.
@@ -184,16 +144,7 @@ fn metered(
     threads: usize,
 ) -> Result<Image, Error> {
     let mut meter = Meter::new(work, limits, threads);
-    Ok(read(data, &mut meter)?.image(way, &mut meter)?)
-}
-
-/// The picture of a file; or, if it has none by itself, the first of its film.
-fn read(data: &[u8], meter: &mut Meter<'_>) -> Result<Found, paranoid_heif::Error> {
-    if let Some(found) = Found::read::<Av1>(data, meter)? {
-        return Ok(found);
-    }
-    let first = Reel::new(meter).next(data, meter)?;
-    first.map_or(Err(paranoid_heif::Error::Truncated), |(found, _)| found)
+    Ok(films::read::<Av1>(data, &mut meter)?.image(way, &mut meter)?)
 }
 
 /// One picture of a film.
@@ -209,28 +160,8 @@ pub struct Frame {
 ///
 /// Each may be made of up to eight before it, which are held: all of them together, and again as many for alpha, are within
 /// [`Limits::max_pixels`]. They may be of more sizes than one.
-pub struct Frames<D> {
-    data: D,
-    way: Way,
-    limits: Limits,
-    spent: u64,
-    /// The most each picture may take.
-    most: u64,
-    /// On how many threads at most.
-    threads: usize,
-    /// What reads the film, if it is one.
-    reel: Option<Reel>,
-    ended: bool,
-}
-
-impl<D> fmt::Debug for Frames<D> {
-    /// The data is left out: it may be megabytes.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut own = f.debug_struct("Frames");
-        own.field("spent", &self.spent).field("threads", &self.threads).field("reel", &self.reel);
-        own.finish_non_exhaustive()
-    }
-}
+#[derive(Debug)]
+pub struct Frames<D>(films::Frames<D, Av1>);
 
 impl<D: AsRef<[u8]>> Frames<D> {
     /// The limit of work is for all of them together.
@@ -238,19 +169,14 @@ impl<D: AsRef<[u8]>> Frames<D> {
     /// # Errors
     /// As [`probe`], for what comes before the pictures.
     pub fn new(data: D, way: Way, limits: Limits) -> Result<Self, Error> {
-        let mut spent = 0;
-        let mut meter = Meter::new(&mut spent, limits, 1);
-        check_begin(data.as_ref())?;
-        let film = film::Track::both(data.as_ref(), &mut meter)?.is_some();
-        let reel = film.then(|| Reel::new(&meter));
-        Ok(Self { data, way, limits, spent, most: u64::MAX, threads: 1, reel, ended: false })
+        Ok(Self(films::Frames::new(data, way, limits)?))
     }
 
     /// With a limit of work for each picture too, and not only for all of them together: a long film may then be allowed much,
     /// and no picture of it more than one by itself would be.
     #[must_use]
     pub fn each_within(self, most: u64) -> Self {
-        Self { most, ..self }
+        Self(self.0.each_within(most))
     }
 
     /// On up to `threads` threads (the `threads` feature), which read each picture as [`decode_metered_threads`] does. The
@@ -258,14 +184,13 @@ impl<D: AsRef<[u8]>> Frames<D> {
     #[cfg(feature = "threads")]
     #[must_use]
     pub fn on_threads(self, threads: std::num::NonZeroUsize) -> Self {
-        let threads = threads.get();
-        Self { threads, reel: self.reel.map(|own| own.on_threads(threads)), ..self }
+        Self(self.0.on_threads(threads))
     }
 
     /// The work done so far.
     #[must_use]
     pub fn spent(&self) -> u64 {
-        self.spent
+        self.0.spent()
     }
 
     /// The next, or none after the last. A film that is cut short ends where its data does.
@@ -274,29 +199,8 @@ impl<D: AsRef<[u8]>> Frames<D> {
     /// Why there is nothing to see of the next. Those after it may be sound: ask again, until there is none. After an error
     /// that is of the limits there are no more.
     pub fn next_frame(&mut self) -> Result<Option<Frame>, Error> {
-        if self.ended {
-            return Ok(None);
-        }
-        let max_work = self.limits.max_work.min(self.spent.saturating_add(self.most));
-        let limits = Limits { max_work, ..self.limits };
-        let mut meter = Meter::from(&mut self.spent, limits, self.threads);
-        let data = self.data.as_ref();
-        let own = if let Some(reel) = &mut self.reel {
-            reel.next(data, &mut meter)
-        } else {
-            self.ended = true;
-            read(data, &mut meter).map(|own| Some((Ok(own), 0)))
-        };
-        let own = own.and_then(|own| {
-            let Some((found, duration)) = own else { return Ok(None) };
-            let image = found?.image(self.way, &mut meter)?;
-            Ok(Some(Frame { image, duration }))
-        });
-        self.ended |= match &own {
-            Ok(own) => own.is_none(),
-            Err(why) => why.is_limit(),
-        };
-        Ok(own?)
+        let own = self.0.next_frame()?;
+        Ok(own.map(|(image, duration)| Frame { image, duration }))
     }
 }
 
@@ -308,11 +212,7 @@ impl<D: AsRef<[u8]>> Frames<D> {
 pub fn count(data: &[u8], limits: Limits) -> Result<u32, Error> {
     let mut spent = 0;
     let mut meter = Meter::new(&mut spent, limits, 1);
-    check_begin(data)?;
-    if film::Track::both(data, &mut meter)?.is_none() {
-        return probe(data, limits).map(|_| 1);
-    }
-    Ok(film::count(data, &mut meter)?)
+    Ok(films::count::<Av1>(data, &mut meter)?)
 }
 
 /// The picture as light, for sRGB's red, green and blue: 1 is the white of a page (203 candelas a square metre, where the
@@ -323,7 +223,7 @@ pub fn count(data: &[u8], limits: Limits) -> Result<u32, Error> {
 pub fn decode_light(data: &[u8], limits: Limits) -> Result<(Light, Missing), Error> {
     let mut spent = 0;
     let mut meter = Meter::new(&mut spent, limits, 1);
-    Ok(read(data, &mut meter)?.light(&mut meter)?)
+    Ok(films::read::<Av1>(data, &mut meter)?.light(&mut meter)?)
 }
 
 #[cfg(test)]

@@ -5,16 +5,17 @@ its own. It charges all work before doing it. It depends on `paranoid-hevc`, whi
 the boxes and makes the picture, both of this workspace.
 
 ```rust
-use paranoid_heic::{Limits, Way, decode, decode_light, decode_metered, probe, profile};
+use paranoid_heic::{Frames, Limits, Way, decode, decode_light, decode_metered, probe, profile};
 
 let info = probe(&bytes, Limits::default())?;          // size as shown, depth, grey, alpha, colours, whether it is HDR
 let image = decode(&bytes, Limits::default())?;        // image.raster: grey or RGB, straight alpha last; image.missing
 let icc = profile(&bytes, Limits::default())?;         // if there is one, decode gives colours as they are stored
 let image = decode_metered(&bytes, Way::Stored, Limits::default(), &mut work)?;   // never made sRGB
 let (light, missing) =  decode_light(&bytes, Limits::default())?;                 // as floats: 1 is the white of a page
+let mut film = Frames::new(&bytes, Way::default(), Limits::default())?;           // film.next_frame()?: image and milliseconds
 ```
 
-With the `threads` feature, `decode_metered_threads` is `decode_metered` on as many threads as are asked for.
+With the `threads` feature, `decode_metered_threads` is `decode_metered` on as many threads as are asked for, and so is `Frames::on_threads`.
 
 It reads frames and grids of them, with alpha; 8 to 12 bits; every layout of colours. It cuts, turns and mirrors a picture as the
 file says, so an Exif orientation is not to be applied again.
@@ -26,7 +27,11 @@ this one: a program that is not to have HEVC in it leaves it out, and still has 
 
 - **Colours, HDR, alpha, grids, damage, `missing` and threads** are as in `paranoid-avif`, whose README says how: it is the same code.
 - **Not used:** gain maps (what a phone's HDR is made of: the picture without it is shown, as it is on screens that have no more light),
-  depth, thumbnails, sound, and pictures that move. A file with a film only is refused.
+  depth, thumbnails and sound.
+- **Films: `Frames`,** one picture at a time, as in `paranoid-avif`. They come in the order in which they are shown, which is not that in which they are
+  stored: the file's tables say it, so that no more has to be read than what a picture needs. Pictures that the film says are not to be
+  shown are left out, and those before the first that are made of what is not there. Checked against `heif-dec` on films `heif-enc`
+  makes as the tests run, of pictures that are made of those before them, of those after them too, and of none.
 - **Pictures made of others:** one as it is (`iden`), to be cut and turned again, and some laid over each other (`iovl`), with the alpha
   each has, on the colour the file says, which may be none. Each is given its colours, cut and turned first, so that it does not matter
   how its colours are stored. Three may be made of each other. Pictures whose colours mean something else than those of the first

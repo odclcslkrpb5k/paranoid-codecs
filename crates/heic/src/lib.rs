@@ -15,13 +15,14 @@
 //! [`probe`] says what a file holds, [`decode`] gives the picture to show and [`decode_light`] the same as light, which
 //! may be brighter than white. `paranoid-heif` reads the boxes of a file and makes the picture; `paranoid-hevc` reads the frames.
 
+mod film;
 mod frames;
 
 use frames::Hevc;
 pub use paranoid_heif::{
     Channels, Colours, Image, Info, Light, Limits, Look, Missing, Raster, Size, Way,
 };
-use paranoid_heif::{File, Found, Meter};
+use paranoid_heif::{Meter, film as films};
 use std::fmt;
 
 /// Why a HEIC file could not be read.
@@ -72,9 +73,6 @@ impl From<paranoid_heif::Error> for Error {
     }
 }
 
-/// Why a file with no items is not read.
-const FILM: Error = Error::Unsupported("a film, and no picture by itself");
-
 /// What the file says of its picture.
 ///
 /// # Errors
@@ -82,7 +80,7 @@ const FILM: Error = Error::Unsupported("a film, and no picture by itself");
 pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
     let mut spent = 0;
     let mut meter = Meter::new(&mut spent, limits, 1);
-    Ok(paranoid_heif::probe::<Hevc>(data, &mut meter)?.ok_or(FILM)?.0)
+    Ok(films::probe::<Hevc>(data, &mut meter)?)
 }
 
 /// The ICC profile of the picture's colours, if it has one. It is as the file has it, and not looked at.
@@ -92,8 +90,7 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
 pub fn profile(data: &[u8], limits: Limits) -> Result<Option<&[u8]>, Error> {
     let mut spent = 0;
     let mut meter = Meter::new(&mut spent, limits, 1);
-    let file = File::read::<Hevc>(data, &mut meter)?.ok_or(FILM)?;
-    Ok(file.profile(&mut meter)?)
+    Ok(films::profile::<Hevc>(data, &mut meter)?)
 }
 
 /// The picture to show: grey or RGB, with straight alpha last where there is some.
@@ -146,11 +143,75 @@ fn metered(
     threads: usize,
 ) -> Result<Image, Error> {
     let mut meter = Meter::new(work, limits, threads);
-    Ok(read(data, &mut meter)?.image(way, &mut meter)?)
+    Ok(films::read::<Hevc>(data, &mut meter)?.image(way, &mut meter)?)
 }
 
-fn read(data: &[u8], meter: &mut Meter<'_>) -> Result<Found, Error> {
-    Found::read::<Hevc>(data, meter)?.ok_or(FILM)
+/// One picture of a film.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    pub image: Image,
+    /// For how long it is shown, in milliseconds.
+    pub duration: u32,
+}
+
+/// The pictures of a film one after the other, from the first; a file with none has its picture, once. To begin again,
+/// make another.
+///
+/// Each may be made of up to sixteen others, which are held: all of them together, and again as many for alpha, are within
+/// [`Limits::max_pixels`]. They may be of more sizes than one. They come in the order in which they are shown.
+#[derive(Debug)]
+pub struct Frames<D>(films::Frames<D, Hevc>);
+
+impl<D: AsRef<[u8]>> Frames<D> {
+    /// The limit of work is for all of them together.
+    ///
+    /// # Errors
+    /// As [`probe`], for what comes before the pictures.
+    pub fn new(data: D, way: Way, limits: Limits) -> Result<Self, Error> {
+        Ok(Self(films::Frames::new(data, way, limits)?))
+    }
+
+    /// With a limit of work for each picture too, and not only for all of them together: a long film may then be allowed much,
+    /// and no picture of it more than one by itself would be.
+    #[must_use]
+    pub fn each_within(self, most: u64) -> Self {
+        Self(self.0.each_within(most))
+    }
+
+    /// On up to `threads` threads (the `threads` feature), which read each picture as [`decode_metered_threads`] does. The
+    /// pictures, the errors and the work stay the same. No thread is left between two pictures.
+    #[cfg(feature = "threads")]
+    #[must_use]
+    pub fn on_threads(self, threads: std::num::NonZeroUsize) -> Self {
+        Self(self.0.on_threads(threads))
+    }
+
+    /// The work done so far.
+    #[must_use]
+    pub fn spent(&self) -> u64 {
+        self.0.spent()
+    }
+
+    /// The next, or none after the last. A film that is cut short ends where its data does.
+    ///
+    /// # Errors
+    /// Why there is nothing to see of the next. Those after it may be sound: ask again, until there is none. After an error
+    /// that is of the limits there are no more.
+    pub fn next_frame(&mut self) -> Result<Option<Frame>, Error> {
+        let own = self.0.next_frame()?;
+        Ok(own.map(|(image, duration)| Frame { image, duration }))
+    }
+}
+
+/// How many pictures [`Frames`] would give, by the tables of a film: far less work than to read them. Of a file cut short, how
+/// many there are up to there. (Pictures that the film says are not to be shown are counted too.)
+///
+/// # Errors
+/// As [`probe`].
+pub fn count(data: &[u8], limits: Limits) -> Result<u32, Error> {
+    let mut spent = 0;
+    let mut meter = Meter::new(&mut spent, limits, 1);
+    Ok(films::count::<Hevc>(data, &mut meter)?)
 }
 
 /// The picture as light, for sRGB's red, green and blue: 1 is the white of a page (203 candelas a square metre, where the
@@ -161,7 +222,7 @@ fn read(data: &[u8], meter: &mut Meter<'_>) -> Result<Found, Error> {
 pub fn decode_light(data: &[u8], limits: Limits) -> Result<(Light, Missing), Error> {
     let mut spent = 0;
     let mut meter = Meter::new(&mut spent, limits, 1);
-    Ok(read(data, &mut meter)?.light(&mut meter)?)
+    Ok(films::read::<Hevc>(data, &mut meter)?.light(&mut meter)?)
 }
 
 #[cfg(test)]

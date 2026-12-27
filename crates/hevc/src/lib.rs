@@ -385,6 +385,30 @@ pub fn decode(units: &[&[u8]], limits: Limits) -> Result<Picture, Error> {
 /// # Errors
 /// As [`decode`].
 pub fn decode_metered(units: &[&[u8]], limits: Limits, work: &mut u64) -> Result<Picture, Error> {
+    metered(units, limits, work, 1)
+}
+
+/// [`decode_metered`] on up to `threads` threads (the `threads` feature), which are gone when it returns. The picture, the error and the
+/// work are the same. Only making the samples of what was read is shared.
+///
+/// # Errors
+/// As [`decode`].
+#[cfg(feature = "threads")]
+pub fn decode_metered_threads(
+    units: &[&[u8]],
+    limits: Limits,
+    work: &mut u64,
+    threads: std::num::NonZeroUsize,
+) -> Result<Picture, Error> {
+    metered(units, limits, work, threads.get())
+}
+
+fn metered(
+    units: &[&[u8]],
+    limits: Limits,
+    work: &mut u64,
+    threads: usize,
+) -> Result<Picture, Error> {
     *work = 0;
     spend(work, limits, bytes(units))?;
     let Begin { sequence, settings, number, before } = begin(units, limits)?;
@@ -404,7 +428,7 @@ pub fn decode_metered(units: &[&[u8]], limits: Limits, work: &mut u64) -> Result
             break;
         }
     }
-    let with = With { sets, get: &|_| None, spare: None, threads: 1, stop: &stop };
+    let with = With { sets, get: &|_| None, spare: None, threads, stop: &stop };
     let told = making.end()?;
     shown(&picture::make((told, old), &with, &mut Spare::default())?, &sequence)
 }

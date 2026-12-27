@@ -213,6 +213,9 @@ avif_layers_unasked|tests|FAIL .* a_picture_in_layers_is_as_sharp
 avif_film_parts_uneven|tests|FAIL .* a_film_may_be_in_any_parts
 avif_film_plays_for_ever|tests|FAIL .* films
 avif_film_work_uncounted|tests|FAIL .* a_film_is_within_its_limits
+heic_film_as_stored|tests|FAIL .* (films|pictures_come_in_the_order_in_which_they_are_shown)
+heic_film_early_shown|tests|FAIL .* pictures_come_in_the_order_in_which_they_are_shown
+heic_film_work_uncounted|tests|FAIL .* a_film_is_within_its_limits
 heic_lengths_of_two_bytes|tests|FAIL .* paranoid-heic
 heic_colours_left_dark|tests|FAIL .* colours_with_fewer_bits
 heif_settings_unpaid|tests|FAIL .* what_is_said_for_many_frames
