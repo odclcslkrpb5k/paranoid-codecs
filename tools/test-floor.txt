@@ -45,6 +45,7 @@ paranoid-gif::decode 15
 paranoid-gif::meter 1
 paranoid-av1 55
 paranoid-hevc 22
+paranoid-vp8 5
 paranoid-vp9 5
 paranoid-avif 1
 paranoid-heif 28
@@ -65,6 +66,10 @@ paranoid-avif::meter 1
 paranoid-av1::conformance 15
 paranoid-av1::decode 19
 paranoid-av1::meter 1
+paranoid-vp8::films 4
+paranoid-vp8::lots 2
+paranoid-vp8::meter 1
+paranoid-vp8::run 12
 paranoid-vp9::films 5
 paranoid-vp9::meter 1
 paranoid-vp9::run 13

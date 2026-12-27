@@ -261,6 +261,12 @@ VP9 video for a player, as in WebM and much of the web: any picture of a film in
 `FFmpeg`'s own decoder. Frames whose samples nobody needs are read (what comes after them learns from that) but not made. Decisions:
 crates/vp9/README.md.
 
+### 4.1y paranoid-vp8 (2026-12-27)
+
+VP8 video for a player, as in the first years of WebM: any picture of a film in any order. Right to the last bit in all 62 of `libvpx`'s test
+files that are VP8's, by hand; the tests as they run have `libvpx` make films and compare with `FFmpeg`'s own decoder, and draw frames by lot that say
+anything a frame can, which no encoder does, and compare with `libvpx`'s. Decisions: crates/vp8/README.md.
+
 ### 4.1y paranoid-mpa and paranoid-ac3 (2026-12-26)
 
 The sound of DVDs and broadcasts for a player: MPEG layers I and II, and Dolby Digital with its Enhanced form. Bytes go in as the container

@@ -1,0 +1,18 @@
+[package]
+name = "paranoid-vp8"
+description = "VP8 video held to the Paranoid standard: any picture of a film in any order; metered work, no panics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paranoid-reel.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

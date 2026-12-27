@@ -838,6 +838,30 @@ plant_vp9_tail_bits_shifted() {
   # The bits of the largest numbers begin one too early where samples have more than 8.
   sed -i 's/let more = 12usize\.saturating_sub/let more = 11usize.saturating_sub/' crates/vp9/src/tile.rs
 }
+plant_vp8_damage_unsaid() {
+  # A part that ends before all is read is called whole.
+  sed -i 's/(any, is_whole) = (false, false);/(any, is_whole) = (false, true);/' crates/vp8/src/make.rs
+}
+plant_vp8_doubt_not_handed_on() {
+  # A picture made of what may be missing is called complete.
+  sed -i 's/own\.complete \&= !entry\.doubt;/own.complete \&= true;/' crates/vp8/src/run.rs
+}
+plant_vp8_frames_free() {
+  # A frame costs nothing but for its samples and bytes.
+  sed -i 's/^const FRAME_WORK: u64 = 4_000;/const FRAME_WORK: u64 = 0;/' crates/vp8/src/lib.rs
+}
+plant_vp8_both_swapped() {
+  # The golden frame and the other change places, as they do not in libvpx.
+  sed -i 's/^        2 => moves\[2\],$/        2 => 2,/' crates/vp8/src/header.rs
+}
+plant_vp8_step_held_once() {
+  # How coarse a part is, is held to what there is only once all is added.
+  sed -i '/^ *let own = own\.clamp(0, COARSEST);$/d' crates/vp8/src/left.rs
+}
+plant_vp8_corners_smoothed() {
+  # What is more than a corner between squares is changed as if it were none.
+  sed -i 's/let few = if WIDE { off \& sharp } else { off };/let few = off;/' crates/vp8/src/smooth.rs
+}
 plant_hevc_damage_unsaid() {
   # A picture whose squares are all there is called whole, though one of its slices was damaged.
   sed -i 's/^        let is_whole = self\.wrong\.is_none() \&\& /        let is_whole = /' crates/hevc/src/picture.rs

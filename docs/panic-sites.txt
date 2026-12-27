@@ -107,6 +107,9 @@
 #   What counts goes beside a slice that ends first. The place that is removed from those held is one of them. Eliminated: the library's
 #   stable sort (which can ask for memory), a copy between lines of unlike length, and checks that a line is not empty. The rest is
 #   the threads of std, as in every crate that has them.
+#
+# Reviewed 2026-12-27, vp8: samples, frames, squares, planes and changes of probabilities are pushed after a try_reserve for one or all of them, in the
+#   same function or, for the changes that a header brings, in the one that calls it. Eliminated on the way: counters without an end, in five loops.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -984,6 +987,16 @@ paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::fill::Piece>>::grow_on
 paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::path::Segment>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-vector: <paranoid_vector::outline::Outline>::stroked -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vector: paranoid_vector::fill::add_up -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp8: <paranoid_vp8::header::Sets>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-vp8: <paranoid_vp8::header::Sets>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp8: <paranoid_vp8::run::Run>::one -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp8: <paranoid_vp8::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp8: paranoid_vp8::header::chances -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp8: paranoid_vp8::header::ways -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-vp8: paranoid_vp8::header::ways -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp8: paranoid_vp8::run::shown -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-vp8: paranoid_vp8::run::shown -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp8: paranoid_vp8::squares::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vp9 features=threads: <alloc::raw_vec::RawVec<paranoid_vp9::Layer>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-vp9 features=threads: <alloc::raw_vec::RawVec<paranoid_vp9::map::Block>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-vp9 features=threads: <alloc::raw_vec::RawVec<paranoid_vp9::map::Mark>>::grow_one -> alloc::raw_vec::handle_error
