@@ -2,6 +2,7 @@
 //! or, of films in fragments, in a `moof` before each.
 
 use crate::boxes::{HEADER, SHORT_HEADER, Span, boxes, eight, first, four, header, two};
+use crate::entry::put;
 use crate::note::{About, Notes};
 use crate::note_mp4::{From, read as notes, times};
 use crate::tables::{Begin, Packet, Tables};
@@ -723,6 +724,9 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
             track.pixel = (across, down);
         }
     }
+    if codec == *b"lpcm" && track.kind == Kind::Sound && version == 0 && two(all, 8) == Some(2) {
+        numbers(track, all)?;
+    }
     track.colour = track.setup(*b"colr").and_then(colour);
     if let Some(own) = track.setup(*b"esds").and_then(object).filter(|_| codec == *b"mp4a") {
         track.codec = match own {
@@ -740,6 +744,40 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
     }
     track.crop = track.setup(*b"clap").and_then(|own| crop(own, track.size));
     Ok(packet)
+}
+
+/// Of plain sound that says itself how its numbers are, as the second version of a description of sound does: calls it by the name that MP4 has for
+/// this, and adds its `pcmC`. Any other keeps `lpcm`: numbers without a sign, or in more bytes than they need and in the lower of them.
+fn numbers(track: &mut Track, all: &[u8]) -> Result<(), Error> {
+    /// What the flags say (`CoreAudio`'s `kAudioFormatFlagIs...`): numbers with a point,
+    const POINT: u32 = 1;
+    /// the highest byte first,
+    const HIGH_FIRST: u32 = 2;
+    /// with a sign,
+    const SIGNED: u32 = 4;
+    /// and the bits that are used are the highest.
+    const HIGH: u32 = 16;
+    let (Some(sound), Some(flags), Some(bytes)) = (track.sound, four(all, 52), four(all, 56))
+    else {
+        return Ok(());
+    };
+    let every = bytes.checked_div(sound.channels).unwrap_or(0);
+    let Some(bits) = every.checked_mul(8).and_then(|own| u8::try_from(own).ok()) else {
+        return Ok(());
+    };
+    let is_whole = every.checked_mul(sound.channels) == Some(bytes) && four(all, 60) == Some(1);
+    let is_plain = sound.bits.div_ceil(8) == every || flags & HIGH != 0;
+    let is_real = flags & POINT != 0;
+    let is_known = if is_real {
+        sound.bits == bits.into() && matches!(bits, 32 | 64)
+    } else {
+        flags & SIGNED != 0 && (8..=32).contains(&bits)
+    };
+    if is_whole && is_plain && is_known {
+        track.codec = if is_real { *b"fpcm" } else { *b"ipcm" };
+        put(track, *b"pcmC", &[0, 0, 0, 0, u8::from(flags & HIGH_FIRST == 0), bits])?;
+    }
+    Ok(())
 }
 
 /// What kind of sound an `esds` says it is of, by the numbers of the MP4 registration authority: it is the first thing in the second of two

@@ -63,7 +63,7 @@ pub(crate) fn reduced(one: u64, other: u64) -> (u32, u32) {
 }
 
 /// Adds a box, as [`Track::setup`] finds it.
-fn put(track: &mut Track, name: [u8; 4], own: &[u8]) -> Result<(), Error> {
+pub(crate) fn put(track: &mut Track, name: [u8; 4], own: &[u8]) -> Result<(), Error> {
     let length = own.len().saturating_add(8);
     let Ok(written) = u32::try_from(length) else { return Ok(()) };
     track.setup.try_reserve_exact(length).map_err(|_unavailable| Error::OutOfMemory)?;

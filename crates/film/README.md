@@ -107,8 +107,8 @@ let film = reader.film();                      // tracks, samples, and which is 
   first that begins in it. Sound without a time has that of the piece before; before the first time it is left out.
 - **What is damaged is looked past** to the next packet, or start code. A sample may then lack bytes, and its codec has to
   see that.
-- **Codecs are named as in MP4 where they are there:** `mpg1`, `mpg2`, `mpga` (layers 1 to 3), `ac-3`, `ec-3`, `dtsc`, `lpcm`
-  (as on discs), `adts` and `latm` (AAC). Pictures of H.264 are `avc3` and those of HEVC `hev1`, which have their parameters among them, and
+- **Codecs are named as in MP4 where they are there:** `mpg1`, `mpg2`, `mpga` (layers 1 to 3), `ac-3`, `ec-3`, `dtsc`, `dvdp`
+  and `blup` (plain numbers, as DVDs and as Blu-rays have them), `adts` and `latm` (AAC). Pictures of H.264 are `avc3` and those of HEVC `hev1`, which have their parameters among them, and
   start codes: there is no `avcC` or `hvcC`. Those of other codecs are counted by `Film::skipped`.
 - **Not in it:** subtitles, encrypted packets, and choosing between angles of a DVD.
 

@@ -109,6 +109,16 @@ png_strip_first_row_clobbered|tests|samples differ
 brotli_commands_free|tests|what_is_charged_is_what_is_done
 brotli_words_not_counted|tests|a_word_of_the_dictionary_is_shaped_as_its_number_says
 brotli_any_window|tests|every_size_of_window_is_read_and_a_large_one_refused
+film_numbers_turned|tests|FAIL .* plain_sound_of_high_rates
+pcm_rest_of_a_block_lost|tests|FAIL .* what_is_left_of_a_packet
+pcm_without_an_end_heard|tests|FAIL .* numbers_with_a_point
+flac_damage_heard|tests|FAIL .* what_is_damaged_is_silent
+flac_sums_cut_off|tests|FAIL .* paranoid-flac::sound
+alac_zeros_uncounted|tests|FAIL .* paranoid-alac::sound
+alac_channels_mixed_up|tests|FAIL .* all_that_ffmpeg_writes
+vorbis_pairs_in_their_order|tests|FAIL .* streams_by_lot
+vorbis_half_a_part|tests|FAIL .* streams_by_lot
+vorbis_points_cut_too_soon|tests|FAIL .* streams_by_lot
 opus_beyond_the_lowest|tests|FAIL .* any_packets_sound_as_they_do_elsewhere
 opus_side_upside_down|tests|FAIL .* any_packets_sound_as_they_do_elsewhere
 opus_gap_in_other_pieces|tests|FAIL .* gaps_end_as_they_do_elsewhere

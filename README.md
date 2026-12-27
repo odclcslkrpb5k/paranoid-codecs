@@ -32,6 +32,10 @@ Each crate's folder has a README describing the crate and justifying the decisio
 - **[`paranoid-mpa`](crates/mpa/README.md)**: MPEG sound of layers I, II (MP2) and III (MP3), the same way.
 - **[`paranoid-opus`](crates/opus/README.md)**: Opus sound of web films, calls and music, speech and music and both at once, with what fills
   in for packets that are missing.
+- **[`paranoid-vorbis`](crates/vorbis/README.md)**: Vorbis sound, of Ogg files, of older web films and of games: packets in, samples out.
+- **[`paranoid-flac`](crates/flac/README.md)**: FLAC sound, every sample as it was, and every damaged frame known.
+- **[`paranoid-alac`](crates/alac/README.md)**: Apple Lossless sound (ALAC), every sample as it was.
+- **[`paranoid-pcm`](crates/pcm/README.md)**: sound that is stored as plain numbers, of films, WAV files, DVDs and Blu-rays.
 - **[`paranoid-mpeg2`](crates/mpeg2/README.md)**: MPEG-1 and MPEG-2 video: any picture of a film, in any order, decoding only what
   it needs; equal to `FFmpeg` to the last bit.
 - **[`paranoid-h264`](crates/h264/README.md)**: H.264 video: any picture of a film, in any order, decoding only what it needs; with all

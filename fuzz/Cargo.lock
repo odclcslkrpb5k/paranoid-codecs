@@ -93,6 +93,10 @@ name = "paranoid-ac3"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-alac"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-av1"
 version = "0.1.0"
 dependencies = [
@@ -131,6 +135,7 @@ dependencies = [
  "miniz_oxide",
  "paranoid-aac",
  "paranoid-ac3",
+ "paranoid-alac",
  "paranoid-av1",
  "paranoid-avif",
  "paranoid-bmp",
@@ -139,6 +144,7 @@ dependencies = [
  "paranoid-dds",
  "paranoid-exr",
  "paranoid-film",
+ "paranoid-flac",
  "paranoid-font",
  "paranoid-gif",
  "paranoid-h264",
@@ -153,6 +159,7 @@ dependencies = [
  "paranoid-mpa",
  "paranoid-mpeg2",
  "paranoid-opus",
+ "paranoid-pcm",
  "paranoid-pixels",
  "paranoid-png",
  "paranoid-pnm",
@@ -163,6 +170,7 @@ dependencies = [
  "paranoid-tga",
  "paranoid-tiff",
  "paranoid-vector",
+ "paranoid-vorbis",
  "paranoid-vp8",
  "paranoid-vp9",
  "paranoid-webp",
@@ -192,6 +200,10 @@ dependencies = [
  "paranoid-h264",
  "paranoid-hevc",
 ]
+
+[[package]]
+name = "paranoid-flac"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-font"
@@ -291,6 +303,10 @@ name = "paranoid-opus"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-pcm"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-pixels"
 version = "0.1.0"
 
@@ -379,6 +395,10 @@ version = "0.1.0"
 dependencies = [
  "paranoid-unicode",
 ]
+
+[[package]]
+name = "paranoid-vorbis"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-vp8"

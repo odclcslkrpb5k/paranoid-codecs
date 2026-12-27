@@ -49,6 +49,10 @@ owner() { # path
     fuzz/seeds/ac3/*) echo paranoid-ac3 ;;
     fuzz/seeds/mpa/*) echo paranoid-mpa ;;
     fuzz/seeds/opus/*) echo paranoid-opus ;;
+    fuzz/seeds/pcm/*) echo paranoid-pcm ;;
+    fuzz/seeds/flac/*) echo paranoid-flac ;;
+    fuzz/seeds/alac/*) echo paranoid-alac ;;
+    fuzz/seeds/vorbis/*) echo paranoid-vorbis ;;
     fuzz/seeds/h264/*) echo paranoid-h264 ;;
     fuzz/seeds/mpeg2/*) echo paranoid-mpeg2 ;;
     fuzz/seeds/vp8/*) echo paranoid-vp8 ;;

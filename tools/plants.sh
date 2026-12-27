@@ -291,6 +291,46 @@ plant_brotli_words_not_counted() {
 plant_brotli_any_window() {
   sed -i 's/^                    1 => return Err(Error::BadWindow),$/                    1 => 9,/' crates/brotli/src/meta.rs
 }
+plant_film_numbers_turned() {
+  # The order of the bytes of plain sound is told the wrong way round.
+  sed -i 's/u8::from(flags \& HIGH_FIRST == 0)/u8::from(flags \& HIGH_FIRST != 0)/' crates/film/src/mp4.rs
+}
+plant_pcm_rest_of_a_block_lost() {
+  # What a packet of a DVD adds to the rest of the one before is counted as if there were none.
+  sed -i 's/^    rest\.count = rest\.count\.saturating_add(more\.len())\.min(BLOCK);$/    rest.count = more.len().min(BLOCK);/' crates/pcm/src/disc.rs
+}
+plant_pcm_without_an_end_heard() {
+  # A number that has no end is played.
+  sed -i 's/if !own\.is_finite() {/if own.is_nan() {/' crates/pcm/src/lib.rs
+}
+plant_flac_damage_heard() {
+  # Nearly any checksum of a frame will do.
+  sed -i 's/^        if sum(bytes\.get(\.\.end)?) != 0 {$/        if sum(bytes.get(..end)?) == 1 {/' crates/flac/src/lib.rs
+}
+plant_flac_sums_cut_off() {
+  # Sums are made in 32 bits where they do not fit.
+  sed -i 's/^    let is_small = most <= 32;$/    let is_small = most <= 40;/' crates/flac/src/parts.rs
+}
+plant_alac_zeros_uncounted() {
+  # What comes after a run of zeros is taken as it is stored.
+  sed -i 's/^            more = u32::from(count < 65535);$/            more = u32::from(count < 1);/' crates/alac/src/parts.rs
+}
+plant_alac_channels_mixed_up() {
+  # Two of eight channels are where the other should be.
+  sed -i 's/^            \&\[2, 6, 7, 0, 1, 4, 5, 3\],$/            \&[2, 7, 6, 0, 1, 4, 5, 3],/' crates/alac/src/lib.rs
+}
+plant_vorbis_pairs_in_their_order() {
+  # Pairs are told apart from the first on, not from the last.
+  sed -i 's/in way\.pairs\.iter()\.rev() {/in \&way.pairs {/' crates/vorbis/src/lib.rs
+}
+plant_vorbis_half_a_part() {
+  # A part that the packet ends in is heard as far as it goes.
+  sed -i 's/^const LONGEST: usize = 32;$/const LONGEST: usize = 0;/' crates/vorbis/src/fine.rs
+}
+plant_vorbis_points_cut_too_soon() {
+  # Points below 0 are as 0 for those that are foretold from them.
+  sed -i 's/^            let own = own \& MOST;$/            let own = own.clamp(0, MOST);/' crates/vorbis/src/curve.rs
+}
 plant_opus_beyond_the_lowest() {
   # Two channels are made one also behind the lines that are there to be copied.
   sed -i 's/\.zip(two)\.take(from\.saturating_sub(start))/.zip(two)/' crates/opus/src/bands.rs

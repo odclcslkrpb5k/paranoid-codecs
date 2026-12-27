@@ -413,6 +413,41 @@ fn sound_that_ffmpeg_writes_is_named_by_what_it_is() {
     }
 }
 
+/// Plain sound of more than 65,535 samples a second is only in the second version of `QuickTime`'s descriptions, which says itself what it is.
+#[test]
+fn plain_sound_of_high_rates_is_named_by_what_it_is() {
+    for (codec, name, is_low, bits) in [
+        ("pcm_s16le", b"ipcm", 1, 16),
+        ("pcm_s24be", b"ipcm", 0, 24),
+        ("pcm_f32le", b"fpcm", 1, 32),
+        ("pcm_f64be", b"fpcm", 0, 64),
+    ] {
+        let path =
+            std::env::temp_dir().join(format!("film-plain-{}-{codec}.mov", std::process::id()));
+        let file = path.to_str().unwrap();
+        let args = "-v error -y -f lavfi -i sine=r=96000:d=0.5 -ac 2 -c:a";
+        let args = args.split(' ').chain([codec, file]);
+        assert!(Command::new("ffmpeg").args(args).status().unwrap().success(), "{codec}");
+        let mut bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let reader = whole(&bytes);
+        let [track] = reader.film().tracks() else { panic!("not one track") };
+        assert_eq!((track.kind, &track.codec), (Kind::Sound, name), "{codec}");
+        assert_eq!(track.setup(*b"pcmC"), Some(&[0, 0, 0, 0, is_low, bits][..]), "{codec}");
+        // What has no name of its own keeps the one it has: numbers without a sign or a point, and 16 bits in the lower ones of 32.
+        let at = bytes.windows(4).position(|own| own == b"lpcm").unwrap() + 4;
+        let mut others = bytes.clone();
+        others[at + 55] = 8;
+        bytes[at + 51] = 16;
+        (bytes[at + 55], bytes[at + 59]) = (4, 8);
+        for own in [&others, &bytes] {
+            let reader = whole(own);
+            assert_eq!(reader.film().tracks()[0].codec, *b"lpcm", "{codec}");
+            assert_eq!(reader.film().tracks()[0].setup(*b"pcmC"), None, "{codec}");
+        }
+    }
+}
+
 #[test]
 fn sound_that_is_not_packed_is_given_in_chunks() {
     // 1000 moments, in chunks of 300, 300, and then 200.

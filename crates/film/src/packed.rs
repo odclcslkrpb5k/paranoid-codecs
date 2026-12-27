@@ -546,7 +546,7 @@ impl Taker for Packed {
         }
         let codec = match (kind, stream.id, stream.part) {
             (Some(own), ..) => match (own.kind, own.sound) {
-                (0x80, _) if own.is_disc => *b"lpcm",
+                (0x80, _) if own.is_disc => *b"blup",
                 // (The last is what some American broadcasts have.)
                 (1 | 2 | 0x80, _) => *b"mpgv",
                 (0x1B, _) => AVC,
@@ -570,7 +570,7 @@ impl Taker for Packed {
             (_, 0xC0..=0xDF, _) => *b"mpga",
             (_, 0xBD, 0x80..=0x87) => *b"ac-3",
             (_, 0xBD, 0x88..=0x8F) => *b"dtsc",
-            (_, 0xBD, 0xA0..=0xA7) => *b"lpcm",
+            (_, 0xBD, 0xA0..=0xA7) => *b"dvdp",
             _ => return false,
         };
         let is_picture = matches!(&codec, b"mpgv" | b"hev1" | &AVC | &PICTURES);

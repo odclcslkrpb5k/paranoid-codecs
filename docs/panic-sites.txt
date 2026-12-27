@@ -113,6 +113,11 @@
 #
 # Reviewed 2026-12-27, what films say about themselves: film's note, mkv and mp4 push and extend after a try_reserve for all that is
 #   added, in the same function. Found and eliminated: text that was split to read a place (its iterator slices and indexes).
+#
+# Reviewed 2026-12-27, pcm, flac, alac and vorbis: vorbis pushes, extends and resizes after a try_reserve for all of it (`room`, `grow` and `all`),
+#   and pcm's list of channels after a try_reserve_exact. Vorbis sorts numbers of codes, places of points and places of channels, all whole numbers
+#   or pairs of them, whose order is total, so that std finds nothing wrong with it. Found and eliminated: open ranges' and next_power_of_two's
+#   overflow checks, and split_at.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -929,6 +934,7 @@ paranoid-mpeg2: paranoid_mpeg2::run::slices -> alloc::raw_vec::handle_error (thr
 paranoid-opus: <[paranoid_opus::head::Channel]>::sort_unstable_by_key::<paranoid_opus::head::Place, <paranoid_opus::head::Head>::set::{closure#0}> -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-opus: <paranoid_opus::Decoder>::of -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-opus: <paranoid_opus::head::Channel as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<[paranoid_opus::head::Channel]>::sort_unstable_by_key<paranoid_opus::head::Place, <paranoid_opus::head::Head>::set::{closure#0}>::{closure#0}> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
+paranoid-pcm: <paranoid_pcm::Decoder>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-pixels: <paranoid_pixels::pyramid::Pyramid>::level_for -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-pixels: paranoid_pixels::pyramid::halve -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-png: <alloc::raw_vec::RawVec<paranoid_png::pixels::Pass>>::grow_one -> alloc::raw_vec::handle_error
@@ -1005,6 +1011,28 @@ paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::fill::Piece>>::grow_on
 paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::path::Segment>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-vector: <paranoid_vector::outline::Outline>::stroked -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vector: paranoid_vector::fill::add_up -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vorbis: <(paranoid_vorbis::Place, usize) as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<(paranoid_vorbis::Place, usize) as core::cmp::PartialOrd>::lt> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
+paranoid-vorbis: <[(paranoid_vorbis::Place, usize)]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
+paranoid-vorbis: <paranoid_vorbis::Decoder>::of -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-vorbis: <paranoid_vorbis::Decoder>::of -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vorbis: <paranoid_vorbis::book::Book>::set -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-vorbis: <paranoid_vorbis::book::Book>::set -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[(u32, (u32, u8))]>::sort_unstable_by_key)
+paranoid-vorbis: <paranoid_vorbis::book::Book>::set -> llvm.trap (through <[(u32, (u32, u8))]>::sort_unstable_by_key)
+paranoid-vorbis: <paranoid_vorbis::book::Book>::set::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vorbis: <paranoid_vorbis::curve::Lines>::set -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[u8]>::sort_unstable_by_key)
+paranoid-vorbis: <paranoid_vorbis::curve::Lines>::set -> llvm.trap (through <[u8]>::sort_unstable_by_key)
+paranoid-vorbis: <paranoid_vorbis::fine::Fine>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vorbis: paranoid_vorbis::grow::<(u32, u8)> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-vorbis: paranoid_vorbis::grow::<f32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-vorbis: paranoid_vorbis::grow::<u8> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-vorbis: paranoid_vorbis::setup::all::<(u8, u8), <paranoid_vorbis::setup::Way>::read::{closure#2}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vorbis: paranoid_vorbis::setup::all::<(usize, usize), <paranoid_vorbis::setup::Way>::read::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vorbis: paranoid_vorbis::setup::all::<paranoid_vorbis::book::Book, <paranoid_vorbis::setup::Setup>::read::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vorbis: paranoid_vorbis::setup::all::<paranoid_vorbis::curve::Curve, <paranoid_vorbis::setup::Setup>::read::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vorbis: paranoid_vorbis::setup::all::<paranoid_vorbis::fine::Fine, <paranoid_vorbis::setup::Setup>::read::{closure#2}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vorbis: paranoid_vorbis::setup::all::<paranoid_vorbis::setup::Mode, <paranoid_vorbis::setup::Setup>::read::{closure#4}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vorbis: paranoid_vorbis::setup::all::<paranoid_vorbis::setup::Way, <paranoid_vorbis::setup::Setup>::read::{closure#3}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vorbis: paranoid_vorbis::setup::all::<u8, <paranoid_vorbis::setup::Way>::read::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vp8: <paranoid_vp8::header::Sets>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-vp8: <paranoid_vp8::header::Sets>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vp8: <paranoid_vp8::run::Run>::one -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

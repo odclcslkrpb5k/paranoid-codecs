@@ -169,6 +169,13 @@ name = "paranoid-ac3"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-alac"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-av1"
 version = "0.1.0"
 dependencies = [
@@ -252,6 +259,13 @@ version = "0.1.0"
 dependencies = [
  "paranoid-h264",
  "paranoid-hevc",
+ "proptest",
+]
+
+[[package]]
+name = "paranoid-flac"
+version = "0.1.0"
+dependencies = [
  "proptest",
 ]
 
@@ -368,6 +382,10 @@ name = "paranoid-opus"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-pcm"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-pixels"
 version = "0.1.0"
 dependencies = [
@@ -470,6 +488,13 @@ name = "paranoid-vector"
 version = "0.1.0"
 dependencies = [
  "paranoid-unicode",
+ "proptest",
+]
+
+[[package]]
+name = "paranoid-vorbis"
+version = "0.1.0"
+dependencies = [
  "proptest",
 ]
 

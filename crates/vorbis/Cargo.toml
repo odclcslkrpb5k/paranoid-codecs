@@ -1,0 +1,15 @@
+[package]
+name = "paranoid-vorbis"
+description = "Vorbis sound held to the Paranoid standard: no panics, no unsafe, and any packet from the one before it on."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

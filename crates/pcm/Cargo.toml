@@ -1,0 +1,12 @@
+[package]
+name = "paranoid-pcm"
+description = "Sound stored as plain numbers (PCM), of every kind that films and WAV files have, held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

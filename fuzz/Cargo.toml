@@ -30,6 +30,10 @@ paranoid-h264 = { path = "../crates/h264", features = ["threads"] }
 paranoid-png = { path = "../crates/png" }
 paranoid-jxl = { path = "../crates/jxl" }
 paranoid-avif = { path = "../crates/avif", features = ["threads"] }
+paranoid-pcm = { path = "../crates/pcm" }
+paranoid-flac = { path = "../crates/flac" }
+paranoid-alac = { path = "../crates/alac" }
+paranoid-vorbis = { path = "../crates/vorbis" }
 paranoid-av1 = { path = "../crates/av1", features = ["threads"] }
 paranoid-hevc = { path = "../crates/hevc", features = ["threads"] }
 paranoid-vp8 = { path = "../crates/vp8" }
@@ -161,6 +165,34 @@ bench = false
 [[bin]]
 name = "vp8"
 path = "fuzz_targets/vp8.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pcm"
+path = "fuzz_targets/pcm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flac"
+path = "fuzz_targets/flac.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "alac"
+path = "fuzz_targets/alac.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vorbis"
+path = "fuzz_targets/vorbis.rs"
 test = false
 doc = false
 bench = false

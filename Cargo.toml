@@ -17,6 +17,10 @@ default-members = [
     "crates/ac3",
     "crates/mpa",
     "crates/opus",
+    "crates/pcm",
+    "crates/flac",
+    "crates/alac",
+    "crates/vorbis",
     "crates/h264",
     "crates/mpeg2",
     "crates/pixels",
@@ -70,6 +74,10 @@ paranoid-film = { path = "crates/film" }
 paranoid-aac = { path = "crates/aac" }
 paranoid-ac3 = { path = "crates/ac3" }
 paranoid-mpa = { path = "crates/mpa" }
+paranoid-pcm = { path = "crates/pcm" }
+paranoid-flac = { path = "crates/flac" }
+paranoid-alac = { path = "crates/alac" }
+paranoid-vorbis = { path = "crates/vorbis" }
 paranoid-mpeg2 = { path = "crates/mpeg2" }
 paranoid-h264 = { path = "crates/h264" }
 paranoid-reel = { path = "crates/reel" }

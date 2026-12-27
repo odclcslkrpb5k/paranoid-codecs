@@ -15,6 +15,10 @@ paranoid-aac
 paranoid-ac3
 paranoid-mpa
 paranoid-opus
+paranoid-pcm
+paranoid-flac
+paranoid-alac
+paranoid-vorbis
 paranoid-h264
 paranoid-h264 features=threads
 paranoid-mpeg2

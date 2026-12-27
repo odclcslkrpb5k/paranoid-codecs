@@ -288,6 +288,13 @@ and 8251 and libopus 1.5.2, whose numbers its tables are. Held to the libopus of
 and to 1.5.2's own sound around gaps (crates/opus/tests/gaps), where the later version does otherwise; the RFC's twelve streams
 were compared by hand, as they are 70 MB. Decisions: crates/opus/README.md.
 
+### 4.1y paranoid-pcm, -flac, -alac and -vorbis (2026-12-27)
+
+The sound of films in MOV and Matroska, of discs, of older WebM, and of music files: packets in, samples out. FLAC after RFC 9639, right to the last bit
+in the IETF's test suite (by hand; it is large); ALAC after Apple's own program; Vorbis after its specification. Those two are held to `FFmpeg` and to
+`libvorbis` on streams by lot that say anything one can, as no encoder does, which found two differences that no real file showed; PCM and FLAC to
+`FFmpeg` on what goes in and comes out. Decisions: crates/pcm/README.md, crates/flac/README.md, crates/alac/README.md, crates/vorbis/README.md.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its
@@ -588,5 +595,5 @@ photo: 50 → 47 (50).
 | C12 | What SVG text and paint still lack: the scripts of India and South-East Asia (done 2026-12-23: §4.1j); then gradients round a point in fonts, feature variations, JPEGs in four inks (done 2026-12-23). CFF2 waits: none of 630 fonts looked at has it | done but for CFF2 (owner's order for C12 to C14, 2026-12-23) |
 | C13 | Smaller formats: the preview in camera raw files (done 2026-12-24: §4.1n), PSD's merged picture (done: §4.1o), XCF (done: §4.1p), Radiance HDR (done: §4.1q), OpenEXR (done: §4.1r), DDS (done: §4.1s) | done |
 | C14 | AVIF (done 2026-12-24: §4.1u), then JPEG XL (done 2026-12-24: §4.1v), then HEIC, each a crate of its own that an app can leave out | after C13. HEVC, inside HEIC, is patented: a crate apart, and last |
-| C15 | Films for a player (owner, 2026-12-26): AV1, MP4, MPEG-1 and 2, H.264, HEVC (done 2026-12-27), then MKV, WebM and Ogg with VP9 and VP8, AVI with MPEG-4 part 2, ASF with VC-1, and what else files call for. Their sound so far: AAC, layers I to III, AC-3, E-AC-3 and Opus (done) | under way |
+| C15 | Films for a player (owner, 2026-12-26): AV1, MP4, MPEG-1 and 2, H.264, HEVC (done 2026-12-27), then MKV, WebM and Ogg with VP9 and VP8, AVI with MPEG-4 part 2, ASF with VC-1, and what else files call for. Their sound so far: AAC, layers I to III, AC-3, E-AC-3, Opus, PCM, FLAC, ALAC and Vorbis (done) | under way |
 | C16 | Sound that is not in those yet, and files of sound alone (owner, 2026-12-27), in this order. With MKV: PCM of every kind (discs' and A-law and µ-law too), FLAC, ALAC, Vorbis, DTS and TrueHD (MLP). Then files of sound: WAV (RF64, W64), AIFF, CAF, FLAC, Ogg, and MP3, AAC, AC-3 and DTS by themselves. With AVI: ADPCM (Microsoft's, IMA's). With ASF: WMA (1, 2, Pro, Lossless, Voice). Then the rarer ones: AMR (phones), Speex, WavPack, Monkey's Audio, Musepack, TTA, DSD, xHE-AAC, GSM, and RealAudio's | after MKV is begun; each a crate of its own that an app can leave out |
