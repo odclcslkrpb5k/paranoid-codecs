@@ -8,7 +8,7 @@
 mod films;
 
 use films::{Digest, Lot, films, one};
-use paranoid_h264::{Error, Limits, Lines, Needs, Picture, Run, Said, Samples, cut};
+use paranoid_h264::{Error, Heads, Limits, Lines, Needs, Picture, Run, Said, Samples, Unit, cut};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Nobody says that a picture is wanted no more.
@@ -425,5 +425,44 @@ fn samples_are_cut_where_frames_begin() {
         assert_eq!(found(&whole), film.samples, "{}", film.name);
         let (found, whole) = (found(&bare.concat()), bare.concat());
         assert_eq!((found.len(), found.concat()), (bare.len(), whole), "{}", film.name);
+    }
+}
+
+/// What a container is told of the pictures of a stream, unit by unit: the same as a decoder says of them.
+#[test]
+fn heads_say_what_a_run_says() {
+    for film in films("") {
+        let run = given(&film.samples, Limits::default());
+        let whole = film.samples.concat();
+        let mut heads = Heads::new();
+        let (mut all, mut keys) = (Vec::new(), 0);
+        let mut begins: Vec<_> =
+            (3..whole.len()).filter(|at| whole[at - 3..*at] == [0, 0, 1]).collect();
+        begins.push(whole.len() + 3);
+        for own in begins.windows(2) {
+            let unit = &whole[own[0]..own[1] - 3];
+            // (No more than a slice's header, as a container has it.)
+            let few = &unit[..unit.len().min(400)];
+            if heads.unit(few, few.len() < unit.len()).unwrap() == Unit::Begins {
+                all.extend(heads.ended());
+            }
+        }
+        heads.end();
+        all.extend(heads.ended());
+        assert_eq!(all.len(), run.len(), "{}", film.name);
+        for (at, own) in all.iter().enumerate() {
+            let said = run.said(at);
+            assert_eq!((own.turn, Some(own.info)), (said.turn, run.info(at)), "{} {at}", film.name);
+            assert!(!own.begins || said.begins, "{} {at}", film.name);
+            assert!(!own.is_field);
+            keys += usize::from(own.begins);
+        }
+        assert!(all[0].begins && keys >= 1);
+        // Another one, that knows the parameters alone: they are told before the first picture only.
+        let mut again = heads.again().unwrap();
+        let slice = begins.windows(2).rev().find(|own| matches!(whole[own[0]] & 31, 1 | 5));
+        let slice = slice.unwrap();
+        assert_eq!(again.unit(&whole[slice[0]..slice[1] - 3], false).unwrap(), Unit::Begins);
+        assert_eq!(Heads::new().unit(&whole[slice[0]..slice[1] - 3], false), Ok(Unit::Within));
     }
 }

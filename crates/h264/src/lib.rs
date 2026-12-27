@@ -26,6 +26,7 @@ mod frame;
 mod grid;
 mod groups;
 mod header;
+mod heads;
 mod inside;
 mod make;
 mod order;
@@ -43,7 +44,8 @@ mod vectors;
 
 pub use coded::{Coded, CodedSlice, Kept, Reference};
 pub use header::{Balance, Kind, Lines, Slice, Smoothing, Weight};
-pub use run::{Needs, Run, Said, cut};
+pub use heads::{Head, Heads, Unit, cut};
+pub use run::{Needs, Run, Said};
 pub use sets::{Order, Parameters, Sequence, Weights};
 use std::fmt;
 

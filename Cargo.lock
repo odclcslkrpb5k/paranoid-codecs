@@ -246,6 +246,7 @@ dependencies = [
 name = "paranoid-film"
 version = "0.1.0"
 dependencies = [
+ "paranoid-h264",
  "proptest",
 ]
 

@@ -1,7 +1,8 @@
 //! The index of a film in packets: which nothing in the file has, so that all of it is read once.
 
+use crate::coded::Units;
 use crate::packets::{Form, Named, Next, Piece, Stream, Taker, Walk};
-use crate::pictures::{Found, HALF_SECOND, Own, Scan, Sequence};
+use crate::pictures::{Found, HALF_SECOND, Own, Scan, Sequence, Turn};
 use crate::{Error, Kind, Sample, Shown, Track, distance};
 
 /// Units of time in a second.
@@ -11,6 +12,10 @@ const ROUND: i64 = 1 << 33;
 /// Further ahead a time does not go on from the last, but begins another count: a minute, as still pictures are shown for
 /// some seconds.
 const FAR: i64 = 60 * 90_000;
+/// Pictures that take less than one part in so many of the time that a stream says are not of the same count of times.
+const MOST: i64 = 8;
+/// Pictures, whose codec nothing tells but they themselves.
+const PICTURES: [u8; 4] = *b"????";
 /// The most streams that are looked at.
 const LINES: usize = 64;
 /// After so many samples of sound, some seconds of it, no picture is waited for to tell when the film begins.
@@ -74,9 +79,106 @@ enum Landing {
     Key,
     /// It has that one. Those that are shown before it, but come after it, may be made of one that is not here.
     Next,
+    /// The same, where numbers tell: those before this one.
+    From(i64),
     /// All that comes can be decoded.
     #[default]
     Done,
+}
+
+/// What looks for the pictures of a stream. Where nothing says which of the two it is, both do, and the first that finds one is right:
+/// neither finds any in what is the other's.
+#[derive(Debug, Default)]
+struct Seeker {
+    mpeg: Option<Scan>,
+    coded: Option<Units>,
+    /// How many bytes were counted of what the latter holds.
+    held: usize,
+}
+
+impl Seeker {
+    fn new(codec: [u8; 4]) -> Self {
+        Self {
+            mpeg: (codec != *b"avc3").then(Scan::default),
+            coded: (codec != *b"mpgv").then(Units::default),
+            held: 0,
+        }
+    }
+
+    /// For another place of the stream, or its beginning.
+    fn again(&self, sequence: Option<Sequence>, is_first: bool) -> Result<Self, Error> {
+        let scan = || if is_first { Scan::default() } else { Scan::within(sequence) };
+        let units = |own: &Units| if is_first { Ok(Units::default()) } else { own.again() };
+        Ok(Self {
+            mpeg: self.mpeg.as_ref().map(|_| scan()),
+            coded: self.coded.as_ref().map(units).transpose()?,
+            held: 0,
+        })
+    }
+
+    fn piece(&mut self, own: Piece) {
+        if let Some(scan) = &mut self.mpeg {
+            scan.piece(own);
+        }
+        if let Some(units) = &mut self.coded {
+            units.piece(own);
+        }
+    }
+
+    /// How many bytes more it holds than when this was asked last.
+    fn more(&mut self) -> usize {
+        let held = self.coded.as_ref().map_or(0, Units::held);
+        held.saturating_sub(std::mem::replace(&mut self.held, held))
+    }
+
+    /// Reads bytes, or that there are no more; and tells of the pictures that end there.
+    fn read(
+        &mut self,
+        bytes: Option<&[u8]>,
+        found: &mut impl FnMut(Found, Sequence) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let mut rest = bytes;
+        // (One byte after the other: else it would depend on how many come at once which of them is first.)
+        while let (Some((own, after)), true) =
+            (rest.and_then(<[u8]>::split_first), self.mpeg.is_some() && self.coded.is_some())
+        {
+            self.read_all(Some(std::slice::from_ref(own)), found)?;
+            rest = Some(after);
+        }
+        self.read_all(rest, found)
+    }
+
+    /// The same, by each that still looks.
+    fn read_all(
+        &mut self,
+        bytes: Option<&[u8]>,
+        found: &mut impl FnMut(Found, Sequence) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let has = std::cell::Cell::new(false);
+        let mut noted = |own: Found, sequence: Sequence| {
+            has.set(true);
+            found(own, sequence)
+        };
+        if let Some(scan) = &mut self.mpeg {
+            match bytes {
+                Some(bytes) => scan.bytes(bytes, &mut noted)?,
+                None => scan.end(&mut noted)?,
+            }
+            if has.get() {
+                self.coded = None;
+            }
+        }
+        if let Some(units) = &mut self.coded {
+            match bytes {
+                Some(bytes) => units.bytes(bytes, &mut noted)?,
+                None => units.end(&mut noted)?,
+            }
+            if has.get() {
+                self.mpeg = None;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The samples of a stream.
@@ -87,16 +189,18 @@ struct Line {
     codec: [u8; 4],
     language: Option<[u8; 3]>,
     /// What looks for pictures, if it is of pictures.
-    scan: Option<Scan>,
+    scan: Option<Seeker>,
     landing: Landing,
     /// What the header before the first picture says; and whether there is a track for this.
     sequence: Option<Sequence>,
     is_found: bool,
     all: Vec<Own>,
-    /// Of pictures: the numbers of those that others are made of, and of those at which one can begin.
-    anchors: Vec<u32>,
+    /// Of pictures: their numbers in the order in which they are shown, and how many of the first of these are in `all`.
+    order: Vec<u32>,
+    ready: usize,
+    /// The numbers of those at which one can begin.
     keys: Vec<u32>,
-    /// The last of the former, and those after it, whose times are not known yet.
+    /// The last pictures: the time of the first is not known yet.
     group: Vec<Found>,
     /// Of sound: the sample that is being read.
     open: Option<Own>,
@@ -106,6 +210,10 @@ struct Line {
     is_guess: bool,
     since: u64,
     rate: (u32, u32),
+    /// How long so many fields took, where that is not as the rate says; and how many pictures were shown since the last time that was
+    /// told.
+    pace: Option<(i64, u64)>,
+    untold: usize,
     /// When the last sample is shown, and how long the one before was.
     last: Option<i64>,
     step: i64,
@@ -156,6 +264,12 @@ fn place(own: u32) -> usize {
 impl Line {
     /// The time that comes after all that is known.
     fn expected(&self) -> i64 {
+        if let Some((ticks, fields)) = self.pace {
+            let ticks = i128::from(ticks).saturating_mul(self.since.into());
+            let ticks = ticks.checked_div(fields.into()).unwrap_or(0);
+            let ticks = i64::try_from(ticks).unwrap_or(i64::MAX);
+            return self.known.unwrap_or(0).saturating_add(ticks);
+        }
         let (by, over) = self.rate;
         let ticks = u128::from(self.since)
             .saturating_mul(u128::from(HALF_SECOND).saturating_mul(over.into()))
@@ -166,7 +280,7 @@ impl Line {
 
     /// A time is told at last: all that were counted from 0 are so much later.
     fn shift(&mut self, by: i64, clock: &mut Clock) {
-        for own in &mut self.all {
+        for own in self.all.iter_mut().chain(self.group.iter_mut().map(|own| &mut own.own)) {
             own.shown = own.shown.saturating_add(by);
         }
         let later = |own: Option<i64>| own.map(|own| own.saturating_add(by));
@@ -176,79 +290,153 @@ impl Line {
         }
     }
 
-    /// Gives the pictures of the last group their times: first those that follow, and then the one they are made of.
-    fn close_group(&mut self, clock: &mut Clock, room: &mut usize) -> Result<(), Error> {
-        let mut group = std::mem::take(&mut self.group);
-        let Some((anchor, others)) = group.split_first_mut() else { return Ok(()) };
+    /// A time is told, and another was expected: if pictures without a time were shown since the last one, it is not so that they take as
+    /// long as the stream says, and they are put between the two in equal parts. Not if it is so far off that the film goes on elsewhere.
+    fn spread(&mut self, time: i64, expected: i64) {
+        let Some(known) = self.known.filter(|_| self.untold > 1) else { return };
+        let (span, usual) = (time.saturating_sub(known), expected.saturating_sub(known));
+        let off = i64::try_from(self.untold).unwrap_or(i64::MAX);
+        // (A tick more or less for each is how times are rounded.)
+        let is_near = span >= usual.wrapping_div(MOST) && span <= usual.saturating_mul(2);
+        if !is_near
+            || span.abs_diff(usual) <= off.unsigned_abs()
+            || span <= off.saturating_mul(MOST)
+        {
+            return;
+        }
+        let from = self.order.len().saturating_sub(self.untold).saturating_add(1);
+        for which in self.order.get(from..).unwrap_or_default() {
+            let which = place(*which);
+            let own = match which.checked_sub(self.all.len()) {
+                None => self.all.get_mut(which),
+                Some(which) => self.group.get_mut(which).map(|own| &mut own.own),
+            };
+            if let Some(own) = own {
+                let into = i128::from(own.shown.saturating_sub(known));
+                let into = into.saturating_mul(span.into()).checked_div(usual.into()).unwrap_or(0);
+                own.shown = known.saturating_add(i64::try_from(into).unwrap_or(0));
+                self.last = Some(own.shown);
+            }
+        }
+        self.pace = Some((span, self.since));
+    }
+
+    /// The next picture that is shown is this one of the group: gives it its time.
+    fn show(&mut self, which: usize, clock: &mut Clock, room: &mut usize) -> Result<(), Error> {
+        let Some(&own) = self.group.get(which) else { return Ok(()) };
         if self.known.is_none() {
-            (self.known, self.is_guess, self.rate) = (Some(0), true, anchor.rate);
+            (self.known, self.is_guess, self.rate) = (Some(0), true, own.rate);
         }
-        if self.is_guess {
+        let written = own.time.and_then(|own| i64::try_from(own).ok());
+        if let Some(written) = written.filter(|_| self.is_guess) {
             // (The first time that is told says when all was that came before it.)
-            let since = self.since;
-            for own in others.iter().chain([&*anchor]) {
-                if let Some(written) = own.time.and_then(|own| i64::try_from(own).ok()) {
-                    let by = clock.first(written).saturating_sub(self.expected());
-                    self.shift(by, clock);
-                    break;
-                }
-                self.since = self.since.saturating_add(own.fields.into());
-            }
-            self.since = since;
+            self.shift(clock.first(written).saturating_sub(self.expected()), clock);
         }
-        for own in others.iter_mut().chain([&mut *anchor]) {
-            let expected = self.expected();
-            if self.rate != own.rate {
-                (self.known, self.since, self.rate) = (Some(expected), 0, own.rate);
-            }
-            if let Some(written) = own.time.and_then(|own| i64::try_from(own).ok()) {
-                let time = clock.time(0, written, expected);
-                let is_on = self.last.is_none_or(|last| time > last)
-                    && time.saturating_sub(expected) <= FAR;
-                if !is_on {
-                    clock.set(written, expected);
-                }
-                let time = if is_on { time } else { expected };
-                (self.known, self.since, clock.about) = (Some(time), 0, Some(time));
-            }
-            let least = self.last.map_or(i64::MIN, |last| last.saturating_add(1));
-            own.own.shown = self.expected().max(least);
-            self.last = Some(own.own.shown);
-            if clock.begins.is_none() {
-                (clock.begins, clock.is_guess) = (self.last, self.is_guess);
-            }
-            self.since = self.since.saturating_add(own.fields.into());
+        let expected = self.expected();
+        if self.rate != own.rate {
+            (self.known, self.since, self.rate) = (Some(expected), 0, own.rate);
         }
-        let first = number(self.all.len());
-        reserve(&mut self.anchors, room)?;
-        self.anchors.push(first);
-        for own in &group {
+        if let Some(written) = written {
+            let time = clock.time(0, written, expected);
+            self.spread(time, expected);
+            let is_on =
+                self.last.is_none_or(|last| time > last) && time.saturating_sub(expected) <= FAR;
+            if !is_on {
+                clock.set(written, expected);
+            }
+            let time = if is_on { time } else { expected };
+            (self.known, self.since, clock.about) = (Some(time), 0, Some(time));
+            self.untold = 0;
+        }
+        let least = self.last.map_or(i64::MIN, |last| last.saturating_add(1));
+        let shown = self.expected().max(least);
+        self.last = Some(shown);
+        if clock.begins.is_none() {
+            (clock.begins, clock.is_guess) = (self.last, self.is_guess);
+        }
+        self.since = self.since.saturating_add(own.fields.into());
+        self.untold = self.untold.saturating_add(1);
+        if let Some(own) = self.group.get_mut(which) {
+            (own.own.shown, own.is_timed) = (shown, true);
+        }
+        reserve(&mut self.order, room)?;
+        self.order.push(number(self.all.len().saturating_add(which)));
+        Ok(())
+    }
+
+    /// Moves the first pictures of the group to the others, whose times are known: up to one that has none.
+    fn settle(&mut self, room: &mut usize) -> Result<(), Error> {
+        let mut count = 0usize;
+        for own in self.group.iter().take_while(|own| own.is_timed) {
             if own.own.begins {
                 reserve(&mut self.keys, room)?;
                 self.keys.push(number(self.all.len()));
             }
             reserve(&mut self.all, room)?;
             self.all.push(own.own);
+            count = count.saturating_add(1);
         }
-        // (Kept, as the next needs as much room.)
-        group.clear();
-        self.group = group;
+        self.group.retain(|_| {
+            let is_left = count == 0;
+            count = count.saturating_sub(1);
+            is_left
+        });
+        let is_here = |own: &&u32| place(**own) < self.all.len();
+        while self.order.get(self.ready).as_ref().is_some_and(is_here) {
+            self.ready = self.ready.saturating_add(1);
+        }
         Ok(())
+    }
+
+    /// Gives the pictures of the last group their times: first those that follow, and then the one they are made of. Where numbers tell
+    /// the order, all of them by those.
+    fn close_group(&mut self, clock: &mut Clock, room: &mut usize) -> Result<(), Error> {
+        while self.show_least(clock, room)? {}
+        for which in (1..self.group.len()).chain([0]) {
+            if self.group.get(which).is_some_and(|own| !own.is_timed) {
+                self.show(which, clock, room)?;
+            }
+        }
+        self.settle(room)
+    }
+
+    /// Shows the one with the least number of those that wait. Returns whether there was one.
+    fn show_least(&mut self, clock: &mut Clock, room: &mut usize) -> Result<bool, Error> {
+        let waiting = (0..usize::MAX).zip(&self.group).filter_map(|(which, own)| match own.turn {
+            Turn::Told { turn, .. } if !own.is_timed => Some((turn, which)),
+            Turn::Told { .. } | Turn::Anchor | Turn::Within => None,
+        });
+        let Some((_, which)) = waiting.min() else { return Ok(false) };
+        self.show(which, clock, room)?;
+        Ok(true)
     }
 
     /// One more picture.
     fn found(&mut self, own: Found, clock: &mut Clock, room: &mut usize) -> Result<(), Error> {
-        self.landing = match self.landing {
-            Landing::Key if own.own.begins && own.time.is_some() => Landing::Next,
-            Landing::Next if own.is_anchor => Landing::Done,
-            Landing::Done => Landing::Done,
-            Landing::Key | Landing::Next => return Ok(()),
+        let is_key = own.own.begins && own.time.is_some();
+        self.landing = match (self.landing, own.turn) {
+            (Landing::Key, Turn::Told { turn, .. }) if is_key => Landing::From(turn),
+            (Landing::Key, Turn::Anchor | Turn::Within) if is_key => Landing::Next,
+            (Landing::Next, Turn::Anchor) | (Landing::Done, _) => Landing::Done,
+            (Landing::From(first), Turn::Told { turn, .. }) if turn > first => self.landing,
+            (Landing::Key | Landing::Next | Landing::From(_), _) => return Ok(()),
         };
-        if own.is_anchor || self.group.is_empty() || self.group.len() >= GROUP {
+        let is_group = matches!(own.turn, Turn::Anchor) || self.group.is_empty();
+        if is_group && !matches!(own.turn, Turn::Told { .. }) || self.group.len() >= GROUP {
             self.close_group(clock, room)?;
         }
         self.group.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
         self.group.push(own);
+        if let Turn::Told { late, .. } = own.turn {
+            let mut waiting = 0usize;
+            for own in &self.group {
+                waiting = waiting.saturating_add(usize::from(!own.is_timed));
+            }
+            for _ in late..waiting {
+                self.show_least(clock, room)?;
+            }
+            self.settle(room)?;
+        }
         Ok(())
     }
 
@@ -303,13 +491,6 @@ impl Line {
     }
 
     fn at(&self, time: i64, is_whole: bool) -> Shown {
-        let later = |own: &u32| {
-            let own = place(*own);
-            // (The first that is shown of a group: the one after its anchor, if that is not the next one.)
-            let next = own.saturating_add(1);
-            let first = if self.anchors.binary_search(&number(next)).is_ok() { own } else { next };
-            self.all.get(first).or(self.all.get(own)).is_some_and(|own| own.shown <= time)
-        };
         if self.scan.is_none() {
             let later = self.all.partition_point(|own| own.shown <= time);
             if later == self.all.len() && !is_whole {
@@ -317,43 +498,28 @@ impl Line {
             }
             return later.checked_sub(1).map_or(Shown::Nothing, Shown::Sample);
         }
-        let groups = self.anchors.partition_point(later);
-        let Some(anchor) = groups.checked_sub(1).and_then(|own| self.anchors.get(own)) else {
-            return if is_whole || !self.all.is_empty() { Shown::Nothing } else { Shown::NotYet };
-        };
-        let anchor = place(*anchor);
-        if self.all.get(anchor).is_some_and(|own| own.shown <= time) {
-            let is_last = groups == self.anchors.len() && !is_whole;
-            return if is_last { Shown::NotYet } else { Shown::Sample(anchor) };
+        let order = self.order.get(..self.ready).unwrap_or_default();
+        let shown = |own: &u32| self.all.get(place(*own)).is_some_and(|own| own.shown <= time);
+        let later = order.partition_point(shown);
+        match later.checked_sub(1).and_then(|own| order.get(own)) {
+            None if is_whole || !order.is_empty() => Shown::Nothing,
+            Some(own) if is_whole || later < order.len() => Shown::Sample(place(*own)),
+            None | Some(_) => Shown::NotYet,
         }
-        let end = self.anchors.get(groups).map_or(self.all.len(), |own| place(*own));
-        let from = anchor.saturating_add(1);
-        let others = self.all.get(from..end).unwrap_or_default();
-        let count = others.partition_point(|own| own.shown <= time);
-        Shown::Sample(anchor.saturating_add(count))
     }
 
     /// Until when a sample is shown.
     fn until(&self, which: usize) -> Option<i64> {
         let own = self.all.get(which)?.shown;
-        let next = which.checked_add(1)?;
         if self.scan.is_none() {
             let later = self.all.partition_point(|other| other.shown <= own);
             return self.all.get(later).map(|own| own.shown);
         }
-        let shown = |own: usize| self.all.get(own).map(|own| own.shown);
-        let group = self.anchors.partition_point(|own| place(*own) <= which).checked_sub(1)?;
-        let anchor = place(*self.anchors.get(group)?);
-        let after = self.anchors.get(group.saturating_add(1)).map(|own| place(*own));
-        let is_end = |own: usize| own == after.unwrap_or(self.all.len());
-        if which != anchor {
-            return if is_end(next) { shown(anchor) } else { shown(next) };
-        }
-        // Of an anchor: the first of the next group.
-        let after = after?;
-        let first = after.saturating_add(1);
-        let is_alone = self.anchors.binary_search(&number(first)).is_ok();
-        if is_alone { shown(after) } else { shown(first).or(shown(after)) }
+        let order = self.order.get(..self.ready)?;
+        let shown =
+            |other: &u32| self.all.get(place(*other)).is_some_and(|other| other.shown <= own);
+        let next = order.get(order.partition_point(shown))?;
+        self.all.get(place(*next)).map(|own| own.shown)
     }
 }
 
@@ -369,6 +535,7 @@ impl Taker for Packed {
                 (0x80, _) if own.is_disc => *b"lpcm",
                 // (The last is what some American broadcasts have.)
                 (1 | 2 | 0x80, _) => *b"mpgv",
+                (0x1B, _) => *b"avc3",
                 (3 | 4, _) => *b"mpga",
                 (0x0F, _) => *b"adts",
                 (0x11, _) => *b"latm",
@@ -376,22 +543,22 @@ impl Taker for Packed {
                 (0x87, _) => *b"ec-3",
                 (6, Some(sound)) => sound,
                 (kind, _) => {
-                    // (MPEG-4, H.264, HEVC, VC-1: pictures all the same.)
-                    let is_picture = matches!(kind, 0x10 | 0x1B | 0x24 | 0xEA);
+                    // (MPEG-4, HEVC, VC-1: pictures all the same.)
+                    let is_picture = matches!(kind, 0x10 | 0x24 | 0xEA);
                     if is_picture {
                         self.skip(stream);
                     }
                     return false;
                 }
             },
-            (_, 0xE0..=0xEF, _) => *b"mpgv",
+            (_, 0xE0..=0xEF, _) => PICTURES,
             (_, 0xC0..=0xDF, _) => *b"mpga",
             (_, 0xBD, 0x80..=0x87) => *b"ac-3",
             (_, 0xBD, 0x88..=0x8F) => *b"dtsc",
             (_, 0xBD, 0xA0..=0xA7) => *b"lpcm",
             _ => return false,
         };
-        let is_picture = codec == *b"mpgv";
+        let is_picture = matches!(&codec, b"mpgv" | b"avc3") || codec == PICTURES;
         let program = kind.map_or(0, |own| own.program);
         let clock = self.clocks.iter().position(|own| own.program == program);
         let clock = clock.unwrap_or(self.clocks.len());
@@ -408,7 +575,7 @@ impl Taker for Packed {
         if let Some(own) = self.clocks.get_mut(clock) {
             own.has_pictures |= is_picture;
         }
-        let scan = is_picture.then(Scan::default);
+        let scan = is_picture.then(|| Seeker::new(codec));
         let language = kind.and_then(|own| own.language);
         self.lines.push(Line { stream, clock, codec, language, scan, ..Line::default() });
         true
@@ -449,9 +616,11 @@ impl Taker for Packed {
                 line.sequence.get_or_insert(sequence);
                 line.found(own, clock, &mut self.room)
             };
-            let read = scan.bytes(own, &mut found);
+            let read = scan.read(Some(own), &mut found);
+            let more = scan.more();
             line.scan = Some(scan);
             read?;
+            self.room = self.room.checked_sub(more).ok_or(Error::TooLarge)?;
             if !line.is_found && !line.all.is_empty() {
                 self.find()?;
             }
@@ -490,17 +659,18 @@ impl Packed {
         let mut lines = Vec::new();
         lines.try_reserve(self.lines.len()).map_err(none)?;
         for own in &self.lines {
-            let scan = if is_first { Scan::default() } else { Scan::within(own.sequence) };
+            let scan = own.scan.as_ref().map(|scan| scan.again(own.sequence, is_first));
             let landing = if is_first { Landing::Done } else { Landing::Key };
             lines.push(Line {
                 stream: own.stream,
                 clock: own.clock,
                 codec: own.codec,
                 language: own.language,
-                scan: own.scan.is_some().then_some(scan),
+                scan: scan.transpose()?,
                 landing,
                 sequence: own.sequence,
                 is_found: own.is_found,
+                pace: own.pace.filter(|_| !is_first),
                 ..Line::default()
             });
         }
@@ -611,7 +781,7 @@ impl Packed {
         for line in &mut self.lines {
             let Some(clock) = self.clocks.get_mut(line.clock) else { continue };
             if let Some(mut scan) = line.scan.take() {
-                let read = scan.end(&mut |own, sequence| {
+                let read = scan.read(None, &mut |own, sequence| {
                     line.sequence.get_or_insert(sequence);
                     line.found(own, clock, &mut self.room)
                 });
@@ -649,6 +819,7 @@ impl Packed {
                     continue;
                 }
                 let codec = match line.sequence {
+                    _ if matches!(line.scan, Some(Seeker { mpeg: None, .. })) => *b"avc3",
                     Some(own) if own.is_two => *b"mpg2",
                     Some(_) => *b"mpg1",
                     None => line.codec,

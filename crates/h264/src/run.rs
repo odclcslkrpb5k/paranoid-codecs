@@ -2,9 +2,7 @@
 
 use crate::bits::{Bits, Units, plain};
 use crate::frame::{Frame, Planes, Sample, Shape};
-use crate::header::{
-    FIRST_SLICE, Field, Kind, Lines, MESSAGE, PARAMETERS, PART, SEQUENCE, SLICE, Slice,
-};
+use crate::header::{FIRST_SLICE, Kind, Lines, MESSAGE, PARAMETERS, PART, SEQUENCE, SLICE, Slice};
 use crate::order::{Buffer, Held, List, Now, Placed};
 use crate::parallel;
 use crate::picture::{Head, Meant, Others, Past, Spare, Stored, Told, Tools, Whole, made, told};
@@ -13,7 +11,6 @@ use crate::slice::Read;
 use crate::split;
 use crate::{BLOCK_WORK, BYTE_WORK, Error, Info, Layer, Limits, Picture, Samples, spend};
 use paranoid_reel::{Film, Plan, Reel, Worth};
-use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -22,7 +19,7 @@ const FRAMES: usize = 1 << 20;
 /// The most times that parameters may change.
 const CHANGES: usize = 1 << 12;
 /// The most bytes that the header of a slice has: 64 weights of 13 bytes at the most, 66 orders and 64 changes of 8 or less.
-const HEADER: usize = 2048;
+pub(crate) const HEADER: usize = 2048;
 
 /// The work of a slice's header: its two lists are laid out from up to 32 fields, each looked for among 16.
 const SLICE_WORK: u64 = 3000;
@@ -30,9 +27,9 @@ const SLICE_WORK: u64 = 3000;
 const RECOVERY: usize = 6;
 
 /// Units that come before those of a picture (Table 7-1): what tells where one begins, and some that say more.
-const DELIMITER: u8 = 9;
-const PREFIX: u8 = 14;
-const LAST_HEADER: u8 = 18;
+pub(crate) const DELIMITER: u8 = 9;
+pub(crate) const PREFIX: u8 = 14;
+pub(crate) const LAST_HEADER: u8 = 18;
 
 /// What is said of a sample.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -101,6 +98,8 @@ pub struct Run {
     told: Vec<Vec<u8>>,
     table: Table<256>,
     is_changed: bool,
+    /// Which of all tables is as this one, once a slice went by it.
+    now: usize,
     buffer: Buffer,
     epoch: u32,
     /// From this turn on all is sound, as far as is known.
@@ -128,7 +127,7 @@ struct Open {
     lacks: bool,
 }
 
-fn turn((epoch, order): (u32, i32)) -> i64 {
+pub(crate) fn turn((epoch, order): (u32, i32)) -> i64 {
     i64::from(epoch).wrapping_shl(32).saturating_add(order.into())
 }
 
@@ -143,6 +142,7 @@ impl Run {
             told: Vec::new(),
             table: [None; 256],
             is_changed: true,
+            now: 0,
             buffer: Buffer::default(),
             epoch: 0,
             sure: None,
@@ -348,7 +348,7 @@ impl Run {
         Ok(last)
     }
 
-    fn slice(&mut self, own: (u8, &[u8], bool)) -> Result<(Slice, usize, usize), Error> {
+    pub(crate) fn slice(&mut self, own: (u8, &[u8], bool)) -> Result<(Slice, usize, usize), Error> {
         let missing = Error::Corrupt("a slice whose parameters are not there");
         let whose = Slice::whose(own.1)?;
         let at = self.table.get(usize::from(whose)).copied().flatten().ok_or(missing)?;
@@ -356,14 +356,46 @@ impl Run {
         let of = self.known.sequences.get(*sequence).ok_or(missing)?;
         let slice = Slice::read(own, of, parameters)?;
         if std::mem::replace(&mut self.is_changed, false) {
-            self.known.tables.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
-            self.known.tables.push(self.table);
+            // (Some films tell the same few by turns, before every picture.)
+            let mut known = (0..usize::MAX).zip(&self.known.tables).rev().take(64);
+            self.now = if let Some((at, _)) = known.find(|(_, own)| **own == self.table) {
+                at
+            } else {
+                let at = self.known.tables.len();
+                if at >= CHANGES {
+                    // (It is asked for again with the next slice.)
+                    self.is_changed = true;
+                    return Err(Error::Unsupported("so many changes"));
+                }
+                self.known.tables.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+                self.known.tables.push(self.table);
+                at
+            };
         }
-        Ok((slice, self.known.tables.len().saturating_sub(1), *sequence))
+        Ok((slice, self.now, *sequence))
+    }
+
+    /// The sequence with this number of all there are.
+    pub(crate) fn sequence_at(&self, number: usize) -> Option<&Sequence> {
+        self.known.sequences.get(number)
+    }
+
+    /// About how many bytes all parameters take that were told.
+    pub(crate) fn held_told(&self) -> usize {
+        let sequences = self.known.sequences.len().saturating_mul(size_of::<Sequence>());
+        let parameters =
+            self.known.parameters.len().saturating_mul(size_of::<(Parameters, usize)>());
+        let tables = self.known.tables.len().saturating_mul(size_of_val(&self.table));
+        sequences.saturating_add(parameters).saturating_add(tables)
+    }
+
+    /// The parameters of pictures that hold now, as they were told.
+    pub(crate) fn told(&self) -> &[Vec<u8>] {
+        &self.told
     }
 
     /// A sequence is told.
-    fn learn(&mut self, data: &[u8]) -> Result<(), Error> {
+    pub(crate) fn learn(&mut self, data: &[u8]) -> Result<(), Error> {
         let own = Sequence::read(data)?;
         let slot = usize::from(own.id);
         let before = self.sequences.get(slot).copied().flatten();
@@ -393,7 +425,7 @@ impl Run {
     }
 
     /// The parameters of pictures are told.
-    fn learn_more(&mut self, data: &[u8]) -> Result<(), Error> {
+    pub(crate) fn learn_more(&mut self, data: &[u8]) -> Result<(), Error> {
         let (id, _) = Parameters::whose(data)?;
         let is_same = |own: &Vec<u8>| Parameters::whose(own).is_ok_and(|own| own.0 == id);
         let mut own = Vec::new();
@@ -557,7 +589,7 @@ impl Run {
 }
 
 /// After how many pictures all is sound that is shown, if the film is entered here: of the message that says so (§D.1.8, §D.2.8).
-fn recovery(data: &[u8]) -> Option<u32> {
+pub(crate) fn recovery(data: &[u8]) -> Option<u32> {
     let mut rest = data;
     // (A number is as many bytes of 255 as there are, and the one after them.)
     let number = |rest: &mut &[u8]| -> Option<usize> {
@@ -978,7 +1010,7 @@ fn size(own: &Sequence) -> (u32, u32) {
     (part(own.across, left, right), part(own.down, top, bottom))
 }
 
-fn info(own: &Sequence) -> Info {
+pub(crate) fn info(own: &Sequence) -> Info {
     let (width, height) = size(own);
     Info {
         width,
@@ -1042,61 +1074,4 @@ impl Area {
         }
         Ok(all)
     }
-}
-
-/// Where the samples of a stream begin and end that has start codes, and no container that says so: each is a frame, or the two
-/// fields of one, with what is said before it (§7.4.1.2.3).
-///
-/// # Errors
-/// [`Error::OutOfMemory`]. What is damaged is of the picture before it.
-pub fn cut(data: &[u8]) -> Result<Vec<Range<usize>>, Error> {
-    let mut run = Run::new(Limits::default());
-    let mut all: Vec<Range<usize>> = Vec::new();
-    let mut plains = Vec::new();
-    let mut last: Option<Slice> = None;
-    // (A field whose other one may come.)
-    let mut first: Option<Field> = None;
-    let mut from = 0;
-    // (Where what is said before the next picture begins, if something was.)
-    let mut said = None;
-    for unit in (Units { data, at: 0, long: 0 }) {
-        let Some((&head, body)) = unit.data.split_first() else { continue };
-        let begins = unit.at.saturating_sub(3);
-        let kind = head & 31;
-        let few = body.get(..HEADER).unwrap_or(body);
-        match kind {
-            SEQUENCE | PARAMETERS => {
-                plain(body, &mut plains)?;
-                let _damaged =
-                    if kind == SEQUENCE { run.learn(&plains) } else { run.learn_more(&plains) };
-                said = said.or(Some(begins));
-            }
-            MESSAGE | DELIMITER | PREFIX..=LAST_HEADER => said = said.or(Some(begins)),
-            SLICE | PART | FIRST_SLICE => {
-                plain(few, &mut plains)?;
-                let own = (head, &plains[..], few.len() < body.len());
-                let Ok((slice, ..)) = run.slice(own) else { continue };
-                if slice.is_spare {
-                    continue;
-                }
-                let is_other = last.is_none_or(|last| slice.is_other(&last));
-                let field = slice.field(false);
-                let is_second = is_other && first.take().is_some_and(|own| field.completes(own));
-                if is_other && !is_second {
-                    first = Some(field);
-                }
-                if is_other && !is_second && last.is_some() {
-                    let to = said.unwrap_or(begins);
-                    all.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
-                    all.push(from..to);
-                    from = to;
-                }
-                (last, said) = (Some(slice), None);
-            }
-            _ => {}
-        }
-    }
-    all.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
-    all.push(from..data.len());
-    Ok(all)
 }

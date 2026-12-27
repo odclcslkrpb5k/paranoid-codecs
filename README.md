@@ -23,8 +23,8 @@ Each crate's folder has a README describing the crate and justifying the decisio
   change), with bounded output and partial results kept (from Mainsheet, generalised).
 - **[`paranoid-brotli`](crates/brotli/README.md)**: Brotli (RFC 7932), with bounded output, metered work and partial
   results kept; compared with `google/brotli` (from Mainsheet).
-- **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (IVF, MPEG streams, MP4
-  and MOV). It asks for the bytes it wants and reads nothing itself, and can be asked before it is done.
+- **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (IVF, MPEG streams, H.264 too,
+  MP4 and MOV). It asks for the bytes it wants and reads nothing itself, and can be asked before it is done.
 - **[`paranoid-ac3`](crates/ac3/README.md)**: Dolby Digital sound, AC-3 and Enhanced AC-3, of all channels: bytes in any pieces, frames of
   samples out.
 - **[`paranoid-mpa`](crates/mpa/README.md)**: MPEG sound of layers I and II (MP2), the same way.

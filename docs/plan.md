@@ -238,7 +238,8 @@ compared by hand: they come without a licence to pass them on, and are not in th
 them, is `paranoid-reel`, for the codecs of films to come. Decisions: crates/mpeg2/README.md, crates/reel/README.md.
 
 Where such films lie in program and transport streams is found by `paranoid-film` (4.1w), which had MP4 and IVF. Such files have no index,
-so it reads all of the file once. Decisions: crates/film/README.md.
+so it reads all of the file once. H.264 in them, and alone, came the day after (2026-12-27): the codec itself tells where its pictures
+begin. Decisions: crates/film/README.md.
 
 ### 4.1y paranoid-h264 (2026-12-27)
 

@@ -180,6 +180,9 @@ dependencies = [
 [[package]]
 name = "paranoid-film"
 version = "0.1.0"
+dependencies = [
+ "paranoid-h264",
+]
 
 [[package]]
 name = "paranoid-font"

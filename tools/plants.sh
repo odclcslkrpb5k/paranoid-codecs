@@ -398,7 +398,7 @@ plant_h264_sums_go_round() {
 }
 plant_h264_fields_cut_apart() {
   # The two fields of a frame are cut into two samples.
-  sed -i 's/^                if is_other \&\& !is_second \&\& last\.is_some() {$/                if is_other \&\& last.is_some() {/' crates/h264/src/run.rs
+  sed -i 's/self\.open\.as_mut()\.filter(|_| placed\.other\.is_some()) {$/self.open.as_mut().filter(|own| own.is_pair) {/' crates/h264/src/heads.rs
 }
 plant_h264_damage_not_handed_on() {
   # What is made of a damaged picture is said to be whole.
@@ -485,7 +485,7 @@ plant_film_gap_searched() {
 }
 plant_film_times_that_jump() {
   # A clock that begins anew ahead of the last is believed, and the film stands still for hours.
-  sed -i 's/ <= FAR;$/ <= FAR.saturating_mul(1 << 20);/' crates/film/src/packed.rs
+  sed -i 's/ <= FAR;$/ <= ROUND;/' crates/film/src/packed.rs
 }
 plant_film_late_time_unheard() {
   # Pictures before the first time are counted from 0, and there they stay.
@@ -494,6 +494,33 @@ plant_film_late_time_unheard() {
 plant_film_list_too_late() {
   # What comes before the list of streams is lost.
   sed -i 's/^                self\.at = first;$/                self.at = self.at.max(first);/' crates/film/src/packets.rs
+}
+plant_film_order_by_kind_alone() {
+  # Of H.264, no picture is waited for that is shown before one that was stored earlier.
+  sed -i 's/^            for _ in late\.\.waiting {$/            for _ in late.wrapping_div(64)..waiting {/' crates/film/src/packed.rs
+}
+plant_film_led_by_what_is_missing() {
+  # From a place on, also pictures are given that are made of one before it.
+  sed -i 's/ if turn > first => self\.landing,$/ if turn != first => self.landing,/' crates/film/src/packed.rs
+}
+plant_film_begin_too_late() {
+  # Where to begin is only the last place before a sample, also if it is made of what comes before that.
+  sed -i 's/^        let is_led = shown(number) < shown(begin);$/        let is_led = shown(number).is_none();/' crates/film/src/lib.rs
+}
+plant_film_codec_by_the_pieces() {
+  # Which codec a stream is of depends on how much of it is read at once.
+  sed -i 's/self\.mpeg\.is_some() \&\& self\.coded\.is_some())$/self.mpeg.is_some() \&\& self.coded.is_none())/' crates/film/src/packed.rs
+}
+plant_film_rate_believed() {
+  # Pictures without a time stay where a wrong rate has put them.
+  sed -i 's/filter(|_| self\.untold > 1) else/filter(|_| self.untold > 1 << 30) else/' crates/film/src/packed.rs
+}
+plant_film_parameters_uncounted() {
+  sed -i 's/^            let more = scan\.more();$/            let more = scan.more().wrapping_shr(30);/' crates/film/src/packed.rs
+}
+plant_h264_never_entered_untold() {
+  # A film that says nowhere but at its beginning that it can be entered cannot be.
+  sed -i 's/ || own\.is_own \&\& self\.untold > UNTOLD,$/ || own.is_own \&\& self.untold > UNTOLD << 20,/' crates/h264/src/heads.rs
 }
 plant_film_packed_index_unbounded() {
   sed -i 's/^        \*room = room\.checked_sub(bytes)\.ok_or(Error::TooLarge)?;$/        *room = room.saturating_sub(bytes);/' crates/film/src/packed.rs

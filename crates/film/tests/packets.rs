@@ -136,7 +136,7 @@ fn sent(pieces: &[Piece], step: usize) -> Vec<u8> {
         list.extend([0x0A, 4, b'd', b'e', b'u', 0]);
     }
     // (And one that is none of those known.)
-    list.extend([0x1B, 0xE7, 0x77, 0xF0, 0]);
+    list.extend([0xEA, 0xE7, 0x77, 0xF0, 0]);
     let list = table(&list);
     let first = packet(0x20, true, &list, &mut raw);
     packet(0x20, false, &list[first..], &mut raw);
@@ -295,9 +295,12 @@ fn pictures_are_found_wherever_they_are_cut() {
                 assert_eq!(told.until, until, "{name} {size} {at}");
                 let begins = KINDS.chars().nth(at).unwrap().eq_ignore_ascii_case(&'i');
                 assert_eq!(told.begins, Some(begins));
-                let key = KINDS.char_indices().rfind(|own| own.0 <= at && "Ii".contains(own.1));
-                let key = key.map(|own| own.0);
-                assert_eq!(film.begin(0, at), key);
+                let last =
+                    |to: usize| KINDS.as_bytes()[..to].iter().rposition(|own| b"Ii".contains(own));
+                // (What follows it but is shown before it is made of others.)
+                let key = last(at + 1).unwrap();
+                let key = if turns[at] < turns[key] { last(key).unwrap_or(key) } else { key };
+                assert_eq!(film.begin(0, at), Some(key));
                 for time in [told.shown, told.shown + FRAME - 1] {
                     assert_eq!(film.at(0, time), Shown::Sample(at), "{name} {size} {time}");
                 }
@@ -644,6 +647,138 @@ fn what_has_no_times_has_no_way() {
     assert!(read(&data, 0).0.near(0, 0).is_none());
 }
 
+/// A film of H.264, written by `FFmpeg` with these words.
+fn film_of_h264(name: &str, how: &str) -> Vec<u8> {
+    let path = format!("{}/film-{}-{name}", env!("CARGO_TARGET_TMPDIR"), std::process::id());
+    let from = "-v error -y -f lavfi -i testsrc2=s=352x288:r=25:d=40 -c:v libx264 -b:v 600k";
+    let all: Vec<_> = from.split(' ').chain(how.split(' ')).chain([path.as_str()]).collect();
+    assert!(Command::new("ffmpeg").args(all).status().unwrap().success(), "{name}");
+    let data = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    data
+}
+
+/// The same of H.264: whatever of its pictures are shown before those they were stored before. What is found is what the whole
+/// index has, without what is made of a picture before the place.
+#[test]
+fn any_time_of_h264_is_found_without_an_index() {
+    let usual = "-bf 5 -x264-params keyint=24:scenecut=0:b-adapt=0:b-pyramid=normal:open-gop=";
+    for (name, how) in [
+        ("open.ts", format!("{usual}1 -f mpegts")),
+        ("closed.m2ts", format!("{usual}0 -f mpegts -mpegts_m2ts_mode 1")),
+        ("fields.vob", format!("-flags +ildct+ilme {usual}1 -f vob")),
+    ] {
+        let data = film_of_h264(name, &how);
+        let whole = read(&data, 1 << 20).0;
+        let whole = whole.film();
+        assert_eq!((whole.count(0), whole.tracks()[0].codec), (1000, *b"avc3"), "{name}");
+        let limits = Limits { range: 1 << 16, ..Limits::default() };
+        let mut first = Reader::new(data.len() as u64, limits);
+        while first.near(0, 0).is_none() {
+            let own = first.wants().unwrap();
+            first.give(&data[own.start as usize..own.end as usize]).unwrap();
+        }
+        for turn in (0..1000).step_by(37).chain([1, 2, 24, 25, 998, 999]) {
+            let time = turn * FRAME + 5;
+            let mut near = first.near(0, time).unwrap();
+            let (Shown::Sample(ours), bytes, _) = find(&mut near, &data, 0, time) else {
+                panic!("{name}, {turn}")
+            };
+            let Shown::Sample(theirs) = whole.at(0, time) else { panic!("{name}, {turn}") };
+            let film = near.film();
+            assert_eq!(film.tracks(), whole.tracks());
+            // (None is there that is shown before the first: it may be made of one that is not.)
+            let first = film.sample(0, 0).unwrap();
+            let is_led = |at| film.sample(0, at).unwrap().shown < first.shown;
+            assert!(first.begins == Some(true) && !(0..film.count(0)).any(is_led), "{name} {turn}");
+            let (one, two) = (film.sample(0, ours).unwrap(), whole.sample(0, theirs).unwrap());
+            assert_eq!(
+                (one.at, one.size, one.shown),
+                (two.at, two.size, two.shown),
+                "{name} {turn}"
+            );
+            assert_eq!(sample(film, &data, 0, ours), sample(whole, &data, 0, theirs));
+            assert!(
+                film.begin(0, ours).is_some_and(|own| film.sample(0, own).unwrap().shown <= time)
+            );
+            assert!(bytes < data.len() as u64 / 2, "{name}, {turn}: {bytes} of {}", data.len());
+        }
+    }
+}
+
+/// A stream that seldom says where it can be entered: from some seconds on, it can with each picture that is made of itself alone.
+#[test]
+fn pictures_of_themselves_are_enough_where_nothing_else_is_told() {
+    let how = "-bf 2 -x264-params keyint=25:scenecut=0:open-gop=1 -f h264";
+    let data = film_of_h264("seldom.h264", how);
+    let keys = |data: &[u8]| -> Vec<usize> {
+        let reader = read(data, 1 << 20).0;
+        let film = reader.film();
+        assert_eq!(film.count(0), 1000);
+        (0..1000).filter(|at| film.sample(0, *at).unwrap().begins == Some(true)).collect()
+    };
+    let told = keys(&data);
+    assert!(told.len() >= 40, "{told:?}");
+    // All that is told before pictures is taken out, but for the first.
+    let mut begins: Vec<_> = data.windows(3).enumerate().collect();
+    begins.retain(|own| own.1 == [0, 0, 1]);
+    let mut begins: Vec<_> = begins.into_iter().map(|own| own.0).collect();
+    begins.push(data.len());
+    let mut few = Vec::new();
+    for (at, own) in begins.windows(2).enumerate() {
+        if at < 4 || matches!(data[own[0] + 3] & 31, 1 | 5) {
+            few.extend(&data[own[0]..own[1]]);
+        }
+    }
+    let late: Vec<_> = told.iter().copied().filter(|own| *own == 0 || *own > 300).collect();
+    assert_eq!(keys(&few), late);
+}
+
+/// Pictures that follow each other in another time than the stream says: those without a time of their own are put between the others.
+#[test]
+fn a_rate_that_is_wrong_is_put_right_by_times() {
+    let samples = pictures(&"IPPPP".repeat(12));
+    for step in [900, 1800, 5000] {
+        let time = |at: usize| at.is_multiple_of(5).then(|| FROM + at as u64 * step);
+        let times: Vec<_> = (0..samples.len()).map(time).collect();
+        for (name, data) in packed(&cut(&samples, &times, 2000)) {
+            let reader = read(&data, 0).0;
+            let film = reader.film();
+            for at in 0..samples.len() {
+                let shown = film.sample(0, at).unwrap().shown;
+                assert_eq!(shown, i64::try_from(at as u64 * step).unwrap(), "{name} {step} {at}");
+            }
+        }
+    }
+}
+
+/// Parameters that change with every picture are kept, and that is counted.
+#[test]
+fn parameters_are_within_the_limit() {
+    let data = film_of_h264("alone.h264", "-g 5 -f h264");
+    let limits = Limits { index: 60_000, ..Limits::default() };
+    let begins = data.windows(4).position(|own| own == [0, 0, 1, 0x67]).unwrap();
+    let long = data[begins + 3..].windows(3).position(|own| own == [0, 0, 1]).unwrap();
+    let mut many = Vec::new();
+    for at in 0..1000usize {
+        // (Another level: which says nothing of how it is read.)
+        let mut own = data[begins..begins + 3 + long].to_vec();
+        own[6] = 10 + (at % 200) as u8;
+        many.extend(own);
+    }
+    many.extend(&data[begins..]);
+    let result = |limits| {
+        let mut reader = Reader::new(many.len() as u64, limits);
+        let mut result = Ok(());
+        while let Some(own) = reader.wants() {
+            result = reader.give(&many[own.start as usize..own.end as usize]);
+        }
+        result
+    };
+    assert_eq!(result(limits), Err(Error::TooLarge));
+    assert_eq!(result(Limits::default()), Ok(()));
+}
+
 /// What `ffprobe` tells of a file's first stream of a kind: a line for each, with its fields.
 fn probed(path: &str, which: &str, asked: &str) -> Vec<Vec<String>> {
     let more =
@@ -666,6 +801,15 @@ fn films_that_ffmpeg_writes() {
         ("d.mpg", "-c:v mpeg1video -bf 2 -c:a mp2 -f mpeg"),
         ("e.dat", "-c:v mpeg1video -bf 1 -c:a mp2 -f vcd -muxrate 1411200"),
         ("f.m2v", "-c:v mpeg2video -bf 2 -an -f mpeg2video"),
+        (
+            "g.ts",
+            "-c:v libx264 -bf 5 -x264-params keyint=20:scenecut=0:b-adapt=0:b-pyramid=normal:open-gop=1 -c:a mp2 -f mpegts",
+        ),
+        (
+            "h.vob",
+            "-c:v libx264 -bf 3 -flags +ildct+ilme -x264-params keyint=20:scenecut=0:slices=3 -c:a mp2 -f vob",
+        ),
+        ("i.h264", "-c:v libx264 -preset ultrafast -g 10 -an -f h264"),
     ] {
         let path = format!("{}/film-{}-{name}", env!("CARGO_TARGET_TMPDIR"), std::process::id());
         let from = "-v error -y -f lavfi -i testsrc2=s=352x288:r=25:d=3 -f lavfi -i sine=r=48000:d=3 -b:v 900k";
@@ -709,9 +853,27 @@ fn films_that_ffmpeg_writes() {
         assert!(Command::new("ffmpeg").args(more).status().unwrap().success());
         let theirs = std::fs::read(&out).unwrap();
         let ours: Vec<u8> = (0..75).flat_map(|at| sample(film, &data, 0, at)).collect();
+        // (Of zeros before all else two are kept, as no more are of the first header.)
+        let theirs = &theirs[usize::from(theirs.starts_with(&[0; 3]))
+            * usize::from(ours.starts_with(&[0, 0, 1]))..];
         assert!(ours == theirs, "{name}: {} and {}", ours.len(), theirs.len());
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_file(&out).unwrap();
+    }
+}
+
+/// Nor does the codec of a stream in which there is one of each kind: the one whose first picture ends sooner is right.
+#[test]
+fn what_a_stream_is_does_not_depend_on_how_it_is_read() {
+    let of_h264 = film_of_h264("both.h264", "-g 5 -bf 0 -frames:v 5 -f h264");
+    let of_mpeg = pictures("IPPP").concat();
+    for (one, other, codec) in [(&of_h264, &of_mpeg, *b"avc3"), (&of_mpeg, &of_h264, *b"mpg2")] {
+        let both = [one.clone(), other.clone()].concat();
+        let pieces: Vec<Piece> =
+            both.chunks(60_000).map(|own| (0xE0, Some(FROM), own.to_vec())).collect();
+        for range in [0, 5000, 1 << 20] {
+            assert_eq!(read(&disc(&pieces), range).0.film().tracks()[0].codec, codec, "{range}");
+        }
     }
 }
 

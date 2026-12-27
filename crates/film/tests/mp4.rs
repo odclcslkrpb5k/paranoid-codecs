@@ -246,7 +246,11 @@ fn compare(film: &Film, track: usize, from: &[One], places: &[u64], moved: i64) 
         let next = times.iter().filter(|time| **time > times[number]).min().copied();
         let next = next.or((one.long > 0).then(|| times[number] + i64::from(one.long)));
         assert_eq!(own.until, next, "sample {number}");
-        let begin = from[..=number].iter().rposition(|own| own.begins);
+        let last = |to: usize| from[..to].iter().rposition(|own| own.begins);
+        // (What follows one, but is shown before it, is made of others.)
+        let is_led = |own: &usize| times[number] < times[*own];
+        let begin =
+            last(number + 1).map(|own| Some(own).filter(is_led).and_then(last).unwrap_or(own));
         assert_eq!(film.begin(track, number), begin, "sample {number}");
     }
     let last = times.iter().max().copied().unwrap_or(0);

@@ -1,6 +1,7 @@
 //! Where the pictures of an MPEG-1 or MPEG-2 stream begin and end, and when each is shown (ITU-T H.262, §6).
 
 use crate::packets::Piece;
+use crate::tape::{Mark, Tape, clear};
 
 /// Start codes (H.262, Table 6-1): of a picture, of the last slice, of a sequence, of what is added to a header, and of a group.
 const PICTURE: u8 = 0x00;
@@ -14,9 +15,6 @@ const RATES: [(u32, u32); 8] =
     [(24000, 1001), (24, 1), (25, 1), (30000, 1001), (30, 1), (50, 1), (60000, 1001), (60, 1)];
 /// Half as many as there are units of time in a second, 90,000: a field is half of a picture.
 pub(crate) const HALF_SECOND: u64 = 45_000;
-/// How many of the last pieces are known: a start code that ends in one can begin three before it, if they have a byte each.
-const PIECES: usize = 5;
-
 /// What a sample is, as the index has it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Own {
@@ -30,12 +28,40 @@ pub(crate) struct Own {
     pub(crate) begins: bool,
 }
 
-/// A picture that was found, which is of the group of the one before it, or not.
+impl Own {
+    /// What begins there, and ends before `to` in the stream, and at `end` in the file.
+    pub(crate) fn new(mark: Mark, (to, end): (u64, u64), begins: bool) -> Self {
+        let small = |own: u64| u32::try_from(own).unwrap_or(u32::MAX);
+        let long = to.saturating_sub(mark.from);
+        Self {
+            at: mark.at,
+            left: small(mark.left.min(long)),
+            long: small(long),
+            span: small(end.saturating_sub(mark.at)),
+            shown: 0,
+            begins,
+        }
+    }
+}
+
+/// What tells when a picture is shown among the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// Other pictures are made of it: so it is shown after those that follow it and are not.
+    Anchor,
+    /// It is not such a one, and shown as it comes.
+    Within,
+    /// They are shown in the order of these numbers; so many can come before one, and be shown after it.
+    Told { turn: i64, late: usize },
+}
+
+/// A picture that was found.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Found {
     pub(crate) own: Own,
-    /// Other pictures are made of it: so it is shown after those that follow it and are not.
-    pub(crate) is_anchor: bool,
+    pub(crate) turn: Turn,
+    /// [`Own::shown`] is known.
+    pub(crate) is_timed: bool,
     /// When it is shown, as it says.
     pub(crate) time: Option<u64>,
     /// For how many fields' time, and how long two of them are: so many seconds, over so many.
@@ -52,22 +78,11 @@ pub(crate) struct Sequence {
     is_progressive: bool,
 }
 
-/// A piece of the stream: the place of its first byte in the stream and in the file, and its bytes.
-#[derive(Debug, Clone, Copy, Default)]
-struct Place {
-    from: u64,
-    at: u64,
-    size: u64,
-}
-
-/// Where something begins: in the stream, and in the file, with how many bytes there are from there on in one piece; and where
-/// in the file that ends which is before it.
-#[derive(Debug, Clone, Copy)]
-struct Mark {
-    from: u64,
-    at: u64,
-    left: u64,
-    before: u64,
+impl Sequence {
+    /// What a stream of H.264 says of itself.
+    pub(crate) fn coded(size: (u32, u32), rate: (u32, u32)) -> Self {
+        Self { size, rate, is_two: false, is_progressive: true }
+    }
 }
 
 /// The picture that is being read.
@@ -89,16 +104,13 @@ struct Open {
 /// Looks for pictures in the bytes of a stream.
 #[derive(Debug, Default)]
 pub(crate) struct Scan {
-    /// How many bytes of the stream were seen, and the last four of them.
-    seen: u64,
+    tape: Tape,
+    /// The last four bytes.
     last: u32,
     /// The start code after which bytes are wanted, and those that have come.
     code: u8,
     after: [u8; 8],
     count: usize,
-    pieces: [Place; PIECES],
-    /// The time of the last piece that has one, and where in the stream it begins; and of the one before.
-    times: [Option<(u64, u64)>; 2],
     sequence: Option<Sequence>,
     /// Where the headers begin of the picture that comes, if some have.
     mark: Option<Mark>,
@@ -119,13 +131,7 @@ impl Scan {
 
     /// The next bytes are those of a piece.
     pub(crate) fn piece(&mut self, own: Piece) {
-        let [_, others @ ..] = self.pieces;
-        let last = Place { from: self.seen, at: own.at, size: own.size };
-        let mut all = others.iter().copied().chain([last]);
-        self.pieces = std::array::from_fn(|_| all.next().unwrap_or_default());
-        if let Some(time) = own.time {
-            self.times = [self.times[1], Some((self.seen, time))];
-        }
+        self.tape.piece(own);
     }
 
     /// Reads bytes, and tells of each picture that ends in them.
@@ -143,13 +149,13 @@ impl Scan {
                     let (own, after) = rest.split_at_checked(skip).unwrap_or((rest, &[]));
                     let last = own.last_chunk().copied().unwrap_or([1; 4]);
                     self.last = u32::from_be_bytes(last);
-                    self.seen = self.seen.saturating_add(crate::distance(own, &[]));
+                    self.tape.seen = self.tape.seen.saturating_add(crate::distance(own, &[]));
                     rest = after;
                     continue;
                 }
             }
             rest = after;
-            self.seen = self.seen.saturating_add(1);
+            self.tape.seen = self.tape.seen.saturating_add(1);
             self.last = self.last.wrapping_shl(8) | u32::from(own);
             if self.last.wrapping_shr(8) == 1 {
                 self.header();
@@ -177,7 +183,7 @@ impl Scan {
         match code {
             SEQUENCE | GROUP | PICTURE => {
                 if self.mark.is_none() {
-                    self.mark = self.mark(self.seen.saturating_sub(4));
+                    self.mark = self.tape.mark(self.tape.seen.saturating_sub(4));
                 }
                 if code != PICTURE {
                     self.is_headed = true;
@@ -209,21 +215,6 @@ impl Scan {
         Ok(())
     }
 
-    /// Where the byte of the stream is with this number: one of the last few.
-    fn mark(&self, from: u64) -> Option<Mark> {
-        let mut before = None;
-        for own in &self.pieces {
-            let into = from.checked_sub(own.from)?;
-            if let Some(left) = own.size.checked_sub(into).filter(|left| *left > 0) {
-                let at = own.at.saturating_add(into);
-                let before = before.filter(|_| into == 0).unwrap_or(at);
-                return Some(Mark { from, at, left, before });
-            }
-            before = Some(own.at.saturating_add(own.size));
-        }
-        None
-    }
-
     /// Looks at what came after the last start code: all that is wanted of it, or fewer bytes, up to the next.
     fn header(&mut self) {
         let [first, own @ ..] = self.after;
@@ -243,13 +234,7 @@ impl Scan {
             }
             PICTURE if self.count >= 2 => {
                 let Some(mark) = self.mark else { return };
-                // (That of the last piece that began before it: and none is of use to a later one.)
-                let mut time = None;
-                for own in &mut self.times {
-                    if let Some((_, own)) = own.take_if(|own| own.0 <= mark.from) {
-                        time = Some(own);
-                    }
-                }
+                let time = self.tape.time(mark.from);
                 self.next = Some(Open {
                     mark,
                     kind: a.wrapping_shr(3) & 7,
@@ -298,18 +283,11 @@ impl Scan {
             _ if own.is_pair => 2,
             _ => 1,
         };
-        let small = |own: u64| u32::try_from(own).unwrap_or(u32::MAX);
-        let long = to.saturating_sub(own.mark.from);
-        let one = Own {
-            at: own.mark.at,
-            left: small(own.mark.left.min(long)),
-            long: small(long),
-            span: small(end.saturating_sub(own.mark.at)),
-            shown: 0,
-            begins: own.kind == 1 || own.kind == 4,
-        };
-        let is_anchor = own.kind != 3;
-        found(Found { own: one, is_anchor, time: own.time, fields, rate: sequence.rate }, sequence)
+        let begins = own.kind == 1 || own.kind == 4;
+        let one = Own::new(own.mark, (to, end), begins);
+        let turn = if own.kind == 3 { Turn::Within } else { Turn::Anchor };
+        let (time, rate) = (own.time, sequence.rate);
+        found(Found { own: one, turn, is_timed: false, time, fields, rate }, sequence)
     }
 
     /// The stream ends.
@@ -317,21 +295,6 @@ impl Scan {
         &mut self,
         found: &mut impl FnMut(Found, Sequence) -> Result<(), E>,
     ) -> Result<(), E> {
-        // (Not where a piece ends that is cut off with the file.)
-        let last =
-            self.pieces.last().map(|own| own.at.saturating_add(self.seen.saturating_sub(own.from)));
-        self.close(self.seen, last.unwrap_or(0), found)
+        self.close(self.tape.seen, self.tape.end(), found)
     }
-}
-
-/// How many bytes can be passed over, as no start code ends in them or in the three after them.
-fn clear(bytes: &[u8]) -> usize {
-    let mut at = 0usize;
-    while let Some(&[_, _, third, _]) = bytes.get(at..).and_then(|own| own.first_chunk()) {
-        if third <= 1 {
-            break;
-        }
-        at = at.saturating_add(3);
-    }
-    at
 }

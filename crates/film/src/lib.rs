@@ -36,6 +36,7 @@
 //! ```
 
 mod boxes;
+mod coded;
 mod ivf;
 mod mp4;
 mod near;
@@ -43,6 +44,7 @@ mod packed;
 mod packets;
 mod pictures;
 mod tables;
+mod tape;
 
 use std::fmt;
 use std::ops::Range;
@@ -292,14 +294,21 @@ impl Film {
         }
     }
 
-    /// The last sample up to this one that decoding can begin with: `None` where there is none, or the file does not say.
+    /// The last sample up to this one that decoding can begin with, so that this one is decoded: `None` where there is none, or the file
+    /// does not say. What is stored after such a sample, but shown before it, may be made of others that are stored before it: for that
+    /// it is the one before, if there is one.
     #[must_use]
     pub fn begin(&self, track: usize, number: usize) -> Option<usize> {
-        match &self.source {
+        let last = |number| match &self.source {
             Source::Mp4(own) => own.begin(track, number),
             Source::Packed(own) => own.begin(track, number),
             Source::None | Source::Ivf(_) => None,
-        }
+        };
+        let begin = last(number)?;
+        let shown = |number| self.sample(track, number).map(|own| own.shown);
+        let is_led = shown(number) < shown(begin);
+        let before = begin.checked_sub(1).filter(|_| is_led).and_then(last);
+        before.or(Some(begin))
     }
 
     /// How many tracks there are besides, that made no sense or were too many.

@@ -1,8 +1,8 @@
 # paranoid-film
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
-standard: no dependencies, no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; MPEG
-program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) and bare MPEG-1 and MPEG-2 video; and IVF.
+standard: no dependencies but `paranoid-h264`, no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; MPEG
+program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2 and H.264, and these alone; and IVF.
 
 ```rust
 let mut reader = Reader::new(length_of_the_file, Limits::default());
@@ -20,6 +20,8 @@ let film = reader.film();                      // tracks, samples, and which is 
   fragments have no index for all, so what they hold is found bit by bit, and the first picture need not wait for the last.
 - **What is given may be more than was wanted,** and what lies in it is not asked for again. *Why:* one read of a
   megabyte holds many small frames.
+- **`Film::begin` is where to begin to have this sample whole,** not only the last place before it. *Why:* what is stored after such a place
+  but shown before it is most often made of pictures from before; a player that begins there would show damage.
 - **A film that is cut off keeps what is whole,** and says `Error::Truncated`. After any error the film can be asked as
   before; it is only no longer than it is. An MP4 whose index comes first is not looked at past it, so its last samples
   may lie past the file's end: compare `at` and `size` with the length.
@@ -64,7 +66,19 @@ let film = reader.film();                      // tracks, samples, and which is 
   they jump is not known before all is read.
 - **A sample's bytes lie among those of others,** so `Sample::at` and `size` say over which bytes it is strewn, and
   `Film::unpack` puts them together. For other films it only copies them, so that a player need not know which it has.
-- **A picture is a frame, or the two fields of one,** with the headers before it. That is what `paranoid-mpeg2` takes.
+- **A picture is a frame, or the two fields of one,** with the headers before it. That is what `paranoid-mpeg2` and `paranoid-h264` take.
+- **H.264 is read by `paranoid-h264` itself** (`Heads`), as far as the beginning of each slice. *Why:* where a picture begins, and
+  which is shown before which, depends on most of what its headers say. Read twice, by code of two kinds, the two would differ sometime
+  (Eliminate).
+- **Which of the codecs a disc's stream is,** nothing in it says; nor of a stream alone. Both are looked for, and the first that finds a
+  picture is right. *Why:* a guess from the first bytes is wrong where a film was cut.
+- **Decoding can begin with a picture of H.264** that is made of itself alone, if a sequence comes before it or it says that all is
+  sound from there on. *Why not each made of itself:* what comes after may be made of one before it. Only where none is told in 300
+  pictures is each of them taken, until one is told: else there would be no way into some films but from the beginning. Films that are
+  renewed bit by bit, without any such picture, have only the first.
+- **Where times are told of some pictures only, and the stream's rate does not fit them,** those between are put at equal distances, and
+  the next go on so. *Why:* one of nine public samples of H.264 says half the rate that it has. So a picture without a time may be
+  moved once, when the next time is told.
 - **What a picture is shown after is its order, and times are only looked at when they are told.** Between them pictures follow
   each other as the headers say. Times are strictly ascending, so that a time has one picture.
 - **Where the times of a file jump, the film goes on** right after what came before: back, or ahead by more than a minute. *Why:*
@@ -78,7 +92,8 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **What is damaged is looked past** to the next packet, or start code. A sample may then lack bytes, and its codec has to
   see that.
 - **Codecs are named as in MP4 where they are there:** `mpg1`, `mpg2`, `mpga` (layers 1 to 3), `ac-3`, `ec-3`, `dtsc`, `lpcm`
-  (as on discs), `adts` and `latm` (AAC). Pictures of other codecs are counted by `Film::skipped`.
+  (as on discs), `adts` and `latm` (AAC). Pictures of H.264 are `avc3`, which has its parameters among them, and
+  start codes: there is no `avcC`. Those of other codecs are counted by `Film::skipped`.
 - **Not in it:** subtitles, encrypted packets, and choosing between angles of a DVD.
 
 ### IVF
@@ -92,6 +107,11 @@ let film = reader.film();                      // tracks, samples, and which is 
   (`paranoid_av1::Run::push`).
 
 ## How it was tested
+
+- **H.264 against its decoder:** all 292 streams that `paranoid-h264` was tested with have the same pictures here, in the same order, as
+  there (2026-12-27; not part of the tests). Against `ffprobe` 8.0.1: 47 more public samples, most of them odd, and nine from television,
+  cameras and discs. Pictures have the same bytes and times, but for those before the first that can be decoded, which are not given,
+  and after a jump of the clock, over which the film goes on here.
 
 - **MPEG streams from a list of pictures,** packed by the tests in five ways, with pieces down to one byte: every sample's bytes,
   place and time (`tests/packets.rs`); and six kinds of files that `FFmpeg` writes, whose pictures are the same to the last byte.

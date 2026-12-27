@@ -161,6 +161,13 @@ film_gap_searched|tests|FAIL .* pictures_are_found_wherever_they_are_cut
 film_times_that_jump|tests|FAIL .* times_that_jump_go_on
 film_late_time_unheard|tests|FAIL .* pictures_are_found_wherever_they_are_cut
 film_list_too_late|tests|FAIL .* a_list_that_comes_late
+film_order_by_kind_alone|tests|FAIL .* (films_that_ffmpeg_writes|any_time_of_h264_is_found)
+film_led_by_what_is_missing|tests|FAIL .* any_time_of_h264_is_found_without_an_index
+film_begin_too_late|tests|FAIL .* (pictures_are_found_wherever_they_are_cut|any_time_of_h264_is_found)
+film_codec_by_the_pieces|tests|FAIL .* what_a_stream_is_does_not_depend_on_how_it_is_read
+film_rate_believed|tests|FAIL .* a_rate_that_is_wrong_is_put_right_by_times
+film_parameters_uncounted|tests|FAIL .* parameters_are_within_the_limit
+h264_never_entered_untold|tests|FAIL .* pictures_of_themselves_are_enough
 film_packed_index_unbounded|tests|FAIL .* packets the_index_is_no_larger_than_allowed
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
 png_refused_work_counted|tests|FAIL .* (work_is_charged_before_the_decode|a_png_that_costs_too_much)

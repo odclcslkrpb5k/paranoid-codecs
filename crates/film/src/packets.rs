@@ -48,7 +48,8 @@ pub(crate) fn form(bytes: &[u8]) -> Option<(Form, u64)> {
     if zeros >= 2 && first.first() == Some(&1) {
         let at = distance(bytes, first).saturating_sub(2);
         match first.get(1) {
-            Some(0xB3) => return Some((Form::Alone, at)),
+            // (Of MPEG a sequence; and of H.264 one, or what comes before a picture. Both are looked for.)
+            Some(0xB3 | 0x06 | 0x09 | 0x27 | 0x47 | 0x67) => return Some((Form::Alone, at)),
             Some(0xBA..) => return Some((Form::Disc, at)),
             _ => {}
         }
