@@ -6,9 +6,10 @@
 use crate::Error;
 use crate::boxes::{Span, eight, four, two};
 
-/// Entries from one mark to the next: a lookup reads so many at the most, and marks take a sixteenth of the memory of the
-/// tables they are of, or half for the narrowest.
-const APART: usize = 64;
+/// Entries from one mark to the next: a lookup reads so many at the most, and marks take an eighth of the memory of most of the
+/// tables they are of, or as much as the narrowest. (A player looks up hundreds of samples for each picture that it shows: with 64
+/// that took a tenth of the time that there is for one.)
+const APART: usize = 16;
 
 /// A table: entries of so many numbers of four bytes.
 #[derive(Debug, Clone, Copy, Default)]

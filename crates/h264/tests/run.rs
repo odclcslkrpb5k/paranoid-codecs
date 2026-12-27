@@ -231,6 +231,42 @@ fn what_is_kept_is_what_the_caller_wants() {
     }
 }
 
+/// Each frame is told of before it is made, with how many there are to make; and where that sets `stop`, those before it stay.
+#[test]
+fn each_frame_is_told_of_before_it_is_made() {
+    let samples = one("usual-420-8-cavlc-kpbbpbibp").samples;
+    let last = samples.len() - 1;
+    let push = || {
+        let mut run = Run::new(Limits::default());
+        for own in &samples {
+            run.push(own).unwrap();
+        }
+        run
+    };
+    let mut run = push();
+    let all = run.needs(last).unwrap().unwrap().frames;
+    assert!(all > 2);
+    let told = std::cell::RefCell::new(Vec::new());
+    let (stop, go) = (AtomicBool::new(false), AtomicBool::new(false));
+    let data = |at: usize| &samples[at][..];
+    let own = run.picture_told(
+        last,
+        data,
+        &stop,
+        |_| 0,
+        |left| {
+            told.borrow_mut().push(left);
+            stop.store(told.borrow().len() == 3, Ordering::Relaxed);
+        },
+    );
+    assert_eq!(own.unwrap_err(), Error::Stopped);
+    assert_eq!(told.take(), [all, all - 1, all - 2]);
+    assert_eq!(run.needs(last).unwrap().unwrap().frames, all - 2);
+    let own = run.picture_told(last, data, &go, |_| 0, |left| told.borrow_mut().push(left));
+    assert_eq!(own.unwrap(), push().picture(last, data, &go).unwrap());
+    assert!(told.take().into_iter().eq((1..=all - 2).rev()));
+}
+
 /// Whatever is changed: no panic, no work above the limit, and the same result however it is asked for.
 #[test]
 fn changed_films_are_read_as_far_as_they_go() {

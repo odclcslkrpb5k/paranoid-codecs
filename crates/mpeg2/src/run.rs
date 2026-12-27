@@ -398,7 +398,7 @@ impl Run {
         data: impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
     ) -> Result<Option<Picture>, Error> {
-        self.show(sample, &data, stop, None::<fn(usize) -> u64>)
+        self.show(sample, &data, stop, None::<fn(usize) -> u64>, &|_| {})
     }
 
     /// [`Self::picture`], where the caller knows better what to keep. `worth` is asked for the number of each sample there is: of frames
@@ -415,7 +415,25 @@ impl Run {
         stop: &AtomicBool,
         worth: impl Fn(usize) -> u64,
     ) -> Result<Option<Picture>, Error> {
-        self.show(sample, &data, stop, Some(worth))
+        self.show(sample, &data, stop, Some(worth), &|_| {})
+    }
+
+    /// [`Self::picture_by`], which tells of each frame just before it is made: how many there are still to make for the picture, itself
+    /// among them. So a player can show how far it is, or set `stop` after some of them: that one is not made then, and those before it
+    /// stay. (When and how often `data` is asked for a sample says nothing of that. If a frame turns out to need more than was
+    /// said, or there is no room but without all that is held, it begins again with another number.)
+    ///
+    /// # Errors
+    /// As [`Self::picture`].
+    pub fn picture_told<'d>(
+        &mut self,
+        sample: usize,
+        data: impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+        worth: impl Fn(usize) -> u64,
+        each: impl Fn(usize),
+    ) -> Result<Option<Picture>, Error> {
+        self.show(sample, &data, stop, Some(worth), &each)
     }
 
     fn show<'d>(
@@ -424,6 +442,7 @@ impl Run {
         data: &impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
         worth: Option<impl Fn(usize) -> u64>,
+        each: &impl Fn(usize),
     ) -> Result<Option<Picture>, Error> {
         self.work = 0;
         let Some(wanted) = self.samples.get(sample).and_then(|own| own.1) else {
@@ -435,11 +454,11 @@ impl Run {
             let own = |own| worth(self.known.sample(own));
             ranks = self.reel.worth(&self.known, (self.known.frames.len(), own), paid)?;
         }
-        match self.decode(wanted, data, stop, &ranks) {
+        match self.decode(wanted, data, stop, (&ranks, each)) {
             // With frames of earlier pictures there may be more that are needed than there is room for.
             Err(Error::TooLarge { .. }) if !self.reel.is_empty() => {
                 self.reel.clear();
-                self.decode(wanted, data, stop, &ranks)?;
+                self.decode(wanted, data, stop, (&ranks, each))?;
             }
             own => own?,
         }
@@ -508,7 +527,7 @@ impl Run {
         wanted: usize,
         data: &impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
-        worth: &Worth,
+        (worth, each): (&Worth, &impl Fn(usize)),
     ) -> Result<(), Error> {
         // (Each time round a frame is found to need another after all: once for each.)
         loop {
@@ -516,7 +535,8 @@ impl Run {
             let plan = self.reel.plan(&self.known, wanted, paid)?;
             self.reel.begin(&plan);
             let mut again = false;
-            for &number in &plan.todo {
+            for (at, &number) in plan.todo.iter().enumerate() {
+                each(plan.todo.len().saturating_sub(at));
                 if stop.load(Ordering::Relaxed) {
                     return Err(Error::Stopped);
                 }

@@ -167,6 +167,7 @@ film_begin_too_late|tests|FAIL .* (pictures_are_found_wherever_they_are_cut|any_
 film_codec_by_the_pieces|tests|FAIL .* what_a_stream_is_does_not_depend_on_how_it_is_read
 film_rate_believed|tests|FAIL .* a_rate_that_is_wrong_is_put_right_by_times
 film_parameters_uncounted|tests|FAIL .* parameters_are_within_the_limit
+h264_frames_told_late|tests|FAIL .* each_frame_is_told_of_before_it_is_made
 h264_never_entered_untold|tests|FAIL .* pictures_of_themselves_are_enough
 film_packed_index_unbounded|tests|FAIL .* packets the_index_is_no_larger_than_allowed
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them

@@ -522,6 +522,10 @@ plant_h264_never_entered_untold() {
   # A film that says nowhere but at its beginning that it can be entered cannot be.
   sed -i 's/ || own\.is_own \&\& self\.untold > UNTOLD,$/ || own.is_own \&\& self.untold > UNTOLD << 20,/' crates/h264/src/heads.rs
 }
+plant_h264_frames_told_late() {
+  # A frame is told of once it is no longer wanted.
+  sed -i 's/^            each(plan\.todo\.len()\.saturating_sub(at));$/            each(plan.todo.len().saturating_sub(at).saturating_sub(1));/' crates/h264/src/run.rs
+}
 plant_film_packed_index_unbounded() {
   sed -i 's/^        \*room = room\.checked_sub(bytes)\.ok_or(Error::TooLarge)?;$/        *room = room.saturating_sub(bytes);/' crates/film/src/packed.rs
 }

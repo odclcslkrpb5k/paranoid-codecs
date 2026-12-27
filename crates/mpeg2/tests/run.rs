@@ -9,7 +9,7 @@ mod made;
 
 use made::{Asked, Lot, cut, film};
 use paranoid_mpeg2::{Chroma, Error, Info, Limits, Needs, Picture, Run, Said};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Nobody says that a picture is wanted no more.
 static GO: AtomicBool = AtomicBool::new(false);
@@ -121,6 +121,42 @@ fn going_back(samples: &[Vec<u8>], whole: &[Picture], room: u64, is_told: bool) 
         assert!(run.held() <= room * frame);
     }
     (all, most)
+}
+
+/// Each frame is told of before it is made, with how many there are to make; and where that sets `stop`, those before it stay.
+#[test]
+fn each_frame_is_told_of_before_it_is_made() {
+    let samples = film(Asked { kinds: "IPBBPBBPBBP", ..Asked::default() });
+    let last = samples.len() - 1;
+    let push = || {
+        let mut run = Run::new(Limits::default());
+        for own in &samples {
+            run.push(own).unwrap();
+        }
+        run
+    };
+    let mut run = push();
+    let all = run.needs(last).unwrap().unwrap().frames;
+    assert!(all > 2);
+    let told = std::cell::RefCell::new(Vec::new());
+    let (stop, go) = (AtomicBool::new(false), AtomicBool::new(false));
+    let data = |at: usize| &samples[at][..];
+    let own = run.picture_told(
+        last,
+        data,
+        &stop,
+        |_| 0,
+        |left| {
+            told.borrow_mut().push(left);
+            stop.store(told.borrow().len() == 3, Ordering::Relaxed);
+        },
+    );
+    assert_eq!(own.unwrap_err(), Error::Stopped);
+    assert_eq!(told.take(), [all, all - 1, all - 2]);
+    assert_eq!(run.needs(last).unwrap().unwrap().frames, all - 2);
+    let own = run.picture_told(last, data, &go, |_| 0, |left| told.borrow_mut().push(left));
+    assert_eq!(own.unwrap(), push().picture(last, data, &go).unwrap());
+    assert!(told.take().into_iter().eq((1..=all - 2).rev()));
 }
 
 /// A film that is played, and then goes back: the caller knows what comes next, and says so. What was of use longest ago comes first.

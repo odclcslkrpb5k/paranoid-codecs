@@ -26,11 +26,11 @@ let film = reader.film();                      // tracks, samples, and which is 
   before; it is only no longer than it is. An MP4 whose index comes first is not looked at past it, so its last samples
   may lie past the file's end: compare `at` and `size` with the length.
 - **Memory is bounded by `Limits::index`,** reserved fallibly as it fills. There is no meter: reading is linear in the
-  bytes given, and a question looks at 64 entries of each table for a sample, and at 1,024 samples at the most.
+  bytes given, and a question looks at 16 entries of each table for a sample, and at 1,024 samples at the most.
 
 ### MP4 and MOV
 
-- **Tables are looked up as they lie in the file.** Every 64th entry has a mark that says how far those before it go; no
+- **Tables are looked up as they lie in the file.** Every 16th entry has a mark that says how far those before it go; no
   record is made for a sample. *Why:* a film of three hours has hundreds of thousands, and a table can say that there are
   four thousand million without a byte for each. Films in fragments are the exception, whose samples are kept one by one.
 - **Which sample is shown at a time is looked for among those near it,** as pictures are decoded out of order. The

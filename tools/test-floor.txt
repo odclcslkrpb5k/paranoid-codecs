@@ -58,7 +58,7 @@ paranoid-jxl::meter 1
 paranoid-avif::conformance 5
 paranoid-avif::decode 17
 paranoid-avif::meter 1
-paranoid-av1::conformance 14
+paranoid-av1::conformance 15
 paranoid-av1::decode 19
 paranoid-av1::meter 1
 paranoid-hevc::conformance 2
@@ -117,10 +117,10 @@ paranoid-film::packets 19
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
 paranoid-h264::meter 1
-paranoid-h264::run 16
+paranoid-h264::run 17
 paranoid-mpeg2::conformance 7
 paranoid-mpeg2::meter 1
-paranoid-mpeg2::run 18
+paranoid-mpeg2::run 19
 paranoid-pixels::light 5
 paranoid-pixels::pyramid 9
 paranoid-png::conformance 4
