@@ -140,6 +140,10 @@ dts_halves_one_more|tests|FAIL .* what_is_exact_is_as_elsewhere
 dts_shares_a_step_off|tests|FAIL .* what_a_core_has_more_sounds_as_elsewhere
 dts_window_one_more|tests|FAIL .* numbers_that_no_one_printed_are_those_that_are_played
 dts_damage_untold|tests|FAIL .* a_damaged_packet_says_so
+truehd_noise_one_more|tests|FAIL .* noise_is_what_is_played
+truehd_part_in_the_way|tests|FAIL .* anything_sounds_as_it_does_elsewhere
+truehd_damage_goes_on|tests|FAIL .* damage_is_told
+truehd_sum_of_half|tests|FAIL .* sound_comes_back_as_it_was
 vorbis_pairs_in_their_order|tests|FAIL .* streams_by_lot
 vorbis_half_a_part|tests|FAIL .* streams_by_lot
 vorbis_points_cut_too_soon|tests|FAIL .* streams_by_lot

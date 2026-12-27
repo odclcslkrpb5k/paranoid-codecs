@@ -34,6 +34,7 @@ paranoid-pcm = { path = "../crates/pcm" }
 paranoid-flac = { path = "../crates/flac" }
 paranoid-alac = { path = "../crates/alac" }
 paranoid-dts = { path = "../crates/dts" }
+paranoid-truehd = { path = "../crates/truehd" }
 paranoid-subtitles = { path = "../crates/subtitles" }
 paranoid-vorbis = { path = "../crates/vorbis" }
 paranoid-av1 = { path = "../crates/av1", features = ["threads"] }
@@ -202,6 +203,13 @@ bench = false
 [[bin]]
 name = "subtitles"
 path = "fuzz_targets/subtitles.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "truehd"
+path = "fuzz_targets/truehd.rs"
 test = false
 doc = false
 bench = false

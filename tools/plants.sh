@@ -412,6 +412,22 @@ plant_dts_window_one_more() {
 plant_dts_damage_untold() {
   sed -i 's/^            is_damaged: is_lossless\.is_none(),$/            is_damaged: is_lossless == Some(true) \&\& self.count == 0,/' crates/dts/src/lib.rs
 }
+plant_truehd_noise_one_more() {
+  # One number of the noise is one more.
+  sed -i 's/^    30, 51, 22, 54, /    31, 51, 22, 54, /' crates/truehd/src/noise.rs
+}
+plant_truehd_part_in_the_way() {
+  # A part whose channels the first has too is decoded over it.
+  sed -i 's/ && !is_part && meets(own, &spans\[0\]);$/ \&\& is_part \&\& meets(own, \&spans[0]);/' crates/truehd/src/lib.rs
+}
+plant_truehd_damage_goes_on() {
+  # After damage samples are foretold from what is no longer known.
+  sed -i 's/(own\.state, own\.sum) = (State::Unknown, None);/own.sum = None;/' crates/truehd/src/lib.rs
+}
+plant_truehd_sum_of_half() {
+  # The stream's own sum is compared with one whose halves are a bit off.
+  sed -i 's/own ^ own\.wrapping_shr(16));$/own ^ own.wrapping_shr(17));/' crates/truehd/src/lib.rs
+}
 plant_vorbis_pairs_in_their_order() {
   # Pairs are told apart from the first on, not from the last.
   sed -i 's/in way\.pairs\.iter()\.rev() {/in \&way.pairs {/' crates/vorbis/src/lib.rs

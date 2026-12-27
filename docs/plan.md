@@ -307,6 +307,12 @@ sound without loss. Whole numbers only, as what is without loss is what the core
 tests make by lot and on 23 real ones, compared by hand. Four tables that no edition of the specification has were measured out of played
 sound. DTS Express is to come. Decisions: crates/dts/README.md.
 
+### 4.1y paranoid-truehd (2026-12-27)
+
+The sound without loss of Blu-rays (TrueHD) and of DVDs with sound alone (MLP), up to eight channels. No description of what is in its parts is open to
+all, so it was written after `FFmpeg`, and is the same as it to the last bit on streams that the tests make by lot and on 4 real ones; the
+table of noise was measured. Streams tell a sum of what was recorded, which is handed on. Decisions: crates/truehd/README.md.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its
