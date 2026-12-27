@@ -63,11 +63,12 @@ fuzz_target!(|data: &[u8]| {
                 let bytes = &from[..from.len().min(own.size as usize)];
                 let mut to = Vec::new();
                 let _may_be_cut = film.unpack(track, number, bytes, &mut to);
-                assert!(to.len() <= bytes.len());
+                // (A Matroska may say once what all samples begin with.)
+                assert!(to.len() <= bytes.len() || data.starts_with(b"\x1A\x45\xDF\xA3"));
             }
             assert!(own.until.is_none_or(|until| until > own.shown));
             assert!(film.begin(track, number).is_none_or(|begins| begins <= number));
-            if data.starts_with(b"DKIF") {
+            if data.starts_with(b"DKIF") || data.starts_with(b"\x1A\x45\xDF\xA3") {
                 assert!(own.at + u64::from(own.size) <= data.len() as u64);
             }
             if let Shown::Sample(shown) = film.at(track, own.shown) {

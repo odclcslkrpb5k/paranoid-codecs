@@ -516,6 +516,38 @@ plant_film_pieces_not_joined() {
   # Only the frame that goes back is moved, and none after it.
   sed -i 's/^            self\.piece = shown\.saturating_sub(time);$//' crates/film/src/ivf.rs
 }
+plant_film_mkv_not_certain() {
+  # The picture that is known is taken for the one that is shown, though another may come that is shown before it.
+  sed -i 's/^        if later <= self\.depth \&\& !is_whole {$/        if later == 0 \&\& !is_whole {/' crates/film/src/line.rs
+}
+plant_film_mkv_too_late() {
+  # A place after the time that is looked for is taken all the same.
+  sed -i 's/^        if self\.from <= self\.first {$/        if self.from > self.high || self.first <= self.from {/' crates/film/src/way.rs
+}
+plant_film_mkv_unknown_is_damage() {
+  # An element of a cluster that is not known ends it.
+  sed -i 's/^            || around\.is_some()$/            || around == Some(0)/; s/^            || size(end\.saturating_sub(self\.at)) <= LONGEST_HEAD;$/            || size(end) <= LONGEST_HEAD.min(1);/' crates/film/src/mkv.rs
+}
+plant_film_mkv_cut_off() {
+  # A sample that the film does not hold to its end is one like the others.
+  sed -i 's/^            if next > length {$/            if at > length {/' crates/film/src/mkv.rs
+}
+plant_film_mkv_lead_forgotten() {
+  # What was taken off each sample is not put back.
+  sed -i 's/^        to\.extend_from_slice(lead);$/        to.extend_from_slice(lead.get(..0).unwrap_or(lead));/' crates/film/src/lib.rs
+}
+plant_film_mkv_lace_by_itself() {
+  # The lengths of a lace are not told from the one before.
+  sed -i 's/^    Some((used, last\.checked_add(more)?))$/    Some((used, last.min(0).checked_add(more)?))/' crates/film/src/mkv.rs
+}
+plant_film_mkv_index_unbounded() {
+  # What the index takes is not counted.
+  sed -i 's/^    \*room = room\.checked_sub(bytes)\.ok_or(Error::TooLarge)?;$/    *room = room.checked_sub(bytes.min(1)).ok_or(Error::TooLarge)?;/' crates/film/src/line.rs
+}
+plant_film_mkv_by_how_much_is_given() {
+  # The head of a block that is longer than what is given at once is taken for damage.
+  sed -i 's/^            self\.keep = Some(Keep { id: id::BLOCK, from: begins, end: to });$/            self.at = to.max(end);/' crates/film/src/mkv.rs
+}
 plant_film_edit_ignored() {
   # Sound and picture begin where their tables do, and not where the film says.
   sed -i 's/^    late\.saturating_sub(from)$/    late.saturating_sub(from.min(0))/' crates/film/src/mp4.rs

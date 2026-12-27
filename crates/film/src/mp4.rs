@@ -507,6 +507,13 @@ fn track(data: &[u8], own: Span, film: u32) -> Result<Option<(Track, Own)>, Erro
     // The matrix lies after the times, and 16 bytes of layers and loudness.
     (track.turn, track.is_mirrored) =
         head.get(if is_long { 52 } else { 40 }..).and_then(turned).unwrap_or((0, false));
+    // (After the units of a second; all bits are set where nobody knows.)
+    let long = if times.first() == Some(&1) {
+        eight(times, 24).filter(|own| *own != u64::MAX)
+    } else {
+        four(times, 16).filter(|own| *own != u32::MAX).map(u64::from)
+    };
+    track.long = long.and_then(|own| i64::try_from(own).ok()).filter(|own| *own > 0);
     let language = two(times, if times.first() == Some(&1) { 32 } else { 20 }).unwrap_or(0);
     track.language = letters(language);
     let packet = describe(&mut track, data, forms)?;
@@ -626,11 +633,11 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
         Kind::Sound => {
             let rate = four(all, 24).unwrap_or(0).wrapping_shr(16);
             let channels = u32::from(two(all, 16).unwrap_or(0));
-            track.sound = Some(Sound { channels, rate });
+            let bits = u32::from(two(all, 18).unwrap_or(0));
+            track.sound = Some(Sound { channels, rate, bits });
             let both = |moments, bytes| {
                 Some(Packet { moments: four(all, moments)?, bytes: four(all, bytes)? })
             };
-            let bits = u32::from(two(all, 18).unwrap_or(0));
             let (moments, bytes) = if PLAIN.contains(&codec) {
                 (1, bits.div_ceil(8))
             } else {
@@ -647,7 +654,8 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
                 Some(2) if version == 0 => {
                     let rate = whole(eight(all, 32).unwrap_or(0));
                     let channels = four(all, 40).unwrap_or(0);
-                    track.sound = Some(Sound { channels, rate });
+                    let bits = four(all, 48).unwrap_or(0);
+                    track.sound = Some(Sound { channels, rate, bits });
                     packet = both(60, 56);
                     64
                 }

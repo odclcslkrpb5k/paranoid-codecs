@@ -1,7 +1,7 @@
 # paranoid-film
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
-standard: no dependencies (but `paranoid-h264`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; MPEG
+standard: no dependencies (but `paranoid-h264`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
 program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; and IVF.
 
 ```rust
@@ -101,6 +101,30 @@ let film = reader.film();                      // tracks, samples, and which is 
   start codes: there is no `avcC` or `hvcC`. Those of other codecs are counted by `Film::skipped`.
 - **Not in it:** subtitles, encrypted packets, and choosing between angles of a DVD.
 
+### Matroska and WebM
+
+- **All blocks are gone through, but only the head of each is read.** No table in the film says where samples are. Of 31 public films a quarter of the bytes or a
+  third was asked for mostly, in pieces of 4 KiB; the index itself takes a millisecond or two.
+- **No player has to wait for that: `Reader::near`** goes where the film's `Cues` say, reads on from there, and goes to an earlier one if that was too late.
+  Films without them, or cut off, are found the way through by trying places, as each cluster says its time, and mostly where it ends. In those 31
+  films, 40 places each, it came to the picture that the whole index has, every time. Cues that are wrong only take longer.
+- **The `Cues`, which lie at the end, are read once the first picture is certain,** and not before it (Eliminate: nothing waits for them).
+- **Which picture is shown at a time is said once it is certain:** when more pictures are known that are shown later than a codec can store before
+  one that is shown earlier. That is 16 for H.264, HEVC, and codecs that are not known here; 1 for MPEG-1, 2 and 4; and none for VP8, VP9 and AV1. *Why:* blocks
+  say when they are shown, and nothing says how far they are out of order. A guess would show a picture and then take it back.
+- **Codecs have the names of MP4, and `Track::setup` finds `CodecPrivate` by MP4's name for it.** *Why:* a player need not know which
+  kind of file it has. The decoders here take what either has under that name. The codec's whole name is there as `name`, for those that have no other.
+- **Several samples in a block are samples of their own.** Their times are as the film says how long each is, and else at equal distances up to the
+  next block. FFmpeg gives those no time.
+- **What all samples begin with, and the film has once, is put back** by `Film::unpack`. Tracks that are compressed in another way, or encrypted, are
+  left out and counted. (Subtitles on discs are compressed with zlib: to come with subtitles.)
+- **How much sound is cut off at both ends** is `Track::before` and `Track::after`, in nanoseconds as the film has it. *Why:* its times are mostly in milliseconds,
+  and 48 samples too many can be heard where one piece of music goes over into the next.
+- **What is damaged is passed over up to the next cluster.** An element that is not known is no damage, if it ends within what it lies in.
+- **A language that is not said is `None`,** though the format says that it is English then. *Why:* most films that say nothing are not made with that in mind.
+  Those that are said are in the older letters (`ger`, `fre`), where MP4 has `deu` and `fra`.
+- **Not in it:** chapters, tags, attachments, editions, more than one film in a file, and the light of HDR's mastering screen.
+
 ### IVF
 
 - **Where time goes back, a new piece begins,** right after the frame before it. *Why:* films are joined from pieces
@@ -123,6 +147,10 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Against `ffprobe` 8.0.1** (2026-12-26; not part of the tests): 20 public MPEG samples, most of them kept because they are odd.
   Where a picture is found it has the same bytes and time. Those before the first sequence header are not given, as nothing
   can be decoded of them.
+- **Matroska from a list of blocks,** written by the tests with every kind of lace, with and without lengths and cues, read in pieces of 64 bytes and more; damaged
+  anywhere; and six kinds of files that FFmpeg writes, whose packets are those of `ffprobe` (`tests/mkv.rs`).
+- **Against `ffprobe` 8.0.1** (2026-12-27; not part of the tests): 31 public films, among them the eight that Matroska's authors test with. All samples have the same
+  sizes, order and marks. Times differ by the way a millisecond is rounded within laces, and where `ffprobe` says none.
 - **Against a list of samples** from which the tests write films: every sample's place, size, times and beginning, and
   the sample shown at every time there is, found the slow way (`tests/mp4.rs`).
 - **Against `ffprobe` 8.0.1** (2026-12-26; not part of the tests): the 71 files that FFmpeg tests its own reader with, kept

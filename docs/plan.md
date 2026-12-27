@@ -244,7 +244,8 @@ them, is `paranoid-reel`, for the codecs of films to come. Decisions: crates/mpe
 
 Where such films lie in program and transport streams is found by `paranoid-film` (4.1w), which had MP4 and IVF. Such files have no index,
 so it reads all of the file once. H.264 and HEVC in them, and alone, came the day after (2026-12-27): the codec itself tells where its
-pictures begin. Decisions: crates/film/README.md.
+pictures begin. Matroska and WebM too: they say where decoding can begin, so that a player need not wait until all of it was gone
+through. Decisions: crates/film/README.md.
 
 ### 4.1y paranoid-h264 (2026-12-27)
 

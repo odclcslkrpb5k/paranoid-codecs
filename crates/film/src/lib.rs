@@ -41,14 +41,21 @@ mod coded;
 #[cfg(not(any(feature = "h264", feature = "hevc")))]
 #[path = "uncoded.rs"]
 mod coded;
+mod ebml;
+mod entry;
+mod id;
 mod ivf;
+mod line;
+mod mkv;
 mod mp4;
+mod names;
 mod near;
 mod packed;
 mod packets;
 mod pictures;
 mod tables;
 mod tape;
+mod way;
 
 use std::fmt;
 use std::ops::Range;
@@ -147,6 +154,13 @@ pub struct Track {
     /// there to decode others, and not to be seen or heard.
     pub starts: i64,
     pub ends: Option<i64>,
+    /// How much of the sound that is decoded comes before what is to be heard, and after it, in nanoseconds, where the file says that so: Matroska
+    /// does, whose units of time are mostly too long for it. Times have the first taken off, and the second is known once the end was read. MP4
+    /// says the same by `starts` and `ends`.
+    pub before: u64,
+    pub after: u64,
+    /// How long the file says that it is, if it does: known before all is read, and not always true.
+    pub long: Option<i64>,
     /// Whether the file cuts it into parts, of which only where the first one begins was kept to: times past it are not as
     /// the file means them.
     pub is_edited: bool,
@@ -171,6 +185,9 @@ impl Track {
             sound: None,
             starts: 0,
             ends: None,
+            before: 0,
+            after: 0,
+            long: None,
             is_edited: false,
             setup: Vec::new(),
         }
@@ -178,6 +195,10 @@ impl Track {
 
     /// What the file holds to set the codec up with, by the name it has there: `av1C`, `avcC`, `hvcC`, `vpcC`, `esds`,
     /// `dOps`. MOV may have it in a box called `wave`, which is looked into.
+    ///
+    /// Of Matroska it is what the film calls `CodecPrivate`, under the name that MP4 has for that codec: `esds` is then an
+    /// `AudioSpecificConfig` alone, and `dOps` an `OpusHead`; of plain sound `pcmC`; and `priv` for codecs that MP4 has no name for. The
+    /// codec's whole name is `name`.
     #[must_use]
     pub fn setup(&self, name: [u8; 4]) -> Option<&[u8]> {
         let all = boxes::Span { from: 0, to: self.setup.len() };
@@ -216,6 +237,8 @@ pub struct Sound {
     pub channels: u32,
     /// Samples a second.
     pub rate: u32,
+    /// Bits of a sample, or 0 where it is not said. Only of plain sound is it certain.
+    pub bits: u32,
 }
 
 /// What is decoded at once: a picture, or some sound.
@@ -257,12 +280,14 @@ pub struct Film {
 
 /// What samples are found in.
 #[derive(Debug, Default)]
+#[expect(clippy::large_enum_variant, reason = "a film has one")]
 enum Source {
     #[default]
     None,
     Ivf(ivf::Frames),
     Mp4(mp4::Mp4),
     Packed(packed::Packed),
+    Mkv(mkv::Mkv),
 }
 
 impl Film {
@@ -285,6 +310,7 @@ impl Film {
             Source::Ivf(own) if track == 0 => own.count(),
             Source::Mp4(own) => own.count(track),
             Source::Packed(own) => own.count(track),
+            Source::Mkv(own) => own.count(track),
             Source::None | Source::Ivf(_) => 0,
         }
     }
@@ -296,6 +322,7 @@ impl Film {
             Source::Ivf(own) if track == 0 => own.sample(number),
             Source::Mp4(own) => own.sample(track, number, self.whole),
             Source::Packed(own) => own.sample(track, number),
+            Source::Mkv(own) => own.sample(track, number, self.whole),
             Source::None | Source::Ivf(_) => None,
         }
     }
@@ -308,6 +335,7 @@ impl Film {
         let last = |number| match &self.source {
             Source::Mp4(own) => own.begin(track, number),
             Source::Packed(own) => own.begin(track, number),
+            Source::Mkv(own) => own.begin(track, number),
             Source::None | Source::Ivf(_) => None,
         };
         let begin = last(number)?;
@@ -323,14 +351,20 @@ impl Film {
         match &self.source {
             Source::Mp4(own) => own.skipped,
             Source::Packed(own) => own.skipped,
+            Source::Mkv(own) => own.skipped,
             Source::None | Source::Ivf(_) => 0,
         }
     }
 
-    /// Whether samples lie in packets, among others, so that they have to be put together: see [`Self::unpack`].
+    /// Whether samples have to be put together, by [`Self::unpack`]: they lie in packets, among others, or the file has something once
+    /// that all of them begin with.
     #[must_use]
     pub fn is_packed(&self) -> bool {
-        matches!(self.source, Source::Packed(_))
+        match &self.source {
+            Source::Packed(_) => true,
+            Source::Mkv(own) => own.is_packed(),
+            Source::None | Source::Ivf(_) | Source::Mp4(_) => false,
+        }
     }
 
     /// Adds a sample's own bytes to `to`. `bytes` are those of the file that [`Sample::at`] and [`Sample::size`] tell. Where
@@ -352,7 +386,10 @@ impl Film {
         let own = self.sample(track, number).ok_or(Error::Invalid("no such sample"))?;
         let size = usize::try_from(own.size).unwrap_or(usize::MAX);
         let own = bytes.get(..size).unwrap_or(bytes);
-        to.try_reserve(own.len()).map_err(|_unavailable| Error::OutOfMemory)?;
+        let lead = if let Source::Mkv(own) = &self.source { own.lead(track) } else { &[] };
+        to.try_reserve(own.len().saturating_add(lead.len()))
+            .map_err(|_unavailable| Error::OutOfMemory)?;
+        to.extend_from_slice(lead);
         to.extend_from_slice(own);
         if own.len() < size { Err(Error::Truncated) } else { Ok(()) }
     }
@@ -366,6 +403,7 @@ impl Film {
             Source::Ivf(own) if track == 0 => own.at(time, self.whole),
             Source::Mp4(own) => own.at(track, time, self.whole),
             Source::Packed(own) => own.at(track, time, self.whole),
+            Source::Mkv(own) => own.at(track, time, self.whole),
             Source::None | Source::Ivf(_) => Shown::Nothing,
         }
     }
@@ -394,9 +432,9 @@ impl Reader {
         reader
     }
 
-    /// Another reader of the same film, that begins near this time of a track: for a film in packets, whose index is made by reading all
-    /// of it, so that a player need not wait for that. It tries some places of the file, and reads on from the one that is right. Until
-    /// that is found, [`Film::at`] says [`Shown::NotYet`].
+    /// Another reader of the same film, that begins near this time of a track: for a film in packets, or a Matroska, whose index is made by
+    /// going through all of it, so that a player need not wait for that. It goes where the file says, or tries some places of it, and reads on
+    /// from the one that is right. Until that is found, [`Film::at`] says [`Shown::NotYet`].
     ///
     /// Its tracks are those of this one, and its times too, but its samples have numbers of their own: the first of a track of pictures
     /// is one to begin with, and all after it can be decoded from there. A time past the film's end finds its end.
@@ -406,15 +444,26 @@ impl Reader {
     /// `None` if the film needs no such thing or has no times to go by, if none is known yet, and if there is no memory for it.
     #[must_use]
     pub fn near(&self, track: usize, time: i64) -> Option<Self> {
-        let Source::Packed(own) = &self.film.source else { return None };
-        let (mut near, next) = near::Near::new(own, (track, time), self.length)?;
+        let (length, limits) = (self.length, self.limits);
         let mut tracks = Vec::new();
         tracks.try_reserve(self.film.tracks.len()).ok()?;
         tracks.extend_from_slice(&self.film.tracks);
+        let own = match &self.film.source {
+            Source::Packed(own) => own,
+            Source::Mkv(own) => {
+                let (own, (from, size)) = own.near(track, time, length)?;
+                let film = Film { tracks, whole: length == 0, source: Source::Mkv(own) };
+                let mut reader =
+                    Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
+                reader.want(from, size);
+                return Some(reader);
+            }
+            Source::None | Source::Ivf(_) | Source::Mp4(_) => return None,
+        };
+        let (mut near, next) = near::Near::new(own, (track, time), self.length)?;
         let mut packed = own.again(own.first, true).ok()?;
         let (from, size) = near.start(&mut packed, &mut tracks, next).ok()?;
         let film = Film { tracks, whole: self.length == 0, source: Source::Packed(packed) };
-        let (length, limits) = (self.length, self.limits);
         let mut reader = Self { length, limits, film, wants: 0..0, is_odd: true, near: Some(near) };
         reader.want(from, size);
         Some(reader)
@@ -457,6 +506,8 @@ impl Reader {
         if matches!(self.film.source, Source::None) {
             self.film.source = if mp4::is_one(bytes) {
                 Source::Mp4(mp4::Mp4::default())
+            } else if mkv::is_one(bytes) {
+                Source::Mkv(mkv::Mkv::new(self.limits.index))
             } else if bytes.starts_with(b"DKIF") {
                 Source::Ivf(ivf::Frames::default())
             } else if !self.is_odd && bytes.len() < PACKETS {
@@ -480,6 +531,10 @@ impl Reader {
                 None => own.read(bytes, self.length, &mut self.film.tracks)?,
             },
             Source::None => None,
+            Source::Mkv(own) => {
+                let range = self.limits.range.max(LEAST_RANGE);
+                own.read((from, bytes), self.length, range, &mut self.film.tracks)?
+            }
             Source::Ivf(own) => {
                 own.read((from, bytes), self.length, self.limits.index, &mut self.film.tracks)?
             }

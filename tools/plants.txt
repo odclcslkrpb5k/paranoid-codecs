@@ -167,6 +167,14 @@ film_h264_unasked|structure|paranoid-film: has paranoid-h264 without being asked
 film_waits_for_lost_pictures|tests|FAIL .* sound_does_not_wait_for_pictures
 film_not_yet_unsaid|tests|it_can_be_asked_before_it_is_whole
 film_pieces_not_joined|tests|pieces_joined_are_one_film
+film_mkv_not_certain|tests|FAIL .* what_is_certain_stays_so
+film_mkv_too_late|tests|FAIL .* (a_time_is_found_before_all_is_read|cues_that_are_wrong_only_take_longer)
+film_mkv_unknown_is_damage|tests|FAIL .* paranoid-film::mkv
+film_mkv_cut_off|tests|FAIL .* a_film_is_found_again_after_what_is_damaged
+film_mkv_lead_forgotten|tests|FAIL .* what_is_said_of_tracks_is_told
+film_mkv_lace_by_itself|tests|FAIL .* samples_are_where_they_were_put
+film_mkv_index_unbounded|tests|FAIL .* (an_index_is_within_its_limits|memory_is_within_what_there_is)
+film_mkv_by_how_much_is_given|tests|FAIL .* a_lace_may_begin_with_more_than_is_given_at_once
 film_edit_ignored|tests|edits_say_when_a_track_begins_and_ends
 film_moments_not_grouped|tests|sound_that_is_not_packed_is_given_in_chunks
 film_fragment_pushed_late|tests|a_fragment_that_goes_back_keeps_its_time

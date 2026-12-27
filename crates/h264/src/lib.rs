@@ -154,7 +154,7 @@ pub struct Picture {
     pub info: Info,
     /// How light it is, and then the two colours, unless there are none.
     pub planes: Vec<Layer>,
-    /// Its lines are of two times, and the lower ones are the later; or the earlier.
+    /// Which lines were taken first, if its lines are of two times: `Upper` or `Lower`. `None` if all are of one.
     pub fields: Option<Lines>,
     /// Whether all of it was there, and all it was made of.
     pub complete: bool,
