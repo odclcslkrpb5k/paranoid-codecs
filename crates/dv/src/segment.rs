@@ -83,6 +83,11 @@ impl<'a> Bits<'a> {
     }
 }
 
+/// A number for the transform. (None that a file can have is larger.)
+fn short(own: i32) -> i16 {
+    i16::try_from(own).unwrap_or(0)
+}
+
 /// How a block's bits went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum State {
@@ -96,7 +101,7 @@ enum State {
 /// One block of a macroblock.
 #[derive(Clone, Copy, Debug)]
 struct Block {
-    numbers: [i32; 64],
+    numbers: [i16; 64],
     /// How many of them have been read.
     count: usize,
     /// Which line of the steps is its own; twice as much for class 3; its lines are of two fields.
@@ -128,7 +133,7 @@ impl Block {
         let mut block = Self::NONE;
         let [weights, _] = &WEIGHTS;
         let [weight, ..] = weights;
-        block.numbers[0] = first.wrapping_mul(i32::from(*weight)).wrapping_shr(WEIGHT_BITS);
+        block.numbers[0] = short(first.wrapping_mul(i32::from(*weight)).wrapping_shr(WEIGHT_BITS));
         block.count = 1;
         block.step = quantizer.saturating_add(CLASSES.get(class).copied().unwrap_or(0));
         block.is_double = class == 3;
@@ -191,7 +196,7 @@ impl Block {
             // (To the nearest.)
             let size = size.wrapping_add(1 << (WEIGHT_BITS - 1)).wrapping_shr(WEIGHT_BITS);
             if let Some(number) = self.numbers.get_mut(place) {
-                *number = if is_negative { size.wrapping_neg() } else { size };
+                *number = short(if is_negative { size.wrapping_neg() } else { size });
             }
         }
     }

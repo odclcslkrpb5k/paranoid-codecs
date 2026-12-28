@@ -477,6 +477,9 @@ film_dts_on_discs_alone|tests|FAIL .* (films_that_ffmpeg_writes|sounds_of_a_disc
 dct_fine_rounds_down|tests|FAIL .* (it_is_as_near|a_block_of_one_number|of_ten_bits|of_every_kind)
 prores_fields_change_places|tests|FAIL .* of_fields
 prores_alpha_from_nothing|tests|FAIL .* of_twelve_bits
+prores_shows_what_was_there|tests|FAIL .* what_was_in_its_memory_makes_no_difference
+prores_half_of_another|tests|FAIL .* a_field_that_is_not_there_is_grey
+prores_short_codes_once|tests|FAIL .* of_ten_bits
 prores_damage_unsaid|tests|FAIL .* what_is_damaged_says_so
 dv_last_column_like_the_others|tests|FAIL .* of_every_kind
 dv_errors_unsaid|tests|FAIL .* what_is_damaged_is_said

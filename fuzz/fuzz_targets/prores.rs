@@ -25,6 +25,11 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(own.alpha.is_some(), own.info.alpha_depth.is_some());
         assert!(own.alpha.iter().all(|own| own.samples.len() == width * height));
     }
+    // (In memory that was used before, too.)
+    let room = own.as_ref().ok().cloned().map(|mut room| {
+        room.planes.iter_mut().chain(&mut room.alpha).for_each(|own| own.samples.fill(77));
+        room
+    });
     let threads = NonZeroUsize::new(3).unwrap();
-    assert!(own == Decoder::new(limits).on_threads(threads).picture(data, &go));
+    assert!(own == Decoder::new(limits).on_threads(threads).picture_in(data, &go, room));
 });

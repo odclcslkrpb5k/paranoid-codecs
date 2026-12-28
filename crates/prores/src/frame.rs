@@ -2,8 +2,9 @@
 
 use crate::header::Header;
 use crate::slice::{Goal, slice};
-use crate::{Error, Plane, many, parallel};
+use crate::{Error, Plane, parallel};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// How high and wide a macroblock is.
 const SIDE: usize = 16;
@@ -73,15 +74,12 @@ impl<'a> Field<'a> {
     }
 }
 
-/// Some rows of a frame that one thread makes: their lines of each plane.
+/// A row of macroblocks of a frame, or one of each field: its lines of each plane.
 #[derive(Debug)]
 struct Band<'a> {
-    first: usize,
-    rows: usize,
+    row: usize,
     planes: [&'a mut [u16]; 3],
     alpha: Option<&'a mut [u16]>,
-    is_done: bool,
-    is_whole: bool,
 }
 
 /// What a frame is made of.
@@ -92,10 +90,17 @@ pub(crate) struct Made {
     pub(crate) is_whole: bool,
 }
 
+/// The planes of a picture that is wanted no more, for those of another.
+#[derive(Debug, Default)]
+pub(crate) struct Room {
+    pub(crate) planes: [Plane; 3],
+    pub(crate) alpha: Option<Plane>,
+}
+
 /// A frame of what comes after its header.
 pub(crate) fn make(
     header: &Header,
-    data: &[u8],
+    (data, room): (&[u8], Room),
     threads: usize,
     stop: &AtomicBool,
 ) -> Result<Made, Error> {
@@ -104,6 +109,8 @@ pub(crate) fn make(
     let mut fields = [None; 2];
     let largest;
     let mut is_whole = true;
+    // The first line of a field that is not there.
+    let mut missing = None;
     if let Some(top_first) = header.fields {
         let upper = (0, 2, height.div_ceil(2));
         let lower = (1, 2, height.wrapping_div(2));
@@ -114,90 +121,94 @@ pub(crate) fn make(
         let other = Field::read(rest, second, across).ok();
         largest = [wide, other.map_or(wide, |own| own.1)];
         is_whole = other.is_some();
+        missing = if is_whole { None } else { Some(second.0) };
         fields = [Some(own), other.map(|own| own.0)];
     } else {
         let (own, wide, _) = Field::read(data, (0, 1, height), across)?;
         fields[0] = Some(own);
         largest = [wide; 2];
     }
-    let plane = |width: usize| {
-        let grey = 1u16.wrapping_shl(header.depth().wrapping_sub(1));
-        Ok(Plane { width, height, samples: many(width.saturating_mul(height), grey)? })
-    };
+    let grey = header.grey();
+    let [light, blue, red] = room.planes;
+    let plane = |width: usize, own: Plane| own.again(width, height);
     let colour = if header.is_full { width } else { width.div_ceil(2) };
-    let mut planes = [plane(width)?, plane(colour)?, plane(colour)?];
-    let mut alpha = if header.alpha > 0 { Some(plane(width)?) } else { None };
+    let mut planes = [plane(width, light)?, plane(colour, blue)?, plane(colour, red)?];
+    let mut alpha = match room.alpha {
+        _ if header.alpha == 0 => None,
+        Some(own) => Some(plane(width, own)?),
+        None => Some(plane(width, Plane::default())?),
+    };
     // Of a row of macroblocks, or of one in each field.
     let lines = if header.fields.is_some() { 2 * SIDE } else { SIDE };
-    let rows = height.div_ceil(lines);
-    let each = rows.div_ceil(threads.max(1)).max(1);
-    let mut bands = Vec::new();
-    bands.try_reserve_exact(rows.div_ceil(each)).map_err(|_e| Error::OutOfMemory)?;
-    {
-        let part = |plane: &Plane| plane.width.saturating_mul(lines).saturating_mul(each).max(1);
-        let [light, blue, red] = &mut planes;
-        let sizes = [part(light), part(blue)];
-        let [size, colour_size] = sizes;
-        let mut alphas = alpha.as_mut().map(|own| own.samples.chunks_mut(size));
-        let light = light.samples.chunks_mut(size);
-        let colours = blue.samples.chunks_mut(colour_size).zip(red.samples.chunks_mut(colour_size));
-        for ((light, (blue, red)), number) in light.zip(colours).zip(0..usize::MAX) {
-            bands.push(Band {
-                first: number.saturating_mul(each),
-                rows: each,
-                planes: [light, blue, red],
-                alpha: alphas.as_mut().and_then(Iterator::next),
-                is_done: false,
-                is_whole: true,
-            });
-        }
-    }
-    let one = |band: &mut Band<'_>| {
-        for row in 0..band.rows {
-            if stop.load(Ordering::Relaxed) {
-                return;
-            }
+    let part = |plane: &Plane| plane.width.saturating_mul(lines).max(1);
+    let [light, blue, red] = &mut planes;
+    let sizes = [part(light), part(blue)];
+    let [size, colour_size] = sizes;
+    let mut alphas = alpha.as_mut().map(|own| own.samples.chunks_mut(size));
+    let light = light.samples.chunks_mut(size);
+    let colours = blue.samples.chunks_mut(colour_size).zip(red.samples.chunks_mut(colour_size));
+    let bands = light.zip(colours).zip(0..usize::MAX).map(|((light, (blue, red)), row)| Band {
+        row,
+        planes: [light, blue, red],
+        alpha: alphas.as_mut().and_then(Iterator::next),
+    });
+    // (Each thread takes the next that nobody has: so none waits long for another, and what a thread that was not to be had would have done is
+    // done by the others.)
+    let bands = Mutex::new(bands);
+    let next = || bands.lock().unwrap_or_else(PoisonError::into_inner).next();
+    let one = |is_whole: &mut bool| {
+        while !stop.load(Ordering::Relaxed) {
+            let Some(mut band) = next() else { return };
             for (field, largest) in fields.iter().zip(largest) {
                 if let Some(field) = field {
                     let widths = widths(across, largest);
-                    read(header, field, (row, widths), band);
+                    *is_whole &= read(header, field, widths, &mut band);
+                }
+            }
+            if let Some(first) = missing {
+                let Band { planes: [light, blue, red], alpha, .. } = &mut band;
+                let alpha = alpha.as_mut().map(|own| (own, width, header.opaque()));
+                let all = [(light, width, grey), (blue, colour, grey), (red, colour, grey)];
+                for (own, width, what) in all.into_iter().chain(alpha) {
+                    for line in own.chunks_mut(width.max(1)).skip(first).step_by(2) {
+                        line.fill(what);
+                    }
                 }
             }
         }
-        band.is_done = true;
     };
-    parallel::run(&mut bands, one);
-    // (Where there was no thread for it.)
-    for band in bands.iter_mut().filter(|own| !own.is_done) {
-        one(band);
-    }
+    let mut jobs = Vec::new();
+    let count = height.div_ceil(lines).min(threads).max(1);
+    jobs.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+    jobs.resize(count, is_whole);
+    parallel::run(&mut jobs, one);
+    // (Where there was no room for threads, not even this one has begun.)
+    one(&mut is_whole);
     if stop.load(Ordering::Relaxed) {
         return Err(Error::Stopped);
     }
-    is_whole &= bands.iter().all(|own| own.is_whole);
-    drop(bands);
+    is_whole &= jobs.iter().all(|own| *own);
     Ok(Made { planes, alpha, is_whole })
 }
 
-/// One row of slices of a field.
+/// One row of slices of a field: whether all of it is there.
 fn read(
     header: &Header,
     field: &Field<'_>,
-    (row, widths): (usize, impl Iterator<Item = usize> + Clone),
+    widths: impl Iterator<Item = usize> + Clone,
     band: &mut Band<'_>,
-) {
-    let of_all = band.first.saturating_add(row);
-    let above = of_all.saturating_mul(SIDE);
-    let Some(high) = field.high.checked_sub(above).filter(|own| *own > 0) else { return };
+) -> bool {
+    let above = band.row.saturating_mul(SIDE);
+    let Some(high) = field.high.checked_sub(above).filter(|own| *own > 0) else { return true };
     let high = high.min(SIDE);
     let width = usize::from(header.size.0);
     let colour = if header.is_full { width } else { width.div_ceil(2) };
-    let top = row.saturating_mul(SIDE).saturating_mul(field.skip).saturating_add(field.first);
     let mut left = 0usize;
-    for (macroblocks, data) in field.row(of_all, widths) {
+    let mut is_whole = true;
+    for (macroblocks, data) in field.row(band.row, widths) {
         let goal = |samples: &mut [u16], width: usize, side: usize| {
             let x = left.saturating_mul(side);
-            let start = top.saturating_mul(width).saturating_add(x);
+            let start = field.first.saturating_mul(width).saturating_add(x);
             (start.min(samples.len()), width.saturating_sub(x))
         };
         let step = field.skip;
@@ -232,7 +243,8 @@ fn read(
             wide,
             high,
         });
-        band.is_whole &= slice(header, data, macroblocks, &mut goals, alpha.as_mut());
+        is_whole &= slice(header, data, macroblocks, &mut goals, alpha.as_mut());
         left = left.saturating_add(macroblocks);
     }
+    is_whole
 }

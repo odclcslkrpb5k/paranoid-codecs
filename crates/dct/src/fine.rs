@@ -6,163 +6,201 @@
 
 /// `cos(i * pi / 16) * sqrt(2) * 2^14` for `i` from 1 to 7, to the nearest.
 const W: [i32; 7] = [22725, 21407, 19266, 16384, 12873, 8867, 4520];
-/// By how many bits the sums of the first pass are made smaller: so sixteenths are left of what comes in as eighths.
-const FIRST: u32 = 13;
-/// By how many bits a sum of the second pass is larger than a value: 14 of [`W`], 4 of those sixteenths, and 3 for the size of a block.
-const SECOND: u32 = 21;
+/// By how many bits the sums of the first pass are made smaller: those of [`W`], so that eighths go in and come out.
+const FIRST: u32 = 14;
+/// Half of that, so that what is cut off is to the nearest.
+const HALF: i32 = 1 << (FIRST - 1);
+/// By how many bits a sum of the second pass is larger than a value: 14 of [`W`], 3 of those eighths, and 3 for the size of a block.
+const SECOND: u32 = 20;
 /// Values go from -256 to 256, which is 2 to the power of 9 of them.
 const VALUES: u32 = 9;
 
-type Eight = [i32; 8];
+/// A line or a column of a block.
+type Eight = [i16; 8];
 
-/// Each of eight by the same.
+/// So many of a number.
 #[inline]
-fn times(own: &Eight, by: i32) -> Eight {
-    own.map(|own| own.wrapping_mul(by))
+fn times(own: i16, by: i32) -> i32 {
+    i32::from(own).wrapping_mul(by)
 }
 
+/// The waves of four numbers that are alike to both sides of the middle, as far as that; `more` is added to all.
 #[inline]
-fn both(a: &Eight, b: &Eight, by: impl Fn(i32, i32) -> i32) -> Eight {
-    let mut own = *a;
-    for (own, b) in own.iter_mut().zip(b) {
-        *own = by(*own, *b);
+fn alike([a0, a2, a4, a6]: [i16; 4], more: i32) -> [i32; 4] {
+    let [_, w2, _, w4, _, w6, _] = W;
+    let (high, low) = (
+        times(a0, w4).wrapping_add(times(a4, w4)).wrapping_add(more),
+        times(a0, w4).wrapping_sub(times(a4, w4)).wrapping_add(more),
+    );
+    let wide = times(a2, w2).wrapping_add(times(a6, w6));
+    let narrow = times(a2, w6).wrapping_sub(times(a6, w2));
+    [
+        high.wrapping_add(wide),
+        low.wrapping_add(narrow),
+        low.wrapping_sub(narrow),
+        high.wrapping_sub(wide),
+    ]
+}
+
+/// Sums and differences: the second are those of the lines on the other side of the middle.
+#[inline]
+fn both(even: [i32; 4], odd: [i32; 4]) -> [i32; 8] {
+    let ([e0, e1, e2, e3], [o0, o1, o2, o3]) = (even, odd);
+    [
+        e0.wrapping_add(o0),
+        e1.wrapping_add(o1),
+        e2.wrapping_add(o2),
+        e3.wrapping_add(o3),
+        e3.wrapping_sub(o3),
+        e2.wrapping_sub(o2),
+        e1.wrapping_sub(o1),
+        e0.wrapping_sub(o0),
+    ]
+}
+
+/// One line of 8 numbers.
+#[inline]
+fn line([a0, a1, a2, a3, a4, a5, a6, a7]: Eight, more: i32) -> [i32; 8] {
+    let [w1, _, w3, _, w5, _, w7] = W;
+    let four = |x1: i32, x3: i32, x5: i32, x7: i32| {
+        let first = times(a1, x1).wrapping_add(times(a3, x3));
+        first.wrapping_add(times(a5, x5).wrapping_add(times(a7, x7)))
+    };
+    let odd = [
+        four(w1, w3, w5, w7),
+        four(w3, w7.wrapping_neg(), w1.wrapping_neg(), w5.wrapping_neg()),
+        four(w5, w1.wrapping_neg(), w7, w3),
+        four(w7, w5.wrapping_neg(), w3, w1.wrapping_neg()),
+    ];
+    both(alike([a0, a2, a4, a6], more), odd)
+}
+
+/// Eight lines side by side, `of` being given the numbers of one and giving what they become. (Written so that a compiler sees that they are all
+/// alike, and does eight at once.)
+#[inline]
+fn pass<T: Copy + Default>(all: &[Eight; 8], of: impl Fn(Eight) -> [T; 8]) -> [[T; 8]; 8] {
+    let [a, b, c, d, e, f, g, h] = all;
+    let mut out = [[T::default(); 8]; 8];
+    let [p, q, r, s, t, u, v, w] = &mut out;
+    let from = a.iter().zip(b).zip(c.iter().zip(d)).zip(e.iter().zip(f).zip(g.iter().zip(h)));
+    let to = p.iter_mut().zip(q).zip(r.iter_mut().zip(s));
+    let to = to.zip(t.iter_mut().zip(u).zip(v.iter_mut().zip(w)));
+    for ((((a, b), (c, d)), ((e, f), (g, h))), (((p, q), (r, s)), ((t, u), (v, w)))) in from.zip(to)
+    {
+        [*p, *q, *r, *s, *t, *u, *v, *w] = of([*a, *b, *c, *d, *e, *f, *g, *h]);
     }
+    out
+}
+
+/// Without so many of its lowest bits; what does not fit is the largest there is, or the least.
+#[inline]
+fn cut(own: i32, down: u32) -> i16 {
+    let own = own.wrapping_shr(down).clamp(-0x8000, 0x7FFF);
+    #[expect(
+        clippy::as_conversions,
+        clippy::cast_possible_truncation,
+        reason = "it fits, by the line above"
+    )]
+    let own = own as i16;
     own
 }
 
-/// `a * x + b * y`.
+/// The first pass: across all lines.
 #[inline]
-fn sum(a: &Eight, x: i32, b: &Eight, y: i32) -> Eight {
-    both(a, b, |a, b| a.wrapping_mul(x).wrapping_add(b.wrapping_mul(y)))
+fn across(own: &[i16; 64]) -> [Eight; 8] {
+    let mut lines = [[0; 8]; 8];
+    for (to, own) in lines.iter_mut().zip(own.as_chunks::<8>().0) {
+        *to = *own;
+    }
+    turned(&pass(&lines, |own| line(own, HALF).map(|own| cut(own, FIRST))))
 }
 
-#[inline]
-fn add(a: &Eight, b: &Eight) -> Eight {
-    both(a, b, i32::wrapping_add)
-}
-
-#[inline]
-fn less(a: &Eight, b: &Eight) -> Eight {
-    both(a, b, i32::wrapping_sub)
-}
-
-/// Eight lines at once, one in each place of the eight; `more` is added to all.
-#[inline]
-fn pass(own: &[Eight; 8], more: i32, down: u32) -> [Eight; 8] {
-    let [a0, a1, a2, a3, a4, a5, a6, a7] = own;
-    let [w1, w2, w3, w4, w5, w6, w7] = W;
-    let middle = times(a0, w4).map(|own| own.wrapping_add(more));
-    let fourth = times(a4, w4);
-    let (high, low) = (add(&middle, &fourth), less(&middle, &fourth));
-    let (wide, narrow) = (sum(a2, w2, a6, w6), sum(a2, w6, a6, w2.wrapping_neg()));
-    let even = [add(&high, &wide), add(&low, &narrow), less(&low, &narrow), less(&high, &wide)];
-    let odd = [
-        add(&sum(a1, w1, a3, w3), &sum(a5, w5, a7, w7)),
-        add(
-            &sum(a1, w3, a3, w7.wrapping_neg()),
-            &sum(a5, w1.wrapping_neg(), a7, w5.wrapping_neg()),
-        ),
-        add(&sum(a1, w5, a3, w1.wrapping_neg()), &sum(a5, w7, a7, w3)),
-        add(&sum(a1, w7, a3, w5.wrapping_neg()), &sum(a5, w3, a7, w1.wrapping_neg())),
-    ];
-    let [e0, e1, e2, e3] = &even;
-    let [o0, o1, o2, o3] = &odd;
-    [
-        add(e0, o0),
-        add(e1, o1),
-        add(e2, o2),
-        add(e3, o3),
-        less(e3, o3),
-        less(e2, o2),
-        less(e1, o1),
-        less(e0, o0),
-    ]
-    .map(|own| own.map(|own| own.wrapping_shr(down)))
-}
-
-/// Columns for rows.
+/// Columns for rows: three times what is four lines apart is put side by side.
 #[inline]
 fn turned(own: &[Eight; 8]) -> [Eight; 8] {
-    let mut to = [[0; 8]; 8];
-    for (row, x) in own.iter().zip(0..usize::MAX) {
-        for (to, own) in to.iter_mut().zip(row) {
-            if let Some(to) = to.get_mut(x) {
-                *to = *own;
-            }
-        }
-    }
-    to
+    step(&step(&step(own)))
 }
 
-/// What is added so that a value of 0 is in the middle, and what is cut off then is to the nearest.
-fn more(bits: u32) -> i32 {
-    let half = 1i32.wrapping_shl(shift(bits).wrapping_sub(1));
-    1i32.wrapping_shl(SECOND.wrapping_add(VALUES).wrapping_sub(1)).wrapping_add(half)
-}
-
-fn shift(bits: u32) -> u32 {
-    SECOND.wrapping_add(VALUES).wrapping_sub(bits)
-}
-
+/// The first four lines and the last four, a number of the one and a number of the other in turn.
 #[inline]
-fn kept(own: i32, bits: u32) -> u16 {
-    u16::try_from(own.clamp(0, 1i32.wrapping_shl(bits).wrapping_sub(1))).unwrap_or(0)
+fn step(own: &[Eight; 8]) -> [Eight; 8] {
+    let [a, b, c, d, e, f, g, h] = own;
+    let low = |a: &Eight, b: &Eight| [a[0], b[0], a[1], b[1], a[2], b[2], a[3], b[3]];
+    let high = |a: &Eight, b: &Eight| [a[4], b[4], a[5], b[5], a[6], b[6], a[7], b[7]];
+    [low(a, e), high(a, e), low(b, f), high(b, f), low(c, g), high(c, g), low(d, h), high(d, h)]
+}
+
+/// How sums of the second pass become samples.
+#[derive(Clone, Copy, Debug)]
+struct Last {
+    /// By how many bits they are too large.
+    down: u32,
+    /// The least and the largest value: 0 is in the middle of them. (-32768 to 32767 for 16 bits, so that all is in 16 bits here too.)
+    least: i16,
+    most: i16,
+}
+
+impl Last {
+    #[inline]
+    fn new(bits: u32) -> Self {
+        let most = cut(1i32.wrapping_shl(bits.wrapping_sub(1)).wrapping_sub(1), 0);
+        Self { down: SECOND.wrapping_add(VALUES).wrapping_sub(bits), least: !most, most }
+    }
+
+    /// What is added to a sum, so that what is cut off is to the nearest.
+    #[inline]
+    fn more(self) -> i32 {
+        1i32.wrapping_shl(self.down.wrapping_sub(1))
+    }
+
+    #[inline]
+    fn sample(self, own: i32) -> u16 {
+        let own = cut(own, self.down).max(self.least).min(self.most);
+        own.wrapping_sub(self.least).cast_unsigned()
+    }
 }
 
 /// The samples of a block, line after line: of numbers in eighths, a column after the other.
 #[inline]
 #[must_use]
-pub fn samples(own: &[i32; 64], bits: u32) -> [[u16; 8]; 8] {
-    let mut lines = [[0; 8]; 8];
-    for (to, own) in lines.iter_mut().zip(own.as_chunks::<8>().0) {
-        *to = *own;
-    }
+pub fn samples(own: &[i16; 64], bits: u32) -> [[u16; 8]; 8] {
+    let last = Last::new(bits);
     // (Of columns the first of each comes first: so across, and then down.)
-    let across = pass(&lines, 1i32.wrapping_shl(FIRST.wrapping_sub(1)), FIRST);
-    let down = pass(&turned(&across), more(bits), shift(bits));
-    down.map(|line| line.map(|own| kept(own, bits)))
+    pass(&across(own), |own| line(own, last.more()).map(|own| last.sample(own)))
 }
 
 /// The same where only the first number is not 0.
 #[inline]
 #[must_use]
-pub fn flat(own: &[i32; 64], bits: u32) -> [[u16; 8]; 8] {
+pub fn flat(own: &[i16; 64], bits: u32) -> [[u16; 8]; 8] {
     let [own, ..] = own;
     let [_, _, _, w4, ..] = W;
-    let half = 1i32.wrapping_shl(FIRST.wrapping_sub(1));
-    let own = own.wrapping_mul(w4).wrapping_add(half).wrapping_shr(FIRST);
-    let own = own.wrapping_mul(w4).wrapping_add(more(bits)).wrapping_shr(shift(bits));
-    [[kept(own, bits); 8]; 8]
+    let last = Last::new(bits);
+    // (The first pass gives the number itself.)
+    [[last.sample(times(*own, w4).wrapping_add(last.more())); 8]; 8]
 }
 
 /// The samples of a block whose lines are of two fields (SMPTE 314M's 2-4-8): the first four numbers down are of the sums of each two lines, the
 /// others of their differences.
 #[must_use]
-pub fn fields(own: &[i32; 64], bits: u32) -> [[u16; 8]; 8] {
-    let mut lines = [[0; 8]; 8];
-    for (to, own) in lines.iter_mut().zip(own.as_chunks::<8>().0) {
-        *to = *own;
-    }
-    let across = pass(&lines, 1i32.wrapping_shl(FIRST.wrapping_sub(1)), FIRST);
-    let [s0, s1, s2, s3, d0, d1, d2, d3] = turned(&across);
-    // (Half as many lines have every other wave of eight, as far as the middle.)
-    let half = |own: [Eight; 4]| {
-        let [a, b, c, d] = own;
-        let not = [0; 8];
-        let [a, b, c, d, ..] = pass(&[a, not, b, not, c, not, d, not], 0, 0);
-        [a, b, c, d]
-    };
-    let mut to = [[0; 8]; 8];
-    let sums = half([s0, s1, s2, s3]);
-    let lines = to.as_chunks_mut::<2>().0.iter_mut().zip(sums).zip(half([d0, d1, d2, d3]));
-    for (([upper, lower], sum), change) in lines {
-        let own = |own: Eight| {
-            own.map(|own| kept(own.wrapping_add(more(bits)).wrapping_shr(shift(bits)), bits))
-        };
-        *upper = own(add(&sum, &change));
-        *lower = own(less(&sum, &change));
-    }
-    to
+pub fn fields(own: &[i16; 64], bits: u32) -> [[u16; 8]; 8] {
+    let last = Last::new(bits);
+    pass(&across(own), |[s0, s1, s2, s3, d0, d1, d2, d3]| {
+        // (Half as many lines have every other wave of eight, as far as the middle.)
+        let [a, b, c, d] = alike([s0, s1, s2, s3], last.more());
+        let [p, q, r, s] = alike([d0, d1, d2, d3], 0);
+        [
+            a.wrapping_add(p),
+            a.wrapping_sub(p),
+            b.wrapping_add(q),
+            b.wrapping_sub(q),
+            c.wrapping_add(r),
+            c.wrapping_sub(r),
+            d.wrapping_add(s),
+            d.wrapping_sub(s),
+        ]
+        .map(|own| last.sample(own))
+    })
 }
 
 #[cfg(test)]
@@ -221,8 +259,8 @@ mod tests {
                     let numbers = transform(&block, false)
                         .map(|own| ((own * 4.0).round() / 4.0).clamp(-2048.0, 2047.75));
                     let wanted = transform(&numbers, true).map(|own| own.clamp(-256.0, 256.0));
-                    let eighths: [i32; 64] =
-                        std::array::from_fn(|at| (numbers[at % 8 * 8 + at / 8] * 8.0) as i32);
+                    let eighths: [i16; 64] =
+                        std::array::from_fn(|at| (numbers[at % 8 * 8 + at / 8] * 8.0) as i16);
                     let own = super::samples(&eighths, 16);
                     for (at, wanted) in wanted.iter().enumerate() {
                         let own = own[at / 8][at % 8];
@@ -249,10 +287,10 @@ mod tests {
     fn fields_are_as_is_written() {
         let mut state = 7u32;
         for _ in 0..200 {
-            let mut own = [0i32; 64];
+            let mut own = [0i16; 64];
             for own in &mut own {
                 state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-                *own = (state >> 21).cast_signed() - 1024;
+                *own = (state >> 21) as i16 - 1024;
             }
             let found = super::fields(&own, 16);
             for (y, line) in found.iter().enumerate() {

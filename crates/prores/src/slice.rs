@@ -4,7 +4,9 @@ use crate::header::Header;
 use paranoid_dct::fine;
 
 /// Numbers of the largest slice's brightness: eight macroblocks of four blocks.
-const NUMBERS: usize = 8 * 4 * 64;
+const NUMBERS: usize = MOST_BLOCKS * 64;
+/// How many blocks that is.
+const MOST_BLOCKS: usize = 8 * 4;
 
 /// Codes as they are made for small numbers and for large ones (§7.1.1.1): for how many zeros at the most they are of the first
 /// kind, and how many bits follow the 1 then; and how many at least in the second.
@@ -14,37 +16,78 @@ type Book = (u32, u32, u32);
 const FIRSTS: [Book; 4] = [(0, 0, 1), (0, 1, 2), (1, 2, 3), (0, 3, 4)];
 /// For the very first number.
 const START: Book = (0, 5, 6);
-/// For how many noughts come before a number, by how many came before the last (table 10).
-const RUNS: [Book; 16] = [
-    (2, 0, 1),
-    (2, 0, 1),
-    (1, 0, 1),
-    (1, 0, 1),
-    (0, 0, 1),
-    (1, 1, 2),
-    (1, 1, 2),
-    (1, 1, 2),
-    (1, 1, 2),
-    (0, 1, 2),
-    (0, 1, 2),
-    (0, 1, 2),
-    (0, 1, 2),
-    (0, 1, 2),
-    (0, 1, 2),
-    (0, 2, 3),
-];
-/// For the size of a number, less one, by that of the last (table 11).
-const LEVELS: [Book; 9] = [
-    (2, 0, 2),
-    (1, 0, 1),
-    (2, 0, 1),
-    (0, 0, 1),
-    (0, 1, 2),
-    (0, 1, 2),
-    (0, 1, 2),
-    (0, 1, 2),
-    (0, 2, 3),
-];
+/// The ways in which the codes of noughts and of sizes are made (tables 10 and 11), each once.
+const BOOKS: [Book; 7] =
+    [(2, 0, 1), (1, 0, 1), (0, 0, 1), (1, 1, 2), (0, 1, 2), (0, 2, 3), (2, 0, 2)];
+/// Which of [`BOOKS`] says how many noughts come before a number, by how many came before the last (table 10); for more it is as for the last here.
+const RUNS: [u8; 16] = [0, 0, 1, 1, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 5];
+/// And which the size of a number, less one, by that of the last (table 11).
+const LEVELS: [u8; 16] = [6, 1, 0, 2, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5];
+
+/// How many bits are looked up at once: nearly all codes of a film are no longer, and the tables are small enough to be always at hand.
+const SHORT_BITS: u32 = 9;
+/// How many bits of an entry of a [`Table`] say how long the code is, and how many which book is next; above them is what it stands for.
+const LONG_BITS: u32 = 4;
+const NEXT_BITS: u32 = 3;
+/// For each of [`BOOKS`] (and one that is none) what the next [`SHORT_BITS`] bits begin with, or 0 if that is a longer code.
+type Table = [u16; 8 << SHORT_BITS];
+static SHORT_RUNS: Table = table(&RUNS);
+static SHORT_LEVELS: Table = table(&LEVELS);
+
+/// A table of short codes, after which the next of the same kind is by the book that `next` says.
+#[expect(
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    reason = "done by the compiler, which refuses what is out of bounds; all numbers are of few bits"
+)]
+const fn table(next: &[u8; 16]) -> Table {
+    let mut all = [0; 8 << SHORT_BITS];
+    let mut at = 0;
+    while at < BOOKS.len() << SHORT_BITS {
+        let first = (at as u32).wrapping_shl(32 - SHORT_BITS);
+        if let Some((own, long)) = split(first, BOOKS[at >> SHORT_BITS])
+            && long <= SHORT_BITS
+        {
+            let book = next[if own < 15 { own as usize } else { 15 }] as u32;
+            all[at] = (own << (LONG_BITS + NEXT_BITS) | book << LONG_BITS | long) as u16;
+        }
+        at = at.wrapping_add(1);
+    }
+    all
+}
+
+/// What a code at the beginning of these bits stands for, and how long it is: 32 at the most.
+#[inline]
+const fn split(next: u32, (last, small, large): Book) -> Option<(u32, u32)> {
+    let zeros = next.leading_zeros();
+    let more = zeros.wrapping_sub(last).wrapping_sub(1);
+    let (long, off) = if zeros <= last {
+        // (So many times 2 to `small`, and the rest.)
+        let off = 1u32.wrapping_shl(small).wrapping_sub(zeros.wrapping_shl(small));
+        (zeros.wrapping_add(1).wrapping_add(small), off)
+    } else {
+        let off = 1u32.wrapping_shl(large).wrapping_sub(last.wrapping_add(1).wrapping_shl(small));
+        (zeros.wrapping_add(more).wrapping_add(1).wrapping_add(large), off)
+    };
+    if long > 32 {
+        return None;
+    }
+    Some((next.wrapping_shr(32u32.wrapping_sub(long)).wrapping_sub(off), long))
+}
+
+/// What is next in a table: what it stands for, how long it is (0 if it isn't there) and which book comes after it.
+#[inline]
+fn look(table: &Table, book: u32, next: u64) -> (u32, u32, u32) {
+    let at = usize::try_from(next.wrapping_shr(64 - SHORT_BITS)).unwrap_or(0);
+    let at = usize::try_from(book).unwrap_or(0).wrapping_shl(SHORT_BITS) | at;
+    let own = u32::from(table.get(at).copied().unwrap_or(0));
+    let long = own & ((1 << LONG_BITS) - 1);
+    (own >> (LONG_BITS + NEXT_BITS), long, own >> LONG_BITS & ((1 << NEXT_BITS) - 1))
+}
+
+/// The most noughts and the largest number that are looked at: far more than there is room for in a slice, and than a number can be.
+const MOST: u32 = 1 << 24;
 
 /// Data that says what cannot be.
 #[derive(Clone, Copy, Debug)]
@@ -58,16 +101,21 @@ struct Bits<'a> {
 }
 
 impl Bits<'_> {
-    /// The next 32.
+    /// The next 57 at least, from the highest on.
     #[inline]
-    fn next(&self) -> u32 {
+    fn ahead(&self) -> u64 {
         let rest = self.data.get(self.at.wrapping_shr(3)..).unwrap_or_default();
         let own = match rest.first_chunk::<8>() {
             Some(own) => u64::from_be_bytes(*own),
             None => last(rest),
         };
-        let own = own.wrapping_shl(u32::try_from(self.at & 7).unwrap_or(0)).wrapping_shr(32);
-        u32::try_from(own).unwrap_or(0)
+        own.wrapping_shl(u32::try_from(self.at & 7).unwrap_or(0))
+    }
+
+    /// The next 32.
+    #[inline]
+    fn next(&self) -> u32 {
+        high(self.ahead())
     }
 
     #[inline]
@@ -96,26 +144,17 @@ impl Bits<'_> {
     }
 
     #[inline]
-    fn code(&mut self, (last, small, large): Book) -> Result<i32, Broken> {
-        let next = self.next();
-        let zeros = next.leading_zeros();
-        let more = zeros.wrapping_sub(last).wrapping_sub(1);
-        let (long, off) = if zeros <= last {
-            // (So many times 2 to `small`, and the rest.)
-            let off = 1u32.wrapping_shl(small).wrapping_sub(zeros.wrapping_shl(small));
-            (zeros.wrapping_add(1).wrapping_add(small), off)
-        } else {
-            let off =
-                1u32.wrapping_shl(large).wrapping_sub(last.wrapping_add(1).wrapping_shl(small));
-            (zeros.wrapping_add(more).wrapping_add(1).wrapping_add(large), off)
-        };
-        if long > 32 {
-            return Err(Broken);
-        }
+    fn code(&mut self, book: Book) -> Result<i32, Broken> {
+        let (own, long) = split(self.next(), book).ok_or(Broken)?;
         self.skip(long);
-        let own = next.wrapping_shr(32u32.wrapping_sub(long)).wrapping_sub(off);
         i32::try_from(own).map_err(|_large| Broken)
     }
+}
+
+/// The first 32 of 64 bits.
+#[inline]
+fn high(own: u64) -> u32 {
+    u32::try_from(own.wrapping_shr(32)).unwrap_or(0)
 }
 
 /// The last bytes, fewer than 8, and then noughts.
@@ -134,6 +173,13 @@ fn signed(own: i32) -> i32 {
     own.wrapping_shr(1) ^ (own & 1).wrapping_neg()
 }
 
+/// A number of this size, less one.
+#[inline]
+fn sized(own: u32, is_less: bool) -> i32 {
+    let own = own.wrapping_add(1).cast_signed();
+    if is_less { own.wrapping_neg() } else { own }
+}
+
 /// Where a slice's samples go in a plane, and how: the first line, and how far it is to the next.
 #[derive(Debug)]
 pub(crate) struct Goal<'a> {
@@ -142,6 +188,16 @@ pub(crate) struct Goal<'a> {
     /// How many samples and lines there are from here on: fewer than the slice has at the right and at the bottom.
     pub(crate) wide: usize,
     pub(crate) high: usize,
+}
+
+impl Goal<'_> {
+    /// All the same, so far across.
+    fn fill(&mut self, across: usize, own: u16) {
+        let wide = across.min(self.wide);
+        for line in self.samples.chunks_mut(self.step.max(1)).take(self.high) {
+            line.iter_mut().take(wide).for_each(|to| *to = own);
+        }
+    }
 }
 
 /// Where the blocks of a macroblock are, in blocks to the right and down.
@@ -155,9 +211,9 @@ const FULL: Places = &[(0, 0), (0, 1), (1, 0), (1, 1)];
 /// The numbers of blocks of a slice, of one plane.
 #[derive(Debug)]
 struct Numbers {
-    own: [i32; NUMBERS],
+    own: [i16; NUMBERS],
     /// Whether each block has any but its first.
-    has_more: [bool; NUMBERS / 64],
+    has_more: [bool; MOST_BLOCKS],
 }
 
 impl Numbers {
@@ -170,20 +226,24 @@ impl Numbers {
     ) -> Result<(), Broken> {
         let mut bits = Bits { data, at: 0 };
         let shift = blocks.max(1).ilog2();
+        let all = blocks.wrapping_shl(6).min(NUMBERS);
         let mut put = |at: usize, own: i32| {
-            let place = usize::from(*scan.get(at.wrapping_shr(shift))?);
-            let block = at & blocks.wrapping_sub(1);
-            if place > 0 {
-                *self.has_more.get_mut(block)? = true;
+            if at >= all {
+                return Err(Broken);
             }
+            let place = usize::from(scan.get(at.wrapping_shr(shift)).copied().unwrap_or(0));
+            let block = at & blocks.wrapping_sub(1);
             // (What is larger cannot be: the transform wants 12 bits.)
-            let own = own.clamp(-0x7FFF, 0x7FFF).wrapping_mul(*weights.get(place)?);
-            let to = block.wrapping_shl(6).wrapping_add(place);
-            *self.own.get_mut(to)? = own.clamp(-0x7FFF, 0x7FFF);
-            Some(())
+            let own =
+                own.clamp(-0x7FFF, 0x7FFF).wrapping_mul(weights.get(place).copied().unwrap_or(0));
+            let own = i16::try_from(own.clamp(-0x7FFF, 0x7FFF)).unwrap_or(0);
+            let more = self.has_more.get_mut(block).ok_or(Broken)?;
+            *more |= place > 0;
+            *self.own.get_mut(block.wrapping_shl(6) | place).ok_or(Broken)? = own;
+            Ok(())
         };
         let mut own = signed(bits.code(START)?);
-        put(0, own).ok_or(Broken)?;
+        put(0, own)?;
         let mut last = 3i32;
         for at in 1..blocks {
             let size = usize::try_from(last.wrapping_abs()).unwrap_or(0).min(3);
@@ -191,22 +251,64 @@ impl Numbers {
             let new = signed(bits.code(book)?);
             last = if last < 0 { new.wrapping_neg() } else { new };
             own = own.wrapping_add(last);
-            put(at, own).ok_or(Broken)?;
+            put(at, own)?;
         }
         let mut at = blocks;
-        let (mut run, mut level) = (4usize, 1usize);
-        while !bits.ends() {
-            run = usize::try_from(bits.code(*RUNS.get(run.min(15)).ok_or(Broken)?)?).unwrap_or(0);
-            let own = bits.code(*LEVELS.get(level.min(8)).ok_or(Broken)?)?;
-            level = usize::try_from(own).unwrap_or(0);
-            let own = own.wrapping_add(1);
+        let (mut run, mut level) = (u32::from(RUNS[4]), u32::from(LEVELS[1]));
+        loop {
+            // As long as there are 8 bytes, so that the end is far, and codes are short. The next bits, the highest first, and how many: all
+            // before `from`.
+            let skipped = u32::try_from(bits.at & 7).unwrap_or(0);
+            let mut from = bits.at.wrapping_shr(3).wrapping_add(1);
+            let first = data.get(from.wrapping_sub(1)).copied().map_or(0, u64::from);
+            let mut held = first.wrapping_shl(skipped.wrapping_add(56));
+            let mut count = 8u32.wrapping_sub(skipped);
+            'short: while let Some(more) = data.get(from..).and_then(|own| own.first_chunk::<8>()) {
+                held |= u64::from_be_bytes(*more).wrapping_shr(count);
+                // (As many whole bytes as there is room for: then there are 56 bits or more.)
+                let bytes = 63u32.wrapping_sub(count).wrapping_shr(3);
+                from = from.wrapping_add(usize::try_from(bytes).unwrap_or(0));
+                count |= 0b11_1000;
+                // (Enough for two, of 19 bits at the most.)
+                for _ in 0..2 {
+                    let (before, long, next_run) = look(&SHORT_RUNS, run, held);
+                    let rest = held.wrapping_shl(long);
+                    let (own, own_long, next_level) = look(&SHORT_LEVELS, level, rest);
+                    if long == 0 || own_long == 0 {
+                        break 'short;
+                    }
+                    let rest = rest.wrapping_shl(own_long);
+                    (run, level) = (next_run, next_level);
+                    at = at.wrapping_add(usize::try_from(before).unwrap_or(0));
+                    put(at, sized(own, rest.leading_ones() > 0))?;
+                    at = at.wrapping_add(1);
+                    held = rest.wrapping_shl(1);
+                    count = count.wrapping_sub(long.wrapping_add(own_long).wrapping_add(1));
+                }
+            }
+            bits.at = from.wrapping_mul(8).wrapping_sub(usize::try_from(count).unwrap_or(0));
+            // One of any kind.
+            if bits.ends() {
+                break;
+            }
+            let mut any = |book: u32, books: &[u8; 16]| {
+                let book = usize::try_from(book).ok().and_then(|own| BOOKS.get(own));
+                let (own, long) = split(bits.next(), *book.ok_or(Broken)?).ok_or(Broken)?;
+                bits.skip(long);
+                let next = usize::try_from(own).unwrap_or(15).min(15);
+                let next = books.get(next).copied().unwrap_or(0);
+                if own > MOST { Err(Broken) } else { Ok((own, u32::from(next))) }
+            };
+            let (before, next_run) = any(run, &RUNS)?;
+            let (own, next_level) = any(level, &LEVELS)?;
+            (run, level) = (next_run, next_level);
             let is_less = bits.read(1) == 1;
             if bits.is_over() {
                 return Err(Broken);
             }
-            at = at.saturating_add(run);
-            put(at, if is_less { own.wrapping_neg() } else { own }).ok_or(Broken)?;
-            at = at.saturating_add(1);
+            at = at.wrapping_add(usize::try_from(before).unwrap_or(0));
+            put(at, sized(own, is_less))?;
+            at = at.wrapping_add(1);
         }
         if bits.is_over() { Err(Broken) } else { Ok(()) }
     }
@@ -240,15 +342,27 @@ impl Numbers {
     }
 }
 
-/// A slice of so many macroblocks: whether it is whole.
+/// A slice of so many macroblocks: whether it is whole. What is not there of it is grey.
 pub(crate) fn slice(
     header: &Header,
     data: &[u8],
     macroblocks: usize,
     planes: &mut [Goal<'_>; 3],
-    alpha: Option<&mut Goal<'_>>,
+    mut alpha: Option<&mut Goal<'_>>,
 ) -> bool {
-    all(header, data, macroblocks, planes, alpha).is_some_and(|own| own)
+    if let Some(is_whole) = all(header, data, macroblocks, planes, alpha.as_deref_mut()) {
+        return is_whole;
+    }
+    let across = macroblocks.saturating_mul(16);
+    let colour = if header.is_full { across } else { macroblocks.saturating_mul(8) };
+    let [light, blue, red] = planes;
+    for (to, across) in [(light, across), (blue, colour), (red, colour)] {
+        to.fill(across, header.grey());
+    }
+    if let Some(to) = alpha {
+        to.fill(across, header.opaque());
+    }
+    false
 }
 
 fn all(
@@ -278,24 +392,31 @@ fn all(
     let [light_weights, colour_weights] = &weights;
     let both = [light_weights, colour_weights, colour_weights];
     for (((data, order, count), weights), to) in all.into_iter().zip(both).zip(planes) {
-        let mut numbers = Numbers { own: [0; NUMBERS], has_more: [false; NUMBERS / 64] };
+        let mut numbers = Numbers { own: [0; NUMBERS], has_more: [false; MOST_BLOCKS] };
         let blocks = macroblocks.saturating_mul(count);
         is_whole &= numbers.read(data, blocks, (header.scan(), weights)).is_ok();
         numbers.show(order, blocks, header.depth(), to);
     }
     if let Some(to) = alpha {
-        is_whole &= read_alpha(parts, header.alpha > 1, macroblocks.saturating_mul(16), to).is_ok();
+        let across = macroblocks.saturating_mul(16);
+        is_whole &= read_alpha(parts, header, across, to).is_ok();
     }
     Some(is_whole)
 }
 
 /// How opaque each sample is: runs of the same, and differences between them (§7.1.2).
-fn read_alpha(data: &[u8], is_16: bool, across: usize, to: &mut Goal<'_>) -> Result<(), Broken> {
+fn read_alpha(
+    data: &[u8],
+    header: &Header,
+    across: usize,
+    to: &mut Goal<'_>,
+) -> Result<(), Broken> {
     let mut bits = Bits { data, at: 0 };
-    let (mask, small, large) = if is_16 { (0xFFFFu32, 7, 16) } else { (0xFF, 4, 8) };
+    let (mask, small, large) = if header.alpha > 1 { (0xFFFFu32, 7, 16) } else { (0xFF, 4, 8) };
     // (One less than nothing.)
     let mut own = mask;
     let mut left = 0u32;
+    let mut all = Ok(());
     let (step, wide) = (to.step.max(1), to.wide);
     for line in to.samples.chunks_mut(step).take(to.high) {
         for x in 0..across {
@@ -317,7 +438,8 @@ fn read_alpha(data: &[u8], is_16: bool, across: usize, to: &mut Goal<'_>) -> Res
                     left = left.wrapping_add(1);
                 }
                 if bits.is_over() {
-                    return Err(Broken);
+                    // (And so to the end: that is more than a slice has.)
+                    (own, left, all) = (mask, u32::MAX, Err(Broken));
                 }
             }
             left = left.wrapping_sub(1);
@@ -326,5 +448,27 @@ fn read_alpha(data: &[u8], is_16: bool, across: usize, to: &mut Goal<'_>) -> Res
             }
         }
     }
-    Ok(())
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BOOKS, LEVELS, RUNS, SHORT_BITS, SHORT_LEVELS, SHORT_RUNS, look, split};
+
+    /// What is looked up is what the code says, and only what is longer is not there.
+    #[test]
+    fn short_codes_are_looked_up() {
+        for (number, book) in (0u32..).zip(BOOKS) {
+            for next in 0..1u32 << 16 {
+                let (own, long) = split(next << 16, book).unwrap_or((0, u32::MAX));
+                for (table, books) in [(&SHORT_RUNS, &RUNS), (&SHORT_LEVELS, &LEVELS)] {
+                    let found = look(table, number, u64::from(next) << 48);
+                    let after = usize::try_from(own).unwrap().min(15);
+                    let wanted = (own, long, u32::from(books[after]));
+                    let wanted = if long > SHORT_BITS { (0, 0, 0) } else { wanted };
+                    assert_eq!(found, wanted, "{number} {next:b}");
+                }
+            }
+        }
+    }
 }

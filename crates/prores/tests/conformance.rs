@@ -176,6 +176,101 @@ fn what_is_damaged_says_so() {
     }
 }
 
+/// Where a slice begins in a frame of whole pictures without tables of its own, and how long it is.
+fn slice(frame: &[u8], number: usize) -> std::ops::Range<usize> {
+    let head = 8 + usize::from(u16::from_be_bytes([frame[8], frame[9]]));
+    let count = usize::from(u16::from_be_bytes([frame[head + 5], frame[head + 6]]));
+    let sizes = head + usize::from(frame[head] >> 3);
+    let long = |own: usize| {
+        usize::from(u16::from_be_bytes([frame[sizes + own * 2], frame[sizes + own * 2 + 1]]))
+    };
+    let start = sizes + count * 2 + (0..number).map(long).sum::<usize>();
+    start..start + long(number)
+}
+
+/// A slice whose head makes no sense is grey and all may be seen through nothing of it; all others are as they were.
+#[test]
+fn a_slice_that_is_not_there_is_grey() {
+    let frame = one("-profile:v 4 -pix_fmt yuva444p10le -alpha_bits 8 -mbs_per_slice 8");
+    let whole = picture(&frame);
+    // (Of 178 samples 12 macroblocks: a slice of 8, and one of 4. The fourth is the second of the second row.)
+    let mut broken = frame.clone();
+    let at = slice(&frame, 3);
+    broken[at.start + 2..at.start + 4].fill(0xFF);
+    let own = picture(&broken);
+    assert!(!own.complete);
+    let all = own.planes.iter().chain(&own.alpha).zip(whole.planes.iter().chain(&whole.alpha));
+    for ((own, whole), nothing) in all.zip([2048, 2048, 2048, 255]) {
+        for (y, (own, whole)) in own.samples.chunks(178).zip(whole.samples.chunks(178)).enumerate()
+        {
+            let is_there = |x: usize| x < 128 || !(16..32).contains(&y);
+            for (x, (own, whole)) in own.iter().zip(whole).enumerate() {
+                assert_eq!(*own, if is_there(x) { *whole } else { nothing }, "{x} {y}");
+            }
+        }
+    }
+    // And where only the end of its alpha is missing, that much is opaque.
+    let mut broken = frame.clone();
+    broken[at.end - 2..at.end].fill(0xFF);
+    let own = picture(&broken);
+    let alpha = &own.alpha.unwrap().samples;
+    assert!(alpha.iter().all(|own| *own < 256));
+    assert_eq!(own.planes, whole.planes);
+}
+
+/// Of a frame of two fields that ends after the first, the lines of the other are grey, and those of the first as they were.
+#[test]
+fn a_field_that_is_not_there_is_grey() {
+    for (how, first) in [("-top 1", 0), ("-top 0", 1)] {
+        let frame = one(&format!("-pix_fmt yuv422p10le -flags +ildct {how}"));
+        let whole = picture(&frame);
+        let head = 8 + usize::from(u16::from_be_bytes([frame[8], frame[9]]));
+        let long = u32::from_be_bytes(*frame[head + 1..].first_chunk().unwrap());
+        let own = picture(&frame[..head + usize::try_from(long).unwrap()]);
+        assert!(whole.complete && !own.complete);
+        for (own, whole) in own.planes.iter().zip(&whole.planes) {
+            let lines = own.samples.chunks(own.width).zip(whole.samples.chunks(own.width));
+            for (y, (own, whole)) in lines.enumerate() {
+                assert!(if y % 2 == first {
+                    own == whole
+                } else {
+                    own.iter().all(|own| *own == 512)
+                });
+            }
+        }
+    }
+}
+
+/// In the memory of any other picture, smaller, larger, with alpha or without, a picture is as it is in new memory, damaged or not.
+#[test]
+fn what_was_in_its_memory_makes_no_difference() {
+    let small = ffmpeg(&SOURCE.replace("SIZE", "50:36"), &[], "-frames:v 1 -c:v prores_ks -f mov");
+    let fields = one("-pix_fmt yuv422p10le -flags +ildct");
+    let frames = [
+        one("-pix_fmt yuv422p10le"),
+        one("-profile:v 4 -pix_fmt yuva444p10le -alpha_bits 16"),
+        fields[..fields.len() / 2].to_vec(),
+        frames(&small).remove(0),
+        fields,
+        one("-profile:v 4 -pix_fmt yuva444p10le -alpha_bits 8"),
+    ];
+    let mut frames = frames.to_vec();
+    for at in [0, 5] {
+        let mut broken = frames[at].clone();
+        let from = slice(&broken, 3).start;
+        broken[from + 2..from + 4].fill(0xFF);
+        frames.push(broken);
+    }
+    let go = AtomicBool::new(false);
+    for before in &frames {
+        for frame in &frames {
+            let own = Decoder::new(Limits::default());
+            let own = own.picture_in(frame, &go, Some(picture(before))).unwrap();
+            assert_eq!(own, picture(frame));
+        }
+    }
+}
+
 #[test]
 fn limits_hold() {
     let frame = one("-pix_fmt yuv422p10le");

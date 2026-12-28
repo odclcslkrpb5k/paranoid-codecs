@@ -112,11 +112,26 @@ pub struct Info {
 }
 
 /// One plane of a picture, line after line.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Plane {
     pub width: usize,
     pub height: usize,
     pub samples: Vec<u16>,
+}
+
+impl Plane {
+    /// The same memory for a plane of this size, if it is enough; what is in it means nothing.
+    fn again(self, width: usize, height: usize) -> Result<Self, Error> {
+        let Self { mut samples, .. } = self;
+        let count = width.saturating_mul(height);
+        if samples.capacity() < count {
+            // (Not a copy of what was there.)
+            samples = Vec::new();
+            samples.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+        }
+        samples.resize(count, 0);
+        Ok(Self { width, height, samples })
+    }
 }
 
 /// A picture, as it is stored: nothing is turned into other colours.
@@ -136,14 +151,6 @@ fn cost(header: &Header, sample: &[u8]) -> u64 {
     let bytes = u64::try_from(sample.len()).unwrap_or(u64::MAX);
     let blocks = side(header.size.0).saturating_mul(side(header.size.1).saturating_add(1));
     blocks.saturating_mul(BLOCK_WORK).saturating_add(bytes.saturating_mul(BYTE_WORK))
-}
-
-/// So many of the same.
-fn many<T: Clone>(count: usize, own: T) -> Result<Vec<T>, Error> {
-    let mut all = Vec::new();
-    all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
-    all.resize(count, own);
-    Ok(all)
 }
 
 /// Decodes pictures.
@@ -191,13 +198,31 @@ impl Decoder {
     /// # Errors
     /// Why there is none. What of it is damaged is left out, and [`Picture::complete`] is false.
     pub fn picture(&self, sample: &[u8], stop: &AtomicBool) -> Result<Picture, Error> {
+        self.picture_in(sample, stop, None)
+    }
+
+    /// [`Self::picture`], in the memory of one that is wanted no more. What was in it makes no difference; that memory need not be asked of the
+    /// system for each picture saves some milliseconds of a large one.
+    ///
+    /// # Errors
+    /// As [`Self::picture`]; the memory is given back then.
+    pub fn picture_in(
+        &self,
+        sample: &[u8],
+        stop: &AtomicBool,
+        room: Option<Picture>,
+    ) -> Result<Picture, Error> {
         let (header, data) = Header::read(sample)?;
         header.check(self.limits)?;
         let work = cost(&header, sample);
         if work > self.limits.max_work {
             return Err(Error::WorkLimit);
         }
-        let made = frame::make(&header, data, self.threads, stop)?;
+        let room = room.map_or_else(frame::Room::default, |own| frame::Room {
+            planes: own.planes,
+            alpha: own.alpha,
+        });
+        let made = frame::make(&header, (data, room), self.threads, stop)?;
         Ok(Picture {
             info: header.info(),
             planes: made.planes,

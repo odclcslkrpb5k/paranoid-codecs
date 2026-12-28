@@ -159,6 +159,16 @@ impl Header {
         if self.is_full { 12 } else { 10 }
     }
 
+    /// What is shown where there is nothing: the middle.
+    pub(crate) fn grey(&self) -> u16 {
+        1u16.wrapping_shl(self.depth().wrapping_sub(1))
+    }
+
+    /// Alpha where there is nothing: what else is there of the picture is seen.
+    pub(crate) fn opaque(&self) -> u16 {
+        if self.alpha > 1 { u16::MAX } else { u8::MAX.into() }
+    }
+
     pub(crate) fn info(&self) -> Info {
         let (width, height) = (u32::from(self.size.0), u32::from(self.size.1));
         // (Of the whole picture it says what shape it has.)

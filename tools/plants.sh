@@ -1714,7 +1714,7 @@ plant_film_dts_on_discs_alone() {
 }
 plant_dct_fine_rounds_down() {
   # Samples of the finer transform are cut off, and not taken to the nearest.
-  sed -i 's/let half = 1i32\.wrapping_shl(shift(bits)\.wrapping_sub(1));/let half = 0i32.wrapping_shl(shift(bits).wrapping_sub(1));/' crates/dct/src/fine.rs
+  sed -i 's/^const HALF: i32 = 1 << (FIRST - 1);/const HALF: i32 = 0 << (FIRST - 1);/' crates/dct/src/fine.rs
 }
 plant_prores_fields_change_places() {
   # The lines of the two fields are taken for each other's.
@@ -1723,6 +1723,18 @@ plant_prores_fields_change_places() {
 plant_prores_alpha_from_nothing() {
   # What the first difference of a slice's alpha counts from is 0, and not one less.
   sed -i 's/^    let mut own = mask;$/    let mut own = 0u32;/' crates/prores/src/slice.rs
+}
+plant_prores_shows_what_was_there() {
+  # Where a slice is not there, the picture shows what was in its memory before.
+  sed -i 's/^        to\.fill(across, header\.grey());$/        let _ = (to, across);/' crates/prores/src/slice.rs
+}
+plant_prores_half_of_another() {
+  # Where a field is not there, its lines show what was in the memory before.
+  sed -i 's/if let Some(first) = missing {/if let Some(first) = missing.filter(|own| *own > 1) {/' crates/prores/src/frame.rs
+}
+plant_prores_short_codes_once() {
+  # After a number that was looked up, the next is read by the book of this one.
+  sed -i 's/^\( \{20\}\)(run, level) = (next_run, next_level);$/\1(run, level) = (next_run, next_level.min(level));/' crates/prores/src/slice.rs
 }
 plant_prores_damage_unsaid() {
   # A slice that is cut off is taken for a whole one.
