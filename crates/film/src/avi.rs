@@ -26,7 +26,7 @@ const KEY: u32 = 0x10;
 const NO_KEY: u32 = 1 << 31;
 
 /// Names that pictures of the same kind have, and what they are called here.
-const NAMES: [(&[&[u8; 4]], [u8; 4]); 12] = [
+const NAMES: [(&[&[u8; 4]], [u8; 4]); 13] = [
     (
         &[
             b"XVID", b"DIVX", b"DX50", b"FMP4", b"MP4V", b"M4S2", b"MP4S", b"3IV2", b"RMP4",
@@ -44,6 +44,7 @@ const NAMES: [(&[&[u8; 4]], [u8; 4]); 12] = [
     (&[b"VP80"], *b"vp08"),
     (&[b"VP90"], *b"vp09"),
     (&[b"AV01"], *b"av01"),
+    (&[b"WVC1"], *b"vc-1"),
     (&[b"DVSD", b"DV25", b"DVC ", b"DVCS", b"CDVC"], *b"dvc "),
 ];
 
@@ -207,7 +208,7 @@ fn settings(codec: [u8; 4], own: &[u8]) -> Option<([u8; 4], &[u8])> {
 }
 
 /// What a stream of pictures is, by the head of a picture as Windows has them.
-fn picture(own: &[u8], count: &Count) -> Result<Option<Track>, Error> {
+pub(crate) fn picture(own: &[u8], second: (u32, u32)) -> Result<Option<Track>, Error> {
     let read = |at| low_four(own, at).unwrap_or(0);
     let name = own.get(16..).and_then(<[u8]>::first_chunk::<4>).copied().unwrap_or_default();
     // (Without a name it is plain: 0, and 3 for one whose colours are told by masks.)
@@ -215,10 +216,10 @@ fn picture(own: &[u8], count: &Count) -> Result<Option<Track>, Error> {
     let more = own.get(40..).unwrap_or_default();
     let (codec, setup) = if is_plain { (*b"raw ", *b"priv") } else { named(name, more) };
     let size = (read(4), read(8).cast_signed().unsigned_abs());
-    if count.second.0 == 0 || count.second.1 == 0 {
+    if second.0 == 0 || second.1 == 0 {
         return Ok(None);
     }
-    let mut track = Track::new(Kind::Picture, codec, size, count.second);
+    let mut track = Track::new(Kind::Picture, codec, size, second);
     track.is_counted = true;
     if is_plain {
         put(&mut track, setup, own)?;
@@ -387,7 +388,7 @@ impl Avi {
         match &name {
             b"strf" if stream.track.is_none() => {
                 let track = match &stream.kind {
-                    b"vids" => picture(own, &stream.count)?,
+                    b"vids" => picture(own, stream.count.second)?,
                     b"iavs" => taped(&stream.count),
                     b"auds" => wave(own)?.map(|own| own.0),
                     _ => None,

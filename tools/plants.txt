@@ -485,4 +485,9 @@ vc1_small_pictures_large|tests|FAIL .* small_pictures_are_as_in_a_small_film
 vc1_skipped_without_light|tests|FAIL .* a_picture_shown_again_has_the_light_of_its_second_field
 vc1_damage_in_a_field_unsaid|tests|FAIL .* (chance_of_interlaced|kept_films|damage_stays_where_it_is)
 h264_uses_one_field|tests|FAIL .* what_a_picture_uses_is_said
+dv_date_of_nobody|tests|FAIL .* when_it_was_recorded_is_told
+film_asf_sound_left_strewn|tests|FAIL .* what_ffmpeg_never_writes_is_read_too
+film_asf_way_too_late|tests|FAIL .* a_time_is_found_without_the_index
+film_asf_small_ones_at_once|tests|FAIL .* what_ffmpeg_never_writes_is_read_too
+film_asf_lead_kept|tests|FAIL .* films_are_as_ffmpeg_reads_them
 film_avi_settings_with_the_slice|tests|FAIL .* what_sets_a_codec_up_comes_from_the_first_sample

@@ -100,10 +100,12 @@ fn time_code(data: &[u8]) -> Option<TimeCode> {
 }
 
 fn recorded(data: &[u8]) -> Option<Moment> {
-    /// Years of two digits: from this on they are of the century before (the first of these cameras are of 1995).
-    const OLD: u8 = 75;
+    /// Years of two digits: from this on they are of the century before, as the first of these cameras are of 1995.
+    const OLD: u8 = 95;
+    /// And from this on up to there they are none: a clock that nobody set, or `FFmpeg`, which writes 1970 where it knows no date.
+    const NONE: u8 = 70;
     let [_, _, day, month, year] = of_video(data, VIDEO_DATE)?;
-    let year = digits(year, 15, 99)?;
+    let year = digits(year, 15, 99).filter(|own| !(NONE..OLD).contains(own))?;
     let time = of_video(data, VIDEO_TIME).and_then(|[_, _, seconds, minutes, hours]| {
         Some((digits(hours, 3, 23)?, digits(minutes, 7, 59)?, digits(seconds, 7, 59)?))
     });

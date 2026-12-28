@@ -17,6 +17,7 @@ It has DV and DVCAM of camcorders, DVCPRO, and DVCPRO50, of 25 and of 30 picture
 - **No limits and no meter.** *Why:* there are five sizes of frames, the largest of 288,000 bytes and 720 by 576 pixels. All frames of a size cost about the
   same, a few milliseconds at the most, so there is nothing to stop either.
 - **What the camera wrote is handed on:** time code, and when it was recorded, by its own clock and without a place, as it knew none.
+  Years from 70 to 94 are no date: the first camcorders of the kind are of 1995, and `FFmpeg` writes 1970 where it knows none.
 - **A block that says it is damaged is shown all the same**, and `Picture::complete` is false. *Why:* a recorder that could not read its tape puts the
   block of the frame before there and says so: that is the best there is.
 - **Four codes in the printed standard lack a digit** (table 25 of SMPTE 314M). They are known by the lengths that table 24 tells: with these the codes are

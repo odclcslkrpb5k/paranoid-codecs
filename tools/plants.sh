@@ -1760,6 +1760,26 @@ plant_h264_uses_one_field() {
   # Of a frame whose fields are in two samples only the first is said to be used.
   sed -i 's/\[one, other\.filter(|_| one != other)\]/[one, other.filter(|_| one == other)]/' crates/h264/src/run.rs
 }
+plant_dv_date_of_nobody() {
+  # The date that says that there is none is taken for one.
+  sed -i 's/const NONE: u8 = 70;/const NONE: u8 = 71;/' crates/dv/src/packs.rs
+}
+plant_film_asf_sound_left_strewn() {
+  # Sound that is strewn over samples is given as it is stored.
+  sed -i 's/if let Some(own) = stream\.strewn {/if let Some(own) = stream.strewn.filter(|own| own.span > 200) {/' crates/film/src/asf.rs
+}
+plant_film_asf_way_too_late() {
+  # Who looks for a time begins after it, and does not go back.
+  sed -i 's/if goal\.from > self\.first \&\& self\.is_late(false) {/if goal.from < self.first \&\& self.is_late(false) {/' crates/film/src/asf.rs
+}
+plant_film_asf_small_ones_at_once() {
+  # Small samples that lie in one piece are one unit of time apart.
+  sed -i 's/time = time\.wrapping_add(step\.into());/time = time.wrapping_add(step.min(1).into());/' crates/film/src/asf.rs
+}
+plant_film_asf_lead_kept() {
+  # Samples are shown as much later as they are marked.
+  sed -i 's/shown: i64::from(own\.time)\.saturating_sub(preroll),/shown: i64::from(own.time).max(preroll),/' crates/film/src/asf.rs
+}
 plant_film_avi_settings_with_the_slice() {
   # What sets up a codec ends one byte late.
   sed -i 's/if is_there { Some((name, own\.get(\.\.last)?)) }/if is_there { Some((name, own.get(..last.saturating_add(1))?)) }/' crates/film/src/avi.rs

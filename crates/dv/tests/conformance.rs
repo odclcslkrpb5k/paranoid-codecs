@@ -6,7 +6,7 @@
     reason = "a test: made films and a program known to be good, where a failure is a test failure"
 )]
 
-use paranoid_dv::{Error, Sampling, info, picture, sound};
+use paranoid_dv::{Error, Moment, Sampling, TimeCode, info, picture, sound};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -186,4 +186,19 @@ fn as_near_to_the_source() {
         assert!(own <= other + other / 1000, "{own} {other}");
         at = end;
     }
+}
+
+#[test]
+fn when_it_was_recorded_is_told() {
+    let of = |more: &str| info(&film(576, "25", "yuv420p", 0, more)).unwrap();
+    for year in [1995, 1999, 2000, 2003, 2069] {
+        let own =
+            of(&format!("-timecode 11:22:33:04 -metadata creation_time={year}-04-25T16:57:38Z"));
+        let wanted = Moment { year, month: 4, day: 25, time: Some((16, 57, 38)) };
+        assert_eq!(own.recorded, Some(wanted));
+        let code = TimeCode { hours: 11, minutes: 22, seconds: 33, frames: 4, is_drop: false };
+        assert_eq!(own.time_code, Some(code));
+    }
+    // (Without a date it writes the first of 1970.)
+    assert_eq!(of("").recorded, None);
 }

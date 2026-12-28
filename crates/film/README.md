@@ -2,7 +2,7 @@
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
-program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; DV; Ogg; and IVF. Of files of
+program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; ASF (`.wmv`, `.wma`); DV; Ogg; and IVF. Of files of
 sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3 and DTS as they are.
 
 ```rust
@@ -68,6 +68,19 @@ let film = reader.film();                      // tracks, samples, and which is 
   it is, and so does what a codec is set up with, as `priv`. Matroska has the same names where a film was AVI before (`V_MS/VFW/FOURCC`), and they are looked up
   in the same list.
 - **DV can have its sound inside** ("type 1"): then there are two tracks of the same samples, the picture's and the sound's, both `dvc `.
+
+### ASF
+
+- **A sample is all packets that it lies in,** and `Film::unpack` takes its pieces out of them. *Why:* its bytes lie in pieces among those of others, as in an
+  MPEG stream. A sample of which a piece is missing is left out.
+- **The index is made from the packets themselves,** all of them. *Why:* the index that a file may have at its end tells only which packet a second begins in.
+  `Reader::near` finds a time by halves, and goes back from there until there is a picture to begin with.
+- **Windows Media Video has the times of decoding,** so `Track::is_counted` is set for `WMV3` and `vc-1`: the pictures have these times all together. That
+  is found by trying: a film with 157 pictures out of order has no time that goes back. Other codecs are written with the times when each is shown.
+- **Sound that is strewn over several samples is put back in order,** which `Film::unpack` does as well.
+- **A stream that is locked** (DRM) is counted in `Film::skipped`: nobody could decode it.
+- **Names are those of Windows Media,** `WM/Year` and the like; what is said of a stream is told of its track, though the file may say it before
+  that is known. Covers are files with a place, as elsewhere.
 
 ### DV
 
@@ -217,6 +230,9 @@ let film = reader.film();                      // tracks, samples, and which is 
 
 ## How it was tested
 
+- **ASF:** four films that `FFmpeg` writes, whose samples have the bytes, times and marks of `ffprobe`, and any time found without the index; and one written by the
+  tests with what `FFmpeg` never writes (`tests/asf.rs`). Against `ffprobe` 8.0.1 (2026-12-28; not part of the tests): of 23 public files all samples are the
+  same, but for the last of four files that are cut off, which are not whole.
 - **Files of sound:** 15 of plain sound and 5 of blocks and packets that `FFmpeg` writes, whose samples have the bytes that it hands to its decoders; eight
   of frames, whose places and sizes are those of `ffprobe`; the same cut off at the beginning, and with 70,000 bytes of something else in the middle
   (`tests/plain.rs`).

@@ -185,6 +185,7 @@ paranoid-adpcm::sound 4
 paranoid-dct 3
 paranoid-dct::formula 3
 paranoid-film::avi 6
+paranoid-film::asf 6
 paranoid-gsm 0
 paranoid-gsm::sound 3
 paranoid-mpeg4 0
@@ -195,7 +196,7 @@ paranoid-vc1 14
 paranoid-vc1::meter 1
 paranoid-vc1::run 12
 paranoid-dv 0
-paranoid-dv::conformance 5
+paranoid-dv::conformance 6
 paranoid-prores 0
 paranoid-prores::conformance 6
 paranoid-prores::meter 1

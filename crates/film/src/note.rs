@@ -182,6 +182,17 @@ impl<'a> Head<'a> {
 }
 
 impl Notes {
+    pub(crate) fn count(&self) -> usize {
+        self.all.len()
+    }
+
+    /// What a note is about, once that is known.
+    pub(crate) fn of(&mut self, number: usize, about: About) {
+        if let Some(own) = self.all.get_mut(number) {
+            own.about = about;
+        }
+    }
+
     /// Whether there is no more room: what comes next only counts.
     pub(crate) fn is_full(&self) -> bool {
         self.all.len() >= MOST_NOTES || self.room == 0
@@ -387,6 +398,8 @@ fn degrees(own: &str, most: usize) -> Option<f64> {
 const APPLE: &str = "com.apple.quicktime.";
 /// What Android's names begin with.
 const ANDROID: &str = "com.android.";
+/// And those of Windows Media.
+const WINDOWS: &str = "WM/";
 
 /// What a name means. Large and small letters are alike, as programs that copy notes from one kind of film to another change them.
 fn key(name: &str) -> Key {
@@ -394,7 +407,7 @@ fn key(name: &str) -> Key {
         let (first, rest) = name.split_at_checked(with.len())?;
         first.eq_ignore_ascii_case(with).then_some(rest)
     };
-    let own = begins(APPLE).or_else(|| begins(ANDROID)).unwrap_or(name);
+    let own = begins(APPLE).or_else(|| begins(ANDROID)).or_else(|| begins(WINDOWS)).unwrap_or(name);
     let mut all = KEYS.iter();
     all.find(|all| all.1.iter().any(|name| name.eq_ignore_ascii_case(own)))
         .map_or(Key::Other, |own| own.0)
@@ -413,7 +426,7 @@ const KEYS: [(Key, &[&str]); 36] = [
         &["©ART", "perf", "artist", "author", "auth", "©aut", "LEAD_PERFORMER", "TPE1", "TP1"],
     ),
     (Key::AlbumArtist, &["aART", "album_artist", "ALBUMARTIST", "ACCOMPANIMENT", "TPE2", "TP2"]),
-    (Key::Album, &["©alb", "albm", "album", "TALB", "TAL"]),
+    (Key::Album, &["©alb", "albm", "album", "TALB", "TAL", "AlbumTitle"]),
     (Key::Composer, &["©wrt", "©com", "composer", "TCOM", "TCM"]),
     (Key::Director, &["©dir", "director"]),
     (Key::Producer, &["©prd", "producer"]),
@@ -450,6 +463,7 @@ const KEYS: [(Key, &[&str]); 36] = [
             "encoder",
             "ENCODED_BY",
             "ENCODER_SETTINGS",
+            "EncodingSettings",
             "vendor",
             "TSSE",
             "TSS",
@@ -463,13 +477,13 @@ const KEYS: [(Key, &[&str]); 36] = [
     (Key::Keywords, &["keyw", "kywd", "©key", "keywords"]),
     (Key::Copyright, &["cprt", "©cpy", "copyright", "TCOP", "TCR"]),
     (Key::Lyrics, &["©lyr", "lyrics", "USLT", "ULT"]),
-    (Key::Rating, &["rate", "RATING", "rating.user", "LAW_RATING"]),
+    (Key::Rating, &["rate", "RATING", "rating.user", "ParentalRating", "LAW_RATING"]),
     (Key::Location, &["©xyz", "loci", "location.ISO6709", "location"]),
     (Key::Place, &["location.name", "loci/name", "RECORDING_LOCATION", "©loc"]),
     (Key::Accuracy, &["location.accuracy.horizontal"]),
     (Key::Number, &["trkn", "PART_NUMBER", "track", "TRACKNUMBER", "TRCK", "TRK"]),
-    (Key::Disc, &["disk", "disc", "DISCNUMBER", "TPOS", "TPA"]),
-    (Key::Cover, &["covr", "artwork"]),
+    (Key::Disc, &["disk", "disc", "DISCNUMBER", "TPOS", "TPA", "PartOfSet"]),
+    (Key::Cover, &["covr", "artwork", "Picture"]),
     (Key::Handler, &["hdlr"]),
 ];
 
