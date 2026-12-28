@@ -502,3 +502,42 @@ fn heads_say_what_a_run_says() {
         assert_eq!(Heads::new().unit(&whole[slice[0]..slice[1] - 3], false), Ok(Unit::Within));
     }
 }
+
+/// In AVI nothing else tells when a picture is shown.
+#[test]
+fn places_are_those_in_which_pictures_are_shown() {
+    let mut early = 0;
+    for film in films("") {
+        let samples = &film.samples;
+        let mut run = Run::new(Limits::default());
+        let mut told = Vec::new();
+        for (sample, at) in samples.iter().zip(0..) {
+            run.push(sample).unwrap();
+            told.push((0..=at).map(|own| run.place(own)).collect::<Vec<_>>());
+        }
+        let mut shown: Vec<_> = (0..samples.len()).map(|at| (run.said(at).turn, at)).collect();
+        shown.sort_unstable();
+        run.end();
+        for ((_, at), place) in shown.into_iter().zip(0..) {
+            assert_eq!(run.place(at), Some(place), "{} {at}", film.name);
+            // What was told before was right.
+            let mut before = told.iter().filter_map(|own| *own.get(at)?);
+            assert!(before.all(|own| own == place), "{} {at}", film.name);
+        }
+        early += told.last().unwrap().iter().flatten().count();
+    }
+    assert!(early > 100, "{early}");
+}
+
+/// What begins anew is shown after all before it.
+#[test]
+fn places_are_known_from_the_next_key_on() {
+    let film = one("usual-420-8-cavlc-kbppk");
+    let mut run = Run::new(Limits::default());
+    for sample in &film.samples {
+        run.push(sample).unwrap();
+    }
+    // (All before the second key, and nothing of it.)
+    let known: Vec<_> = (0..5).map(|at| run.place(at).is_some()).collect();
+    assert_eq!(known, [true, true, true, true, false]);
+}

@@ -9,7 +9,7 @@ use crate::slice::{self, Between, MOST, kind};
 use crate::{
     BYTE_WORK, Error, Info, Limits, Picture, SAMPLE_WORK, check, info, open, shown, spend,
 };
-use paranoid_reel::{Film, Plan, Reel, Worth};
+use paranoid_reel::{Film, Places, Plan, Reel, Worth};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -209,6 +209,7 @@ pub struct Run {
     ready: Vec<(usize, (Told, Olds))>,
     spare: Spare,
     samples: Vec<(Said, Option<usize>)>,
+    places: Places,
 }
 
 impl std::fmt::Debug for Run {
@@ -294,6 +295,7 @@ impl Run {
             ready: Vec::new(),
             spare: Spare::default(),
             samples: Vec::new(),
+            places: Places::default(),
         }
     }
 
@@ -374,9 +376,15 @@ impl Run {
     pub fn push(&mut self, data: &[u8]) -> Result<Said, Error> {
         self.work = 0;
         self.samples.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+        self.places.reserve().map_err(|_e| Error::OutOfMemory)?;
         let read = self.pay(data).and_then(|()| self.scan(data));
         let number = read.unwrap_or(None);
         let said = self.tell(number);
+        let entry = number.and_then(|own| self.known.pictures.get(own));
+        let entry = entry.filter(|own| !own.is_hidden);
+        let late = entry.and_then(|own| self.known.sequences.get(own.sequence));
+        let late = late.map_or(0, |own| own.0.late.into());
+        self.places.add(entry.map(|own| own.turn), late);
         self.samples.push((said, number));
         read.map(|_| said)
     }
@@ -395,6 +403,18 @@ impl Run {
     #[must_use]
     pub fn said(&self, sample: usize) -> Said {
         self.samples.get(sample).map_or(Said::default(), |own| own.0)
+    }
+
+    /// Which of all samples this one is shown as, for films that tell no times but those of their samples, as AVI does. `None` if it is not known yet: a
+    /// picture that is still to come may be shown earlier. How many of those there may be the film says, and 16 is the most.
+    #[must_use]
+    pub fn place(&self, sample: usize) -> Option<usize> {
+        self.places.place(sample)
+    }
+
+    /// Says that no more samples come: then all places are known.
+    pub fn end(&mut self) {
+        self.places.end();
     }
 
     /// The samples whose pictures one is made of.

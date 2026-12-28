@@ -10,7 +10,7 @@ use crate::sets::{Parameters, Sequence};
 use crate::slice::Read;
 use crate::split;
 use crate::{BLOCK_WORK, BYTE_WORK, Error, Info, Layer, Limits, Picture, Samples, spend};
-use paranoid_reel::{Film, Plan, Reel, Worth};
+use paranoid_reel::{Film, Places, Plan, Reel, Worth};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -85,6 +85,27 @@ pub(crate) struct Known {
     pub(crate) frames: Vec<Entry>,
 }
 
+impl Entry {
+    /// When it is shown, by the first of its fields.
+    fn turn(&self) -> (u32, i32) {
+        let (epoch, order) = self.turn;
+        let order = match self.has {
+            1 => order[0],
+            2 => order[1],
+            _ => order[0].min(order[1]),
+        };
+        (epoch, order)
+    }
+}
+
+impl Known {
+    /// How many frames may be stored before this one, and shown after it.
+    fn late(&self, own: &Entry) -> usize {
+        let part = own.parts[0].as_ref();
+        part.and_then(|own| self.sequences.get(own.sequence)).map_or(0, Sequence::late)
+    }
+}
+
 /// A film, or a part of one, whose pictures can be had in any order.
 #[derive(Debug)]
 pub struct Run {
@@ -108,6 +129,7 @@ pub struct Run {
     recovers: Option<u32>,
     known: Known,
     samples: Vec<(Said, Option<usize>)>,
+    places: Places,
     reel: Reel<Whole>,
     threads: usize,
     /// How many frames after the one that is wanted may be read with it, and those that were, but are not made yet.
@@ -149,6 +171,7 @@ impl Run {
             recovers: None,
             known: Known::default(),
             samples: Vec::new(),
+            places: Places::default(),
             reel: Reel::default(),
             threads: 1,
             ahead: 0,
@@ -254,25 +277,28 @@ impl Run {
     pub fn push(&mut self, data: &[u8]) -> Result<Said, Error> {
         self.work = 0;
         self.samples.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+        self.places.reserve().map_err(|_e| Error::OutOfMemory)?;
         let cost = u64::try_from(data.len()).unwrap_or(u64::MAX).saturating_mul(BYTE_WORK);
         let paid = spend(&mut self.work, self.limits, cost);
         let read = paid.and_then(|()| self.scan(data));
         let number = read.unwrap_or(None);
         let said = self.tell(number);
+        // (The second field of a frame belongs to the first.)
+        let is_new = self.samples.last().is_none_or(|own| own.1 != number);
+        let entry = number.and_then(|own| self.known.frames.get(own)).filter(|_| is_new);
+        let late = entry.map_or(0, |own| self.known.late(own));
+        self.places.add(entry.map(Entry::turn), late);
         self.samples.push((said, number));
         read.map(|_| said)
     }
 
     fn tell(&self, number: Option<usize>) -> Said {
         let entry = number.and_then(|number| self.known.frames.get(number));
-        entry.map_or(Said::default(), |own| {
-            let (epoch, order) = own.turn;
-            let order = match own.has {
-                1 => order[0],
-                2 => order[1],
-                _ => order[0].min(order[1]),
-            };
-            Said { shows: true, sound: !own.doubt, begins: own.begins, turn: turn((epoch, order)) }
+        entry.map_or(Said::default(), |own| Said {
+            shows: true,
+            sound: !own.doubt,
+            begins: own.begins,
+            turn: turn(own.turn()),
         })
     }
 
@@ -280,6 +306,18 @@ impl Run {
     #[must_use]
     pub fn said(&self, sample: usize) -> Said {
         self.tell(self.number(sample))
+    }
+
+    /// Which of all samples this one is shown as, for films that tell no times but those of their samples, as AVI does. `None` if it is not known yet: a
+    /// picture that is still to come may be shown earlier. How many of those there may be the film says, and 16 is the most.
+    #[must_use]
+    pub fn place(&self, sample: usize) -> Option<usize> {
+        self.places.place(sample)
+    }
+
+    /// Says that no more samples come: then all places are known.
+    pub fn end(&mut self) {
+        self.places.end();
     }
 
     /// The number of the frame that a sample is of: two are of the same one if each has a field.

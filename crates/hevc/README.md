@@ -40,6 +40,8 @@ depends on it but the one for HEIC, and `paranoid-film` where it is asked to (it
 
 - **Refused as unsupported:** more than 12 bits a sample and the tools for 16, colours coded apart, layers over the first (passed over), and the
   tools of the edition for pictures of screens. `decode` also refuses a picture that is made of others: that is what `Run` is for.
+- **`Run::place`, for films in AVI, says when a picture is shown** as soon as that is certain: a film says how many pictures may be late. `Run::end` says that
+  nothing more comes.
 - **A picture in any order.** Headers alone say what each picture is made of: every slice lists the pictures that are held (§8.3.2), so `push`
   needs no pixel. `paranoid-reel` says from that what is to be decoded and what is kept.
 - **`Said`** tells where a run can begin, and which pictures are not sound because something they may be made of was lost or never read. Where a

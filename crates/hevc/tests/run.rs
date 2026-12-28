@@ -402,3 +402,29 @@ fn heads_say_what_a_run_says() {
         assert_eq!(Heads::new().unit(slice), Ok(Unit::Within));
     }
 }
+
+/// In AVI nothing else tells when a picture is shown.
+#[test]
+fn places_are_those_in_which_pictures_are_shown() {
+    let mut early = 0;
+    for samples in [open(), closed("--keyint 8 --min-keyint 8", 30), film(1, 8, "--bframes 6", 40)]
+    {
+        let mut run = Run::new(Limits::default());
+        let mut told = Vec::new();
+        for (sample, at) in samples.iter().zip(0..) {
+            run.push(sample).unwrap();
+            told.push((0..=at).map(|own| run.place(own)).collect::<Vec<_>>());
+        }
+        let mut shown: Vec<_> = (0..samples.len()).map(|at| (run.said(at).turn, at)).collect();
+        shown.sort_unstable();
+        run.end();
+        for ((_, at), place) in shown.into_iter().zip(0..) {
+            assert_eq!(run.place(at), Some(place), "{at}");
+            // What was told before was right.
+            let mut before = told.iter().filter_map(|own| *own.get(at)?);
+            assert!(before.all(|own| own == place), "{at}");
+        }
+        early += told.last().unwrap().iter().flatten().count();
+    }
+    assert!(early > 60, "{early}");
+}

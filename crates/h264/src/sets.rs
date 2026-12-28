@@ -320,6 +320,43 @@ impl Sequence {
         }
     }
 
+    /// The most frames that are stored before one and shown after it: as it says, or else as many as may be held (§E.2.1, `max_num_reorder_frames`).
+    pub(crate) fn late(&self) -> usize {
+        /// The third flag after the profile (`constraint_set3_flag`): with these profiles, that no picture is made of others, and with the first, that the
+        /// level is 1b and not 1.1.
+        const THIRD: u8 = 0b100;
+        const ALONE: [u8; 6] = [44, 86, 100, 110, 122, 244];
+        /// How many macroblocks may be held from each level on (table A-1, `MaxDpbMbs`).
+        const ROOM: [(u8, u32); 14] = [
+            (0, 396),
+            (11, 900),
+            (12, 2376),
+            (21, 4752),
+            (22, 8100),
+            (31, 18_000),
+            (32, 20_480),
+            (40, 32_768),
+            (42, 34_816),
+            (50, 110_400),
+            (51, 184_320),
+            (60, 696_320),
+            (63, u32::MAX),
+            (u8::MAX, u32::MAX),
+        ];
+        if let Some(own) = self.late {
+            return own.into();
+        }
+        let is_told = self.constraints & THIRD != 0;
+        if self.order == Order::Same || is_told && ALONE.contains(&self.profile) {
+            return 0;
+        }
+        let level = if is_told && self.level == 11 { 10 } else { self.level };
+        let room = ROOM.iter().take_while(|own| own.0 <= level).last().map_or(0, |own| own.1);
+        let room = room.checked_div(self.across.saturating_mul(self.down)).unwrap_or(0);
+        // (Films that hold more than their level allows are made.)
+        usize::try_from(room).unwrap_or(FRAMES).max(self.frames.into()).min(FRAMES)
+    }
+
     /// Whether pictures have samples of colour that are stored as such (`ChromaArrayType`): 0 if not.
     pub(crate) fn colours(&self) -> u8 {
         if self.is_apart { 0 } else { self.chroma }

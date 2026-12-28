@@ -20,6 +20,8 @@ let frame = reel.get(wanted);
   down to the first finds all that is needed, and for each the last that needs it. A film that says otherwise is refused.
 - **There are no saved states.** A frame depends on its own data and the frames it names, and on nothing else: so that going back,
   going on after a stop and jumping are the same thing.
+- **`Places` tells when each sample is shown** where a file does not, as AVI: once so many pictures were read that are shown no earlier as the film lets come late,
+  and one more, nothing that is still to come can be earlier. *Why not wait for the next key:* a film may have no other.
 - **What is let go of** is, of what the frame at hand and those after it do not need, what is worth least to the caller, and then
   what was of no use for longest. *Why:* a film that goes back wants next what it used longest ago. Where all is
   needed and there is no room, that is an error: the caller may clear the reel and try again, or say that it is too much.

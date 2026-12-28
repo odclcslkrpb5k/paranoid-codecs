@@ -16,6 +16,10 @@
 //! [`Film`] asks. A [`Reel`] holds decoded frames; [`Reel::plan`] says what is still to be decoded for one, and
 //! [`Reel::make_room`] lets go of what is needed least.
 
+mod places;
+
+pub use places::Places;
+
 /// The most frames that are held, however small they are, as each is looked for among all.
 pub const HELD: usize = 512;
 /// Work for each frame that is needed, as it is looked for among all that are held (at most [`HELD`], a nanosecond each).

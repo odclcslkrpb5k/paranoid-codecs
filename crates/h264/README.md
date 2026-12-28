@@ -29,6 +29,9 @@ films with several layers or views (Annexes G and H) the first one is shown.
   Containers without an index (`paranoid-film`) and `cut` are made on it, and it is the same code that decodes. *Why:* two readings of
   the same rules would differ sometime (Eliminate).
 
+- **`Run::place`, for films in AVI, says when a picture is shown** as soon as that is certain: the film says how many frames may be late, or else its level
+  allows so many (table A-1), 16 at the most. `Run::end` says that nothing more comes.
+
 - **A picture in any order.** Headers alone say what each frame is made of: `push` follows which frames are held, as the standard has
   it (§8.2.5), without a pixel. `paranoid-reel` says from that what is to be decoded and what is kept.
 - **`Said`** tells where a run can begin, and which pictures are not sound because something they may be made of was lost or never
