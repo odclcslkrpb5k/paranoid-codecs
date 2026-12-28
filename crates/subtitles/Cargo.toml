@@ -1,0 +1,15 @@
+[package]
+name = "paranoid-subtitles"
+description = "Subtitles of films and in files of their own (SRT, WebVTT, ASS, 3GPP text): plain lines and when they are shown, held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+paranoid-film.workspace = true
+
+[lints]
+workspace = true

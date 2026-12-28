@@ -33,6 +33,7 @@ Each crate's folder has a README describing the crate and justifying the decisio
 - **[`paranoid-opus`](crates/opus/README.md)**: Opus sound of web films, calls and music, speech and music and both at once, with what fills
   in for packets that are missing.
 - **[`paranoid-vorbis`](crates/vorbis/README.md)**: Vorbis sound, of Ogg files, of older web films and of games: packets in, samples out.
+- **[`paranoid-subtitles`](crates/subtitles/README.md)**: subtitles as text, of files (SRT, WebVTT, ASS) and of films: plain lines, and when they are shown.
 - **[`paranoid-flac`](crates/flac/README.md)**: FLAC sound, every sample as it was, and every damaged frame known.
 - **[`paranoid-alac`](crates/alac/README.md)**: Apple Lossless sound (ALAC), every sample as it was.
 - **[`paranoid-pcm`](crates/pcm/README.md)**: sound that is stored as plain numbers, of films, WAV files, DVDs and Blu-rays.

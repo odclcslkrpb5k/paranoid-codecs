@@ -122,6 +122,11 @@ film_tier_untold|tests|FAIL .* how_pictures_are_coded_is_told
 film_page_sum_unread|tests|FAIL .* damage_is_left_out
 film_part_from_zero|tests|FAIL .* streams_that_follow_each_other
 film_whole_picture_missed|tests|FAIL .* any_time_is_found_without_an_index
+film_back_by_every_cue|tests|FAIL .* a_text_that_is_still_shown_is_found
+film_text_until_the_next|tests|FAIL .* text_is_unpacked_and_ends_when_it_says
+subtitles_brace_again|tests|(TIMEOUT|TERMINATING|FAIL) .* it_is_within_bounds
+subtitles_drawing_shown|tests|FAIL .* scripts
+subtitles_sorted_loosely|tests|FAIL .* what_begins_together_stays_in_order
 vorbis_pairs_in_their_order|tests|FAIL .* streams_by_lot
 vorbis_half_a_part|tests|FAIL .* streams_by_lot
 vorbis_points_cut_too_soon|tests|FAIL .* streams_by_lot

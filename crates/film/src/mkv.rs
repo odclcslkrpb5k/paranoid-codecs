@@ -198,7 +198,7 @@ impl Mkv {
             let mut entry = Entry { lead: Vec::new(), ..own.entry };
             entry.lead.try_reserve_exact(own.entry.lead.len()).ok()?;
             entry.lead.extend_from_slice(&own.entry.lead);
-            let line = Line::new(entry.depth);
+            let line = entry.line();
             other.own.push(Own { entry, line, lace: None, starts: Starts::Any });
         }
         if let Some(cues) = &self.cues {
@@ -251,7 +251,7 @@ impl Mkv {
         for own in &mut self.own {
             own.line.clear();
             own.lace = None;
-            let is_cut = is_late && own.entry.is_picture;
+            let is_cut = is_late && own.entry.is_picture();
             own.starts = if is_cut { Starts::Next } else { Starts::Any };
         }
     }
@@ -549,7 +549,7 @@ impl Mkv {
             tracks.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
             self.own.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
             tracks.push(track);
-            let line = Line::new(entry.depth);
+            let line = entry.line();
             self.own.push(Own { entry, line, lace: None, starts: Starts::Any });
         }
         self.is_told = true;
@@ -712,8 +712,8 @@ impl Mkv {
 
     /// Whether it is certain which picture is the first, so that it need not wait for what is only needed to find others.
     fn is_begun(&self) -> bool {
-        let has_pictures = self.own.iter().any(|own| own.entry.is_picture);
-        let mut own = self.own.iter().filter(|own| own.entry.is_picture || !has_pictures);
+        let has_pictures = self.own.iter().any(|own| own.entry.is_picture());
+        let mut own = self.own.iter().filter(|own| own.entry.is_picture() || !has_pictures);
         own.any(|own| own.line.count() > own.entry.depth)
     }
 
@@ -917,8 +917,13 @@ impl Mkv {
         self.own.get(track).map_or(&[], |own| &own.entry.lead)
     }
 
+    /// Whether each sample of a track is a stream of zlib.
+    pub(crate) fn is_zlib(&self, track: usize) -> bool {
+        self.own.get(track).is_some_and(|own| own.entry.is_zlib)
+    }
+
     pub(crate) fn is_packed(&self) -> bool {
-        self.own.iter().any(|own| !own.entry.lead.is_empty())
+        self.own.iter().any(|own| own.entry.is_zlib || !own.entry.lead.is_empty())
     }
 }
 

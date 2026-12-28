@@ -472,6 +472,18 @@ impl Film {
         let own = self.sample(track, number).ok_or(Error::Invalid("no such sample"))?;
         let size = usize::try_from(own.size).unwrap_or(usize::MAX);
         let own = bytes.get(..size).unwrap_or(bytes);
+        if let Source::Mkv(film) = &self.source
+            && film.is_zlib(track)
+        {
+            if own.len() < size {
+                return Err(Error::Truncated);
+            }
+            // (What is broken keeps what was read before.)
+            let all = paranoid_inflate::zlib(own, INFLATED).data;
+            to.try_reserve(all.len()).map_err(|_unavailable| Error::OutOfMemory)?;
+            to.extend_from_slice(&all);
+            return Ok(());
+        }
         let lead = if let Source::Mkv(own) = &self.source { own.lead(track) } else { &[] };
         to.try_reserve(own.len().saturating_add(lead.len()))
             .map_err(|_unavailable| Error::OutOfMemory)?;
@@ -495,6 +507,9 @@ impl Film {
         }
     }
 }
+
+/// The most bytes of a sample that is stored as a stream of zlib: more than the largest picture of a subtitle has, 1920 by 1080 with a byte for each.
+const INFLATED: usize = 1 << 22;
 
 /// Reads a film's index, from bytes that it is given.
 #[derive(Debug)]

@@ -786,3 +786,83 @@ fn a_film_says_what_it_says() {
         }
     }
 }
+
+/// Text is shown as long as is said of it, whatever comes next, and `mkvmerge` stores it as streams of zlib.
+#[test]
+fn text_is_unpacked_and_ends_when_it_says() {
+    let small = all(0x5034, &[number(0x4254, 0)]);
+    let tracks = [track(1, 0x11, "S_TEXT/UTF8", &[put(0x6D80, &put(0x6240, &small))])];
+    // (One stored block; and the sum of what is in it.)
+    let text = b"Hello there";
+    let (one, two) = text.iter().fold((1u32, 0u32), |own, byte| {
+        let one = own.0 + u32::from(*byte);
+        (one, own.1 + one)
+    });
+    let sum = (two << 16 | one).to_be_bytes();
+    let stream = [&[0x78, 0x01, 0x01, 11, 0, !11, !0][..], text, &sum].concat();
+    let own = |shown, long| Block { long: Some(long), ..block(1, shown, true, stream.len()) };
+    let how = How { is_live: false, has_cues: false, apart: 0 };
+    let mut stored =
+        film(&tracks, &[(1000, vec![own(1000, 500), own(2000, 3000), own(2500, 100)])], how);
+    let old = data(1, stream.len());
+    let at = stored.windows(old.len()).position(|own| *own == old).unwrap();
+    stored[at..at + stream.len()].copy_from_slice(&stream);
+    let (reader, result) = read(&stored, 4096);
+    assert_eq!(result, Ok(()));
+    let film = reader.film();
+    assert!(film.is_packed() && film.skipped() == 0);
+    let times: Vec<_> = samples(film, 0).iter().map(|own| (own.shown, own.until)).collect();
+    assert_eq!(times, [(1000, Some(1500)), (2000, Some(5000)), (2500, Some(2600))]);
+    assert_eq!(bytes(film, &stored, 0, 1), text);
+    // What is no such stream is nothing, and one that is cut off says so.
+    let cut = &stored[at..at + stream.len() - 1];
+    assert_eq!(film.unpack(0, 1, cut, &mut Vec::new()), Err(Error::Truncated));
+}
+
+/// A text that began long before the time that is gone to, and is still shown, is found: by its own cue, by those of pictures, or without any.
+#[test]
+fn a_text_that_is_still_shown_is_found() {
+    let tracks = [track(1, 1, "V_VP9", &[]), track(2, 0x11, "S_TEXT/UTF8", &[])];
+    let mut clusters: Vec<(i64, Vec<Block>)> = (0..60i64)
+        .map(|own| {
+            (
+                own * 1000,
+                (0..4).map(|at| block(1, own * 1000 + at * 250, at == 0, 30_000)).collect(),
+            )
+        })
+        .collect();
+    let text = |shown, long| Block { long: Some(long), ..block(2, shown, true, 40) };
+    clusters[3].1.push(text(3500, 1000));
+    clusters[10].1.push(text(10_500, 40_000));
+    for has_cues in [true, false] {
+        let stored = film(&tracks, &clusters, How { is_live: false, has_cues, apart: 0 });
+        let (whole, _) = read(&stored, 1 << 16);
+        let mut early =
+            Reader::new(wide(stored.len()), Limits { range: 1 << 16, ..Limits::default() });
+        for _ in 0..8 {
+            let own = early.wants().unwrap();
+            early
+                .give(
+                    &stored[usize::try_from(own.start).unwrap()..usize::try_from(own.end).unwrap()],
+                )
+                .unwrap();
+        }
+        for (time, shown) in [(40_000, 10_500), (9000, 3500), (55_000, 10_500)] {
+            let mut near = early.near(1, time).unwrap();
+            let mut count = 0;
+            while near.film().at(1, time) == Shown::NotYet {
+                let Some(own) = near.wants() else { break };
+                count += own.end - own.start;
+                near.give(
+                    &stored[usize::try_from(own.start).unwrap()..usize::try_from(own.end).unwrap()],
+                )
+                .unwrap();
+            }
+            let Shown::Sample(at) = near.film().at(1, time) else { panic!("{has_cues} {time}") };
+            assert_eq!(near.film().sample(1, at).unwrap().shown, shown);
+            // (Each time it goes back twice as far.)
+            assert!(count < wide(stored.len()) / 2, "{has_cues} {time}: {count}");
+        }
+        assert_eq!(whole.film().count(1), 2);
+    }
+}

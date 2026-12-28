@@ -55,6 +55,8 @@ struct Run {
 pub(crate) struct Line {
     /// How many samples may be stored before one that is shown before them.
     depth: usize,
+    /// Each sample is shown just as long as the file says, whatever comes next: so it is with text.
+    is_said: bool,
     runs: Vec<Run>,
     all: Vec<Small>,
     latest: Option<i64>,
@@ -75,6 +77,11 @@ fn reserve<T>(all: &mut Vec<T>, room: &mut usize) -> Result<(), Error> {
 impl Line {
     pub(crate) fn new(depth: usize) -> Self {
         Self { depth, ..Self::default() }
+    }
+
+    /// One of text.
+    pub(crate) fn of_text() -> Self {
+        Self { is_said: true, ..Self::default() }
     }
 
     /// Forgets all samples, and keeps the memory.
@@ -212,6 +219,9 @@ impl Line {
     /// Until when a sample is shown: until another is, or as long as the file says of it. `None` where that is not known yet.
     pub(crate) fn until(&self, own: One, is_whole: bool) -> Option<i64> {
         let said = (own.long > 0).then(|| own.shown.saturating_add(own.long.into()));
+        if self.is_said && said.is_some() {
+            return said;
+        }
         let mut next: Option<i64> = None;
         let mut later = 0usize;
         let from = self.after(own.shown).unwrap_or(self.all.len());

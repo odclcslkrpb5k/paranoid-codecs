@@ -665,6 +665,10 @@ const PACKED: [([u8; 4], u32, u32); 7] = [
     (*b"Qclp", 160, 35),
 ];
 
+/// Bytes of the description of a track of 3GPP's text before the first box in it: 8 that all have, flags, how it is set, the colour behind it, its box,
+/// and the first style.
+const TIMED: usize = 8 + 4 + 2 + 4 + 8 + 12;
+
 /// Reads the first description of a track's samples, in `stsd`. Of sound it returns how many moments there are in a packet
 /// and how many bytes, as far as that is told: sizes of 1 in the tables stand for this.
 fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>, Error> {
@@ -712,6 +716,11 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
                 }
                 _ => 28,
             }
+        }
+        Kind::Text if codec == *b"tx3g" => {
+            // (How all its texts look is in no box of its own: it is given as one of the codec's name.)
+            put(track, codec, all.get(8..TIMED).unwrap_or_default())?;
+            TIMED
         }
         Kind::Text | Kind::Other => 8,
     };

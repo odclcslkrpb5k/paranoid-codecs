@@ -4,6 +4,7 @@ use crate::boxes::Span;
 use crate::ebml::{broken, elements, first, floor, signed, whole};
 use crate::facts::{Light, Screen};
 use crate::id;
+use crate::line::Line;
 use crate::names::{Named, PRIVATE, of_matroska, of_wave};
 use crate::{Colour, Crop, Error, Kind, Sound, Track};
 
@@ -21,10 +22,23 @@ pub(crate) struct Entry {
     pub(crate) delay: u64,
     /// What every sample begins with, and is not in the film.
     pub(crate) lead: Vec<u8>,
-    pub(crate) is_picture: bool,
+    /// Each sample is stored as a stream of zlib.
+    pub(crate) is_zlib: bool,
+    /// (Text is shown as long as is said of each sample, and not until the next.)
+    pub(crate) kind: Option<Kind>,
     /// Decoding can begin with every sample, whatever the film says.
     pub(crate) is_free: bool,
     pub(crate) depth: usize,
+}
+
+impl Entry {
+    pub(crate) fn is_picture(&self) -> bool {
+        self.kind == Some(Kind::Picture)
+    }
+    /// Where its samples are to be put.
+    pub(crate) fn line(&self) -> Line {
+        if self.kind == Some(Kind::Text) { Line::of_text() } else { Line::new(self.depth) }
+    }
 }
 
 /// The elements of a track, by name.
@@ -88,7 +102,11 @@ pub(crate) fn entry(
         Some(17) => Kind::Text,
         _ => Kind::Other,
     };
-    let Some(lead) = lead(&said) else { return Ok(None) };
+    let Some((lead, is_zlib)) = lead(&said) else { return Ok(None) };
+    // (Pictures and sounds do not get smaller by it; what is looked for in their first bytes would not be there.)
+    if is_zlib && matches!(kind, Kind::Picture | Kind::Sound) {
+        return Ok(None);
+    }
     let id = said.find(id::CODEC).unwrap_or_default();
     let private = said.find(id::PRIVATE).unwrap_or_default();
     let mut track = Track::new(kind, *b"????", (0, 0), second);
@@ -130,7 +148,8 @@ pub(crate) fn entry(
         each: said.whole(id::EACH).unwrap_or(0),
         delay: said.whole(id::DELAY).unwrap_or(0),
         lead: Vec::new(),
-        is_picture: kind == Kind::Picture,
+        is_zlib,
+        kind: Some(kind),
         // (TrueHD can only be begun at some of its frames, which films mark.)
         is_free: kind != Kind::Picture && &named.codec != b"mlpa",
         depth: named.depth,
@@ -140,10 +159,11 @@ pub(crate) fn entry(
     Ok(Some((track, own)))
 }
 
-/// What samples begin with that was taken off them. `None` if they are changed in another way.
-fn lead<'a>(said: &Said<'a>) -> Option<&'a [u8]> {
+/// What samples begin with that was taken off them, or whether each is a stream of zlib. `None` if they are changed in another way.
+fn lead<'a>(said: &Said<'a>) -> Option<(&'a [u8], bool)> {
     let Said { data, own } = said.within(id::ENCODINGS);
     let mut lead: &[u8] = &[];
+    let mut is_zlib = false;
     for (_, own) in elements(data, own).filter(|own| own.0 == id::ENCODING) {
         let own = Said { data, own };
         // (Bit 0 is for the samples, and it is what is meant if nothing is said.)
@@ -152,15 +172,17 @@ fn lead<'a>(said: &Said<'a>) -> Option<&'a [u8]> {
         }
         let how = own.within(id::COMPRESSION);
         // (3 is that bytes were taken off. 0 is meant if nothing is said: zlib.)
-        if own.whole(id::ENCODING_KIND).unwrap_or(0) != 0
-            || how.whole(id::ALGORITHM) != Some(3)
-            || !lead.is_empty()
-        {
+        let algorithm = how.whole(id::ALGORITHM).unwrap_or(0);
+        if own.whole(id::ENCODING_KIND).unwrap_or(0) != 0 || is_zlib || !lead.is_empty() {
             return None;
         }
-        lead = how.find(id::STRIPPED).unwrap_or_default();
+        match algorithm {
+            0 => is_zlib = true,
+            3 => lead = how.find(id::STRIPPED).unwrap_or_default(),
+            _ => return None,
+        }
     }
-    Some(lead)
+    Some((lead, is_zlib))
 }
 
 fn picture(track: &mut Track, said: &Said<'_>) {

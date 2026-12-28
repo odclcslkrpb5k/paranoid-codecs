@@ -49,7 +49,7 @@ pub(crate) struct Way {
     second: i64,
     stage: Stage,
     from: u64,
-    /// How far to go back if that was too late, without cues.
+    /// How far to go back if that was too late, without cues of its own.
     back: u64,
     /// The cues are of no use.
     is_blind: bool,
@@ -166,12 +166,16 @@ impl Way {
         if self.from <= self.first {
             return false;
         }
-        self.from = if self.is_blind {
+        let is_own = cues.iter().any(|own| own.track == self.number);
+        self.from = if is_own && !self.is_blind {
+            self.cue(cues, self.from).unwrap_or(self.first)
+        } else {
+            // (Cues of others say where to begin, not how far back this track has something: a text can be minutes away. Twice as far each time, all
+            // that is read again is a few times what lies between.)
             let from = self.from.saturating_sub(self.back).max(self.first);
             self.back = self.back.saturating_mul(2);
-            from
-        } else {
-            self.cue(cues, self.from).unwrap_or(self.first)
+            let cue = if self.is_blind { None } else { self.cue(cues, from.saturating_add(1)) };
+            cue.unwrap_or(if self.is_blind { from } else { self.first })
         };
         true
     }

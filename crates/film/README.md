@@ -1,7 +1,7 @@
 # paranoid-film
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
-standard: no dependencies (but `paranoid-h264`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
+standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
 program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; Ogg; and IVF.
 
 ```rust
@@ -35,6 +35,9 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Text is given as it is,** with whatever characters it has: those that turn the direction of writing, or that nobody sees, are for the program
   that shows it to deal with. It is UTF-8 in any case, and what was not is marked. Texts in the letters of old Macintosh computers are put right.
 - **There are at most 4,096 notes, 64 KiB of one text and 1 MiB of all.** What is cut off is marked, and what is left out is counted.
+
+- **A text is shown as long as is said of it,** in Matroska: `Sample::until` is its own end, and two may be shown at once. Pictures and sounds end where the
+  next begins. Texts that are stored as streams of zlib, as `mkvmerge` does by default, are unpacked by `Film::unpack`.
 
 ### Ogg
 

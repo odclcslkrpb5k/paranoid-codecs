@@ -125,6 +125,10 @@
 # Reviewed 2026-12-27, film's Ogg: every push and extend in `ogg` and `ogg_heads` comes after a try_reserve for at least as much: `reserve` for one more;
 #   `near` for as many streams and tracks as there were; `unpack` for all bytes given, of which it copies parts; `laced` for the packets, a byte for each 255
 #   of the first two, and three more.
+#
+# Reviewed 2026-12-27, subtitles: every push and extend comes after a try_reserve for at least as much: `reserve` for one more; `Pen::push` for 4 bytes, the
+#   most a letter has; `letters::read` for as many bytes as the text has, or three for each if it has to be made anew; `styles` for the name's length; `sort`
+#   for all cues in both lists, and the list that they go back to is the one that they came from.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -992,6 +996,16 @@ paranoid-png: paranoid_png::push::<paranoid_png::FoundFrame> -> alloc::raw_vec::
 paranoid-psd: paranoid_psd::parts::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-psd: paranoid_psd::parts::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-raw: <paranoid_raw::Search>::preview -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-subtitles: <paranoid_subtitles::Decoder>::sample -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-subtitles: <paranoid_subtitles::ass::Script>::styles -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
+paranoid-subtitles: <paranoid_subtitles::ass::Script>::styles -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-subtitles: <paranoid_subtitles::file::File>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-subtitles: <paranoid_subtitles::file::File>::sort -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-subtitles: <paranoid_subtitles::file::File>::sort -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-subtitles: <paranoid_subtitles::pen::Pen>::push -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
+paranoid-subtitles: <paranoid_subtitles::pen::Pen>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-subtitles: paranoid_subtitles::letters::read -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
+paranoid-subtitles: paranoid_subtitles::letters::read -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-svg: <alloc::raw_vec::RawVec<(f64, paranoid_vector::geometry::Point)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<(paranoid_svg::keys::Key, &str)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-svg: <alloc::raw_vec::RawVec<(paranoid_svg::text::Run, usize)>>::grow_one -> alloc::raw_vec::handle_error

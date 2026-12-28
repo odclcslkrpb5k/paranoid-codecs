@@ -1,0 +1,4 @@
+d[V4+ Styles]
+Format: Name, PrimaryColour, Bold, Italic, Alignment
+Style: A,&H000000FF,-1,0,8
+       3,0,A,,0,0,0,,no, {\i1}yes

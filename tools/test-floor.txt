@@ -30,6 +30,9 @@ paranoid-alac::sound 4
 paranoid-vorbis 5
 paranoid-vorbis::lots 1
 paranoid-vorbis::sound 7
+paranoid-subtitles 0
+paranoid-subtitles::films 2
+paranoid-subtitles::read 8
 paranoid-mpeg2 0
 paranoid-h264 5
 paranoid-reel 8
@@ -137,7 +140,7 @@ paranoid-lzw::lzw 12
 paranoid-brotli::brotli 22
 paranoid-brotli::meter 1
 paranoid-film::ivf 7
-paranoid-film::mkv 10
+paranoid-film::mkv 12
 paranoid-film::mp4 23
 paranoid-film::packets 17
 paranoid-film::ogg 5

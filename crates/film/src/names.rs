@@ -25,7 +25,7 @@ type Name = (&'static [u8], [u8; 4], [u8; 4], usize);
 
 /// The names of Matroska (<https://www.matroska.org/technical/codec_specs.html>), and what they are here. A name that ends in `/` stands for
 /// all that begin with it. The first that fits is right.
-const NAMES: [Name; 46] = [
+const NAMES: [Name; 48] = [
     (b"V_MPEG4/ISO/AVC", *b"avc1", *b"avcC", DEEP),
     (b"V_MPEGH/ISO/HEVC", *b"hvc1", *b"hvcC", DEEP),
     (b"V_AV1", *b"av01", *b"av1C", NONE),
@@ -70,6 +70,9 @@ const NAMES: [Name; 46] = [
     (b"S_TEXT/ASS", *b"ass ", PRIVATE, NONE),
     (b"S_TEXT/SSA", *b"ssa ", PRIVATE, NONE),
     (b"S_TEXT/WEBVTT", *b"wvtt", PRIVATE, NONE),
+    // (As WebM had it first: with two lines before the text, the cue's name and its settings.)
+    (b"D_WEBVTT/SUBTITLES", *b"webv", PRIVATE, NONE),
+    (b"D_WEBVTT/CAPTIONS", *b"webv", PRIVATE, NONE),
     (b"S_VOBSUB", *b"mp4s", PRIVATE, NONE),
     (b"S_HDMV/PGS", *b"pgs ", PRIVATE, NONE),
 ];

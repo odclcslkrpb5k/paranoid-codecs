@@ -17,6 +17,7 @@ hevc = ["dep:paranoid-hevc"]
 [dependencies]
 paranoid-h264 = { workspace = true, optional = true }
 paranoid-hevc = { workspace = true, optional = true }
+paranoid-inflate.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

@@ -342,6 +342,25 @@ plant_film_whole_picture_missed() {
   # A picture is found, and not the whole one that it is made of.
   sed -i 's/way\.key\.filter(|_| !way\.is_second)/way.key.filter(|_| way.is_second)/' crates/film/src/ogg.rs
 }
+plant_film_back_by_every_cue() {
+  # A text from long ago is looked for from each cue of the pictures on, one after the other.
+  sed -i '/fn back/,$ s/let is_own = cues\.iter()\.any(|own| own\.track == self\.number);$/let is_own = !cues.is_empty();/' crates/film/src/way.rs
+}
+plant_film_text_until_the_next() {
+  # A text is shown until the next one, whatever is said of it.
+  sed -i 's/if self\.is_said \&\& said\.is_some() {/if self.is_said \&\& said.is_some() \&\& self.all.is_empty() {/' crates/film/src/line.rs
+}
+plant_subtitles_brace_again() {
+  # The end of a brace that has none is looked for from each one on.
+  sed -i 's/^\( *\)has_brace = false;/\1has_brace = begins != 0;/' crates/subtitles/src/tags.rs
+}
+plant_subtitles_drawing_shown() {
+  sed -i 's/self\.is_drawn = own > 0;/self.is_drawn = own > 9;/' crates/subtitles/src/ass.rs
+}
+plant_subtitles_sorted_loosely() {
+  # Cues that begin together change places.
+  sed -i 's/if other < one => right\.next()/if other <= one => right.next()/' crates/subtitles/src/file.rs
+}
 plant_vorbis_pairs_in_their_order() {
   # Pairs are told apart from the first on, not from the last.
   sed -i 's/in way\.pairs\.iter()\.rev() {/in \&way.pairs {/' crates/vorbis/src/lib.rs

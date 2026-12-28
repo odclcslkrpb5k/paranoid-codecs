@@ -295,6 +295,12 @@ in the IETF's test suite (by hand; it is large); ALAC after Apple's own program;
 `libvorbis` on streams by lot that say anything one can, as no encoder does, which found two differences that no real file showed; PCM and FLAC to
 `FFmpeg` on what goes in and comes out. Decisions: crates/pcm/README.md, crates/flac/README.md, crates/alac/README.md, crates/vorbis/README.md.
 
+### 4.1z paranoid-subtitles (2026-12-27)
+
+Subtitles as plain lines, of files (SRT, WebVTT, ASS and SSA) and of films' tracks (those and 3GPP's text). What helps to read is kept (bold, italic,
+colour, above or below), all else dropped. Held to `FFmpeg`, which turns a file into each of the others and puts it into films. Decisions:
+crates/subtitles/README.md. Those that are pictures (PGS, VobSub, DVB) are not read yet.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its

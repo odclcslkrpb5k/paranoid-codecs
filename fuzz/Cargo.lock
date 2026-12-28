@@ -166,6 +166,7 @@ dependencies = [
  "paranoid-psd",
  "paranoid-qoi",
  "paranoid-raw",
+ "paranoid-subtitles",
  "paranoid-svg",
  "paranoid-tga",
  "paranoid-tiff",
@@ -199,6 +200,7 @@ version = "0.1.0"
 dependencies = [
  "paranoid-h264",
  "paranoid-hevc",
+ "paranoid-inflate",
 ]
 
 [[package]]
@@ -349,6 +351,10 @@ dependencies = [
 
 [[package]]
 name = "paranoid-reel"
+version = "0.1.0"
+
+[[package]]
+name = "paranoid-subtitles"
 version = "0.1.0"
 
 [[package]]
