@@ -115,6 +115,16 @@ pub enum ColorSpace {
     Ycck,
 }
 
+/// How densely the pixels are meant to lie, as a JFIF segment states it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Density {
+    /// Pixels a unit across and down; neither is 0.
+    pub x: u16,
+    pub y: u16,
+    /// 1 for inches, 2 for centimetres; 0 where the file states no unit, and the two only say how wide a pixel is for its height.
+    pub unit: u8,
+}
+
 /// What [`probe`] learns from the markers alone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Info {
@@ -127,6 +137,9 @@ pub struct Info {
     pub adobe_transform: Option<u8>,
     /// A JFIF APP0 segment was present.
     pub jfif: bool,
+    /// What the first JFIF segment says; `None` without one, or when it makes no sense: a density of 0, or a unit there is not. (EXIF may say
+    /// something else.)
+    pub density: Option<Density>,
     /// The first EXIF segment's TIFF data (after the `Exif\0\0` header), as stored.
     pub exif: Option<Vec<u8>>,
     /// The first XMP packet (an APP1 segment after its `http://ns.adobe.com/xap/1.0/\0` header),
@@ -288,6 +301,7 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
     let mut reader = Reader::new(data)?;
     let mut frame = None;
     let (mut adobe_transform, mut jfif, mut exif, mut xmp) = (None, false, None, None);
+    let mut density = None;
     let mut icc_chunks = Vec::new();
     loop {
         let segment = reader.next_segment()?;
@@ -305,7 +319,17 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
                 ));
             }
             0xE0 => {
-                jfif |= segment.payload.len() >= JFIF_LEN && segment.payload.starts_with(b"JFIF\0");
+                if segment.payload.len() >= JFIF_LEN
+                    && let Some([_, _, unit, a, b, c, d, ..]) =
+                        segment.payload.strip_prefix(b"JFIF\0")
+                {
+                    if !jfif {
+                        let (x, y) = (u16::from_be_bytes([*a, *b]), u16::from_be_bytes([*c, *d]));
+                        let is_one = x > 0 && y > 0 && *unit <= 2;
+                        density = is_one.then_some(Density { x, y, unit: *unit });
+                    }
+                    jfif = true;
+                }
             }
             code::APP1 => {
                 if exif.is_none() {
@@ -345,6 +369,7 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
         progressive,
         adobe_transform,
         jfif,
+        density,
         exif,
         xmp,
         icc: assemble_icc(&icc_chunks)?,

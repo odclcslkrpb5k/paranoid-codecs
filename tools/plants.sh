@@ -334,6 +334,38 @@ plant_film_page_sum_unread() {
   # A page is taken for what it says, whatever its sum.
   sed -i 's/ == u32::from_le_bytes(\*told)$/ == u32::from_le_bytes(*told) || !after.is_empty()/' crates/film/src/ogg.rs
 }
+plant_film_wave_turned() {
+  # WAV has its highest byte first.
+  sed -i 's/numbers(&mut track, every, true)/numbers(\&mut track, every, false)/' crates/film/src/plain.rs
+}
+plant_film_late_forgotten() {
+  # What a decoder is late by is not counted in what an MP3 says of its beginning.
+  sed -i 's/^const LATE: u32 = 529;/const LATE: u32 = 0;/' crates/film/src/bare.rs
+}
+plant_film_frames_ended_by_damage() {
+  # After something else no frame is found any more.
+  sed -i 's/self\.is_sure = found\.is_some();/self.is_sure = false;/' crates/film/src/bare.rs
+}
+plant_film_flac_counts_samples() {
+  # The number of a frame is taken for that of its first sample.
+  sed -i 's/(i64::from(info\.long), 1) };/(i64::from(info.long \& 1), 1) };/' crates/film/src/bare.rs
+}
+plant_film_more_channels_apart() {
+  # More channels of a time are a sample of their own.
+  sed -i 's/is_more: kind == 1 || number > 0/is_more: number > 0/' crates/film/src/frames.rs
+}
+plant_film_table_begins_again() {
+  # A table of CAF that is read in parts begins anew with each.
+  sed -i 's/^        self\.table = Some(table);/        self.table = self.table.map(|own| Table { left: table.left, ..own });/' crates/film/src/plain.rs
+}
+plant_tiff_resolution_turned() {
+  # How densely pixels lie across is told as how densely they lie down.
+  sed -i 's/282 => (&mut self\.x_resolution/282 => (\&mut self.y_resolution/;s/283 => (&mut self\.y_resolution/283 => (\&mut self.x_resolution/' crates/tiff/src/ifd.rs
+}
+plant_inflate_used_with_buffered() {
+  # Bytes that are only buffered count as the stream's.
+  sed -i 's/self\.pos\.saturating_sub(usize::try_from(self\.count \/ 8)/self.pos.saturating_sub(usize::try_from(self.count \/ 64)/' crates/inflate/src/lib.rs
+}
 plant_film_part_from_zero() {
   # The times of a stream that follows another begin at 0 again.
   sed -i 's/ends\.fold(self\.from, i64::max)/ends.fold(self.from, i64::min)/' crates/film/src/ogg.rs

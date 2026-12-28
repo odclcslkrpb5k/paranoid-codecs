@@ -93,6 +93,17 @@ pub enum Colour {
     Cmyk,
 }
 
+/// How densely the pixels are meant to lie, as the page states it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Resolution {
+    /// `XResolution` and `YResolution`, pixels a unit across and down: numerator and denominator, none of them 0.
+    pub x: (u32, u32),
+    pub y: (u32, u32),
+    /// `ResolutionUnit`: 1 for none, so that the two only say how wide a pixel is for its height; 2 for inches, 3 for centimetres. `None` where the
+    /// page does not state it: TIFF 6.0 says that it is inches then.
+    pub unit: Option<u8>,
+}
+
 /// What [`probe`] learns from the page's directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Info {
@@ -105,6 +116,8 @@ pub struct Info {
     pub alpha: bool,
     /// The orientation tag, 1 to 8, as EXIF has it; 1 without one.
     pub orientation: u8,
+    /// `None` when either direction is missing or makes no sense (a 0 above or below), or the unit is one there is not.
+    pub resolution: Option<Resolution>,
     /// The ICC profile, as stored.
     pub icc: Option<Vec<u8>>,
     /// The XMP packet, as stored.
@@ -180,6 +193,16 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
         joined(&[field.raw()]).map(Some)
     };
     let orientation = fields.orientation.and_then(|f| f.get(0)).and_then(|o| u8::try_from(o).ok());
+    let density = |field: Option<ifd::Field<'_>>| {
+        field.and_then(|f| f.rational(0)).filter(|own| own.0 > 0 && own.1 > 0)
+    };
+    let unit = fields.resolution_unit.and_then(|f| f.get(0));
+    let resolution = match (density(fields.x_resolution), density(fields.y_resolution), unit) {
+        (Some(x), Some(y), None | Some(1..=3)) => {
+            Some(Resolution { x, y, unit: unit.and_then(|u| u8::try_from(u).ok()) })
+        }
+        _ => None,
+    };
     Ok(Info {
         width: layout.width,
         height: layout.height,
@@ -187,6 +210,7 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
         colour: layout.colour(),
         alpha: layout.alpha.is_some(),
         orientation: orientation.filter(|o| (1..=8).contains(o)).unwrap_or(1),
+        resolution,
         icc: metadata(fields.icc)?,
         xmp: metadata(fields.xmp)?,
     })

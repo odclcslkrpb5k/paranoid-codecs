@@ -144,6 +144,16 @@ pub struct Animation {
     pub default_is_first: bool,
 }
 
+/// How densely the pixels are meant to lie, as `pHYs` states it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Density {
+    /// Pixels a unit across and down; neither is 0.
+    pub x: u32,
+    pub y: u32,
+    /// 1 for metres; 0 where the file states no unit, and the two only say how wide a pixel is for its height.
+    pub unit: u8,
+}
+
 /// What [`probe`] learns from the chunks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Info {
@@ -171,6 +181,8 @@ pub struct Info {
     pub chromaticities: Option<[u32; 8]>,
     /// `cICP`: colour primaries, transfer function, matrix coefficients, full-range flag.
     pub cicp: Option<[u8; 4]>,
+    /// The first `pHYs`; `None` without one, or when it makes no sense: a density of 0, or a unit there is not.
+    pub density: Option<Density>,
     /// A valid APNG animation control; `None` for a still PNG, or an APNG whose frame controls
     /// are invalid (a viewer then shows the default image, as browsers do).
     pub animation: Option<Animation>,
@@ -560,6 +572,7 @@ fn parse(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Parsed, Error
             exif: None,
             xmp: None,
             gamma: None,
+            density: None,
             srgb: None,
             chromaticities: None,
             cicp: None,
@@ -713,6 +726,16 @@ fn parse(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Parsed, Error
             b"gAMA" => {
                 if let (None, Ok(gamma)) = (p.info.gamma, <[u8; 4]>::try_from(chunk.data)) {
                     p.info.gamma = Some(u32::from_be_bytes(gamma));
+                }
+            }
+            b"pHYs" => {
+                // §11.3.4.3: two densities and a unit, 0 or 1.
+                if let (None, &[a, b, c, d, e, f, g, h, unit @ 0..=1]) =
+                    (p.info.density, chunk.data)
+                {
+                    let (x, y) =
+                        (u32::from_be_bytes([a, b, c, d]), u32::from_be_bytes([e, f, g, h]));
+                    p.info.density = (x > 0 && y > 0).then_some(Density { x, y, unit });
                 }
             }
             b"sRGB" => {

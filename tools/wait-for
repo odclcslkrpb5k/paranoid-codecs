@@ -12,6 +12,11 @@ if (($# < 2)) || ! [[ "$1" =~ ^[0-9]+$ ]] || (($1 == 0)); then
 fi
 deadline=$((SECONDS + $1))
 shift
+# A command that is none can never succeed: one given in quotes as a whole was run every 5 s until the deadline (2026-12-27).
+if ! type "$1" >/dev/null 2>&1; then
+  echo "wait-for: no such command (give its words one by one, or use bash -c '...'): $1" >&2
+  exit 2
+fi
 until "$@"; do
   if ((SECONDS >= deadline)); then
     echo "wait-for: gave up after the deadline: $*" >&2

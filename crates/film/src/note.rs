@@ -144,8 +144,11 @@ pub(crate) enum Letters {
     Utf8,
     /// UTF-8 if it is that, and else what Macintosh computers had.
     Mac,
-    /// Two bytes each, or twice that, the highest first.
+    /// Two bytes each, or twice that, the highest first; and the lowest first.
     Wide,
+    WideLow,
+    /// The first 256 of Unicode, or UTF-8 if it is that: many programs wrote it where only the others were allowed.
+    Latin,
 }
 
 /// All notes of a film.
@@ -188,10 +191,15 @@ impl Notes {
     pub(crate) fn attached(&mut self, name: &str, value: Value) -> Result<(), Error> {
         let is_picture = matches!(&value, Value::File { kind, .. } if kind.starts_with("image/"));
         let is_cover = name.get(..COVER.len()).is_some_and(|own| own.eq_ignore_ascii_case(COVER));
+        self.file(name, is_picture && is_cover, value)
+    }
+
+    /// Adds a file: a cover, or any other.
+    pub(crate) fn file(&mut self, name: &str, is_cover: bool, value: Value) -> Result<(), Error> {
         let count = self.all.len();
         self.add(&Head::new(About::Film, name), value)?;
         for own in self.all.iter_mut().skip(count) {
-            own.key = if is_picture && is_cover { Key::Cover } else { Key::Attachment };
+            own.key = if is_cover { Key::Cover } else { Key::Attachment };
         }
         Ok(())
     }
@@ -267,7 +275,7 @@ pub(crate) fn push(to: &mut String, own: &str) -> Result<(), Error> {
 
 /// Without zeros at the end, of which wide letters have two each.
 fn trimmed(mut own: &[u8], how: Letters) -> &[u8] {
-    if how == Letters::Wide {
+    if matches!(how, Letters::Wide | Letters::WideLow) {
         while let Some(rest) = own.strip_suffix(&[0, 0]).filter(|own| own.len() % 2 == 0) {
             own = rest;
         }
@@ -286,10 +294,12 @@ pub(crate) fn text(own: &[u8], how: Letters) -> Result<(String, (bool, bool)), E
     let mut own = own.get(..MOST_TEXT).unwrap_or(own);
     let mut to = String::new();
     let mut is_damaged = false;
-    if how == Letters::Wide {
+    if matches!(how, Letters::Wide | Letters::WideLow) {
         let units = own.as_chunks::<2>();
         is_damaged = !units.1.is_empty();
-        let units = units.0.iter().map(|own| u16::from_be_bytes(*own));
+        let units = units.0.iter().map(|own| {
+            if how == Letters::Wide { u16::from_be_bytes(*own) } else { u16::from_le_bytes(*own) }
+        });
         for own in char::decode_utf16(units) {
             is_damaged |= own.is_err();
             let own = own.unwrap_or(char::REPLACEMENT_CHARACTER);
@@ -302,6 +312,12 @@ pub(crate) fn text(own: &[u8], how: Letters) -> Result<(String, (bool, bool)), E
         let is_later = |own: &u8| *own & 0xC0 == 0x80;
         let end = own.iter().rposition(|own| !is_later(own)).unwrap_or(own.len());
         own = own.get(..end).unwrap_or(own);
+    }
+    if how == Letters::Latin && std::str::from_utf8(own).is_err() {
+        for own in own {
+            push(&mut to, char::from(*own).encode_utf8(&mut [0; 4]))?;
+        }
+        return Ok((to, (is_cut, false)));
     }
     if how == Letters::Mac && std::str::from_utf8(own).is_err() {
         for own in own {
@@ -387,43 +403,72 @@ fn key(name: &str) -> Key {
 /// The names of what is known: of `udta` and `ilst` in MP4 (four letters), of Apple's and Android's keys without what they begin with, and
 /// of Matroska's elements and official tags; and what `FFmpeg` calls them when it copies.
 const KEYS: [(Key, &[&str]); 36] = [
-    (Key::Title, &["©nam", "titl", "title", "displayname", "name", "TrackName"]),
-    (Key::Subtitle, &["©st3", "SUBTITLE"]),
+    (Key::Title, &["©nam", "titl", "title", "displayname", "name", "TrackName", "TIT2", "TT2"]),
+    (Key::Subtitle, &["©st3", "SUBTITLE", "TIT3", "TT3"]),
     (Key::Show, &["tvsh", "show"]),
     (Key::Season, &["tvsn", "season_number"]),
     (Key::Episode, &["tves", "episode_sort"]),
-    (Key::Artist, &["©ART", "perf", "artist", "author", "auth", "©aut", "LEAD_PERFORMER"]),
-    (Key::AlbumArtist, &["aART", "album_artist", "ALBUMARTIST", "ACCOMPANIMENT"]),
-    (Key::Album, &["©alb", "albm", "album"]),
-    (Key::Composer, &["©wrt", "©com", "composer"]),
+    (
+        Key::Artist,
+        &["©ART", "perf", "artist", "author", "auth", "©aut", "LEAD_PERFORMER", "TPE1", "TP1"],
+    ),
+    (Key::AlbumArtist, &["aART", "album_artist", "ALBUMARTIST", "ACCOMPANIMENT", "TPE2", "TP2"]),
+    (Key::Album, &["©alb", "albm", "album", "TALB", "TAL"]),
+    (Key::Composer, &["©wrt", "©com", "composer", "TCOM", "TCM"]),
     (Key::Director, &["©dir", "director"]),
     (Key::Producer, &["©prd", "producer"]),
     (Key::Writer, &["WRITTEN_BY", "SCREENPLAY_BY", "©wri"]),
     (Key::Actor, &["ACTOR", "©prf", "performer"]),
-    (Key::Publisher, &["©pub", "publisher"]),
-    (Key::Genre, &["©gen", "gnre", "genre"]),
+    (Key::Publisher, &["©pub", "publisher", "TPUB", "TPB"]),
+    (Key::Genre, &["©gen", "gnre", "genre", "TCON", "TCO"]),
     (
         Key::Date,
-        &["©day", "yrrc", "creationdate", "year", "date", "DATE_RELEASED", "DATE_RECORDED"],
+        &[
+            "©day",
+            "yrrc",
+            "creationdate",
+            "year",
+            "date",
+            "DATE_RELEASED",
+            "DATE_RECORDED",
+            "TDRC",
+            "TYER",
+            "TYE",
+            "TDRL",
+        ],
     ),
     (Key::Created, &["created", "DateUTC", "creation_time"]),
     (Key::Modified, &["modified"]),
     (Key::Make, &["©mak", "make", "manufacturer"]),
     (Key::Model, &["©mod", "model"]),
     (Key::Software, &["©swr", "software", "version", "MuxingApp", "WritingApp"]),
-    (Key::Encoder, &["©too", "©enc", "encoder", "ENCODED_BY", "ENCODER_SETTINGS", "vendor"]),
-    (Key::Comment, &["©cmt", "comment"]),
+    (
+        Key::Encoder,
+        &[
+            "©too",
+            "©enc",
+            "encoder",
+            "ENCODED_BY",
+            "ENCODER_SETTINGS",
+            "vendor",
+            "TSSE",
+            "TSS",
+            "TENC",
+            "TEN",
+        ],
+    ),
+    (Key::Comment, &["©cmt", "comment", "COMM", "COM"]),
     (Key::Description, &["desc", "dscp", "©des", "©inf", "description", "information"]),
     (Key::Synopsis, &["ldes", "SYNOPSIS", "SUMMARY"]),
     (Key::Keywords, &["keyw", "kywd", "©key", "keywords"]),
-    (Key::Copyright, &["cprt", "©cpy", "copyright"]),
-    (Key::Lyrics, &["©lyr", "lyrics"]),
+    (Key::Copyright, &["cprt", "©cpy", "copyright", "TCOP", "TCR"]),
+    (Key::Lyrics, &["©lyr", "lyrics", "USLT", "ULT"]),
     (Key::Rating, &["rate", "RATING", "rating.user", "LAW_RATING"]),
     (Key::Location, &["©xyz", "loci", "location.ISO6709", "location"]),
     (Key::Place, &["location.name", "loci/name", "RECORDING_LOCATION", "©loc"]),
     (Key::Accuracy, &["location.accuracy.horizontal"]),
-    (Key::Number, &["trkn", "PART_NUMBER", "track", "TRACKNUMBER"]),
-    (Key::Disc, &["disk", "disc", "DISCNUMBER"]),
+    (Key::Number, &["trkn", "PART_NUMBER", "track", "TRACKNUMBER", "TRCK", "TRK"]),
+    (Key::Disc, &["disk", "disc", "DISCNUMBER", "TPOS", "TPA"]),
     (Key::Cover, &["covr", "artwork"]),
     (Key::Handler, &["hdlr"]),
 ];

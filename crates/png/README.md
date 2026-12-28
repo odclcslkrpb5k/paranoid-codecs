@@ -39,6 +39,7 @@ if info.animation.is_some() {
 
 ## Decisions
 
+- **`Info::density` is `pHYs` as stated,** not dots an inch. *Why:* what follows from it, above all when no unit is stated, is for the format that places the picture.
 - **libpng's output, sample for sample.** A conformance test holds this:
   - all 162 valid PngSuite images, which are committed and free for any use;
   - 1470 PNGs that the test writes, covering every colour type, depth, filter, interlace,

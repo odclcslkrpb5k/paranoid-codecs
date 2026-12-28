@@ -26,6 +26,7 @@ other or different depths, inks other than CMYK.
 
 ## Decisions
 
+- **`Info::resolution` is what the page states,** as fractions in its unit, and whether it states a unit. *Why:* readers differ in what no unit means, so the caller decides.
 - **The first page that is not a reduced copy.** `NewSubfileType` bit 0 marks thumbnails, which some
   writers put first. *Why:* Cartouche shows one page; more can be offered when something needs them.
 - **Plain samples, 8 bits each.** Grey counts black as 0 whatever the file does, palettes and YCbCr

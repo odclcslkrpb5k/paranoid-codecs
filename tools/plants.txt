@@ -120,6 +120,14 @@ film_two_in_one|tests|FAIL .* sounds_of_a_disc_of_high_definition
 film_lamps_in_their_order|tests|FAIL .* how_light_a_film_is_is_told
 film_tier_untold|tests|FAIL .* how_pictures_are_coded_is_told
 film_page_sum_unread|tests|FAIL .* damage_is_left_out
+film_wave_turned|tests|FAIL .* plain_sound_is_where_it_is
+film_late_forgotten|tests|FAIL .* frames_are_found_one_after_the_other
+film_frames_ended_by_damage|tests|FAIL .* frames_are_found_one_after_the_other
+film_flac_counts_samples|tests|FAIL .* a_place_in_flac_is_found
+film_more_channels_apart|tests|FAIL .* frames_that_belong_together_are_one
+film_table_begins_again|tests|FAIL .* a_long_table_is_read_in_parts
+tiff_resolution_turned|tests|FAIL .* a_resolution_is_told_as_it_is_stated
+inflate_used_with_buffered|tests|FAIL .* the_bytes_a_stream_used_are_its_own
 film_part_from_zero|tests|FAIL .* streams_that_follow_each_other
 film_whole_picture_missed|tests|FAIL .* any_time_is_found_without_an_index
 film_back_by_every_cue|tests|FAIL .* a_text_that_is_still_shown_is_found

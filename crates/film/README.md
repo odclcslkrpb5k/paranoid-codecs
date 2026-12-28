@@ -2,7 +2,8 @@
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
-program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; Ogg; and IVF.
+program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; Ogg; and IVF. Of files of
+sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3 and DTS as they are.
 
 ```rust
 let mut reader = Reader::new(length_of_the_file, Limits::default());
@@ -162,6 +163,26 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Tags at the film's end are read when the index gets there,** and not looked for before (Eliminate: nothing waits for them).
 - **Not in it:** chapters, editions, more than one film in a file, and the light of HDR's mastering screen.
 
+### Files of sound alone
+
+- **Where a sample of WAV, AIFF, CAF or AU lies is reckoned,** as all are as long as each other: the index is there with the first read, however long the
+  file is. Plain sound is given in pieces of up to 4,096 moments and 32 KiB. Only CAF has a table, for codecs whose packets differ.
+- **Times count samples,** not milliseconds: `Track::second` is the rate. *Why:* music that goes over from one file into the next is only right to the sample.
+- **What an MP3 says of its first and last samples is kept to:** the first frame is shown before 0, by what the encoder put there and the 529 samples that
+  every decoder is late, and `Track::ends` is where the sound ended. The frame that says so is no sample. AAC as it is has nothing of the kind, so there
+  the silence that its encoder put first is heard.
+- **Frames as they are have no index, so all of the file is read once,** in the order of its time; the first can be played at once. *Why not guess a place
+  from the bytes a second has:* the time would be wrong, and nothing in the file could put it right. FLAC's frames are numbered, so there
+  `Reader::near` finds a time by halves, beginning with the file's table if it has one.
+- **What a file without any name is, three frames say that follow each other,** or five where something else comes first, as in what was cut out of a broadcast.
+- **Where something else lies between frames, the next is one that another follows.** *Why:* the few bits that a frame begins with come up in anything.
+  FLAC does not say how long its frames are: the next begins where a head has the number that has to come, or another that the one after it proves.
+- **AC-3 with more channels, and DTS with what came later, are several frames of one time,** and one sample.
+- **ID3 is read in all its versions,** the oldest only if there is no other; FLAC's comments and pictures; WAV's `LIST`, `bext` and ID3; AIFF's and CAF's texts.
+  A picture that has zeros put into it, so that it does not look like sound, is `Value::Data`, as it is not a file as it lies there.
+- **What was joined from pieces with rates of their own goes on,** and times count in the first one's. FLAC may change its channels and bits too.
+- **Not in it:** FLAC whose first bytes are missing, as nothing then says what it is; MP3 whose frames do not say how long they are, DTS in words of 14 bits or with its bytes turned, APE's tags, and cues in WAV.
+
 ### IVF
 
 - **Where time goes back, a new piece begins,** right after the frame before it. *Why:* films are joined from pieces
@@ -173,6 +194,13 @@ let film = reader.film();                      // tracks, samples, and which is 
   (`paranoid_av1::Run::push`).
 
 ## How it was tested
+
+- **Files of sound:** 15 of plain sound and 5 of blocks and packets that `FFmpeg` writes, whose samples have the bytes that it hands to its decoders; eight
+  of frames, whose places and sizes are those of `ffprobe`; the same cut off at the beginning, and with 70,000 bytes of something else in the middle
+  (`tests/plain.rs`).
+- **Files of sound against `ffprobe` 8.0.1** (2026-12-27; not part of the tests): of the 86 that the IETF tests FLAC with, 82 have the same frames; of two
+  `ffprobe` finds none, and two lack their first bytes. Of 89 streams that MP3's decoders are tested with, the differences are a frame that it leaves
+  out at the beginning, one that is cut off at the end, and two streams that do not say how long their frames are. All WAV files have the same bytes.
 
 - **What films say about themselves:** every kind of place it is in, written by the tests; four kinds of files that FFmpeg writes; and 107 public films,
   of which all 197 notes that `ffprobe` 8.0.1 has are here as well (2026-12-27; not part of the tests).

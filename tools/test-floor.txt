@@ -129,10 +129,10 @@ paranoid-webp::conformance 3
 paranoid-webp::decode 14
 paranoid-webp::meter 1
 paranoid-inflate::generated 2
-paranoid-inflate::inflate 30
+paranoid-inflate::inflate 33
 paranoid-jpeg::conformance 9
 paranoid-jpeg::decode 9
-paranoid-jpeg::headers 18
+paranoid-jpeg::headers 19
 paranoid-jpeg::memory 1
 paranoid-jpeg::meter 1
 paranoid-lzw::model 3
@@ -144,6 +144,7 @@ paranoid-film::mkv 12
 paranoid-film::mp4 23
 paranoid-film::packets 17
 paranoid-film::ogg 5
+paranoid-film::plain 13
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
 paranoid-h264::meter 1
@@ -157,7 +158,7 @@ paranoid-png::conformance 4
 paranoid-png::decode 16
 paranoid-png::meter 1
 paranoid-tiff::conformance 4
-paranoid-tiff::decode 18
+paranoid-tiff::decode 19
 paranoid-tiff::meter 1
 paranoid-xml::conformance 2
 paranoid-xml::meter 1

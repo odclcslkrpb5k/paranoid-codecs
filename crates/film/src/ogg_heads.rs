@@ -372,15 +372,20 @@ pub(crate) fn comments(to: &mut Notes, about: About, own: &[u8]) -> Result<(), E
     for _ in 0..count.min(COMMENTS) {
         let Some(own) = text_of(rest) else { break };
         rest = rest.get(own.len().saturating_add(4)..).unwrap_or_default();
-        let end = own.iter().position(|own| *own == b'=');
-        let Some((name, text)) = end.and_then(|end| own.split_at_checked(end)) else { continue };
-        let Ok(name) = std::str::from_utf8(name) else { continue };
-        // (Pictures are written as letters here, which nobody reads as such.)
-        if name.eq_ignore_ascii_case("METADATA_BLOCK_PICTURE") {
-            to.left_out = to.left_out.saturating_add(1);
-            continue;
-        }
-        to.text(&Head::new(about, name), text.get(1..).unwrap_or_default(), Letters::Utf8)?;
+        comment(to, about, own)?;
     }
     Ok(())
+}
+
+/// One of these.
+pub(crate) fn comment(to: &mut Notes, about: About, own: &[u8]) -> Result<(), Error> {
+    let end = own.iter().position(|own| *own == b'=');
+    let Some((name, text)) = end.and_then(|end| own.split_at_checked(end)) else { return Ok(()) };
+    let Ok(name) = std::str::from_utf8(name) else { return Ok(()) };
+    // (Pictures are written as letters here, which nobody reads as such.)
+    if name.eq_ignore_ascii_case("METADATA_BLOCK_PICTURE") {
+        to.left_out = to.left_out.saturating_add(1);
+        return Ok(());
+    }
+    to.text(&Head::new(about, name), text.get(1..).unwrap_or_default(), Letters::Utf8)
 }

@@ -27,6 +27,9 @@
 //! bit. Table building is cheap and fixed in cost, so no stream can buy work out of proportion to
 //! its size.
 
+mod crc;
+
+pub use crc::crc32;
 use std::fmt;
 
 /// Why decoding stopped before a clean end.
@@ -112,19 +115,39 @@ pub fn inflate(input: &[u8], limit: usize) -> Decoded {
 /// stream.
 #[must_use]
 pub fn inflate_metered(input: &[u8], limit: usize, max_work: u64, work: &mut u64) -> Decoded {
-    inflate_parts(&[input], limit, max_work, work)
+    inflate_parts(&[input], Raw { limit, reserve: 0, max_work }, work).0
 }
 
-/// [`inflate_metered`] over a stream split into `parts`, read in order as if joined.
-fn inflate_parts(parts: &[&[u8]], limit: usize, max_work: u64, work: &mut u64) -> Decoded {
-    let out = match Output::new(limit, 0) {
+/// How [`inflate_used`] inflates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Raw {
+    /// The most bytes of output kept.
+    pub limit: usize,
+    /// Bytes of output to reserve before inflating (at most `limit`), for a caller that was told the size, as a zip's is.
+    pub reserve: usize,
+    /// The work allowance for the blocks ([`inflate_metered`]).
+    pub max_work: u64,
+}
+
+/// [`inflate_metered`], and how many bytes of `input` the stream used: whole ones, the last counted if any bit of it was read. What lies behind
+/// them is no part of the stream, and a container that has room for nothing else, as a zip entry, can refuse it. After a problem, it is how
+/// far the stream was read.
+#[must_use]
+pub fn inflate_used(input: &[u8], how: Raw, work: &mut u64) -> (Decoded, usize) {
+    inflate_parts(&[input], how, work)
+}
+
+/// [`inflate_used`] over a stream split into `parts`, read in order as if joined. (The bytes used are those of the last part that was read.)
+fn inflate_parts(parts: &[&[u8]], how: Raw, work: &mut u64) -> (Decoded, usize) {
+    let out = match Output::new(how.limit, how.reserve) {
         Ok(out) => out,
-        Err(e) => return Decoded { data: Vec::new(), problem: Some(e) },
+        Err(e) => return (Decoded { data: Vec::new(), problem: Some(e) }, 0),
     };
-    let mut inflater = Inflater::new(parts, out, max_work);
+    let mut inflater = Inflater::new(parts, out, how.max_work);
     let problem = inflater.run().err();
+    let used = inflater.bits.used();
     *work = work.saturating_add(inflater.spent);
-    Decoded { data: inflater.out.finish(), problem }
+    (Decoded { data: inflater.out.finish(), problem }, used)
 }
 
 /// Inflates a zlib stream, keeping at most `limit` bytes of output, and checks its Adler-32.
@@ -183,7 +206,7 @@ pub fn zlib_parts(parts: &[&[u8]], options: Options, work: &mut u64) -> Decoded 
         return Decoded { data: Vec::new(), problem: Some(Error::BadZlibHeader) };
     }
     if !is_zlib {
-        let raw = inflate_parts(parts, limit, max_work, work);
+        let raw = inflate_parts(parts, Raw { limit, reserve: 0, max_work }, work).0;
         return match raw.problem {
             None => raw,
             Some(_) => Decoded { data: raw.data, problem: Some(Error::BadZlibHeader) },
@@ -376,6 +399,11 @@ impl<'a> Bits<'a> {
     /// Drops the bits up to the next byte boundary: what is buffered is whole bytes after it.
     fn drop_to_byte(&mut self) {
         self.consume(self.count % 8);
+    }
+
+    /// Bytes of the current part that are read: without the whole ones that are only buffered.
+    fn used(&self) -> usize {
+        self.pos.saturating_sub(usize::try_from(self.count / 8).unwrap_or(0))
     }
 }
 

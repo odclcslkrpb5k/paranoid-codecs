@@ -1,0 +1,536 @@
+//! Files of sound alone, as `FFmpeg` writes them and as it reads what is in them.
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::disallowed_methods,
+    reason = "a test: small made films, where a failure is a test failure"
+)]
+
+use paranoid_film::{Container, Error, Film, Key, Limits, Reader, Shown, Value};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+fn path(name: &str) -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let turn = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{}/plain-{}-{turn}-{name}", env!("CARGO_TARGET_TMPDIR"), std::process::id())
+}
+
+fn ffmpeg(how: &str) -> Vec<u8> {
+    let all = ["-v", "error", "-y"].into_iter().chain(how.split(' '));
+    let own = Command::new("ffmpeg").args(all).output().unwrap();
+    assert!(own.status.success(), "{how}: {}", String::from_utf8_lossy(&own.stderr));
+    own.stdout
+}
+
+fn made(name: &str, how: &str) -> Vec<u8> {
+    let path = path(name);
+    ffmpeg(&format!("-f lavfi -i anoisesrc=r=44100:d=1.7:a=0.7:seed=7 {how} {path}"));
+    let own = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    own
+}
+
+fn read(data: &[u8], range: usize) -> (Reader, Result<(), Error>) {
+    let mut reader = Reader::new(data.len() as u64, Limits { range, ..Limits::default() });
+    while let Some(own) = reader.wants() {
+        assert!(own.start < own.end && own.end <= data.len() as u64, "{own:?}");
+        let own = reader.give(&data[own.start as usize..own.end as usize]);
+        if own.is_err() {
+            return (reader, own);
+        }
+    }
+    (reader, Ok(()))
+}
+
+/// All samples, one after the other: their bytes, and where each begins and ends in time.
+fn all(film: &Film, data: &[u8]) -> (Vec<u8>, Vec<(i64, Option<i64>)>) {
+    let (mut to, mut times) = (Vec::new(), Vec::new());
+    for number in 0..film.count(0) {
+        let own = film.sample(0, number).unwrap();
+        let bytes = &data[own.at as usize..][..own.size as usize];
+        film.unpack(0, number, bytes, &mut to).unwrap();
+        times.push((own.shown, own.until));
+        assert_eq!(film.at(0, own.shown), Shown::Sample(number));
+        assert_eq!(film.at(0, own.until.unwrap_or(own.shown + 1) - 1), Shown::Sample(number));
+    }
+    assert_eq!(film.sample(0, film.count(0)), None);
+    (to, times)
+}
+
+/// What `FFmpeg` hands to a decoder.
+fn theirs(name: &str, data: &[u8], form: &str) -> Vec<u8> {
+    let path = path(name);
+    std::fs::write(&path, data).unwrap();
+    let own = ffmpeg(&format!("-i {path} -map 0 -c copy -f {form} -"));
+    std::fs::remove_file(&path).unwrap();
+    own
+}
+
+#[test]
+fn plain_sound_is_where_it_is() {
+    let moments = 74_970;
+    for (name, how, form, codec, each, container) in [
+        ("a.wav", "-c:a pcm_s16le -ac 2", "s16le", b"ipcm", 4, Container::Wav),
+        ("b.wav", "-c:a pcm_s24le -ac 6", "s24le", b"ipcm", 18, Container::Wav),
+        ("c.wav", "-c:a pcm_f32le -ac 1", "f32le", b"fpcm", 4, Container::Wav),
+        ("d.wav", "-c:a pcm_u8 -ac 1", "u8", b"raw ", 1, Container::Wav),
+        ("e.wav", "-c:a pcm_mulaw -ac 2", "mulaw", b"ulaw", 2, Container::Wav),
+        ("f.wav", "-c:a pcm_s16le -rf64 always -ac 2", "s16le", b"ipcm", 4, Container::Wav),
+        ("g.w64", "-c:a pcm_s32le -ac 2", "s32le", b"ipcm", 8, Container::Wav),
+        ("h.aiff", "-c:a pcm_s16be -ac 2", "s16be", b"ipcm", 4, Container::Aiff),
+        ("i.aiff", "-c:a pcm_s24be -ac 1", "s24be", b"ipcm", 3, Container::Aiff),
+        ("j.aifc", "-c:a pcm_s16le -ac 2 -f aiff", "s16le", b"ipcm", 4, Container::Aiff),
+        ("k.aifc", "-c:a pcm_f64be -ac 2 -f aiff", "f64be", b"fpcm", 16, Container::Aiff),
+        ("l.caf", "-c:a pcm_s16be -ac 2", "s16be", b"ipcm", 4, Container::Caf),
+        ("m.caf", "-c:a pcm_f32le -ac 2", "f32le", b"fpcm", 8, Container::Caf),
+        ("n.au", "-c:a pcm_s16be -ac 2", "s16be", b"ipcm", 4, Container::Au),
+        ("o.au", "-c:a pcm_alaw -ac 1", "alaw", b"alaw", 1, Container::Au),
+    ] {
+        let data = made(name, how);
+        let (reader, result) = read(&data, 0);
+        assert_eq!(result, Ok(()), "{name}");
+        let film = reader.film();
+        let track = &film.tracks()[0];
+        assert_eq!((&track.codec, film.container()), (codec, Some(container)), "{name}");
+        assert_eq!((track.second, track.ends), ((44_100, 1), Some(moments)), "{name}");
+        // (Whether the lowest byte is the first, and how many bits there are.)
+        if let Some(own) = track.setup(*b"pcmC") {
+            let bits = each * 8 / i64::from(track.sound.unwrap().channels);
+            assert_eq!(own[4..], [u8::from(form.ends_with("le")), u8::try_from(bits).unwrap()]);
+        }
+        let (bytes, times) = all(film, &data);
+        assert!(bytes == theirs(name, &data, form), "{name}");
+        assert_eq!(i64::try_from(bytes.len()).unwrap(), moments * each, "{name}");
+        assert!(times.windows(2).all(|own| own[0].1 == Some(own[1].0)) && times[0].0 == 0);
+        assert_eq!(times.last().unwrap().1, Some(moments), "{name}");
+        // All is known from the first bytes.
+        let mut early = Reader::new(data.len() as u64, Limits::default());
+        let first = early.wants().unwrap();
+        early.give(&data[..first.end as usize]).unwrap();
+        if let Some(own) = early.wants() {
+            early.give(&data[own.start as usize..own.end as usize]).unwrap();
+        }
+        assert_eq!(early.film().count(0), film.count(0), "{name}");
+    }
+}
+
+/// Sound in blocks, and in packets that CAF has a table of.
+#[test]
+fn coded_sound_is_where_it_is() {
+    for (name, how, form, codec) in [
+        ("p.wav", "-c:a adpcm_ima_wav -ac 2", "data", b"ms\0\x11"),
+        ("q.wav", "-c:a adpcm_ms -ac 1", "data", b"ms\0\x02"),
+        ("r.caf", "-c:a alac -ac 2", "data", b"alac"),
+        ("s.aifc", "-c:a adpcm_ima_qt -ac 2 -f aiff", "data", b"ima4"),
+        ("t.caf", "-c:a libopus -ar 48000 -b:a 96k", "data", b"Opus"),
+    ] {
+        let data = made(name, how);
+        let (reader, result) = read(&data, 0);
+        assert_eq!(result, Ok(()), "{name}");
+        let film = reader.film();
+        let track = &film.tracks()[0];
+        assert_eq!(&track.codec, codec, "{name}");
+        let (bytes, times) = all(film, &data);
+        assert!(bytes == theirs(name, &data, form), "{name}");
+        let long = 1.7 * f64::from(track.second.0);
+        let ends = f64::from(i32::try_from(track.ends.unwrap()).unwrap());
+        // (`FFmpeg` counts whole blocks of IMA's in AIFF, and whole packets in CAF.)
+        let most = match codec {
+            b"ima4" => 64.0,
+            b"alac" => 4096.0,
+            b"Opus" => 960.0,
+            _ => 1.0,
+        };
+        assert!((-1.0..most + 1.0).contains(&(ends - long)), "{name}: {ends} {long}");
+        assert!(times.windows(2).all(|own| own[0].1 == Some(own[1].0)), "{name}");
+        assert!(times[0].0 <= 0 && times.last().unwrap().1 >= track.ends, "{name}");
+        let (other, _) = read(&data, 1 << 20);
+        assert_eq!((film.tracks(), times), (other.film().tracks(), all(other.film(), &data).1));
+    }
+}
+
+#[test]
+fn files_say_what_they_are() {
+    let more =
+        "-metadata title=Ein.Lied -metadata artist=Wir -metadata comment=so -metadata date=2026";
+    for (name, codec) in [("u.wav", "pcm_s16le"), ("v.aiff", "pcm_s16be"), ("w.caf", "pcm_s16le")] {
+        let data = made(name, &format!("-c:a {codec} {more}"));
+        let (reader, result) = read(&data, 0);
+        assert_eq!(result, Ok(()));
+        let find = |key| {
+            reader.film().notes().iter().find(|own| own.key == key).map(|own| own.value.clone())
+        };
+        let text = |own: &str| Some(Value::Text(own.into()));
+        assert_eq!(
+            (find(Key::Title), find(Key::Comment)),
+            (text("Ein.Lied"), text("so")),
+            "{name}"
+        );
+        if name != "v.aiff" {
+            assert_eq!((find(Key::Artist), find(Key::Date)), (text("Wir"), text("2026")), "{name}");
+        }
+    }
+}
+
+/// What is cut off has what there is, and what was sent while it was made ends where it ends.
+#[test]
+fn sizes_that_are_not_so() {
+    let whole = made("x.wav", "-c:a pcm_s16le -ac 2");
+    let cut = &whole[..100_001];
+    let (reader, result) = read(cut, 0);
+    assert_eq!(result, Err(Error::Truncated));
+    let at = whole.windows(4).position(|own| own == b"data").unwrap() + 8;
+    let film = reader.film();
+    assert_eq!(film.tracks()[0].ends, Some(i64::try_from((cut.len() - at) / 4).unwrap()));
+    assert_eq!(all(film, cut).0, cut[at..at + (cut.len() - at) / 4 * 4]);
+    for size in [0u32, u32::MAX] {
+        let mut sent = whole.clone();
+        sent[4..8].copy_from_slice(&size.to_le_bytes());
+        sent[at - 4..at].copy_from_slice(&size.to_le_bytes());
+        let (reader, result) = read(&sent, 0);
+        assert_eq!((result, reader.film().tracks()[0].ends), (Ok(()), Some(74_970)));
+    }
+    // Bits that are used of more; and 32 of them in a place of 64 is none that is known.
+    let (_, result) = read(b"RIFF\x10\0\0\0WAVEfmt \x04\0\0\0\x01\0\x02\0", 0);
+    assert!(result.is_err());
+}
+
+/// Files that have no more than a codec's frames: what `FFmpeg` finds in them, one after the other.
+fn packets(name: &str, data: &[u8]) -> Vec<(u64, u32)> {
+    let path = path(name);
+    std::fs::write(&path, data).unwrap();
+    let args = ["-v", "error", "-show_entries", "packet=pos,size", "-of", "csv=p=0", &path];
+    let own = Command::new("ffprobe").args(args).output().unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let text = String::from_utf8(own.stdout).unwrap();
+    let mut all = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.split(',');
+        let size = parts.next().unwrap().parse().unwrap();
+        all.push((parts.next().unwrap().parse().unwrap(), size));
+    }
+    all
+}
+
+fn places(film: &Film) -> Vec<(u64, u32)> {
+    (0..film.count(0))
+        .map(|own| film.sample(0, own).unwrap())
+        .map(|own| (own.at, own.size))
+        .collect()
+}
+
+#[test]
+fn frames_are_found_one_after_the_other() {
+    for (name, how, codec, rate, each) in [
+        ("a.mp3", "-c:a libmp3lame -b:a 128k -ac 2", b"mpga", 44_100, 1152),
+        ("b.mp3", "-c:a libmp3lame -q:a 2 -ac 1 -ar 22050", b"mpga", 22_050, 576),
+        ("c.mp2", "-c:a mp2 -b:a 192k -ac 2", b"mpga", 44_100, 1152),
+        ("d.aac", "-c:a aac -b:a 96k -ac 2", b"adts", 44_100, 1024),
+        ("e.ac3", "-c:a ac3 -b:a 192k -ac 2", b"ac-3", 44_100, 1536),
+        ("f.eac3", "-c:a eac3 -b:a 384k -ac 6 -ar 48000", b"ec-3", 48_000, 1536),
+        ("g.dts", "-c:a dca -strict -2 -b:a 768k -ac 2 -ar 48000", b"dtsc", 48_000, 512),
+        ("h.flac", "-c:a flac -ac 2", b"fLaC", 44_100, 4608),
+    ] {
+        let data = made(name, how);
+        let (reader, result) = read(&data, 0);
+        assert_eq!(result, Ok(()), "{name}");
+        let film = reader.film();
+        let track = &film.tracks()[0];
+        assert_eq!((&track.codec, track.second), (codec, (rate, 1)), "{name}");
+        let sound = track.sound.unwrap();
+        let channels = if name == "f.eac3" {
+            6
+        } else if name == "b.mp3" {
+            1
+        } else {
+            2
+        };
+        assert_eq!((sound.channels, sound.rate), (channels, rate), "{name}");
+        assert_eq!(places(film), packets(name, &data), "{name}");
+        let (_, times) = all(film, &data);
+        assert!(times.windows(2).all(|own| own[0].1 == Some(own[1].0)), "{name}");
+        assert_eq!(times[1].0 - times[0].0, each, "{name}");
+        // Of these two it is known to a sample where the sound begins and ends.
+        let long = 1.7 * f64::from(rate);
+        if film.container() == Some(Container::Flac) {
+            assert_eq!((track.ends, times[0].0), (Some(74_970), 0));
+        } else if codec == b"mpga" && name != "c.mp2" {
+            let ends = f64::from(i32::try_from(track.ends.unwrap()).unwrap());
+            // (Two for what changes the rate.)
+            assert!((ends - long).abs() <= 2.0, "{name}: {ends} {long}");
+            // (`LAME` puts 576 before the sound, and every decoder 529.)
+            assert_eq!(times[0].0, -1105, "{name}");
+            assert!(times.last().unwrap().1 >= track.ends, "{name}");
+        } else {
+            assert_eq!((film.container(), times[0].0), (Some(Container::Frames), 0), "{name}");
+        }
+        let (other, _) = read(&data, 1 << 20);
+        assert_eq!((film.tracks(), places(film)), (other.film().tracks(), places(other.film())));
+        assert_eq!(film.notes(), other.film().notes());
+        // The beginning is cut off, as of what was sent by radio; and there is something else in the middle.
+        if codec != b"fLaC" {
+            let whole = places(film);
+            let mut cut = data[whole[0].0 as usize + 5..].to_vec();
+            let (reader, result) = read(&cut, 0);
+            assert_eq!(result, Ok(()), "{name}");
+            let shift = whole[0].0 + 5;
+            let moved: Vec<_> = whole[1..].iter().map(|own| (own.0 - shift, own.1)).collect();
+            assert_eq!(places(reader.film()), moved, "{name}");
+            let middle = (whole[9].0 - shift) as usize;
+            cut.splice(middle..middle, (0..70_000u32).map(|own| (own % 251) as u8));
+            let (reader, result) = read(&cut, 0);
+            assert_eq!(result, Ok(()), "{name}");
+            assert_eq!(reader.film().count(0), moved.len(), "{name}");
+        }
+    }
+}
+
+/// The same in WAV, which only says what it is.
+#[test]
+fn frames_are_found_in_wav() {
+    for (name, how, codec) in [
+        ("a.wav", "-c:a libmp3lame -b:a 128k -ac 2", b"mpga"),
+        ("b.wav", "-c:a ac3 -b:a 192k -ac 2", b"ac-3"),
+    ] {
+        let data = made(name, how);
+        let (reader, result) = read(&data, 0);
+        assert_eq!((result, reader.film().container()), (Ok(()), Some(Container::Wav)), "{name}");
+        let film = reader.film();
+        assert_eq!(&film.tracks()[0].codec, codec);
+        let (bytes, _) = all(film, &data);
+        assert!(bytes == theirs(name, &data, "data"), "{name}");
+    }
+}
+
+#[test]
+fn tags_say_what_it_is() {
+    let more = "-metadata title=Grüße -metadata artist=Wir -metadata album=Alles -metadata comment=so \
+        -metadata track=3/12 -metadata own=mehr";
+    let more = more.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (name, how) in [
+        ("a.mp3", "-c:a libmp3lame -id3v2_version 4"),
+        ("b.mp3", "-c:a libmp3lame -id3v2_version 3"),
+        ("d.flac", "-c:a flac"),
+        ("e.aac", "-c:a aac -write_id3v2 1"),
+    ] {
+        let data = made(name, &format!("{how} {more}"));
+        let (reader, result) = read(&data, 0);
+        assert_eq!(result, Ok(()), "{name}");
+        let notes = reader.film().notes();
+        let find = |key| notes.iter().find(|own| own.key == key).map(|own| own.value.clone());
+        let text = |own: &str| Some(Value::Text(own.into()));
+        assert_eq!(find(Key::Number), text("3/12"), "{name}");
+        let own = notes.iter().find(|own| own.name.eq_ignore_ascii_case("own"));
+        assert_eq!(own.map(|own| own.value.clone()), text("mehr"), "{name}: {notes:?}");
+        assert_eq!((find(Key::Title), find(Key::Artist)), (text("Grüße"), text("Wir")), "{name}");
+        assert_eq!(find(Key::Album), text("Alles"), "{name}");
+    }
+}
+
+/// A place in FLAC is found by the numbers of its frames, by reading little.
+#[test]
+fn a_place_in_flac_is_found() {
+    let path = path("long.flac");
+    ffmpeg(&format!("-f lavfi -i anoisesrc=r=48000:d=60:seed=3 -c:a flac -ac 2 {path}"));
+    let data = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let (whole, result) = read(&data, 0);
+    assert_eq!(result, Ok(()));
+    let all = places(whole.film());
+    for time in [0i64, 1, 47_999, 1_000_000, 2_000_001, 2_879_999, 9_000_000] {
+        let mut near = whole.near(0, time).unwrap();
+        let mut sum = 0;
+        while near.film().at(0, time) == Shown::NotYet {
+            let own = near.wants().unwrap();
+            sum += own.end - own.start;
+            near.give(&data[own.start as usize..own.end as usize]).unwrap();
+        }
+        let Shown::Sample(own) = near.film().at(0, time) else { panic!("{time}") };
+        let own = near.film().sample(0, own).unwrap();
+        let Shown::Sample(number) = whole.film().at(0, time) else { panic!("{time}") };
+        assert_eq!(
+            (own.at, own.shown),
+            (all[number].0, whole.film().sample(0, number).unwrap().shown)
+        );
+        assert!(sum < 1 << 21, "{time}: {sum} of {}", data.len());
+    }
+}
+
+/// A tag as the oldest programs wrote it, at the end; and one of the first with a head, with letters and a cover in ways that others lack.
+#[test]
+fn old_tags_are_read() {
+    let mut data = made("a.mp3", "-c:a libmp3lame -id3v2_version 0");
+    let count = data.len();
+    let mut old = b"TAG".to_vec();
+    for (text, long) in
+        [(&b"Gr\xFC\xDFe"[..], 30), (b"Wir  ", 30), (b"Alles", 30), (b"1999", 4), (b"so", 31)]
+    {
+        old.extend_from_slice(text);
+        old.resize(old.len() - text.len() + long, 0);
+    }
+    assert_eq!(old.len(), 128);
+    data.extend_from_slice(&old);
+    let find = |film: &Film, key| {
+        film.notes().iter().find(|own| own.key == key).map(|own| own.value.clone())
+    };
+    let text = |own: &str| Some(Value::Text(own.into()));
+    let (reader, result) = read(&data, 0);
+    assert_eq!(result, Ok(()));
+    let film = reader.film();
+    assert_eq!((find(film, Key::Title), find(film, Key::Artist)), (text("Grüße"), text("Wir")));
+    assert_eq!((find(film, Key::Date), find(film, Key::Comment)), (text("1999"), text("so")));
+    let last = places(film).pop().unwrap();
+    assert_eq!(last.0 as usize + last.1 as usize, count);
+    // Names of three letters; two bytes for each letter, the lowest or the highest first; a language; a cover.
+    let mut own = Vec::new();
+    for (name, body) in [
+        (b"TT2", &b"\x01\xFF\xFEG\0r\0\xFC\0\0\0"[..]),
+        (b"TP1", b"\x01\xFE\xFF\0W\0i\0r"),
+        (b"COM", b"\0engname\0hidden"),
+        (b"COM", b"\0deu\0so"),
+        (b"PIC", b"\0PNG\x03front\0\x89PNG...."),
+        (b"XYZ", b"1234"),
+    ] {
+        own.extend_from_slice(name);
+        own.extend_from_slice(&(body.len() as u32).to_be_bytes()[1..]);
+        own.extend_from_slice(body);
+    }
+    own.resize(200, 0);
+    let mut whole = b"ID3\x02\0\0\0\0\x01\x48".to_vec();
+    whole.extend_from_slice(&own);
+    whole.extend_from_slice(&data);
+    let (reader, result) = read(&whole, 0);
+    assert_eq!(result, Ok(()));
+    let film = reader.film();
+    assert_eq!((find(film, Key::Title), find(film, Key::Artist)), (text("Grü"), text("Wir")));
+    let comment = film.notes().iter().find(|own| own.key == Key::Comment).unwrap();
+    assert_eq!((&comment.value, comment.language), (&text("so").unwrap(), Some(*b"deu")));
+    let Some(Value::File { kind, at, size }) = find(film, Key::Cover) else { panic!("no cover") };
+    assert_eq!(
+        (kind.as_str(), &whole[at as usize..][..size as usize]),
+        ("image/png", &b"\x89PNG...."[..])
+    );
+    assert!(film.notes().iter().any(|own| own.name == "XYZ" && own.key == Key::Other));
+    assert_eq!(places(film)[0].0, 210 + places(read(&data, 0).0.film())[0].0);
+}
+
+#[test]
+fn covers_are_found() {
+    for (name, how) in [
+        ("a.mp3", "-c:a libmp3lame -id3v2_version 3"),
+        ("b.mp3", "-c:a libmp3lame -id3v2_version 4"),
+        ("c.flac", "-c:a flac"),
+    ] {
+        let path = path(name);
+        ffmpeg(&format!(
+            "-f lavfi -i anoisesrc=r=44100:d=1 -f lavfi -i testsrc=s=320x240 -map 0 -map 1 {how} -c:v png \
+             -frames:v 1 -disposition:v attached_pic {path}"
+        ));
+        let data = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let (reader, result) = read(&data, 0);
+        assert_eq!(result, Ok(()), "{name}");
+        let own = reader.film().notes().iter().find(|own| own.key == Key::Cover).unwrap();
+        let Value::File { kind, at, size } = &own.value else { panic!("{own:?}") };
+        let own = &data[*at as usize..][..*size as usize];
+        assert_eq!(kind, "image/png", "{name}");
+        assert!(own.starts_with(b"\x89PNG") && own.ends_with(b"IEND\xAE\x42\x60\x82"), "{name}");
+    }
+}
+
+/// More channels than AC-3 has are in frames of their own, that are of one time with those before them.
+#[test]
+fn frames_that_belong_together_are_one() {
+    let mut data = made("a.eac3", "-c:a eac3 -b:a 384k -ac 6 -ar 48000");
+    let whole = places(read(&data, 0).0.film());
+    for own in whole.iter().skip(1).step_by(2) {
+        data[own.0 as usize + 2] |= 0x40;
+    }
+    let (reader, result) = read(&data, 0);
+    assert_eq!(result, Ok(()));
+    let pairs = whole.chunks(2);
+    let wanted: Vec<_> =
+        pairs.map(|own| (own[0].0, own.iter().map(|own| own.1).sum::<u32>())).collect();
+    let film = reader.film();
+    assert_eq!(places(film), wanted);
+    assert_eq!(film.sample(0, 2).unwrap().shown, 3072);
+}
+
+/// A table of CAF that is longer than what is read at once, with sizes and lengths of its own for each packet.
+#[test]
+fn a_long_table_is_read_in_parts() {
+    let number = |own: u32| -> Vec<u8> {
+        let all = [own >> 14 | 128, own >> 7 & 127 | 128, own & 127].map(|own| own as u8);
+        if own < 128 { all[2..].to_vec() } else { all.to_vec() }
+    };
+    let (mut table, mut wanted, mut at, mut shown) = (Vec::new(), Vec::new(), 0u64, -500i64);
+    for own in 0..40_000u32 {
+        let (size, long) = (own * 7919 % 300, 1 + own * 7919 % 5000);
+        table.extend(number(size));
+        table.extend(number(long));
+        wanted.push((at, size, shown));
+        at += u64::from(size);
+        shown += i64::from(long);
+    }
+    let mut data = b"caff\0\x01\0\0desc\0\0\0\0\0\0\0\x20".to_vec();
+    data.extend_from_slice(&48_000f64.to_be_bytes());
+    data.extend_from_slice(b"opus");
+    for own in [0u32, 0, 0, 2, 0] {
+        data.extend_from_slice(&own.to_be_bytes());
+    }
+    data.extend_from_slice(b"pakt");
+    data.extend_from_slice(&(table.len() as u64 + 24).to_be_bytes());
+    data.extend_from_slice(&40_000u64.to_be_bytes());
+    data.extend_from_slice(&1_000_000u64.to_be_bytes());
+    data.extend_from_slice(&500u32.to_be_bytes());
+    data.extend_from_slice(&0u32.to_be_bytes());
+    data.extend_from_slice(&table);
+    data.extend_from_slice(b"data");
+    data.extend_from_slice(&(at + 4).to_be_bytes());
+    data.extend_from_slice(&[0; 4]);
+    let from = data.len() as u64;
+    data.resize(data.len() + at as usize, 0);
+    for range in [0, 1 << 20] {
+        let (reader, result) = read(&data, range);
+        assert_eq!(result, Ok(()));
+        let film = reader.film();
+        assert_eq!((film.count(0), film.tracks()[0].ends), (wanted.len(), Some(1_000_000)));
+        for (number, own) in wanted.iter().enumerate() {
+            let is = film.sample(0, number).unwrap();
+            assert_eq!((is.at, is.size, is.shown), (from + own.0, own.1, own.2));
+        }
+    }
+}
+
+/// What is joined from pieces with rates and channels of their own goes on.
+#[test]
+fn sound_that_changes_goes_on() {
+    let (one, two) = (
+        made("a.mp3", "-c:a libmp3lame -write_xing 0 -id3v2_version 0"),
+        made("b.mp3", "-c:a libmp3lame -write_xing 0 -id3v2_version 0 -ar 48000"),
+    );
+    let (first, second) = (places(read(&one, 0).0.film()), places(read(&two, 0).0.film()));
+    let both = [&one[..], &two].concat();
+    for range in [0, 1 << 20] {
+        let (reader, result) = read(&both, range);
+        assert_eq!(result, Ok(()));
+        let film = reader.film();
+        let mut wanted = first.clone();
+        wanted.extend(second.iter().map(|own| (own.0 + one.len() as u64, own.1)));
+        assert_eq!(places(film), wanted);
+        // (1152 samples of 48,000 a second are 1058.4 of 44,100.)
+        let shown = |own| film.sample(0, first.len() + own).unwrap().shown;
+        assert_eq!((shown(10) - shown(0), shown(1) - shown(0)), (10_584, 1058));
+    }
+    // FLAC whose head says that it has other channels, and longer frames, than it has.
+    let mut data = made("c.flac", "-c:a flac -ac 2");
+    let wanted = places(read(&data, 0).0.film());
+    data[4 + 4 + 12] ^= 4;
+    data[4 + 4 + 2] = 0xFF;
+    let (reader, _) = read(&data, 0);
+    assert_eq!(places(reader.film()), wanted);
+    assert_eq!(reader.film().sample(0, 3).unwrap().shown, 3 * 4608);
+}

@@ -12,7 +12,7 @@
 mod common;
 
 use common::{Entry, Form, Spec, Values, file, pack, plain, read, samples, with, write};
-use paranoid_tiff::{Colour, Error, Limits, decode, decode_metered, probe};
+use paranoid_tiff::{Colour, Error, Limits, Resolution, decode, decode_metered, probe};
 use proptest::prelude::*;
 
 const LITTLE: Form = Form { little: true, big: false };
@@ -658,4 +658,46 @@ fn a_last_strip_with_rows_to_spare_is_whole() {
     *wrong.last_mut().unwrap() ^= 1;
     let image = decode(&one(page(8), &[&wrong, &last]), Limits::default()).unwrap();
     assert_eq!((image.complete, image.raster.samples()), (false, &rows[..]));
+}
+
+/// The resolution is what the page that is decoded states, in every form of file.
+#[test]
+fn a_resolution_is_told_as_it_is_stated() {
+    let page = |x: Option<(u32, u32)>, y: Option<(u32, u32)>, unit: Option<u16>| {
+        let mut fields = plain(1, 1, &[8], 1);
+        for (tag, own) in [(282, x), (283, y)] {
+            if let Some(own) = own {
+                fields = with(fields, tag, Values::Rational(vec![own]));
+            }
+        }
+        match unit {
+            Some(own) => with(fields, 296, short(own)),
+            None => fields,
+        }
+    };
+    let told = |data: &[u8]| probe(data, Limits::default()).unwrap().resolution;
+    let (x, y) = ((3_000_000, 10_000), (72, 1));
+    for (unit, wanted) in [(None, None), (Some(1), Some(1)), (Some(2), Some(2)), (Some(3), Some(3))]
+    {
+        for form in FORMS {
+            let data = file(form, &[(page(Some(x), Some(y), unit), vec![vec![7]])], true);
+            assert_eq!(told(&data), Some(Resolution { x, y, unit: wanted }), "{form:?}");
+        }
+    }
+    for (x, y, unit) in [
+        (Some((0, 1)), Some(y), Some(2)),
+        (Some((72, 0)), Some(y), Some(2)),
+        (Some(x), Some((0, 1)), Some(2)),
+        (Some(x), Some((72, 0)), Some(2)),
+        (None, Some(y), Some(2)),
+        (Some(x), None, Some(2)),
+        (Some(x), Some(y), Some(0)),
+        (Some(x), Some(y), Some(4)),
+    ] {
+        assert_eq!(told(&one(page(x, y, unit), &[&[7]])), None, "{x:?} {y:?} {unit:?}");
+    }
+    // A reduced page that comes first is not the one that is decoded.
+    let small = with(page(Some((1, 1)), Some((1, 1)), Some(1)), 254, Values::Long(vec![1]));
+    let pages = [(small, vec![vec![7]]), (page(Some(x), Some(y), Some(2)), vec![vec![7]])];
+    assert_eq!(told(&file(LITTLE, &pages, true)), Some(Resolution { x, y, unit: Some(2) }));
 }

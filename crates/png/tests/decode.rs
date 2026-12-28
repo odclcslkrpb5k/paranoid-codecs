@@ -17,7 +17,7 @@ use common::{
     Spec, before_data, chunk, compressed_parts, ihdr, libpng, paeth, png, samples_per_pixel, value,
 };
 use paranoid_png::{
-    Blend, ColourType, Dispose, Error, Frames, Limits, decode, decode_metered, probe,
+    Blend, ColourType, Density, Dispose, Error, Frames, Limits, decode, decode_metered, probe,
 };
 use proptest::prelude::*;
 
@@ -79,6 +79,7 @@ fn probe_reads_the_header_and_the_metadata() {
         chunk(b"iCCP", &iccp),
         chunk(b"gAMA", &45_455u32.to_be_bytes()),
         chunk(b"sRGB", &[1]),
+        chunk(b"pHYs", &[0, 0, 0x0B, 0x13, 0, 0, 0x17, 0x12, 1]),
         chunk(b"cHRM", &(1..=8u32).flat_map(u32::to_be_bytes).collect::<Vec<_>>()),
         chunk(b"cICP", &[1, 13, 0, 1]),
         chunk(b"eXIf", b"MM\0*\0\0\0\x08\0\0"),
@@ -92,10 +93,25 @@ fn probe_reads_the_header_and_the_metadata() {
     assert_eq!(info.xmp.as_deref(), Some(xmp.as_slice()));
     assert_eq!(info.exif.as_deref(), Some(&b"MM\0*\0\0\0\x08\0\0"[..]));
     assert_eq!(info.gamma, Some(45_455));
+    assert_eq!(info.density, Some(Density { x: 2835, y: 5906, unit: 1 }));
     assert_eq!(info.srgb, Some(1));
     assert_eq!(info.chromaticities, Some([1, 2, 3, 4, 5, 6, 7, 8]));
     assert_eq!(info.cicp, Some([1, 13, 0, 1]));
     assert_eq!(info.animation, None);
+
+    // The first pHYs that makes sense, with or without a unit.
+    let phys = |x: u8, y: u8, unit: u8| chunk(b"pHYs", &[0, 0, 0, x, 0, 0, 0, y, unit]);
+    let cases = [
+        (vec![phys(3, 4, 0), phys(5, 6, 1)], Some(Density { x: 3, y: 4, unit: 0 })),
+        (vec![phys(0, 4, 1)], None),
+        (vec![phys(3, 0, 1)], None),
+        (vec![phys(3, 4, 2)], None),
+        (vec![chunk(b"pHYs", &[0, 0, 0, 3, 0, 0, 0, 4])], None),
+    ];
+    for (extra, wanted) in cases {
+        s.extra = extra;
+        assert_eq!(probe(&png(&s), Limits::default()).unwrap().density, wanted);
+    }
 
     // A gAMA or sRGB chunk of another length, or an intent past 3, says nothing.
     for (kind, data) in [

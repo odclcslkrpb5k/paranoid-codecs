@@ -6,8 +6,8 @@
 
 use miniz_oxide::deflate::{compress_to_vec, compress_to_vec_zlib};
 use paranoid_inflate::{
-    BLOCK_WORK, DYNAMIC_BLOCK_WORK, Error, Options, adler32, inflate, inflate_metered, zlib,
-    zlib_metered, zlib_parts, zlib_with,
+    BLOCK_WORK, DYNAMIC_BLOCK_WORK, Error, Options, Raw, adler32, crc32, inflate, inflate_metered,
+    inflate_used, zlib, zlib_metered, zlib_parts, zlib_with,
 };
 use proptest::prelude::*;
 
@@ -548,4 +548,44 @@ fn every_truncation_gives_a_prefix_of_the_output_and_says_so() {
         assert!(data.starts_with(&out.data), "cut at {cut}: output that is not the data's start");
         assert!(out.problem.is_some(), "cut at {cut}: no problem reported");
     }
+}
+
+proptest! {
+    /// What a stream used is all of it, and nothing of what lies behind it, whatever is reserved.
+    #[test]
+    fn the_bytes_a_stream_used_are_its_own(
+        data in data(), level in 0u8..=9, junk in proptest::collection::vec(any::<u8>(), 0..40), reserve in 0usize..5000,
+    ) {
+        let stream = compress_to_vec(&data, level);
+        let mut input = stream.clone();
+        input.extend_from_slice(&junk);
+        let how = Raw { limit: BIG, reserve, max_work: u64::MAX };
+        let (own, used) = inflate_used(&input, how, &mut 0);
+        prop_assert_eq!((own.problem, own.data), (None, data));
+        prop_assert_eq!(used, stream.len());
+        // Cut off, it used no more than there is.
+        let cut = &stream[..stream.len() / 2];
+        let (own, used) = inflate_used(cut, how, &mut 0);
+        prop_assert!(own.problem.is_some() && used <= cut.len());
+    }
+
+    /// Bit by bit, as the standard describes it, and wherever the bytes are cut.
+    #[test]
+    fn crc32_is_the_remainder(data in data(), at in 0usize..5000) {
+        let mut plain = u32::MAX;
+        for byte in &data {
+            plain ^= u32::from(*byte);
+            for _ in 0..8 {
+                plain = plain >> 1 ^ if plain & 1 == 1 { 0xEDB8_8320 } else { 0 };
+            }
+        }
+        let (one, two) = data.split_at(at.min(data.len()));
+        prop_assert_eq!(crc32(&[one, two]), !plain);
+    }
+}
+
+#[test]
+fn crc32_matches_the_known_value() {
+    assert_eq!(crc32(&[b"123456789"]), 0xCBF4_3926);
+    assert_eq!(crc32(&[]), 0);
 }

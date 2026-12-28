@@ -31,6 +31,7 @@ let image = decode_metered(&bytes, scale, Transform::Auto, false, Limits::defaul
 
 ## Decisions
 
+- **`Info::density` is what JFIF states,** in its unit, not dots an inch. *Why:* EXIF may state another, and which goes first is for the caller, as formats differ.
 - **libjpeg-turbo's output, sample for sample.** The decoder reproduces its integer arithmetic:
   - its accurate integer IDCT at full scale, and its reduced IDCTs at 1/2, 1/4 and 1/8;
   - its choice of each component's IDCT size;

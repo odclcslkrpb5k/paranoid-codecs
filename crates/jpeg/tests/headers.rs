@@ -14,7 +14,8 @@
 )]
 
 use paranoid_jpeg::{
-    ColorSpace, Component, Error, Info, Limits, Scale, Transform, decode, decode_metered, probe,
+    ColorSpace, Component, Density, Error, Info, Limits, Scale, Transform, decode, decode_metered,
+    probe,
 };
 use std::io::Write as _;
 use std::process::{Command, Stdio};
@@ -301,6 +302,7 @@ fn info(count: usize, adobe: Option<u8>, jfif: bool, ids: &[u8]) -> Info {
         progressive: false,
         adobe_transform: adobe,
         jfif,
+        density: None,
         exif: None,
         xmp: None,
         icc: None,
@@ -648,4 +650,28 @@ fn the_work_reported_is_the_sum_of_its_steps() {
             assert_eq!(run(expected - 1).0, Err(Error::WorkLimit));
         }
     }
+}
+
+/// The density is the first JFIF segment's, as stated, if it is one.
+#[test]
+fn a_density_is_told_as_it_is_stated() {
+    let jpeg = cjpeg(8, 8, &[]);
+    let density = |jpeg: &[u8]| probe(jpeg, Limits::default()).unwrap().density;
+    let with = |own: &[u8; 5]| patched(&jpeg, 0xE0, 7, own);
+    assert_eq!(density(&with(&[1, 1, 44, 0, 72])), Some(Density { x: 300, y: 72, unit: 1 }));
+    assert_eq!(density(&with(&[2, 0, 118, 0, 118])), Some(Density { x: 118, y: 118, unit: 2 }));
+    assert_eq!(density(&with(&[0, 0, 2, 0, 1])), Some(Density { x: 2, y: 1, unit: 0 }));
+    for bad in [[1, 0, 0, 0, 72], [1, 0, 72, 0, 0], [3, 0, 72, 0, 72]] {
+        assert_eq!(density(&with(&bad)), None, "{bad:?}");
+        // Another after it says nothing.
+        let mut two = with(&bad);
+        let segment = with(&[1, 0, 72, 0, 72])[2..20].to_vec();
+        two.splice(20..20, segment);
+        assert_eq!(density(&two), None, "{bad:?}");
+    }
+    // Without the segment there is none.
+    let mut bare = jpeg.clone();
+    bare.drain(2..20);
+    let info = probe(&bare, Limits::default()).unwrap();
+    assert_eq!((info.jfif, info.density), (false, None));
 }
