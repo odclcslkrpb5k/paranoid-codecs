@@ -3,12 +3,13 @@
 # paranoid-unicode's tests run it and compare.
 use strict;
 use warnings;
+use feature qw(fc unicode_strings);
 use Unicode::Normalize qw(NFC NFD);
 use Unicode::UCD qw(charinfo prop_invmap);
 
 binmode STDOUT, ':utf8';
 printf "//! Made by tools/unicode-tables from Unicode %s. Not to be written by hand.\n\n", Unicode::UCD::UnicodeVersion();
-print "use crate::{Bidi, Joining, Side, Syllabic};\n";
+print "use crate::lines::Line;\nuse crate::{Bidi, Joining, Side, Syllabic};\n";
 
 # Where each run of characters begins that have one value, and the value.
 sub ranges {
@@ -111,3 +112,51 @@ for my $c (0 .. 0x10FFFF) {
 table('DECOMPOSED', 'Characters that are two others, or one (then 0).', '(u32, u32, u32)', @split);
 table('COMPOSED', 'Two characters that are one, in their order.', '(u32, u32, u32)',
   map { sprintf '(0x%X, 0x%X, 0x%X)', @$_ } sort { $a->[0] <=> $b->[0] || $a->[1] <=> $b->[1] } @joined);
+
+# Where lines may end: the class as rule LB1 resolves it, and two classes split for LB30 and LB30b.
+{
+  my %of;
+  my %starts;
+  for my $property (qw(Line_Break General_Category East_Asian_Width Extended_Pictographic)) {
+    my ($starts, $values) = prop_invmap($property);
+    $of{$property} = [$starts, $values, 0];
+    $starts{$_} = 1 for grep { $_ <= 0x10FFFF } @$starts;
+  }
+  my (@rows, $last);
+  for my $c (sort { $a <=> $b } keys %starts) {
+    my %is;
+    for my $property (keys %of) {
+      my ($starts, $values, $i) = @{$of{$property}};
+      $i++ while $i < $#$starts && $starts->[$i + 1] <= $c;
+      $of{$property}[2] = $i;
+      $is{$property} = $values->[$i];
+    }
+    my $class = (Unicode::UCD::prop_value_aliases('Line_Break', $is{Line_Break}))[0];
+    my $category = (Unicode::UCD::prop_value_aliases('General_Category', $is{General_Category}))[0];
+    my $width = (Unicode::UCD::prop_value_aliases('East_Asian_Width', $is{East_Asian_Width}))[0];
+    $class = 'AL' if $class =~ /^(AI|SG|XX)$/;
+    $class = $category =~ /^M[nc]$/ ? 'CM' : 'AL' if $class eq 'SA';
+    $class = 'NS' if $class eq 'CJ';
+    my $wide = $width =~ /^[FWH]$/;
+    die sprintf 'a wide CP, which LB30 asks for: %X', $c if $class eq 'CP' && $wide;
+    $class = 'OPWide' if $class eq 'OP' && $wide;
+    $class = 'IDFuture' if $class eq 'ID' && $category eq 'Cn' && $is{Extended_Pictographic} =~ /^Y/;
+    next if defined $last && $last eq $class;
+    $last = $class;
+    push @rows, sprintf '(0x%X, Line::%s)', $c, $class;
+  }
+  table('LINES', 'The line breaking class from each character on, resolved.', '(u32, Line)', @rows);
+}
+
+# What characters are compared as where small and large letters are one.
+{
+  my @rows;
+  for my $c (0 .. 0x10FFFF) {
+    next if $c >= 0xD800 && $c <= 0xDFFF;
+    my @folded = map { ord } split //, fc chr $c;
+    next if @folded == 1 && $folded[0] == $c;
+    push @folded, 0 while @folded < 3;
+    push @rows, sprintf '(0x%X, [0x%X, 0x%X, 0x%X])', $c, @folded;
+  }
+  table('FOLDED', 'Characters that are compared as others, and those.', '(u32, [u32; 3])', @rows);
+}

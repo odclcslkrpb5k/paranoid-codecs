@@ -1551,6 +1551,14 @@ plant_unicode_table_altered() {
   # A table is changed by hand.
   sed -i 's/ (0x41, 0x300, 0xC0),/ (0x41, 0x300, 0xC1),/' crates/unicode/src/tables.rs
 }
+plant_unicode_flags_come_apart() {
+  # Two flags beside each other are one word.
+  sed -i 's/^            (L::RI, L::RI) => self\.half_flag, .*$/            (L::RI, L::RI) => true,/' crates/unicode/src/lines.rs
+}
+plant_unicode_currency_leaves_its_bracket() {
+  # A sign before a bracket with a number in it may end a line.
+  sed -i 's/^                \*slot = Break::No;$/                *slot = Break::May;/; s/^            \*slot = Break::No;$/            *slot = Break::May;/' crates/unicode/src/lines.rs
+}
 plant_font_lookups_nest_deep() {
   # A lookup that calls itself twice goes on far deeper than it may.
   sed -i 's/^const MAX_DEPTH: u8 = 6;$/const MAX_DEPTH: u8 = 60;/' crates/font/src/apply.rs

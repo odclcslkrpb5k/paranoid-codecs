@@ -11,16 +11,19 @@
 )]
 //! What Unicode says of characters, as far as setting text needs it (docs/plan.md §4.1m).
 //!
-//! The order characters of both directions are shown in ([`Levels`]), how letters join, marks, and
-//! characters that are two others. The tables are Unicode 15.0's, made by tools/unicode-tables.
+//! The order characters of both directions are shown in ([`Levels`]), where a line may end
+//! ([`line_breaks`]), how letters join, marks, characters that are two others, and small and large letters
+//! as one ([`fold`]). The tables are Unicode 15.0's, made by tools/unicode-tables.
 
 mod bidi;
+mod lines;
 mod sort;
 #[rustfmt::skip]
 #[expect(clippy::unreadable_literal, reason = "characters, as they are always written")]
 mod tables;
 
 pub use bidi::{Levels, REMOVED};
+pub use lines::{Break, line_breaks};
 pub use sort::sort;
 
 /// There was no memory.
@@ -235,6 +238,18 @@ pub fn decompose(c: char) -> Option<(char, Option<char>)> {
     let i = tables::DECOMPOSED.binary_search_by_key(&code, |row| row.0).ok()?;
     let &(_, first, last) = tables::DECOMPOSED.get(i)?;
     Some((whole(first)?, whole(last).filter(|&last| last != '\0')))
+}
+
+/// What a character is compared as where small and large letters are one (full case folding): itself, or up
+/// to three others.
+pub fn fold(c: char) -> impl Iterator<Item = char> {
+    let found = tables::FOLDED.binary_search_by_key(&u32::from(c), |row| row.0).ok();
+    let row = found.and_then(|i| tables::FOLDED.get(i)).map_or([u32::from(c), 0, 0], |row| row.1);
+    // (That is no text's NUL: only the first place can be one.)
+    row.into_iter()
+        .enumerate()
+        .filter(|&(i, v)| i == 0 || v != 0)
+        .filter_map(|(_, v)| char::from_u32(v))
 }
 
 /// The one character that two are the same as.

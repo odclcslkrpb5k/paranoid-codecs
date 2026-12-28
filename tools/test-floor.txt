@@ -179,7 +179,7 @@ paranoid-font::meter 2
 paranoid-font::picture 6
 paranoid-font::shaping 27
 paranoid-font::truetype 25
-paranoid-unicode::unicode 7
+paranoid-unicode::unicode 11
 paranoid-adpcm 0
 paranoid-adpcm::sound 4
 paranoid-dct 3

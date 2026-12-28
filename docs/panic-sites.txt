@@ -175,6 +175,9 @@
 #   pushes, extends and copies (bands, pieces, borders, cuts, scales, planes, lines, samples, heads) comes after a try_reserve for one or all
 #   of it in the same function; the cuts of a part one by one, for which `Reading` reserved all when it found them. Found and eliminated on the way:
 #   the counters of open ranges and of enumerate.
+#
+# Reviewed 2026-12-28, unicode's line_breaks (from Mainsheet): one push for each character, after a try_reserve_exact for all of them in its first
+#   lines. Found and eliminated: the counter of enumerate.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1222,6 +1225,7 @@ paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error 
 paranoid-truehd: <paranoid_truehd::Decoder>::silence -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-truehd: <paranoid_truehd::Decoder>::write -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-unicode: <paranoid_unicode::bidi::Levels>::order -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-unicode: paranoid_unicode::lines::line_breaks -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vc1: <paranoid_vc1::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vc1: <paranoid_vc1::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vc1: paranoid_vc1::bits::plain -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)

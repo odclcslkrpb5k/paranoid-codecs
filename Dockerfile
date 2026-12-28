@@ -118,11 +118,13 @@ RUN : paranoid-codecs-dev \
  && make --silent -C /opt/bmpsuite \
  && chmod -R a+rX /opt/stb /opt/bmpsuite
 
-# Unicode's own test of the bidirectional algorithm (Unicode licence), for paranoid-unicode.
+# Unicode's own tests of the bidirectional algorithm and of line breaking (Unicode licence), for paranoid-unicode.
 RUN : paranoid-codecs-dev \
  && mkdir /opt/unicode \
  && curl -fsSL -o /opt/unicode/BidiCharacterTest.txt https://www.unicode.org/Public/15.0.0/ucd/BidiCharacterTest.txt \
  && echo "3c423c301f7b8dc41b879062cbf01fd1b4ec2ea4826e20d276c44b52129a01b6  /opt/unicode/BidiCharacterTest.txt" | sha256sum -c - \
+ && curl -fsSL -o /opt/unicode/LineBreakTest.txt https://www.unicode.org/Public/15.0.0/ucd/auxiliary/LineBreakTest.txt \
+ && echo "371bde4052aa593b108684ae292d8ea2dbb93c19990e0cdf416fa7239557aac3  /opt/unicode/LineBreakTest.txt" | sha256sum -c - \
  && chmod -R a+rX /opt/unicode
 
 # The standard's own gate tools (docs/tool-reviews.md), built from a reviewed commit: the

@@ -434,6 +434,8 @@ svg_drawings_nest_free|tests|FAIL .* bombs_of_tiles_markers_and_pictures
 svg_tile_unbounded|tests|FAIL .* a_large_tile_is_no_larger_than_the_picture
 unicode_neighbours_as_changed|tests|FAIL .* every_case_of_unicodes
 unicode_table_altered|tests|FAIL .* (the_tables_are_what|characters_come_apart)
+unicode_flags_come_apart|tests|FAIL .* (every_case_of_unicodes_line|lines_end_where)
+unicode_currency_leaves_its_bracket|tests|FAIL .* (every_case_of_unicodes_line|lines_end_where)
 font_lookups_nest_deep|tests|FAIL .* lookups_that_call_themselves_end
 font_grows_without_end|tests|FAIL .* a_row_grows_no_longer
 font_paints_cut_in_silence|tests|FAIL .* paints_that_go_on_without_end

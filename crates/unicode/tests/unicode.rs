@@ -6,8 +6,8 @@
 )]
 
 use paranoid_unicode::{
-    Levels, REMOVED, combining_class, compose, decompose, is_ignorable, is_mark, is_upright,
-    mirrored, script, sort,
+    Break, Levels, REMOVED, combining_class, compose, decompose, fold, is_ignorable, is_mark,
+    is_upright, line_breaks, mirrored, script, sort,
 };
 use proptest::prelude::*;
 use std::process::Command;
@@ -40,6 +40,75 @@ fn every_case_of_unicodes_bidirectional_test_is_right() {
         count += 1;
     }
     assert!(count > 90_000, "{count}");
+}
+
+#[test]
+fn every_case_of_unicodes_line_breaking_test_is_right() {
+    let cases = std::fs::read_to_string("/opt/unicode/LineBreakTest.txt").unwrap();
+    let mut count = 0;
+    for line in cases.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
+        // `× 0023 ÷ 0023 ÷`: a sign before each character, and one behind the last.
+        let (case, _) = line.split_once('#').unwrap();
+        let words: Vec<&str> = case.split_whitespace().collect();
+        let hex = |v: &&str| char::from_u32(u32::from_str_radix(v, 16).unwrap()).unwrap();
+        let text: Vec<char> = words.iter().skip(1).step_by(2).map(hex).collect();
+        let expected: Vec<bool> = words.iter().step_by(2).map(|sign| *sign == "÷").collect();
+        let found: Vec<bool> =
+            line_breaks(&text).unwrap().iter().map(|found| *found != Break::No).collect();
+        assert_eq!(found, expected[..text.len()], "{line}");
+        count += 1;
+    }
+    assert!(count > 7_500, "{count}");
+}
+
+#[test]
+fn lines_end_where_they_should() {
+    let lines = |text: &str| {
+        let text: Vec<char> = text.chars().collect();
+        let mut out = String::new();
+        for (c, found) in text.iter().zip(line_breaks(&text).unwrap()) {
+            out.push_str(match found {
+                Break::No => "",
+                Break::May => "|",
+                Break::Must => "!",
+            });
+            out.push(*c);
+        }
+        out
+    };
+    for whole in [
+        "(don't)",
+        "“so”",
+        "$(12.35)",
+        "3,5\u{A0}%",
+        "-1",
+        "e.g.",
+        "a\u{2060}b",
+        "«ça»",
+        "person(s)",
+        "🇫🇷",
+        "👩\u{200D}🚀",
+    ] {
+        assert_eq!(lines(whole), whole);
+    }
+    assert_eq!(lines("one two  three"), "one |two  |three");
+    assert_eq!(lines("well-known – or—so"), "well-|known |– |or|—|so");
+    assert_eq!(lines("a\nb\r\nc\u{2028} d"), "a\n!b\r\n!c\u{2028}! |d");
+    assert_eq!(lines("日本「語」。"), "日|本|「語」。");
+    assert_eq!(lines("🇫🇷🇩🇪"), "🇫🇷|🇩🇪");
+    assert_eq!(lines("in\u{AD}to\u{200B}you"), "in\u{AD}|to\u{200B}|you");
+    assert_eq!(lines("$ (12) (3)%"), "$ |(12) |(3)%");
+    assert_eq!(lines(""), "");
+}
+
+#[test]
+fn small_and_large_letters_are_one() {
+    let folded = |text: &str| text.chars().flat_map(fold).collect::<String>();
+    assert_eq!(folded("Straße ΣΑΣ İ ﬃ Ꮳ\0"), "strasse σασ i\u{307} ffi Ꮳ\0");
+    // Folded once is folded.
+    for c in char::MIN..=char::MAX {
+        assert!(fold(c).all(|c| fold(c).eq([c])), "{c}");
+    }
 }
 
 #[test]
@@ -168,4 +237,25 @@ fn deep_and_long_texts_take_no_longer_than_their_length() {
         .chain(std::iter::repeat_n('\u{2069}', n))
         .collect();
     assert_eq!(Levels::new(&nested, None).unwrap().base, 0);
+}
+
+#[test]
+fn lines_of_long_texts_are_found_in_one_go() {
+    let n = 200_000;
+    for part in [
+        "(",
+        "\u{201C} ",
+        "$(1",
+        "1,",
+        "a\u{301}",
+        "\u{200D}",
+        "\u{1F1E6}",
+        " ",
+        "\u{200B} ",
+        "—  ",
+        ")  ",
+    ] {
+        let text: Vec<char> = part.chars().cycle().take(n).collect();
+        assert_eq!(line_breaks(&text).unwrap().len(), n, "{part}");
+    }
 }
