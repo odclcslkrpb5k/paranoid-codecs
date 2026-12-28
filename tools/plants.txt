@@ -119,6 +119,9 @@ alac_channels_mixed_up|tests|FAIL .* all_that_ffmpeg_writes
 film_two_in_one|tests|FAIL .* sounds_of_a_disc_of_high_definition
 film_lamps_in_their_order|tests|FAIL .* how_light_a_film_is_is_told
 film_tier_untold|tests|FAIL .* how_pictures_are_coded_is_told
+film_page_sum_unread|tests|FAIL .* damage_is_left_out
+film_part_from_zero|tests|FAIL .* streams_that_follow_each_other
+film_whole_picture_missed|tests|FAIL .* any_time_is_found_without_an_index
 vorbis_pairs_in_their_order|tests|FAIL .* streams_by_lot
 vorbis_half_a_part|tests|FAIL .* streams_by_lot
 vorbis_points_cut_too_soon|tests|FAIL .* streams_by_lot

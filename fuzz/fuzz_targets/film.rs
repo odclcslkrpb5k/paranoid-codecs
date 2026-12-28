@@ -39,7 +39,34 @@ fn look(reader: &Reader, data: &[u8], track: usize, time: i64) {
     }
 }
 
+/// Puts the sums of Ogg's pages right, without which nothing that is changed would be read.
+fn summed(data: &mut [u8]) {
+    let mut at = 0;
+    while let Some(own) =
+        data.get_mut(at..).filter(|own| own.len() >= 27 && own.starts_with(b"OggS"))
+    {
+        let head = 27 + usize::from(own[26]);
+        let Some(table) = own.get(27..head) else { return };
+        let size = head + table.iter().map(|own| usize::from(*own)).sum::<usize>();
+        let Some(page) = own.get_mut(..size) else { return };
+        page[22..26].fill(0);
+        let sum = page.iter().fold(0u32, |sum, own| {
+            (0..8).fold(sum ^ u32::from(*own) << 24, |sum, _| {
+                sum << 1 ^ if sum >> 31 == 1 { 0x04C1_1DB7 } else { 0 }
+            })
+        });
+        page[22..26].copy_from_slice(&sum.to_le_bytes());
+        at += size;
+    }
+}
+
 fuzz_target!(|data: &[u8]| {
+    let mut data = data.to_vec();
+    // (Not always: that a sum is wrong is to be tried as well.)
+    if data.len() % 8 != 0 {
+        summed(&mut data);
+    }
+    let data = &data[..];
     let length = data.len() as u64;
     let (one, first) = read(data, 0, 0);
     let (other, second) = read(data, 1000, 1 << 16);

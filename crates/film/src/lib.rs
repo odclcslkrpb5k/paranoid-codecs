@@ -54,6 +54,8 @@ mod near;
 mod note;
 mod note_mkv;
 mod note_mp4;
+mod ogg;
+mod ogg_heads;
 mod packed;
 mod packets;
 mod pictures;
@@ -111,12 +113,14 @@ pub enum Container {
     TransportStream,
     /// None: pictures alone.
     Bare,
+    /// Ogg: `.ogg`, `.oga`, `.ogv`, `.opus` and `.spx`.
+    Ogg,
 }
 
 /// What a film may cost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
-    /// The most bytes wanted at once; at least [`LEAST_RANGE`], whatever is said here.
+    /// The most bytes wanted at once; at least [`LEAST_RANGE`], whatever is said here, and as many as the largest page has in Ogg (65,311).
     pub range: usize,
     /// The most bytes of memory that the index takes.
     pub index: usize,
@@ -315,6 +319,7 @@ enum Source {
     Mp4(mp4::Mp4),
     Packed(packed::Packed),
     Mkv(mkv::Mkv),
+    Ogg(ogg::Ogg),
 }
 
 impl Film {
@@ -337,6 +342,7 @@ impl Film {
             },
             Source::Mkv(own) if own.is_web? => Container::WebM,
             Source::Mkv(_) => Container::Matroska,
+            Source::Ogg(_) => Container::Ogg,
             Source::Packed(own) => own.container(),
         })
     }
@@ -365,6 +371,7 @@ impl Film {
         match &self.source {
             Source::Mp4(own) => Some(&own.notes),
             Source::Mkv(own) => Some(&own.notes),
+            Source::Ogg(own) => Some(&own.notes),
             Source::None | Source::Ivf(_) | Source::Packed(_) => None,
         }
     }
@@ -383,6 +390,7 @@ impl Film {
             Source::Mp4(own) => own.count(track),
             Source::Packed(own) => own.count(track),
             Source::Mkv(own) => own.count(track),
+            Source::Ogg(own) => own.count(track),
             Source::None | Source::Ivf(_) => 0,
         }
     }
@@ -395,6 +403,7 @@ impl Film {
             Source::Mp4(own) => own.sample(track, number, self.whole),
             Source::Packed(own) => own.sample(track, number),
             Source::Mkv(own) => own.sample(track, number, self.whole),
+            Source::Ogg(own) => own.sample(track, number, self.whole),
             Source::None | Source::Ivf(_) => None,
         }
     }
@@ -408,6 +417,7 @@ impl Film {
             Source::Mp4(own) => own.begin(track, number),
             Source::Packed(own) => own.begin(track, number),
             Source::Mkv(own) => own.begin(track, number),
+            Source::Ogg(own) => own.begin(track, number),
             Source::None | Source::Ivf(_) => None,
         };
         let begin = last(number)?;
@@ -424,6 +434,7 @@ impl Film {
             Source::Mp4(own) => own.skipped,
             Source::Packed(own) => own.skipped,
             Source::Mkv(own) => own.skipped,
+            Source::Ogg(own) => own.skipped,
             Source::None | Source::Ivf(_) => 0,
         }
     }
@@ -433,7 +444,7 @@ impl Film {
     #[must_use]
     pub fn is_packed(&self) -> bool {
         match &self.source {
-            Source::Packed(_) => true,
+            Source::Packed(_) | Source::Ogg(_) => true,
             Source::Mkv(own) => own.is_packed(),
             Source::None | Source::Ivf(_) | Source::Mp4(_) => false,
         }
@@ -453,6 +464,9 @@ impl Film {
         to: &mut Vec<u8>,
     ) -> Result<(), Error> {
         if let Source::Packed(own) = &self.source {
+            return own.unpack((track, number), bytes, to);
+        }
+        if let Source::Ogg(own) = &self.source {
             return own.unpack((track, number), bytes, to);
         }
         let own = self.sample(track, number).ok_or(Error::Invalid("no such sample"))?;
@@ -476,6 +490,7 @@ impl Film {
             Source::Mp4(own) => own.at(track, time, self.whole),
             Source::Packed(own) => own.at(track, time, self.whole),
             Source::Mkv(own) => own.at(track, time, self.whole),
+            Source::Ogg(own) => own.at(track, time, self.whole),
             Source::None | Source::Ivf(_) => Shown::Nothing,
         }
     }
@@ -525,6 +540,14 @@ impl Reader {
             Source::Mkv(own) => {
                 let (own, (from, size)) = own.near(track, time, length)?;
                 let film = Film { tracks, whole: length == 0, source: Source::Mkv(own) };
+                let mut reader =
+                    Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
+                reader.want(from, size);
+                return Some(reader);
+            }
+            Source::Ogg(own) => {
+                let (own, (from, size)) = own.near(track, time, length, &tracks)?;
+                let film = Film { tracks, whole: length == 0, source: Source::Ogg(own) };
                 let mut reader =
                     Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
                 reader.want(from, size);
@@ -580,6 +603,8 @@ impl Reader {
                 Source::Mp4(mp4::Mp4::default())
             } else if mkv::is_one(bytes) {
                 Source::Mkv(mkv::Mkv::new(self.limits.index))
+            } else if ogg::is_one(bytes) {
+                Source::Ogg(ogg::Ogg::new(self.limits.index))
             } else if bytes.starts_with(b"DKIF") {
                 Source::Ivf(ivf::Frames::default())
             } else if !self.is_odd && bytes.len() < PACKETS {
@@ -607,6 +632,10 @@ impl Reader {
                 let range = self.limits.range.max(LEAST_RANGE);
                 own.read((from, bytes), self.length, range, &mut self.film.tracks)?
             }
+            Source::Ogg(own) => {
+                let range = self.limits.range.max(ogg::PAGE);
+                own.read((from, bytes), self.length, range, &mut self.film.tracks)?
+            }
             Source::Ivf(own) => {
                 own.read((from, bytes), self.length, self.limits.index, &mut self.film.tracks)?
             }
@@ -627,7 +656,17 @@ impl Reader {
     }
 
     fn want(&mut self, from: u64, size: usize) {
-        let size = size.min(self.limits.range.max(if self.is_odd { PACKETS } else { LEAST_RANGE }));
+        let least = match &self.film.source {
+            Source::Ogg(_) => ogg::PAGE,
+            Source::None | Source::Ivf(_) | Source::Mp4(_) | Source::Packed(_) | Source::Mkv(_) => {
+                if self.is_odd {
+                    PACKETS
+                } else {
+                    LEAST_RANGE
+                }
+            }
+        };
+        let size = size.min(self.limits.range.max(least));
         let end = from.saturating_add(u64::try_from(size).unwrap_or(u64::MAX)).min(self.length);
         self.wants = from..end;
     }

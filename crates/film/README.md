@@ -2,7 +2,7 @@
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies (but `paranoid-h264`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
-program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; and IVF.
+program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; Ogg; and IVF.
 
 ```rust
 let mut reader = Reader::new(length_of_the_file, Limits::default());
@@ -35,6 +35,20 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Text is given as it is,** with whatever characters it has: those that turn the direction of writing, or that nobody sees, are for the program
   that shows it to deal with. It is UTF-8 in any case, and what was not is marked. Texts in the letters of old Macintosh computers are put right.
 - **There are at most 4,096 notes, 64 KiB of one text and 1 MiB of all.** What is cut off is marked, and what is left out is counted.
+
+### Ogg
+
+- **A page counts only if its sum is right.** What is not a whole page is left out, and the next is looked for. *Why:* a page says where the next one is
+  and when its packets end; a wrong one would move all that follows. So that a file made for it cannot have the same bytes summed again and again, that
+  stops after four times the file's length.
+- **How long a packet is comes from its first bytes,** as pages only say when the last packet in them ends. That is known here for Vorbis, Opus, FLAC,
+  Speex and Theora; other streams are counted in `Film::skipped`.
+- **Vorbis' and Theora's three first packets are one `setup`, `priv`, as Matroska stores them,** Opus has its `dOps` and FLAC its `dfLa`. *Why:* a decoder
+  needs to know one form only.
+- **Streams that follow each other are one film,** whose times go on; where another begins that needs other first packets, `Sample::form` says so.
+- **A film that begins at a second or later begins at 0 here:** it was cut out of a broadcast. The end is cut to where the last page says.
+- **A time is found by halves,** as there is no index: `Reader::near` reads some pages and has it. That works once the last page was read, and only for
+  films of one part, as times begin anew in each. Sound is read from a quarter of a second before, which decoders need to begin with.
 
 ### MP4 and MOV
 

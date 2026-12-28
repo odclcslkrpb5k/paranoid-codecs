@@ -330,6 +330,18 @@ plant_film_lamps_in_their_order() {
 plant_film_tier_untold() {
   sed -i 's/^        is_high_tier: first \& 32 != 0,$/        is_high_tier: first \& 64 != 0,/' crates/film/src/facts.rs
 }
+plant_film_page_sum_unread() {
+  # A page is taken for what it says, whatever its sum.
+  sed -i 's/ == u32::from_le_bytes(\*told)$/ == u32::from_le_bytes(*told) || !after.is_empty()/' crates/film/src/ogg.rs
+}
+plant_film_part_from_zero() {
+  # The times of a stream that follows another begin at 0 again.
+  sed -i 's/ends\.fold(self\.from, i64::max)/ends.fold(self.from, i64::min)/' crates/film/src/ogg.rs
+}
+plant_film_whole_picture_missed() {
+  # A picture is found, and not the whole one that it is made of.
+  sed -i 's/way\.key\.filter(|_| !way\.is_second)/way.key.filter(|_| way.is_second)/' crates/film/src/ogg.rs
+}
 plant_vorbis_pairs_in_their_order() {
   # Pairs are told apart from the first on, not from the last.
   sed -i 's/in way\.pairs\.iter()\.rev() {/in \&way.pairs {/' crates/vorbis/src/lib.rs
