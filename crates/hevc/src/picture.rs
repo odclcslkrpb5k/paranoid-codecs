@@ -9,10 +9,11 @@ use crate::rows::{self, Borders, Makers};
 use crate::run::{Listed, Other, Units};
 use crate::sets::{Sequence, Settings};
 use crate::slice::{self, Between, MOST, kind};
-use crate::tree::{self, Carried, Slicing, Went};
+use crate::tree::{self, Carried, Slicing};
 use crate::vectors::Made;
 use crate::works::Works;
 use crate::{Error, open};
+use paranoid_reel::crew::Went;
 use std::sync::Arc;
 
 /// Pictures that one is made of, by their numbers.

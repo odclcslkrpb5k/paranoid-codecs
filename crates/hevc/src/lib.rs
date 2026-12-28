@@ -265,18 +265,6 @@ fn renew<T: Clone>(own: &mut Vec<T>, len: usize, one: T) -> Result<(), Error> {
     Ok(())
 }
 
-/// One that several have. Std ends the program where there is no memory for that: so as much is tried first, and given back. Another thread may
-/// take it meanwhile, which makes such an end unlikely, and not impossible.
-fn shared<T>(own: T) -> Result<Arc<T>, Error> {
-    let mut trial = Vec::<T>::new();
-    // (Itself, and besides it two counts, which are less than any that is shared here.)
-    trial.try_reserve_exact(2).map_err(|_e| Error::OutOfMemory)?;
-    // Seen from outside, or the compiler may leave out an allocation nothing uses.
-    std::hint::black_box(&mut trial);
-    drop(trial);
-    Ok(Arc::new(own))
-}
-
 fn spend(work: &mut u64, limits: Limits, units: u64) -> Result<(), Error> {
     let spent = work.saturating_add(units);
     if spent > limits.max_work {
@@ -484,7 +472,8 @@ fn metered(
         done?;
     }
     let _it_is_empty = frame.is_whole.set(told.is_whole);
-    shown(shared(frame)?, &sequence)
+    let frame = paranoid_reel::crew::shared(frame).map_err(|_e| Error::OutOfMemory)?;
+    shown(frame, &sequence)
 }
 
 /// Copies what is to be seen of a frame.

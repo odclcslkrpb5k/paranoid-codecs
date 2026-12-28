@@ -9,7 +9,8 @@ uncounted: Cargo.lock
 # Those that need more than one edit: the same line for each way through the code, or a check and its second.
 places: crate_without_workspace_lints > 2
 places: mpeg2_stop_not_heard > 2
-places: h264_stop_not_heard > 4
+places: reel_stop_not_heard > 3
+places: h264_start_code_between_pieces > 2
 places: h264_worth_not_heard > 2
 places: mpeg2_worth_not_heard > 2
 places: av1_worth_not_heard > 2
@@ -196,11 +197,11 @@ h264_lower_kind_not_noted|tests|FAIL .* (threads_change_nothing_but_time|changed
 h264_false_code_read|tests|FAIL .* films_of_
 h264_sums_go_round|tests|FAIL .* sums_stay_within_a_sample
 h264_fields_cut_apart|tests|FAIL .* samples_are_cut_where_frames_begin
-h264_damage_not_handed_on|tests|FAIL .* damage_is_handed_on
+reel_damage_not_handed_on|tests|FAIL .* damage_is_handed_on
 h264_doubt_not_handed_on|tests|FAIL .* a_lost_sample_leaves_doubt_until_the_next_key
 h264_slices_lie_elsewhere|tests|FAIL .* what_headers_say
 h264_worth_not_heard|tests|FAIL .* what_is_kept_is_what_the_caller_wants
-h264_stop_not_heard|tests|FAIL .* it_stops_when_told
+reel_stop_not_heard|tests|FAIL .* it_stops_when_told
 mpeg2_worth_not_heard|tests|FAIL .* what_is_kept_is_what_the_caller_wants
 film_h264_unasked|structure|paranoid-film: has paranoid-h264 without being asked for it
 film_waits_for_lost_pictures|tests|FAIL .* sound_does_not_wait_for_pictures
@@ -233,7 +234,7 @@ film_begin_too_late|tests|FAIL .* (pictures_are_found_wherever_they_are_cut|any_
 film_codec_by_the_pieces|tests|FAIL .* what_a_stream_is_does_not_depend_on_how_it_is_read
 film_rate_believed|tests|FAIL .* a_rate_that_is_wrong_is_put_right_by_times
 film_parameters_uncounted|tests|FAIL .* parameters_are_within_the_limit
-h264_frames_told_late|tests|FAIL .* each_frame_is_told_of_before_it_is_made
+reel_frames_told_late|tests|FAIL .* each_frame_is_told_of_before_it_is_made
 h264_never_entered_untold|tests|FAIL .* pictures_of_themselves_are_enough
 film_packed_index_unbounded|tests|FAIL .* packets the_index_is_no_larger_than_allowed
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
@@ -296,10 +297,12 @@ hevc_samples_too_cheap|tests|FAIL .* limits_are_kept
 hevc_vectors_as_if_nearer|tests|FAIL .* films_are_what_their_encoder_says
 hevc_mean_rounded_down|tests|FAIL .* films_are_what_their_encoder_says
 hevc_doubt_not_handed_on|tests|FAIL .* a_lost_sample_leaves_doubt_until_the_next_key
-hevc_damage_not_handed_on|tests|FAIL .* damage_is_handed_on
-hevc_begun_twice|tests|FAIL .* what_is_begun_ahead_is_as_if_it_were_not
-hevc_ahead_for_nothing|tests|FAIL .* what_is_begun_ahead_is_as_if_it_were_not
-hevc_free_ahead|tests|FAIL .* threads_change_nothing_but_time
+reel_begun_twice|tests|FAIL .* what_is_begun_ahead_is_as_if_it_were_not
+reel_ahead_for_nothing|tests|FAIL .* what_is_begun_ahead_is_as_if_it_were_not
+reel_free_ahead|tests|FAIL .* threads_change_nothing_but_time
+h264_start_code_between_pieces|tests|FAIL .* what_is_found_is_what_looking_at_each_finds
+h264_second_colour_as_first|tests|FAIL .* (films|of_)
+h264_four_as_one|tests|FAIL .* (films|of_)
 hevc_bands_from_the_first|tests|FAIL .* films_are_what_their_encoder_says
 hevc_row_of_another|tests|FAIL .* what_is_hidden_is_not_in_a_picture
 hevc_slices_begin_elsewhere|tests|FAIL .* (headers_are_as_ffmpeg_reads_them|squares_begin_after_all_that_is_said)

@@ -1,20 +1,17 @@
 //! Pictures of a film in any order: which each is made of is known from their headers, before any is decoded.
 
 use crate::bits::{Bits, plain};
-use crate::crew::{Board, Crew, Place};
 use crate::frame::Frame;
 use crate::parallel;
-use crate::picture::Spare;
-use crate::rows::Makers;
 use crate::sets::{Sequence, Settings};
 use crate::slice::{self, Between, MOST, kind};
 use crate::{
     BYTE_WORK, Error, Info, Limits, Picture, SAMPLE_WORK, Still, check, info, open, size, spend,
 };
-use paranoid_reel::{Beside, Film, Places, Plan, Reel, Worth};
-use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use paranoid_reel::crew::{self, Room, Wanted};
+use paranoid_reel::{Film, Places, Reel, Worth};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// The most pictures of which it is known what they are made of: 9 hours at 30 a second.
 const PICTURES: usize = 1 << 20;
@@ -177,6 +174,8 @@ impl Listed {
 /// What was said of all pictures and of some, by numbers of ours: those in the order in which they came.
 #[derive(Default)]
 pub(crate) struct Known {
+    /// Units have their length before them, in so many bytes; or start codes, if none.
+    pub(crate) long: usize,
     /// Each with the bytes that say it, so that one that is told again is known.
     pub(crate) sequences: Vec<(Sequence, Vec<u8>)>,
     pub(crate) settings: Vec<(Settings, Vec<u8>)>,
@@ -187,8 +186,6 @@ pub(crate) struct Known {
 pub struct Run {
     limits: Limits,
     work: u64,
-    /// Units have their length before them, in so many bytes; or start codes, if none.
-    long: usize,
     /// Which sequences and settings slices mean now, by their numbers.
     sequences: [Option<usize>; 16],
     settings: [Option<usize>; 64],
@@ -209,12 +206,8 @@ pub struct Run {
     threads: usize,
     /// How many pictures after the one that is wanted may be decoded with it.
     ahead: usize,
-    /// Those that are not done yet, or were not asked for.
-    board: Board,
-    /// Memory for pictures to come, and room for each thread.
-    gone: Option<Frame>,
-    spares: Vec<Spare>,
-    makers: Vec<Makers>,
+    /// Those that are not done yet, or were not asked for; and memory for pictures to come.
+    room: Room<Known>,
     samples: Vec<(Said, Option<usize>)>,
     places: Places,
 }
@@ -285,7 +278,6 @@ impl Run {
         Self {
             limits,
             work: 0,
-            long: 0,
             sequences: [None; 16],
             settings: [None; 64],
             refused: None,
@@ -299,10 +291,7 @@ impl Run {
             reel: Reel::default(),
             threads: 1,
             ahead: 0,
-            board: Board::default(),
-            gone: None,
-            spares: Vec::new(),
-            makers: Vec::new(),
+            room: Room::default(),
             samples: Vec::new(),
             places: Places::default(),
         }
@@ -351,11 +340,11 @@ impl Run {
         self.work = 0;
         self.pay(data)?;
         if data.starts_with(&[0, 0, 1]) || data.starts_with(&[0, 0, 0, 1]) {
-            self.long = 0;
+            self.known.long = 0;
             return self.scan(data).map(|_| ());
         }
         let (head, mut rest) = data.split_first_chunk::<23>().ok_or(Error::Truncated)?;
-        self.long = usize::from(head[21] & 3).saturating_add(1);
+        self.known.long = usize::from(head[21] & 3).saturating_add(1);
         // Units by their kind: how many of each, and each with its length before it.
         for _ in 0..head[22] {
             let (&[_, a, b], after) = rest.split_first_chunk().ok_or(Error::Truncated)?;
@@ -484,7 +473,7 @@ impl Run {
         let mut now: Option<Open> = None;
         let mut recovers = None;
         let mut wrong = None;
-        for unit in (Units { data, long: self.long }) {
+        for unit in (Units { data, long: self.known.long }) {
             let Some((kind, body)) = open(&unit) else { continue };
             let layer = unit.get(1).copied().unwrap_or(0) & 7;
             if kind < kind::NO_SLICE {
@@ -739,7 +728,7 @@ pub struct Needs {
 pub(crate) const MISSING: Error = Error::Corrupt("a picture that is not there");
 
 /// (Not by `From`: with a second kind of error that may become this one, each `?` in a closure would have to say which it means.)
-fn of_reel(own: paranoid_reel::Error) -> Error {
+pub(crate) fn of_reel(own: paranoid_reel::Error) -> Error {
     match own {
         paranoid_reel::Error::WorkLimit => Error::WorkLimit,
         paranoid_reel::Error::OutOfMemory => Error::OutOfMemory,
@@ -761,7 +750,7 @@ impl Film for Known {
 }
 
 impl Known {
-    fn sequence(&self, number: usize) -> Option<&Sequence> {
+    pub(crate) fn sequence(&self, number: usize) -> Option<&Sequence> {
         let own = self.pictures.get(number)?.sequence;
         self.sequences.get(own).map(|own| &own.0)
     }
@@ -771,7 +760,7 @@ impl Known {
     }
 
     /// The work of making a picture of so many bytes.
-    fn cost(&self, number: usize, bytes: usize) -> u64 {
+    pub(crate) fn cost(&self, number: usize, bytes: usize) -> u64 {
         let bytes = u64::try_from(bytes).unwrap_or(u64::MAX).saturating_mul(BYTE_WORK);
         self.pixels(number).unwrap_or(0).saturating_mul(SAMPLE_WORK).saturating_add(bytes)
     }
@@ -780,7 +769,7 @@ impl Known {
 impl Run {
     /// What [`Self::coded`] needs: what is known, how units are told apart, and what is spent and may be.
     pub(crate) fn parts(&mut self) -> (&Known, usize, &mut u64, Limits) {
-        (&self.known, self.long, &mut self.work, self.limits)
+        (&self.known, self.known.long, &mut self.work, self.limits)
     }
 
     pub(crate) fn number(&self, sample: usize) -> Option<usize> {
@@ -880,12 +869,12 @@ impl Run {
         }
         let mut own = self.decode(wanted, data, stop, (&ranks, each), &then);
         // With those begun ahead of their time, or frames of earlier pictures, there may be more that are needed than there is room for.
-        if matches!(own, Err(Error::TooLarge { .. })) && !self.board.places.is_empty() {
-            self.board.places.clear();
+        if matches!(own, Err(Error::TooLarge { .. })) && !self.room.board.is_empty() {
+            self.room.board.clear();
             own = self.decode(wanted, data, stop, (&ranks, each), &then);
         }
         if matches!(own, Err(Error::TooLarge { .. })) && !self.reel.is_empty() {
-            self.board.places.clear();
+            self.room.board.clear();
             self.reel.clear();
             own = self.decode(wanted, data, stop, (&ranks, each), &then);
         }
@@ -907,14 +896,14 @@ impl Run {
     /// How many pixels the frames have together that are held.
     #[must_use]
     pub fn held(&self) -> u64 {
-        self.reel.pixels().saturating_add(self.board.pixels())
+        self.reel.pixels().saturating_add(self.room.board.pixels())
     }
 
     /// Lets go of what was of no use for longest, until no more than so many pixels are held: for one who has several runs, and
     /// room for all of them together. What is let go of is decoded again when it is needed.
     pub fn let_go(&mut self, pixels: u64) {
         self.drop_spare(pixels);
-        self.reel.let_go(pixels.saturating_sub(self.board.pixels()), &Worth::default());
+        self.reel.let_go(pixels.saturating_sub(self.room.board.pixels()), &Worth::default());
     }
 
     /// The same, but what is worth least goes first, as [`Self::picture_by`] has it.
@@ -924,15 +913,16 @@ impl Run {
         // (Without memory for that, by their last use.)
         let ranks = self.reel.worth(&self.known, (self.known.pictures.len(), own), paid);
         self.drop_spare(pixels);
-        self.reel.let_go(pixels.saturating_sub(self.board.pixels()), &ranks.unwrap_or_default());
+        self.reel
+            .let_go(pixels.saturating_sub(self.room.board.pixels()), &ranks.unwrap_or_default());
     }
 
     /// Memory that is there for frames to come; and what was begun ahead of its time, if more is held than so many pixels.
     fn drop_spare(&mut self, pixels: u64) {
         if self.held() > pixels {
-            self.board.places = VecDeque::new();
+            self.room.board.clear();
         }
-        (self.gone, self.spares, self.makers) = (None, Vec::new(), Vec::new());
+        self.room.clear();
     }
 
     /// How much work each call may take from now on ([`Limits::max_work`]).
@@ -954,252 +944,26 @@ impl Run {
         (worth, each): (&Worth, &impl Fn(usize)),
         then: &impl Fn(Still) -> Result<R, Error>,
     ) -> Result<R, Error> {
-        let paid = (&mut self.work, self.limits.max_work);
-        let plan = self.reel.plan(&self.known, wanted, paid).map_err(of_reel)?;
-        self.reel.begin(&plan);
-        // (Pictures are not shown in the order in which they are stored: those that were begun for one that is stored later than this one are
-        // wanted soon.)
-        let last = wanted.saturating_add(self.ahead);
-        let kept = wanted..=last.saturating_add(self.ahead);
-        self.board.keep(|own| plan.todo.contains(&own) || kept.contains(&own));
         let sequence = self.known.sequence(wanted).ok_or(MISSING)?;
-        let rows = size(sequence.size.1.wrapping_shr(sequence.blocks.1)).saturating_add(1);
-        let most = plan.todo.len().saturating_add(self.ahead).saturating_mul(rows);
-        let threads = self.threads.min(most).max(1);
-        self.makers.try_reserve(threads).map_err(|_e| Error::OutOfMemory)?;
-        self.makers.resize_with(threads, Makers::default);
-        let crew = Crew {
-            known: &self.known,
-            long: self.long,
-            ready: threads.div_ceil(READERS).saturating_add(1),
-            board: Mutex::new(std::mem::take(&mut self.board)),
-            news: Condvar::new(),
+        let entry = self.known.pictures.get(wanted).ok_or(MISSING)?;
+        let asked = Wanted {
+            number: wanted,
+            ahead: self.ahead,
+            threads: self.threads,
+            rows: size(sequence.size.1.wrapping_shr(sequence.blocks.1)).saturating_add(1),
+            max_work: self.limits.max_work,
+            max_pixels: self.limits.max_pixels,
+            worth,
             stop,
-            is_over: AtomicBool::new(plan.todo.is_empty()),
         };
-        let mut lead = Lead {
-            crew: &crew,
-            reel: &mut self.reel,
-            gone: &mut self.gone,
-            spares: &mut self.spares,
-            work: &mut self.work,
-            limits: self.limits,
-            plan: &plan,
-            turn: 0,
-            is_paid: false,
-            opened: 0,
-            last,
-            window: threads,
-            worth,
+        let held = (&mut self.reel, &mut self.room, &mut self.work);
+        let then = |own: &Arc<Frame>| {
+            let is_whole = own.is_whole.get() == Some(&true) && !entry.doubt;
+            then(Still::of(Arc::clone(own), sequence, is_whole))
         };
-        let known = &self.known;
-        let mut own = |makers: &mut Makers| {
-            let own = lead.go(makers, data, each).and_then(|()| {
-                let entry = known.pictures.get(wanted).ok_or(MISSING)?;
-                let own = Arc::clone(lead.reel.get(wanted).ok_or(MISSING)?);
-                let is_whole = own.is_whole.get() == Some(&true) && !entry.doubt;
-                then(Still::of(own, sequence, is_whole))
-            });
-            crew.end();
-            own
-        };
-        // (Without anything to decode no thread is needed.)
-        let others = if plan.todo.is_empty() { 0 } else { threads.saturating_sub(1) };
-        let own = match self.makers.split_first_mut() {
-            Some((first, rest)) => {
-                let others = rest.get_mut(..others).unwrap_or_default();
-                parallel::beside(others, |makers| crew.work(makers), || own(first))
-            }
-            None => Err(Error::OutOfMemory),
-        };
-        self.board = crew.board.into_inner().unwrap_or_else(PoisonError::into_inner);
-        own
-    }
-}
-
-/// So many threads make what one reads, about.
-const READERS: usize = 4;
-
-/// The thread that decides which pictures are begun, and which are held.
-struct Lead<'a, 'b> {
-    crew: &'a Crew<'a>,
-    reel: &'b mut Reel<Arc<Frame>>,
-    gone: &'b mut Option<Frame>,
-    spares: &'b mut Vec<Spare>,
-    work: &'b mut u64,
-    limits: Limits,
-    plan: &'a Plan,
-    /// Which picture of the plan is the next to be done, and whether its work is counted.
-    turn: usize,
-    is_paid: bool,
-    /// How many of the plan were begun.
-    opened: usize,
-    /// The last picture that may be begun.
-    last: usize,
-    /// So many may be begun and not done.
-    window: usize,
-    worth: &'a Worth,
-}
-
-impl Lead<'_, '_> {
-    /// Until all of the plan is done.
-    fn go<'d>(
-        &mut self,
-        makers: &mut Makers,
-        data: &impl Fn(usize) -> &'d [u8],
-        each: &impl Fn(usize),
-    ) -> Result<(), Error> {
-        while !self.turns(data, each)? {
-            while self.open(data)? {}
-            if !self.crew.one(makers, self.plan.todo.get(self.turn).copied()) {
-                let is_stopped = self.crew.stop.load(Ordering::Relaxed);
-                return Err(if is_stopped { Error::Stopped } else { MISSING });
-            }
-        }
-        Ok(())
-    }
-
-    /// Holds all pictures of the plan that are done, in their order: whether that is all of them.
-    fn turns<'d>(
-        &mut self,
-        data: &impl Fn(usize) -> &'d [u8],
-        each: &impl Fn(usize),
-    ) -> Result<bool, Error> {
-        let known = self.crew.known;
-        while let Some(&number) = self.plan.todo.get(self.turn) {
-            if !self.is_paid {
-                each(self.plan.todo.len().saturating_sub(self.turn));
-                if self.crew.stop.load(Ordering::Relaxed) {
-                    return Err(Error::Stopped);
-                }
-                // (Each is paid for in its turn, whenever it is decoded and by how many threads: so that the same is refused for all.)
-                let cost = known.cost(number, data(known.sample(number)).len());
-                spend(self.work, self.limits, cost)?;
-                self.is_paid = true;
-            }
-            let Some(own) = self.crew.lock().take(number)? else { return Ok(false) };
-            // (What is made of a frame that is not whole is not either.)
-            let uses = &own.slot().uses;
-            let is_whole =
-                known.pictures.get(number).is_some_and(|own| own.uses.len() == uses.len())
-                    && uses.iter().all(|own| own.1.is_whole.get() == Some(&true));
-            let (frame, spare) = own.end(is_whole);
-            self.reel.put(known, number, frame);
-            if let Some(spare) = spare.filter(|_| self.spares.try_reserve(1).is_ok()) {
-                self.spares.push(spare);
-            }
-            self.turn = self.turn.saturating_add(1);
-            self.is_paid = false;
-        }
-        Ok(true)
-    }
-
-    /// Begins with one more picture, if there is one, and time and room for it: whether there may be another.
-    fn open<'d>(&mut self, data: &impl Fn(usize) -> &'d [u8]) -> Result<bool, Error> {
-        let Some(&front) = self.plan.todo.get(self.turn) else { return Ok(false) };
-        let known = self.crew.known;
-        // (Those that were begun at an earlier call may be done before it is asked whether they are.)
-        self.opened = self.opened.max(self.turn);
-        let board = self.crew.lock();
-        let is_open = |own: usize| board.places.iter().any(|place| place.slot().number == own);
-        if self.plan.todo.get(self.opened).is_some_and(|own| is_open(*own)) {
-            self.opened = self.opened.saturating_add(1);
-            return Ok(true);
-        }
-        if !is_open(front) {
-            // (It is not refused for want of what it does not need itself.)
-            drop(board);
-            let own = self.begin(front, data(known.sample(front)), false)?;
-            self.opened = self.opened.saturating_add(1);
-            return own.ok_or(MISSING).map(|()| true);
-        }
-        let mut under_way = board.places.iter().filter(|own| !own.is_done());
-        if under_way.nth(self.window.saturating_sub(1)).is_some() {
-            return Ok(false);
-        }
-        let next = self.plan.todo.get(self.opened).copied();
-        let after = self.plan.todo.last().map_or(0, |own| own.saturating_add(1));
-        let is_ahead = next.is_none();
-        let had = |own: usize| self.reel.get(own).is_some() || is_open(own);
-        let mut others = after..=self.last;
-        let next = next.or_else(|| {
-            // (One can only be begun once all is that it is made of.)
-            others.find(|own| !had(*own) && known.uses(*own).flatten().all(had))
-        });
-        let Some(number) = next.filter(|own| *own < known.pictures.len()) else {
-            return Ok(false);
-        };
-        let sample = data(known.sample(number));
-        // (Of those that are begun ahead of their time nothing is said where they are not there; and what is not paid for has to be such that
-        // it can be.)
-        let cost = known.cost(number, sample.len());
-        let costs = board.places.iter().filter(|own| own.slot().number != front);
-        let all = costs.fold(cost, |sum, own| sum.saturating_add(own.cost));
-        let is_dear = self.work.saturating_add(all) > self.limits.max_work;
-        drop(board);
-        if is_ahead && sample.is_empty() || is_dear {
-            return Ok(false);
-        }
-        // (Whatever is wrong with it is said in its turn.)
-        let is_begun = matches!(self.begin(number, sample, is_ahead), Ok(Some(())));
-        if is_begun && !is_ahead {
-            self.opened = self.opened.saturating_add(1);
-        }
-        Ok(is_begun)
-    }
-
-    /// Begins with a picture.
-    fn begin(&mut self, number: usize, sample: &[u8], is_ahead: bool) -> Result<Option<()>, Error> {
-        let known = self.crew.known;
-        let (Some(entry), Some(sequence)) = (known.pictures.get(number), known.sequence(number))
-        else {
-            return Ok(None);
-        };
-        let board = self.crew.lock();
-        let mut uses = Vec::new();
-        uses.try_reserve_exact(entry.uses.len()).map_err(|_e| Error::OutOfMemory)?;
-        for used in &entry.uses {
-            let place = || board.places.iter().find(|own| own.slot().number == *used);
-            let own = self.reel.get(*used).or_else(|| place().map(|own| &own.slot().frame));
-            if let Some(own) = own {
-                uses.push((*used, Arc::clone(own)));
-            }
-        }
-        let beside = Beside { frames: board.places.len(), pixels: board.pixels() };
-        let worth = self.worth;
-        let is_kept = |own: usize| {
-            let mut places = board.places.iter();
-            entry.uses.contains(&own)
-                || places.any(|place| place.slot().uses.iter().any(|used| used.0 == own))
-                || is_ahead && worth.of(own) > worth.of(number)
-        };
-        let gone = self.reel.make_room_beside(
-            known,
-            (number, self.plan),
-            self.limits.max_pixels,
-            worth,
-            (beside, &is_kept),
-        );
-        drop(board);
-        let gone = gone.map_err(|own| match own {
-            paranoid_reel::Error::Full => {
-                Error::TooLarge { width: sequence.size.0, height: sequence.size.1 }
-            }
-            own @ (paranoid_reel::Error::WorkLimit
-            | paranoid_reel::Error::OutOfMemory
-            | paranoid_reel::Error::Missing) => of_reel(own),
-        })?;
-        if let Some(gone) = gone.and_then(Arc::into_inner) {
-            *self.gone = Some(gone);
-        }
-        let frame = Frame::new(sequence, entry.turn.1, self.gone.take())?;
-        let (cost, pixels) = (known.cost(number, sample.len()), known.pixels(number).unwrap_or(0));
-        let spare = self.spares.pop().unwrap_or_default();
-        let own = Place::new(known, number, (sample, cost, pixels), (frame, uses), spare)?;
-        let mut board = self.crew.lock();
-        board.put(own)?;
-        self.crew.call(board);
-        Ok(Some(()))
+        crew::decode(&self.known, held, asked, (data, each), then, |others, one, own| {
+            parallel::beside(others, one, own);
+        })
     }
 }
 

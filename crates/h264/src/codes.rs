@@ -100,9 +100,21 @@ pub(crate) struct Plain<'a> {
     run: Option<u32>,
 }
 
+/// How far a slice is read, and how many macroblocks are skipped from there on.
+pub(crate) type Kept = ((usize, usize), Option<u32>);
+
 impl<'a> Plain<'a> {
     pub(crate) fn new(bits: Bits<'a>) -> Self {
         Self { bits, run: None }
+    }
+
+    /// Goes on in the same data, from what [`Self::kept`] said.
+    pub(crate) fn again(data: &'a [u8], (place, run): Kept) -> Self {
+        Self { bits: Bits::again(data, place), run }
+    }
+
+    pub(crate) fn kept(&self) -> Kept {
+        (self.bits.kept(), self.run)
     }
 
     fn look(&mut self, table: &[Code], bits: u32) -> Result<u8, Error> {

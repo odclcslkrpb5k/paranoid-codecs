@@ -586,8 +586,8 @@ plant_h264_side_not_limited() {
   sed -i 's/if width\.max(height) > self\.limits\.max_side || pixels/if pixels/' crates/h264/src/run.rs
 }
 plant_h264_own_field_not_filled() {
-  # What is missing in a second field is taken from lines that nothing was written to yet.
-  sed -i 's/^    if let Some(own) = \&mut before {$/    if let Some(own) = before.as_mut().filter(|_| shape.across > 999) {/' crates/h264/src/picture.rs
+  # What is missing in a second field is not as the first.
+  sed -i 's/^    let spare = spare::<T>(whole);$/    let spare = spare::<T>(whole).filter(|_| !whole.is_second);/' crates/h264/src/make.rs
 }
 plant_h264_lower_kind_not_noted() {
   # Of a pair that breaks off after its upper macroblock, the lower one is filled up as if it had lines of its own.
@@ -605,9 +605,9 @@ plant_h264_fields_cut_apart() {
   # The two fields of a frame are cut into two samples.
   sed -i 's/self\.open\.as_mut()\.filter(|_| placed\.other\.is_some()) {$/self.open.as_mut().filter(|own| own.is_pair) {/' crates/h264/src/heads.rs
 }
-plant_h264_damage_not_handed_on() {
-  # What is made of a damaged picture is said to be whole.
-  sed -i 's/^            own\.is_whole \&= uses\.all(/            own.is_whole |= uses.all(/' crates/h264/src/run.rs
+plant_reel_damage_not_handed_on() {
+  # A picture that is made of a damaged one is called whole.
+  sed -i 's/uses\.iter()\.all(|own| C::is_whole(&own\.1) == Some(true))/uses.iter().all(|own| C::is_whole(\&own.1).is_some())/' crates/reel/src/crew.rs
 }
 plant_h264_doubt_not_handed_on() {
   # What is made of a picture that is in doubt is said to be sound.
@@ -621,9 +621,9 @@ plant_h264_worth_not_heard() {
   # What the caller wants to keep is not looked at.
   sed -i 's/let own = |own| worth(self\.known\.sample(own));/let own = |own| worth(self.known.sample(own)).min(1);/' crates/h264/src/run.rs
 }
-plant_h264_stop_not_heard() {
+plant_reel_stop_not_heard() {
   # Whoever wants the picture no more waits for it all the same.
-  sed -i 's/stop\.load(Ordering::Relaxed)/stop.load(Ordering::Acquire) \&\& usize::MAX == 9/' crates/h264/src/run.rs crates/h264/src/rows.rs crates/h264/src/picture.rs
+  sed -i 's/stop\.load(Ordering::Relaxed)/stop.load(Ordering::Acquire) \&\& usize::MAX == 9/' crates/reel/src/crew.rs
 }
 plant_reel_newest_goes_first() {
   # What was just of use is let go of first.
@@ -775,9 +775,9 @@ plant_h264_never_entered_untold() {
   # A film that says nowhere but at its beginning that it can be entered cannot be.
   sed -i 's/ || own\.is_own \&\& self\.untold > UNTOLD,$/ || own.is_own \&\& self.untold > UNTOLD << 20,/' crates/h264/src/heads.rs
 }
-plant_h264_frames_told_late() {
+plant_reel_frames_told_late() {
   # A frame is told of once it is no longer wanted.
-  sed -i 's/^            each(plan\.todo\.len()\.saturating_sub(at));$/            each(plan.todo.len().saturating_sub(at).saturating_sub(1));/' crates/h264/src/run.rs
+  sed -i 's/each(self\.plan\.todo\.len()\.saturating_sub(self\.turn));$/each(self.plan.todo.len().saturating_sub(self.turn).saturating_sub(1));/' crates/reel/src/crew.rs
 }
 plant_film_packed_index_unbounded() {
   sed -i 's/^        \*room = room\.checked_sub(bytes)\.ok_or(Error::TooLarge)?;$/        *room = room.saturating_sub(bytes);/' crates/film/src/packed.rs
@@ -1059,21 +1059,29 @@ plant_hevc_doubt_not_handed_on() {
   # A picture that is made of one that is missing is called whole.
   sed -i 's/== Some(&true) && !entry\.doubt;/== Some(\&true) \&\& !entry.is_hidden;/' crates/hevc/src/run.rs
 }
-plant_hevc_damage_not_handed_on() {
-  # A picture that is made of a damaged one is called whole.
-  sed -i 's/uses\.iter()\.all(|own| own\.1\.is_whole\.get() == Some(&true))/uses.iter().all(|own| own.1.is_whole.get().is_some())/' crates/hevc/src/run.rs
-}
-plant_hevc_begun_twice() {
+plant_reel_begun_twice() {
   # A picture that was begun at an earlier call, and is done by now, is begun again.
-  sed -i '/^        self\.opened = self\.opened\.max(self\.turn);$/d' crates/hevc/src/run.rs
+  sed -i '/^        self\.opened = self\.opened\.max(self\.turn);$/d' crates/reel/src/crew.rs
 }
-plant_hevc_ahead_for_nothing() {
+plant_reel_ahead_for_nothing() {
   # Pictures that are begun ahead of their time are not counted among those that are held.
-  sed -i 's/pixels: board\.pixels() };$/pixels: 0 };/' crates/hevc/src/run.rs
+  sed -i 's/pixels: board\.pixels() };$/pixels: 0 };/' crates/reel/src/crew.rs
 }
-plant_hevc_free_ahead() {
+plant_reel_free_ahead() {
   # What was done ahead of its time is not paid for.
-  sed -i 's/^                spend(self\.work, self\.limits, cost)?;$/                spend(self.work, self.limits, if self.opened > self.turn { 0 } else { cost })?;/' crates/hevc/src/run.rs
+  sed -i 's/^\( *\)let paid = self\.paid\.saturating_add(stored(craft, number, data)\.1);$/\1let is_new = u64::from(self.opened <= self.turn);\n\1let cost = stored(craft, number, data).1.wrapping_mul(is_new);\n\1let paid = self.paid.saturating_add(cost);/' crates/reel/src/crew.rs
+}
+plant_h264_start_code_between_pieces() {
+  # Two zeros at the end of a piece, and what comes after them in the next one, are not seen.
+  sed -i 's/near\.get(\.\.34)/near.get(..33)/; s/near\.len() < 34/near.len() < 33/' crates/h264/src/bits.rs
+}
+plant_h264_second_colour_as_first() {
+  # Both colours are smoothed by the limits of the first.
+  sed -i 's/let other = self\.limits(Plane { to: 2, kind: 2, \.\.plane }, blocks, way);/let other = self.limits(plane, blocks, way);/' crates/h264/src/edges.rs
+}
+plant_h264_four_as_one() {
+  # An edge between two blocks has one strength, if only one of them is the same all over.
+  sed -i 's/if is_plain(one) && is_plain(other) {/if is_plain(one) || is_plain(other) {/' crates/h264/src/edges.rs
 }
 plant_hevc_bands_from_the_first() {
   # Of a block that lies in two bands the second part is taken a line too high.

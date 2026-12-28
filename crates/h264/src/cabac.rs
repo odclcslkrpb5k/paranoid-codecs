@@ -315,6 +315,15 @@ fn found(
     own
 }
 
+/// How far a slice is read by [`Cabac`], to go on from there: see [`Numbers`].
+pub(crate) struct Kept {
+    at: usize,
+    value: u64,
+    have: u32,
+    range: u32,
+    states: States,
+}
+
 /// Reads values by their likelihood.
 pub(crate) struct Cabac<'a> {
     numbers: Numbers<'a>,
@@ -325,6 +334,18 @@ impl<'a> Cabac<'a> {
     /// Reads this from its first byte on.
     pub(crate) fn new(data: &'a [u8], states: &States) -> Self {
         Self { numbers: Numbers::new(data, 0), states: *states }
+    }
+
+    /// Goes on in the same data.
+    pub(crate) fn again(data: &'a [u8], own: &Kept) -> Self {
+        let Kept { at, value, have, range, states } = *own;
+        Self { numbers: Numbers { data, at, value, have, range }, states }
+    }
+
+    /// All but the data.
+    pub(crate) fn kept(self) -> Kept {
+        let Self { numbers: Numbers { at, value, have, range, .. }, states } = self;
+        Kept { at, value, have, range, states }
     }
 
     #[inline]

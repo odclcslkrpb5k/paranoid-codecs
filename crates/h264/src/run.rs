@@ -1,18 +1,17 @@
 //! Pictures of a film in any order: which frames each is made of is known from their headers, before any is decoded.
 
 use crate::bits::{Bits, Units, plain};
-use crate::frame::{Frame, Planes, Sample, Shape};
+use crate::frame::{Frame, Shape, Way};
 use crate::header::{FIRST_SLICE, Kind, Lines, MESSAGE, PARAMETERS, PART, SEQUENCE, SLICE, Slice};
 use crate::order::{Buffer, Held, List, Now, Placed};
 use crate::parallel;
-use crate::picture::{Head, Meant, Others, Past, Spare, Stored, Told, Tools, Whole, made, told};
+use crate::picture::{Head, Stored};
 use crate::sets::{Parameters, Sequence};
-use crate::slice::Read;
-use crate::split;
-use crate::{BLOCK_WORK, BYTE_WORK, Error, Info, Layer, Limits, Picture, Samples, spend};
-use paranoid_reel::{Film, Places, Plan, Reel, Worth};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use crate::{BYTE_WORK, Error, Info, Limits, Picture, Still, spend};
+use paranoid_reel::crew::{self, Room, Wanted};
+use paranoid_reel::{Film, Places, Reel, Worth};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// The most frames of which it is known what they are made of: 9 hours at 30 a second.
 const FRAMES: usize = 1 << 20;
@@ -75,10 +74,12 @@ pub(crate) struct Entry {
 }
 
 /// Which parameters are meant by each number.
-type Table<const N: usize> = [Option<u16>; N];
+pub(crate) type Table<const N: usize> = [Option<u16>; N];
 
 #[derive(Debug, Default)]
 pub(crate) struct Known {
+    /// Units have their length before them, in so many bytes; or start codes, if none.
+    long: usize,
     pub(crate) sequences: Vec<Sequence>,
     pub(crate) parameters: Vec<(Parameters, usize)>,
     tables: Vec<Table<256>>,
@@ -111,8 +112,6 @@ impl Known {
 pub struct Run {
     limits: Limits,
     work: u64,
-    /// Units have their length before them, in so many bytes; or start codes, if none.
-    long: usize,
     /// The sequences and parameters that slices mean now.
     sequences: Table<32>,
     /// Those that were told before their sequence was; or before it changed.
@@ -130,12 +129,12 @@ pub struct Run {
     known: Known,
     samples: Vec<(Said, Option<usize>)>,
     places: Places,
-    reel: Reel<Whole>,
+    reel: Reel<Arc<Frame>>,
     threads: usize,
-    /// How many frames after the one that is wanted may be read with it, and those that were, but are not made yet.
+    /// How many frames after the one that is wanted may be decoded with it.
     ahead: usize,
-    ready: Vec<(usize, Told)>,
-    spare: Spare,
+    /// Those that are not done yet, or were not asked for; and memory for frames to come.
+    room: Room<Known>,
 }
 
 /// The picture that is read.
@@ -159,7 +158,6 @@ impl Run {
         Self {
             limits,
             work: 0,
-            long: 0,
             sequences: [None; 32],
             told: Vec::new(),
             table: [None; 256],
@@ -175,8 +173,7 @@ impl Run {
             reel: Reel::default(),
             threads: 1,
             ahead: 0,
-            ready: Vec::new(),
-            spare: Spare::default(),
+            room: Room::default(),
         }
     }
 
@@ -187,11 +184,11 @@ impl Run {
         Self { threads: threads.get(), ..self }
     }
 
-    /// When a picture is asked for, up to so many frames after it (as they are stored) may be read with it, by threads that would have
-    /// nothing to do; all but their samples, which are made when they are asked for. That is for one who wants the next pictures soon:
-    /// much of a frame can only be read by one thread. The data of samples up to so many later is asked for then; for one that is not
-    /// there it may be empty, if that sample is never asked for with other data. What is read so is held besides
-    /// [`Limits::max_pixels`]: about 250 bytes a macroblock, and 4 for each number that is stored.
+    /// When a picture is asked for, up to so many frames after it (as they are stored) may be decoded with it, by threads that would have
+    /// nothing to do; what is not done of them when that picture is there is left as it is, and gone on with at the next call. That is for one who
+    /// wants the next pictures soon: much of a frame can only be read by one thread. The data of samples up to so many later is asked for
+    /// then; for one that is not there it may be empty, if that sample is never asked for with other data. They count for
+    /// [`Limits::max_pixels`], but no frame that is needed has to go for them.
     pub fn read_ahead(&mut self, frames: usize) {
         self.ahead = frames;
     }
@@ -202,9 +199,9 @@ impl Run {
         (&mut self.work, self.limits)
     }
 
-    /// What is known of all frames, and how units are told apart.
-    pub(crate) fn known(&self) -> (&Known, usize) {
-        (&self.known, self.long)
+    /// What is known of all frames.
+    pub(crate) fn known(&self) -> &Known {
+        &self.known
     }
 
     /// How much work the last sample or picture was.
@@ -238,10 +235,10 @@ impl Run {
             return Err(Error::Truncated);
         };
         if version == 0 {
-            self.long = 0;
+            self.known.long = 0;
             return self.scan(data).map(|_| ());
         }
-        self.long = usize::from(long & 3).saturating_add(1);
+        self.known.long = usize::from(long & 3).saturating_add(1);
         let mut plains = Vec::new();
         // Sequences, and then parameters: how many there are, and each with its length before it.
         for count in [Some(count & 31), None] {
@@ -354,7 +351,7 @@ impl Run {
         let mut open: Option<Open> = None;
         let mut last = None;
         let mut recovers = None;
-        for unit in (Units { data, at: 0, long: self.long }) {
+        for unit in (Units { data, at: 0, long: self.known.long }) {
             let Some((&head, body)) = unit.data.split_first() else { continue };
             match head & 31 {
                 SEQUENCE => {
@@ -549,6 +546,8 @@ impl Run {
             entry.turn.1 = now.order;
             entry.has |= mask;
             let frame = placed.other.unwrap_or(0);
+            // (It may have been begun without this field.)
+            self.room.board.keep(|own| own != frame);
             return Ok(Open { slice: *slice, placed, frame, recovers: None, lacks: false });
         }
         let frame = self.known.frames.len();
@@ -693,7 +692,7 @@ impl Film for Known {
 }
 
 impl Known {
-    fn sequence(&self, number: usize) -> Option<&Sequence> {
+    pub(crate) fn sequence(&self, number: usize) -> Option<&Sequence> {
         let part = self.frames.get(number)?.parts[0].as_ref()?;
         self.sequences.get(part.sequence)
     }
@@ -723,7 +722,7 @@ impl Run {
         data: impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
     ) -> Result<Option<Picture>, Error> {
-        self.show(sample, &data, stop, None::<fn(usize) -> u64>, &|_| {})
+        self.show(sample, &data, stop, (None::<fn(usize) -> u64>, &|_| {}), |own| own.picture())
     }
 
     /// [`Self::picture`], where the caller knows better what to keep. `worth` is asked for the number of each sample there is: of frames
@@ -740,7 +739,7 @@ impl Run {
         stop: &AtomicBool,
         worth: impl Fn(usize) -> u64,
     ) -> Result<Option<Picture>, Error> {
-        self.show(sample, &data, stop, Some(worth), &|_| {})
+        self.show(sample, &data, stop, (Some(worth), &|_| {}), |own| own.picture())
     }
 
     /// [`Self::picture_by`], which tells of each frame just before it is made: how many there are still to make for the picture, itself
@@ -758,17 +757,33 @@ impl Run {
         worth: impl Fn(usize) -> u64,
         each: impl Fn(usize),
     ) -> Result<Option<Picture>, Error> {
-        self.show(sample, &data, stop, Some(worth), &each)
+        self.show(sample, &data, stop, (Some(worth), &each), |own| own.picture())
     }
 
-    fn show<'d>(
+    /// [`Self::picture_told`], where the picture lies as it was decoded: no sample is copied. For one who shows it at once, and has no need of
+    /// it after.
+    ///
+    /// # Errors
+    /// As [`Self::picture`].
+    pub fn still<'d>(
+        &mut self,
+        sample: usize,
+        data: impl Fn(usize) -> &'d [u8],
+        stop: &AtomicBool,
+        worth: impl Fn(usize) -> u64,
+        each: impl Fn(usize),
+    ) -> Result<Option<Still>, Error> {
+        self.show(sample, &data, stop, (Some(worth), &each), Ok)
+    }
+
+    fn show<'d, R>(
         &mut self,
         sample: usize,
         data: &impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
-        worth: Option<impl Fn(usize) -> u64>,
-        each: &impl Fn(usize),
-    ) -> Result<Option<Picture>, Error> {
+        (worth, each): (Option<impl Fn(usize) -> u64>, &impl Fn(usize)),
+        then: impl Fn(Still) -> Result<R, Error>,
+    ) -> Result<Option<R>, Error> {
         self.work = 0;
         let Some(wanted) = self.number(sample) else { return Ok(None) };
         let mut ranks = Worth::default();
@@ -777,31 +792,18 @@ impl Run {
             let own = |own| worth(self.known.sample(own));
             ranks = self.reel.worth(&self.known, (self.known.frames.len(), own), paid)?;
         }
-        match self.decode(wanted, data, stop, (&ranks, each)) {
-            // With frames of earlier pictures there may be more that are needed than there is room for.
-            Err(Error::TooLarge { .. }) if !self.reel.is_empty() => {
-                self.reel.clear();
-                self.decode(wanted, data, stop, (&ranks, each))?;
-            }
-            own => own?,
+        let mut own = self.decode(wanted, data, stop, (&ranks, each), &then);
+        // With those begun ahead of their time, or frames of earlier pictures, there may be more that are needed than there is room for.
+        if matches!(own, Err(Error::TooLarge { .. })) && !self.room.board.is_empty() {
+            self.room.board.clear();
+            own = self.decode(wanted, data, stop, (&ranks, each), &then);
         }
-        let missing = Error::Corrupt("a frame that is not there");
-        let entry = self.known.frames.get(wanted).ok_or(missing)?;
-        let sequence = self.known.sequence(wanted).ok_or(missing)?;
-        let own = self.reel.get(wanted).ok_or(missing)?;
-        let (_, order) = entry.turn;
-        let is_apart = own.frame.is_apart || order[0] != order[1];
-        let fields = (is_apart && !sequence.is_whole).then_some(if order[0] <= order[1] {
-            Lines::Upper
-        } else {
-            Lines::Lower
-        });
-        Ok(Some(Picture {
-            info: info(sequence),
-            planes: shown(&own.frame, sequence)?,
-            fields,
-            complete: own.is_whole && !entry.doubt,
-        }))
+        if matches!(own, Err(Error::TooLarge { .. })) && !self.reel.is_empty() {
+            self.room.board.clear();
+            self.reel.clear();
+            own = self.decode(wanted, data, stop, (&ranks, each), &then);
+        }
+        own.map(Some)
     }
 
     /// What is still to be decoded for the picture of a sample, if it shows any, as long as nothing that is held is let go of.
@@ -818,14 +820,14 @@ impl Run {
     /// How many pixels the frames have together that are held.
     #[must_use]
     pub fn held(&self) -> u64 {
-        self.reel.pixels()
+        self.reel.pixels().saturating_add(self.room.board.pixels())
     }
 
     /// Lets go of what was of no use for longest, until no more than so many pixels are held: for one who has several runs, and
     /// room for all of them together. What is let go of is decoded again when it is needed.
     pub fn let_go(&mut self, pixels: u64) {
-        self.reel.let_go(pixels, &Worth::default());
-        self.drop_spare();
+        self.drop_spare(pixels);
+        self.reel.let_go(pixels.saturating_sub(self.room.board.pixels()), &Worth::default());
     }
 
     /// The same, but what is worth least goes first, as [`Self::picture_by`] has it.
@@ -834,14 +836,17 @@ impl Run {
         let paid = (&mut 0, self.limits.max_work);
         // (Without memory for that, by their last use.)
         let ranks = self.reel.worth(&self.known, (self.known.frames.len(), own), paid);
+        self.drop_spare(pixels);
+        let pixels = pixels.saturating_sub(self.room.board.pixels());
         self.reel.let_go(pixels, &ranks.unwrap_or_default());
-        self.drop_spare();
     }
 
-    /// Memory that is there for frames to come, and what was read ahead.
-    fn drop_spare(&mut self) {
-        self.spare = Spare::default();
-        self.ready = Vec::new();
+    /// Memory that is there for frames to come; and what was begun ahead of its time, if more is held than so many pixels.
+    fn drop_spare(&mut self, pixels: u64) {
+        if self.held() > pixels {
+            self.room.board.clear();
+        }
+        self.room.clear();
     }
 
     /// Changes [`Limits::max_pixels`] for all that comes. Nothing is let go of until a picture is made: see [`Self::let_go`].
@@ -849,237 +854,67 @@ impl Run {
         self.limits.max_pixels = pixels;
     }
 
-    /// Decodes a frame, and before it all that is needed for it and is not held.
-    fn decode<'d>(
+    /// Decodes a frame, and before it all that is needed for it and is not held; `then` is what is done with it, while others may still work ahead.
+    fn decode<'d, R>(
         &mut self,
         wanted: usize,
         data: &impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
         (worth, each): (&Worth, &impl Fn(usize)),
-    ) -> Result<(), Error> {
-        let paid = (&mut self.work, self.limits.max_work);
-        let plan = self.reel.plan(&self.known, wanted, paid)?;
-        self.reel.begin(&plan);
-        let ahead = wanted.saturating_add(self.ahead);
-        // (Frames are not shown in the order in which they are stored: those that were read ahead for one that is stored later than this one
-        // are wanted soon.)
-        let kept = wanted..=ahead.saturating_add(self.ahead);
-        self.ready.retain(|(own, _)| plan.todo.contains(own) || kept.contains(own));
-        for (at, &number) in plan.todo.iter().enumerate() {
-            each(plan.todo.len().saturating_sub(at));
-            if stop.load(Ordering::Relaxed) {
-                return Err(Error::Stopped);
-            }
-            // (Each is paid for in its turn, whenever it is read and by how many threads: so that the same is refused for all.)
-            spend(&mut self.work, self.limits, self.known.cost(number, data))?;
-            if let Some(gone) = self.room(number, &plan, worth)? {
-                self.spare.frame = Some(gone.frame);
-            }
-            if !self.ready.iter().any(|own| own.0 == number) {
-                let next = plan.todo.get(at..).unwrap_or_default();
-                self.read(
-                    next.iter().copied().chain(wanted.saturating_add(1)..=ahead),
-                    data,
-                    stop,
-                )?;
-            }
-            let own = self.ready.iter().position(|own| own.0 == number);
-            let own = own.map(|at| self.ready.swap_remove(at).1);
-            let mut own = self.make(number, own.ok_or(Error::OutOfMemory)?, stop)?;
-            // (What is made of a frame that is not whole is not either.)
-            let mut uses = self.known.uses(number).flatten();
-            own.is_whole &= uses.all(|used| self.reel.get(used).is_some_and(|own| own.is_whole));
-            self.reel.put(&self.known, number, own);
-        }
-        Ok(())
-    }
-
-    fn room(&mut self, number: usize, plan: &Plan, worth: &Worth) -> Result<Option<Whole>, Error> {
-        let most = self.limits.max_pixels;
-        let own = self.reel.make_room(&self.known, (number, plan), most, worth);
-        own.map_err(|own| match (own, self.known.sequence(number)) {
-            (paranoid_reel::Error::Full, Some(own)) => Error::TooLarge {
-                width: own.across.saturating_mul(16),
-                height: own.down.saturating_mul(16),
-            },
-            _ => own.into(),
-        })
-    }
-
-    /// Reads frames, the first of those given and as many more at once as there are threads: all but their samples.
-    fn read<'d>(
-        &mut self,
-        numbers: impl Iterator<Item = usize>,
-        data: &impl Fn(usize) -> &'d [u8],
-        stop: &AtomicBool,
-    ) -> Result<(), Error> {
-        let (known, reel, before) = (&self.known, &self.reel, &self.ready);
-        let mut work = self.work;
-        let mut jobs: Vec<Job<'_, _>> = Vec::new();
-        for number in numbers {
-            if jobs.len() >= self.threads {
-                break;
-            }
-            let is_had =
-                |own: usize| reel.get(own).is_some() || before.iter().any(|(at, _)| *at == own);
-            // (One that comes after what is wanted can only be read if all that it is made of is there.)
-            let mut uses = known.uses(number).flatten();
-            let is_ready = uses.all(|own| is_had(own) || jobs.iter().any(|job| job.number == own));
-            if is_had(number) || !(is_ready || jobs.is_empty()) {
-                continue;
-            }
-            // (The first is paid for. The others will be: now they only have to be such that they can be.)
-            if !jobs.is_empty() && spend(&mut work, self.limits, known.cost(number, data)).is_err()
-            {
-                break;
-            }
-            match known.job(number, data, self.long) {
-                Ok(mut job) => {
-                    let mut parts = job.parts.iter().flatten();
-                    if !jobs.is_empty() && parts.any(|own| own.data.is_empty()) {
-                        break;
-                    }
-                    job.spare = Mutex::new(self.spare.reads.pop());
-                    jobs.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
-                    jobs.push(job);
-                }
-                // (Of those that are read ahead of their time it is said once they are wanted.)
-                Err(own) if jobs.is_empty() => return Err(own),
-                Err(_) => break,
-            }
-        }
-        let next = AtomicUsize::new(0);
-        let past = |own: usize| {
-            if let Some(own) = reel.get(own) {
-                let motion = own.frame.motion.each_ref().map(|own| &own[..]);
-                return Some(Past { motion, is_apart: own.frame.is_apart });
-            }
-            let own = match before.iter().find(|(at, _)| *at == own) {
-                Some((_, own)) => own,
-                // (Jobs are begun in their order: so some thread is at it, or was.)
-                None => jobs.iter().find(|job| job.number == own)?.told.wait().as_ref().ok()?,
-            };
-            Some(own.past())
-        };
-        let mut threads = Vec::new();
-        threads.try_reserve_exact(jobs.len()).map_err(|_e| Error::OutOfMemory)?;
-        threads.resize(jobs.len(), ());
-        parallel::run(&mut threads, |()| {
-            while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                let shape = |own: usize| {
-                    known.uses(job.number).flatten().find(|used| *used == own)?;
-                    known.sequence(own).map(Shape::of)
-                };
-                let of = Others { number: job.number, shape: &shape, past: &past, stop };
-                let _it_is_empty = job.told.set(told(&job.parts, of, take(&job.spare)));
-            }
-        });
-        let mut all = Vec::new();
-        all.try_reserve_exact(jobs.len()).map_err(|_e| Error::OutOfMemory)?;
-        for job in jobs {
-            match job.told.into_inner() {
-                Some(Ok(told)) => all.push((job.number, told)),
-                // (Of the others it is said once they are wanted.)
-                Some(Err(own)) if all.is_empty() => return Err(own),
-                _ => break,
-            }
-        }
-        self.ready.try_reserve(all.len()).map_err(|_e| Error::OutOfMemory)?;
-        self.ready.append(&mut all);
-        Ok(())
-    }
-
-    /// Makes the samples of a frame that was read, of which all it is made of is held.
-    fn make(&mut self, number: usize, told: Told, stop: &AtomicBool) -> Result<Whole, Error> {
-        let (known, reel) = (&self.known, &self.reel);
-        let entry = known.frames.get(number).ok_or(MISSING)?;
-        let heads = entry.parts.each_ref().map(|own| known.head(own.as_ref()?));
-        let tools = Tools {
-            number,
-            get: &|own| reel.get(own).map(|own| &own.frame),
-            parameters: &|own| known.parameters.get(own).map(|own| &own.0),
+        then: &impl Fn(Still) -> Result<R, Error>,
+    ) -> Result<R, Error> {
+        let sequence = self.known.sequence(wanted).ok_or(MISSING)?;
+        let entry = self.known.frames.get(wanted).ok_or(MISSING)?;
+        let asked = Wanted {
+            number: wanted,
+            ahead: self.ahead,
             threads: self.threads,
+            rows: Shape::of(sequence).down,
+            max_work: self.limits.max_work,
+            max_pixels: self.limits.max_pixels,
+            worth,
             stop,
         };
-        made(told, &heads, tools, &mut self.spare)
+        let held = (&mut self.reel, &mut self.room, &mut self.work);
+        let then = |own: &Arc<Frame>| {
+            let (_, order) = entry.turn;
+            let is_apart = own.way == Way::Fields || order[0] != order[1];
+            let first = if order[0] <= order[1] { Lines::Upper } else { Lines::Lower };
+            let fields = (is_apart && !sequence.is_whole).then_some(first);
+            let is_whole = own.is_whole.get() == Some(&true) && !entry.doubt;
+            then(Still::of(Arc::clone(own), sequence, (fields, is_whole)))
+        };
+        crew::decode(&self.known, held, asked, (data, each), then, |others, one, own| {
+            parallel::beside(others, one, own);
+        })
     }
 }
 
 /// A frame that was planned for is not there: of no film that is read as it should be.
-const MISSING: Error = Error::Corrupt("a frame that is not there");
-
-/// A frame that is to be read, and what came of it.
-struct Job<'a, M> {
-    number: usize,
-    parts: [Option<Stored<'a, M>>; 2],
-    told: OnceLock<Result<Told, Error>>,
-    /// Memory for it.
-    spare: Mutex<Option<Read>>,
-}
-
-fn take(own: &Mutex<Option<Read>>) -> Read {
-    own.lock().unwrap_or_else(PoisonError::into_inner).take().unwrap_or_default()
-}
+pub(crate) const MISSING: Error = Error::Corrupt("a frame that is not there");
 
 impl Known {
-    /// The work of reading a frame, and of making it then.
-    fn cost<'d>(&self, number: usize, data: &impl Fn(usize) -> &'d [u8]) -> u64 {
-        let count = |own: usize| u64::try_from(own).unwrap_or(u64::MAX);
-        let shape = self.sequence(number).map(Shape::of);
-        let blocks = shape.map_or(0, |own| own.across.saturating_mul(own.down));
-        let parts = self.frames.get(number).map(|own| &own.parts);
-        let parts = parts.into_iter().flatten().flatten();
-        let bytes = parts.fold(0u64, |sum, own| sum.saturating_add(count(data(own.sample).len())));
-        count(blocks).saturating_mul(BLOCK_WORK).saturating_add(bytes.saturating_mul(BYTE_WORK))
-    }
-
     fn head<'a>(&'a self, part: &'a Part) -> Option<Head<'a>> {
         let sequence = self.sequences.get(part.sequence)?;
         Some(Head { sequence, now: part.now, held: &part.held })
     }
 
-    /// Which parameters a slice means by a number, where it is.
-    fn meant(&self, sets: usize, id: u8) -> Option<(usize, &Parameters)> {
-        let at = self.tables.get(sets)?.get(usize::from(id)).copied().flatten()?;
-        let at = usize::from(at);
-        self.parameters.get(at).map(|own| (at, &own.0))
-    }
-
     /// A frame or a field in the sample that it is of.
-    pub(crate) fn stored<'a>(
-        &'a self,
-        part: &'a Part,
-        data: &'a [u8],
-        long: usize,
-    ) -> Option<Stored<'a, impl Meant<'a> + Sync>> {
-        let sets = part.sets;
+    pub(crate) fn stored<'a>(&'a self, part: &'a Part, data: &'a [u8]) -> Option<Stored<'a>> {
         Some(Stored {
             head: self.head(part)?,
             data,
             // (What tells where it begins is before it.)
-            at: part.at.saturating_sub(if long == 0 { 3 } else { long }),
-            long,
-            parameters: move |id| self.meant(sets, id),
+            at: part.at.saturating_sub(if self.long == 0 { 3 } else { self.long }),
+            long: self.long,
+            table: self.tables.get(part.sets)?,
+            parameters: &self.parameters,
         })
-    }
-
-    fn job<'a, 'd: 'a>(
-        &'a self,
-        number: usize,
-        data: &impl Fn(usize) -> &'d [u8],
-        long: usize,
-    ) -> Result<Job<'a, impl Meant<'a> + Sync>, Error> {
-        let entry = self.frames.get(number).ok_or(MISSING)?;
-        let parts = entry.parts.each_ref().map(|part| {
-            let part = part.as_ref()?;
-            self.stored(part, data(part.sample), long)
-        });
-        Ok(Job { number, parts, told: OnceLock::new(), spare: Mutex::default() })
     }
 }
 
 /// How large the part is that is to be seen.
-fn size(own: &Sequence) -> (u32, u32) {
+pub(crate) fn size(own: &Sequence) -> (u32, u32) {
     let [left, right, top, bottom] = own.crop;
     let part =
         |all: u32, a: u32, b: u32| all.saturating_mul(16).saturating_sub(a).saturating_sub(b);
@@ -1098,56 +933,5 @@ pub(crate) fn info(own: &Sequence) -> Info {
         colour: own.colour,
         is_full_range: own.is_full_range,
         chroma_place: own.chroma_place,
-    }
-}
-
-/// The part of a frame that is to be seen.
-fn shown(frame: &Frame, sequence: &Sequence) -> Result<Vec<Layer>, Error> {
-    let mut all = Vec::new();
-    all.try_reserve_exact(3).map_err(|_e| Error::OutOfMemory)?;
-    let own = |own: u32| usize::try_from(own).unwrap_or(0);
-    let (width, height) = size(sequence);
-    let [left, _, top, _] = sequence.crop;
-    for plane in 0..3 {
-        let (wide, high) = frame.shape.block(plane);
-        if wide == 0 {
-            break;
-        }
-        let (over, down) = (split(16, wide).1, split(16, high).1);
-        let part = Area {
-            x: own(left).checked_div(over).unwrap_or(0),
-            y: own(top).checked_div(down).unwrap_or(0),
-            width: own(width).div_ceil(over.max(1)),
-            height: own(height).div_ceil(down.max(1)),
-            across: frame.shape.plane(plane).0,
-        };
-        let samples = match &frame.planes {
-            Planes::Narrow(own) => Samples::Narrow(part.cut(own.get(plane))?),
-            Planes::Wide(own) => Samples::Wide(part.cut(own.get(plane))?),
-        };
-        all.push(Layer { width: part.width, height: part.height, samples });
-    }
-    Ok(all)
-}
-
-struct Area {
-    x: usize,
-    y: usize,
-    width: usize,
-    height: usize,
-    across: usize,
-}
-
-impl Area {
-    fn cut<T: Sample>(&self, own: Option<&Vec<T>>) -> Result<Vec<T>, Error> {
-        let mut all = Vec::new();
-        let count = self.width.saturating_mul(self.height);
-        all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
-        let rows = own.map_or(&[][..], Vec::as_slice).chunks(self.across.max(1));
-        for row in rows.skip(self.y).take(self.height) {
-            let to = self.x.saturating_add(self.width);
-            all.extend_from_slice(row.get(self.x..to).unwrap_or_default());
-        }
-        Ok(all)
     }
 }

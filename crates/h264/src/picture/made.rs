@@ -14,7 +14,7 @@
     reason = "a test: small numbers, a film told in the order of its bits, and a failure is a test failure"
 )]
 
-use super::{Beside, Cut, Head, Told, layout, others, setting};
+use super::{Beside, Cut, Head, layout, others, setting};
 use crate::Error;
 use crate::bits::Bits;
 use crate::cabac::Cabac;
@@ -24,7 +24,7 @@ use crate::grid::{Block, Made, Motion, NOBODY};
 use crate::header::{Kind, Lines, Slice};
 use crate::order::{Buffer, Placed};
 use crate::sets::{Parameters, Sequence};
-use crate::slice::{ORDER, Read, Setting, read};
+use crate::slice::{ORDER, Place, Read, Setting, read};
 use crate::tables::states;
 use std::cell::RefCell;
 
@@ -174,6 +174,15 @@ fn unit(head: u8, data: &[u8]) -> Vec<u8> {
         all.push(*own);
     }
     all
+}
+
+/// What was made of a frame, as far as others need it.
+struct Told {
+    shape: Shape,
+    read: Read,
+    /// The slices of the frame, or of each field.
+    cuts: [Vec<Cut>; 2],
+    is_apart: bool,
 }
 
 struct Maker {
@@ -349,8 +358,7 @@ impl Maker {
             coefficients: Vec::new(),
         };
         let is_apart = self.asked.has_fields && self.lot.once_in(2);
-        let reads = [read, Read::default(), Read::default()];
-        self.told.push(Told { shape, reads, cuts: [vec![], vec![]], is_apart, is_whole: true });
+        self.told.push(Told { shape, read, cuts: [vec![], vec![]], is_apart });
         let mut out = Vec::new();
         if is_apart {
             let is_lower_first = self.lot.once_in(2);
@@ -529,27 +537,27 @@ impl Maker {
             if !lists.iter().all(is_whole) {
                 continue;
             }
-            let lists = lists.map(|own| others(&own, &others_held, |_| true).unwrap());
+            let lists = lists.map(|own| others(&own, &others_held, |_| Some(0)).unwrap());
             let shape = self.told[own_frame].shape;
             let cut = Cut { slice, parameters: said.parameters, lists, at: 0..0 };
             let head = Head { sequence: &self.sequence, now: placed.now, held: &others_held };
             let mut set = setting(&cut, &self.parameters[said.parameters], &head, (&shape, number));
-            let before = self.told[own_frame].reads[0].motion.clone();
+            let before = self.told[own_frame].read.motion.clone();
             if let (Kind::Two, Some(own)) = (slice.kind, cut.lists[1].first()) {
                 let is_own = own.frame == own_frame;
                 let from = &self.told[own.frame];
-                let motion = if is_own { &before } else { &from.reads[0].motion };
+                let motion = if is_own { &before } else { &from.read.motion };
                 set.beside = Some(Beside { motion, is_apart: is_own || from.is_apart });
                 if !slice.is_spatial && !has_all(motion, &cut.lists[0], set.slice.lines) {
                     continue;
                 }
             }
             let count = layout(&shape, &head).count();
-            let read = &self.told[own_frame].reads[0];
+            let read = &self.told[own_frame].read;
             let made = draw(&mut self.lot, &out, &set, read, count);
             let Some((data, read, next)) = made else { continue };
             let told = &mut self.told[own_frame];
-            told.reads[0] = read;
+            told.read = read;
             told.cuts[usize::from(placed.other.is_some())].push(cut);
             let by = if set_is_mixed(&self.sequence, said.lines) { 2 } else { 1 };
             return (slice, data, (next < count).then_some(next / by));
@@ -696,16 +704,18 @@ fn attempt(
         let from = long.div_ceil(8);
         let states = states(set.slice.table.into(), set.slice.quantizer.into());
         let own = Marked { own: Cabac::new(&data[from..], &states), from: from * 8, marks };
-        read(own, set, None, to, &mut |own, read, number| {
+        read(own, (set, None), &mut Place::first(set), usize::MAX, to, &mut |own, read, number| {
             watch(own.taken(), marks.borrow().len(), read, number);
         })
+        .map(|_| ())
     } else {
         let mut bits = Bits::new(data);
         bits.skip(long as u32);
         let own = Marked { own: Plain::new(bits), from: 0, marks };
-        read(own, set, None, to, &mut |own, read, number| {
+        read(own, (set, None), &mut Place::first(set), usize::MAX, to, &mut |own, read, number| {
             watch(own.taken(), marks.borrow().len(), read, number);
         })
+        .map(|_| ())
     }
 }
 

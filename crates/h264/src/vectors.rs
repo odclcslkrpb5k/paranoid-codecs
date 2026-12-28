@@ -90,10 +90,14 @@ impl Around {
     pub(crate) fn new(
         list: usize,
         near: &Near,
-        is_field: bool,
+        (is_mixed, is_field): (bool, bool),
         (all, steps, blocks): (&[Motion], &[Steps], &[Block]),
     ) -> Self {
         let mut own = Self::NONE;
+        if !is_mixed {
+            own.plain(list, near, (all, steps));
+            return own;
+        }
         let turn = |at: usize| Turn::of(is_field, blocks.get(at).is_some_and(|own| own.is_field));
         let step = |at: usize, spot: usize| {
             let own = steps.get(at).and_then(|own| own.get(list)).and_then(|own| own.get(spot));
@@ -130,6 +134,50 @@ impl Around {
             }
         }
         own
+    }
+
+    /// What is next to a macroblock where all are of the same lines.
+    #[inline]
+    fn plain(&mut self, list: usize, near: &Near, (all, steps): (&[Motion], &[Steps])) {
+        let get = |at: Option<usize>| {
+            let own = all.get(at?)?;
+            Some((own.refs.get(list)?, own.vectors.get(list)?))
+        };
+        let steps = |at: Option<usize>| steps.get(at?)?.get(list);
+        // (Of an unused list the vectors are 0: see [`Motion::NONE`].)
+        if let Some((refs, vectors)) = get(near.above) {
+            for (to, from) in self.refs.iter_mut().skip(1).zip([refs[2], refs[2], refs[3], refs[3]])
+            {
+                *to = from;
+            }
+            let [.., a, b, c, d] = vectors;
+            for (to, from) in self.vectors.iter_mut().skip(1).zip([*a, *b, *c, *d]) {
+                *to = from;
+            }
+            if let Some([.., a, b, c, d]) = steps(near.above) {
+                for (to, from) in self.steps.iter_mut().skip(1).zip([*a, *b, *c, *d]) {
+                    *to = from;
+                }
+            }
+        }
+        if let Some((refs, vectors)) = get(near.right) {
+            (self.refs[5], self.vectors[5]) = (refs[2], vectors[12]);
+        }
+        if let Some((refs, vectors)) = get(near.left) {
+            let [a, b, c, d] = [vectors[3], vectors[7], vectors[11], vectors[15]];
+            (self.refs[6], self.refs[12]) = (refs[1], refs[1]);
+            (self.refs[18], self.refs[24]) = (refs[3], refs[3]);
+            (self.vectors[6], self.vectors[12]) = (a, b);
+            (self.vectors[18], self.vectors[24]) = (c, d);
+            self.slant = [self.slant[0], (refs[1], a), (refs[1], b), (refs[3], c)];
+            if let Some(own) = steps(near.left) {
+                (self.steps[6], self.steps[12]) = (own[3], own[7]);
+                (self.steps[18], self.steps[24]) = (own[11], own[15]);
+            }
+        }
+        if let Some((refs, vectors)) = get(near.slant[0].map(|own| own.0)) {
+            self.slant[0] = (refs[3], vectors[15]);
+        }
     }
 
     #[inline]

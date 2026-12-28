@@ -12,6 +12,7 @@ use crate::slice::Slice;
 use crate::vectors::{Around, Made, Motion, Parts, is_edge};
 use crate::works::{One, Rest, Work, Works};
 use crate::{Error, at, size};
+use paranoid_reel::crew::Went;
 use std::num::NonZeroU32;
 
 /// How colours are predicted: these, or as light is (`intra_chroma_pred_mode`, Table 8-2).
@@ -59,17 +60,6 @@ struct Steps {
     is_there: bool,
     is_colour_there: bool,
     some_colour: (i8, i8),
-}
-
-/// How it went with squares that were to be read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Went {
-    /// There is nothing more.
-    Ended,
-    /// There is more.
-    On,
-    /// There is more, once the picture that vectors are taken from is read as far as this row of the largest squares.
-    Waits(u32),
 }
 
 pub(crate) struct Tree<'a> {

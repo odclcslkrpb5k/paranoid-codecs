@@ -2,13 +2,40 @@
 
 use crate::Error;
 
+/// Where two zeros are with such a byte after them.
+fn find(data: &[u8], is_it: impl Fn(u8) -> bool) -> Option<usize> {
+    let mut from = 0usize;
+    loop {
+        // (Nearly all of it has no zeros, or few: so they are looked for in many bytes at once.)
+        let rest = data.get(from..)?;
+        let far = rest
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .position(|own| own.iter().fold(u8::MAX, |least, own| least.min(*own)) == 0);
+        let far = far.unwrap_or(rest.as_chunks::<32>().0.len()).saturating_mul(32);
+        from = from.saturating_add(far);
+        // Those that begin in these 32, or in what is left.
+        let near = data.get(from..)?;
+        let near = near.get(..34).unwrap_or(near);
+        let is = |own: &[u8]| matches!(own, [0, 0, own] if is_it(*own));
+        if let Some(at) = near.windows(3).position(is) {
+            return Some(from.saturating_add(at));
+        }
+        if near.len() < 34 {
+            return None;
+        }
+        from = from.saturating_add(32);
+    }
+}
+
 /// What a unit holds, without the bytes that keep it from looking like the start of another (§7.4.1): 3 after two zeros.
 pub(crate) fn plain(unit: &[u8], out: &mut Vec<u8>) -> Result<(), Error> {
     out.clear();
     out.try_reserve(unit.len()).map_err(|_e| Error::OutOfMemory)?;
     let mut rest = unit;
     // (Nearly all of it is copied in large pieces.)
-    while let Some(at) = rest.windows(3).position(|own| own == [0, 0, 3]) {
+    while let Some(at) = find(rest, |own| own == 3) {
         let (own, after) = rest.split_at_checked(at.saturating_add(3)).unwrap_or((rest, &[]));
         out.extend_from_slice(own.split_last().map_or(own, |own| own.1));
         rest = after;
@@ -47,9 +74,9 @@ impl<'a> Iterator for Units<'a> {
             self.at = at.saturating_add(size);
             return Some(Unit { at, data });
         }
-        let from = rest.windows(3).position(|own| own == [0, 0, 1])?.saturating_add(3);
+        let from = find(rest, |own| own == 1)?.saturating_add(3);
         let rest = rest.get(from..)?;
-        let end = rest.windows(3).position(|own| own[..] <= [0, 0, 1][..]).unwrap_or(rest.len());
+        let end = find(rest, |own| own <= 1).unwrap_or(rest.len());
         let at = self.at.saturating_add(from);
         self.at = at.saturating_add(end);
         Some(Unit { at, data: rest.get(..end)? })
@@ -74,6 +101,16 @@ impl<'a> Bits<'a> {
             last.saturating_add(1).saturating_mul(8).saturating_sub(past)
         });
         Self { data, at: 0, end }
+    }
+
+    /// The same after so many bits, of which it is known where they end: see [`Self::kept`].
+    pub(crate) fn again(data: &'a [u8], (at, end): (usize, usize)) -> Self {
+        Self { data, at, end }
+    }
+
+    /// How far it is, to go on from there.
+    pub(crate) fn kept(&self) -> (usize, usize) {
+        (self.at, self.end)
     }
 
     /// The next 32 bits.
@@ -185,5 +222,25 @@ impl<'a> Bits<'a> {
     /// Goes on at the next whole byte.
     pub(crate) fn align(&mut self) {
         self.at = self.at.saturating_add(7) & !7;
+    }
+}
+
+#[test]
+fn what_is_found_is_what_looking_at_each_finds() {
+    // (Zeros at all places, alone, in twos and in threes, with the end near and far.)
+    for size in [0, 1, 2, 3, 31, 32, 33, 34, 35, 64, 65, 66, 67, 100] {
+        for at in 0..size {
+            for zeros in 1..4 {
+                for end in [0, 1, 3, 9] {
+                    let mut data = vec![7u8; size];
+                    data.iter_mut().skip(at).take(zeros).for_each(|own| *own = 0);
+                    if let Some(own) = data.get_mut(at.saturating_add(zeros)) {
+                        *own = end;
+                    }
+                    let plainly = data.windows(3).position(|own| own[..2] == [0, 0] && own[2] <= 1);
+                    assert_eq!(find(&data, |own| own <= 1), plainly, "{data:?}");
+                }
+            }
+        }
     }
 }

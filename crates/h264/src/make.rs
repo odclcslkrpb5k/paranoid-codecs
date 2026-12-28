@@ -1,12 +1,13 @@
 //! Makes the samples of a picture from what was read of it (§8.3, §8.4, §8.5).
 
-use crate::between::{Blend, Part, SIDE, View, both, mean, weighed};
+use crate::between::{Blend, Part, Room, SIDE, View, both};
 use crate::direct::{share, when};
-use crate::frame::{Sample, Shape, Three, each, short};
+use crate::frame::{Sample, Shape, Sheets, Three, each, short};
 use crate::grid::{Block, Made, Motion, Near};
 use crate::header::{Kind, Lines};
 use crate::inside::{Edge, There, slope, smooth, square};
-use crate::rows::{Strip, Whole};
+use crate::picture::{By, setting};
+use crate::rows::{Plane, Strip, Whole};
 use crate::slice::{ORDER, Read, Setting};
 use crate::split;
 use crate::transform::{
@@ -28,11 +29,34 @@ pub(crate) fn colour_quantizer(light: i8, offset: i8, more: i32) -> i32 {
 }
 
 /// A slice, and what its macroblocks are made of.
-pub(crate) struct Source<'a, T> {
-    pub(crate) set: &'a Setting<'a>,
-    pub(crate) scales: &'a Scales,
-    /// The planes of the pictures in its lists, in their order.
-    pub(crate) planes: [Vec<Option<&'a Three<T>>>; 2],
+struct Source<'a, T> {
+    set: Setting<'a>,
+    scales: &'a Scales,
+    by: &'a By<'a>,
+    is_second: bool,
+    /// The first picture there is of those it chooses from, for what is not there.
+    spare: Option<Taking<'a, T>>,
+}
+
+/// The samples of another picture, and which field of it is there, if only one is.
+type Taking<'a, T> = (&'a Sheets<T>, Option<Lines>);
+
+impl<'a, T: Sample> Source<'a, T> {
+    fn new(whole: &Whole<'a>, number: u32) -> Option<Self> {
+        let (one, scales) = whole.made.slice(number)?;
+        let (parameters, _) = whole.parameters.get(one.cut.parameters)?;
+        let set = setting(&one.cut, parameters, &whole.head, (&whole.shape, number));
+        let (by, is_second) = (whole.by, whole.is_second);
+        let mut lists = set.lists.iter().flat_map(|own| own.iter());
+        let spare = lists.find_map(|own| by.sheets(own, is_second));
+        Some(Self { set, scales, by, is_second, spare })
+    }
+}
+
+/// What is missing is as it was in the first picture that this one is made of, if there is one.
+fn spare<'a, T: Sample>(whole: &Whole<'a>) -> Option<Taking<'a, T>> {
+    let mut all = whole.made.all.iter().flat_map(|own| own.cut.lists.iter().flatten());
+    all.find_map(|own| whole.by.sheets(own, whole.is_second))
 }
 
 /// Where a macroblock is in a plane: its first sample, and from one line to the next.
@@ -44,8 +68,10 @@ pub(crate) struct Spot {
 
 struct Maker<'a, 'b, T> {
     planes: &'a mut Three<T>,
+    room: &'a mut Room<T>,
     shape: Shape,
     read: &'a Read,
+    motion: &'a [Motion],
     source: &'a Source<'b, T>,
     /// The macroblock at hand, and what comes next of its coefficients.
     at: usize,
@@ -59,16 +85,17 @@ struct Maker<'a, 'b, T> {
 
 /// Makes macroblocks of a row: those in some columns.
 pub(crate) fn make_row<T: Blend>(
-    whole: &Whole<'_, T>,
+    whole: &Whole<'_>,
+    Plane { read, motion }: Plane<'_>,
     strip: &mut Strip<T>,
     row: usize,
     columns: Range<usize>,
 ) {
-    let Whole { shape, layout, read, sources, first, .. } = *whole;
-    let Strip { planes, above } = strip;
+    let Whole { shape, layout, .. } = *whole;
+    let Strip { planes, above, room, .. } = strip;
+    let mut last: Option<(u32, Option<Source<'_, T>>)> = None;
     for at in layout.places(row, columns) {
         let Some(block) = read.blocks.get(at) else { continue };
-        let which = block.slice.checked_sub(first).and_then(|own| usize::try_from(own).ok());
         let is_lower = split(at, layout.across).1 & 1 == 1;
         let lines = match (block.is_field, is_lower) {
             (false, _) => layout.lines,
@@ -77,14 +104,20 @@ pub(crate) fn make_row<T: Blend>(
         };
         let is_field = layout.is_mixed && block.is_field;
         let inner = Inner { above: *above, is_lower: layout.is_mixed && is_lower, is_field };
-        let Some(source) = which.and_then(|at| sources.get(at)) else {
+        // (Most are of the same slice as the one before.)
+        if last.as_ref().is_none_or(|own| own.0 != block.slice) {
+            last = Some((block.slice, Source::new(whole, block.slice)));
+        }
+        let Some((_, Some(source))) = &last else {
             fill(planes, whole, at, inner);
             continue;
         };
         let near = layout.near(at, block.is_field, &read.blocks, block.slice);
         let from = usize::try_from(block.from).unwrap_or(usize::MAX);
         let rest = read.coefficients.get(from..).unwrap_or_default();
-        Maker { planes, shape, read, source, at, inner, lines, near, rest, slowest: [0; 4] }
+        let slowest = [0; 4];
+        let room = &mut *room;
+        Maker { planes, room, shape, read, motion, source, at, inner, lines, near, rest, slowest }
             .one(block);
     }
 }
@@ -106,13 +139,13 @@ fn sums_stay_within_a_sample() {
 }
 
 /// What is missing in a picture is as it was in another, or grey.
-fn fill<T: Sample>(planes: &mut Three<T>, whole: &Whole<'_, T>, at: usize, inner: Inner) {
+fn fill<T: Sample>(planes: &mut Three<T>, whole: &Whole<'_>, at: usize, inner: Inner) {
     let shape = whole.shape;
     let across = shape.across.max(1);
     let (column, row) = split(at, across);
-    for (plane, own) in planes.iter_mut().enumerate() {
+    let spare = spare::<T>(whole);
+    for (plane, own) in (0..3usize).zip(planes.iter_mut()) {
         let (wide, high) = shape.block(plane);
-        let line = wide.wrapping_mul(across).max(1);
         let x = column.wrapping_mul(wide);
         let Spot { first, step } = inner.spot(&shape, plane, column);
         let (y, by) = if inner.is_field || whole.layout.lines != Lines::All {
@@ -121,12 +154,12 @@ fn fill<T: Sample>(planes: &mut Three<T>, whole: &Whole<'_, T>, at: usize, inner
             (row.wrapping_mul(high), 1)
         };
         let grey = whole.shape.most(plane).wrapping_shr(1).wrapping_add(1);
-        let spare = whole.spare.and_then(|own| own.get(plane));
+        let spare = spare.map(|own| View::new(own, (&shape, plane), Lines::All));
         let Some(own) = own.get_mut(first..) else { continue };
-        for (to, by_line) in own.chunks_mut(step.max(1)).take(high).zip(0usize..) {
+        for (by_line, to) in (0..high).zip(own.chunks_mut(step.max(1))) {
             let Some(to) = to.get_mut(..wide) else { continue };
-            let from = y.wrapping_add(by_line.wrapping_mul(by)).wrapping_mul(line).wrapping_add(x);
-            let from = spare.and_then(|own| own.get(from..)).and_then(|own| own.get(..wide));
+            let from = spare.map(|own| own.line(y.wrapping_add(by_line.wrapping_mul(by))));
+            let from = from.and_then(|own| own.get(x..)).and_then(|own| own.get(..wide));
             match from {
                 Some(from) => to.copy_from_slice(from),
                 None => to.fill(T::narrow(short(grey))),
@@ -161,7 +194,7 @@ impl Inner {
     }
 }
 
-impl<'a, T: Blend> Maker<'a, '_, T> {
+impl<'a, 'b, T: Blend> Maker<'a, 'b, T> {
     fn one(&mut self, block: &Block) {
         let planes: usize = if self.shape.colours == 3 { 3 } else { 1 };
         let own = usize::from(self.source.set.slice.plane);
@@ -341,7 +374,7 @@ impl<'a, T: Blend> Maker<'a, '_, T> {
 
     /// The quantizer of a plane, with what more bits a sample add; `None` where there is no transform.
     fn quantizer(&self, block: &Block, plane: usize) -> Option<u32> {
-        let set = self.source.set;
+        let set = &self.source.set;
         let [light, colour] = set.sequence.depths;
         let more = |own: u8| i32::from(own).wrapping_sub(8).wrapping_mul(6);
         let first = i32::from(block.quantizer).wrapping_add(more(light));
@@ -363,10 +396,13 @@ impl<'a, T: Blend> Maker<'a, '_, T> {
 
     /// Brightness, or a colour that is stored like it: `kind` says which weights it has, `plane` where it goes.
     fn light(&mut self, block: &Block, kind: usize, plane: usize) {
+        let counts = block.counts.get(kind).copied().unwrap_or([0; 16]);
+        if !block.is_own() && counts == [0; 16] {
+            return;
+        }
         let target = (plane, self.spot(plane));
         let most = self.shape.most(plane);
         let quantizer = self.quantizer(block, kind);
-        let counts = block.counts.get(kind).copied().unwrap_or([0; 16]);
         let scales = self.source.scales;
         // (Those stored apart have weights of their own too.)
         let weights = if self.shape.is_apart { plane } else { kind };
@@ -516,6 +552,10 @@ impl<'a, T: Blend> Maker<'a, '_, T> {
     fn colours(&mut self, block: &Block) {
         if block.is_own() {
             self.colours_inside(block);
+        }
+        let [_, counts @ ..] = &block.counts;
+        if block.slowest & 6 == 0 && *counts == [[0; 16]; 2] {
+            return;
         }
         let count = if self.shape.colours == 2 { 8usize } else { 4 };
         let mut first = [[0i32; 8]; 2];
@@ -758,7 +798,7 @@ impl<'a, T: Blend> Maker<'a, '_, T> {
 
     /// Makes the macroblock of other pictures.
     fn others(&mut self, own: usize) {
-        let Some(motion) = self.read.motion.get(self.at) else { return };
+        let Some(motion) = self.motion.get(self.at) else { return };
         let same = |of: &[usize]| {
             let first = of.first().copied().unwrap_or(0);
             motion.vectors.iter().all(|own| of.iter().all(|at| own.get(*at) == own.get(first)))
@@ -797,6 +837,9 @@ impl<'a, T: Blend> Maker<'a, '_, T> {
             which.filter(|own| *own >= 0).zip(vector)
         };
         let lists = [get(0), get(1)];
+        let sheets = [0usize, 1].map(|list| {
+            lists.get(list).copied().flatten().and_then(|own| self.sheets(list, own.0))
+        });
         let across = self.shape.across.max(1);
         let (column, row) = split(self.at, across);
         let row = if self.lines == Lines::All { row } else { row.wrapping_shr(1) };
@@ -816,18 +859,18 @@ impl<'a, T: Blend> Maker<'a, '_, T> {
             let size =
                 (wide.wrapping_mul(by_x).wrapping_shr(1), high.wrapping_mul(by_y).wrapping_shr(1));
             let most = self.shape.most(to);
-            let mut parts = [[[0; SIDE]; SIDE]; 2];
             let mut has = [false; 2];
-            for ((list, part), has) in (0usize..).zip(&mut parts).zip(&mut has) {
-                let Some((which, [over, down])) = lists.get(list).copied().flatten() else {
+            for (list, has) in (0usize..).zip(&mut has) {
+                let Some((_, [over, down])) = lists.get(list).copied().flatten() else {
                     continue;
                 };
-                let Some((view, lines)) = self.view(list, which, to) else { continue };
+                let Some((own, lines)) = sheets.get(list).copied().flatten() else { continue };
+                let view = View::new(own, (&self.shape, to), lines);
                 *has = true;
                 let x = left.wrapping_mul(4).wrapping_add(over.into());
                 let mut y = top.wrapping_mul(4).wrapping_add(down.into());
                 if is_light {
-                    T::light(&view, (x, y), size, most, part);
+                    T::light(&view, (x, y), size, most, (&mut *self.room, list));
                     continue;
                 }
                 if by_y == 1 {
@@ -841,33 +884,31 @@ impl<'a, T: Blend> Maker<'a, '_, T> {
                     // (Four of brightness are as many of colour down: in eighths it is twice as much.)
                     y = y.wrapping_mul(2);
                 }
-                T::colour(&view, (x, y), size, part);
+                T::colour(&view, (x, y), size, (&mut *self.room, list));
             }
             // (There is always something: what was left there of another row would be told apart by who made that one.)
-            let grey = [[short(most.wrapping_shr(1).wrapping_add(1)); SIDE]; SIDE];
-            let part = self.weigh(&mut parts, (has, lists), plane, (size.1, most)).unwrap_or(&grey);
+            let which = self.weigh((has, lists), plane, (size.1, most)).unwrap_or_else(|| {
+                let grey = T::narrow(short(most.wrapping_shr(1).wrapping_add(1)));
+                self.room.parts[0] = [[grey; SIDE]; SIDE];
+                0
+            });
             let spot = self.spot(to);
             let place = (
                 x.wrapping_mul(block_wide).wrapping_div(4),
                 y.wrapping_mul(block_high).wrapping_div(4),
             );
-            self.lay((to, spot), place, size, part);
+            self.lay((to, spot), place, size, which);
         }
     }
 
-    /// A plane of another picture, or of the field of it that is meant, and which one that is. If it is not there, any other will do: the
-    /// picture is said not to be whole.
-    fn view(&self, list: usize, which: i8, plane: usize) -> Option<(View<'_, T>, Lines)> {
-        let all = &self.source.planes;
+    /// Another picture, or the field of it that is meant, and which one that is. If it is not there, any other will do: the picture is
+    /// said not to be whole.
+    fn sheets(&self, list: usize, which: i8) -> Option<(Taking<'b, T>, Lines)> {
         let other = self.source.set.other(list, which, self.lines);
         let lines = other.map_or(self.lines, |own| own.lines);
-        let at = usize::try_from(which).ok()?;
-        let is_mixed = self.source.set.slice.lines != self.lines;
-        let at = if is_mixed { at.wrapping_shr(1) } else { at };
-        let planes = all.get(list).and_then(|own| own.get(at)).copied().flatten();
-        let planes = planes.or_else(|| all.iter().flatten().flatten().next().copied())?;
-        let view = View::new(planes.get(plane)?, self.shape.plane(plane), lines);
-        Some((view, lines))
+        let Source { by, is_second, spare, .. } = *self.source;
+        let own = other.and_then(|own| by.sheets(&own, is_second)).or(spare)?;
+        Some((own, lines))
     }
 
     fn lay(
@@ -875,32 +916,30 @@ impl<'a, T: Blend> Maker<'a, '_, T> {
         (plane, spot): (usize, Spot),
         (x, y): (usize, usize),
         (wide, high): (usize, usize),
-        part: &Part,
+        which: usize,
     ) {
         let first = spot.first.wrapping_add(y.wrapping_mul(spot.step)).wrapping_add(x);
         let Some(all) = self.planes.get_mut(plane).and_then(|own| own.get_mut(first..)) else {
             return;
         };
-        let mut lines = [[T::default(); SIDE]; SIDE];
-        narrow(part.get(..high).unwrap_or(part), &mut lines);
-        let rows = all.chunks_mut(spot.step.max(1)).zip(&lines).take(high);
+        let Some(part) = self.room.parts.get(which) else { return };
+        let part = part.get(..high).unwrap_or(part);
         match wide {
-            16 => lay::<T, 16>(rows),
-            8 => lay::<T, 8>(rows),
-            4 => lay::<T, 4>(rows),
-            _ => lay::<T, 2>(rows),
+            16 => lay::<T, 16>(all, spot.step, part),
+            8 => lay::<T, 8>(all, spot.step, part),
+            4 => lay::<T, 4>(all, spot.step, part),
+            _ => lay::<T, 2>(all, spot.step, part),
         }
     }
 
-    /// Weighs what was taken from one picture, or from two (§8.4.2.3).
-    fn weigh<'c>(
-        &self,
-        [one, other]: &'c mut [Part; 2],
+    /// Weighs what was taken from one picture, or from two (§8.4.2.3): in which part it is then, if there is any.
+    fn weigh(
+        &mut self,
         (has, lists): ([bool; 2], [Option<Taken>; 2]),
         plane: usize,
         (high, most): (usize, i32),
-    ) -> Option<&'c Part> {
-        let set = self.source.set;
+    ) -> Option<usize> {
+        let set = &self.source.set;
         let is_mixed = set.slice.lines != self.lines;
         let which = lists.map(|own| own.map_or(0, |own| own.0));
         // What is told is for 8 bits a sample.
@@ -923,23 +962,26 @@ impl<'a, T: Blend> Maker<'a, '_, T> {
             [true, true] => {
                 if let Some(((first, second), bits)) = told(0).zip(told(1)).zip(bits) {
                     let add = first.1.wrapping_add(second.1).wrapping_add(1).wrapping_shr(1);
+                    let (one, other) = two(&mut self.room.parts);
                     both((one, other), high, bits, ([first.0, second.0], add), most);
-                } else if set.parameters.weighting == 2 {
-                    let by = self.by_time(which);
-                    if by == [32; 2] {
-                        mean(one, other, high);
-                    } else {
-                        both((one, other), high, 5, (by, 0), most);
-                    }
-                } else {
-                    mean(one, other, high);
+                    return Some(0);
                 }
-                Some(one)
+                let by = if set.parameters.weighting == 2 { self.by_time(which) } else { [32; 2] };
+                let (one, other) = two(&mut self.room.parts);
+                if by == [32; 2] {
+                    T::mean(one, other, high);
+                } else {
+                    both((one, other), high, 5, (by, 0), most);
+                }
+                Some(0)
             }
             [is_first, _] => {
-                let own = if is_first { one } else { other };
-                if let Some((by, bits)) = told(usize::from(!is_first)).zip(bits) {
-                    weighed(own, high, bits, by, most);
+                let own = usize::from(!is_first);
+                let by = told(own).zip(bits);
+                // (Most are to stay as they are.)
+                let by = by.filter(|(by, bits)| *by != (1i32.wrapping_shl(*bits), 0));
+                if let (Some((by, bits)), Some(part)) = (by, self.room.parts.get_mut(own)) {
+                    T::weighed(part, high, bits, by, most);
                 }
                 Some(own)
             }
@@ -948,7 +990,7 @@ impl<'a, T: Blend> Maker<'a, '_, T> {
 
     /// The nearer one in time weighs more (§8.4.2.3.1, 8-280 and those after it).
     fn by_time(&self, which: [i8; 2]) -> [i32; 2] {
-        let set = self.source.set;
+        let set = &self.source.set;
         let [first, second] = [0usize, 1]
             .map(|list| which.get(list).and_then(|which| set.other(list, *which, self.lines)));
         let even = [32, 32];
@@ -976,15 +1018,23 @@ fn narrow<T: Sample, const N: usize>(from: &[[u16; N]], to: &mut [[T; N]]) {
     }
 }
 
+/// Both parts at once.
+fn two<T>([one, other]: &mut [Part<T>; 2]) -> (&mut Part<T>, &Part<T>) {
+    (one, other)
+}
+
 /// From which picture of a list a part is taken, and how far from its place.
 type Taken = (i8, [i16; 2]);
 
 /// Puts a part in its place, row by row.
-fn lay<'a, T: Sample, const W: usize>(rows: impl Iterator<Item = (&'a mut [T], &'a [T; SIDE])>) {
-    for (to, from) in rows {
-        if let (Some(to), Some(from)) = (to.first_chunk_mut::<W>(), from.first_chunk::<W>()) {
+fn lay<T: Sample, const W: usize>(to: &mut [T], step: usize, part: &[[T; SIDE]]) {
+    let mut at = 0usize;
+    for from in part {
+        let to = to.get_mut(at..).and_then(|own| own.first_chunk_mut::<W>());
+        if let (Some(to), Some(from)) = (to, from.first_chunk::<W>()) {
             *to = *from;
         }
+        at = at.saturating_add(step);
     }
 }
 

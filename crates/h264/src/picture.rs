@@ -1,25 +1,25 @@
-//! Makes frames from their slices, in two steps. First all is read but samples ([`told`]): for that no other frame has to be made, only the
-//! motion of some has to be read, so that many can be read at once. Then samples are made ([`made`]), of those of other frames.
+//! Frames from their slices, in two steps. First all is read but samples ([`Reading`]): of other frames that needs no more than the motion of
+//! some. Then samples are made ([`Told`]), of those of other frames, a row at a time.
 
-use crate::Error;
-use crate::between::Blend;
 use crate::bits::{Bits, Units, plain};
-use crate::cabac::Cabac;
-use crate::codes::Plain;
+use crate::cabac::{self, Cabac};
+use crate::codes::{self, Codes, Plain};
 use crate::direct::Beside;
-use crate::edges::{Smooth, Way};
-use crate::frame::{Frame, Planes, Sample, Shape, Three};
+use crate::edges;
+use crate::frame::{Frame, Motions, Sample, Shape, Sheets, Way};
 use crate::grid::{Block, Layout, Motion};
 use crate::groups::groups;
 use crate::header::{FIRST_SLICE, Kind, Lines, PART, SLICE, Slice};
-use crate::make::Source;
 use crate::order::{Choice, Held, List, Now};
-use crate::rows::{self, is_all};
+use crate::rows::{self, Borders, Makers, Whole};
+use crate::run::{MISSING, Table};
 use crate::sets::{Parameters, Sequence};
-use crate::slice::{Other, Read, Setting, read};
+use crate::slice::{ITSELF, Other, Place, Read, Setting, read};
 use crate::tables::states;
 use crate::transform::Scales;
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::{Error, split};
+use paranoid_reel::crew::Went;
+use std::sync::{Arc, PoisonError};
 
 #[cfg(test)]
 pub(crate) mod made;
@@ -33,18 +33,74 @@ pub(crate) struct Head<'a> {
 }
 
 /// And its data.
-pub(crate) struct Stored<'a, M> {
+#[derive(Clone, Copy)]
+pub(crate) struct Stored<'a> {
     pub(crate) head: Head<'a>,
     pub(crate) data: &'a [u8],
     /// Where its first slice begins, and how units are told apart.
     pub(crate) at: usize,
     pub(crate) long: usize,
-    /// Parameters by the number that slices have for them: which of all there are, and what they say.
-    pub(crate) parameters: M,
+    /// Which parameters slices mean by a number, and all there are.
+    pub(crate) table: &'a Table<256>,
+    pub(crate) parameters: &'a [(Parameters, usize)],
 }
 
-pub(crate) trait Meant<'a>: Fn(u8) -> Option<(usize, &'a Parameters)> {}
-impl<'a, M: Fn(u8) -> Option<(usize, &'a Parameters)>> Meant<'a> for M {}
+impl<'a> Stored<'a> {
+    /// The parameters that a slice says it has: which of all, and what they are.
+    fn meant(&self, id: u8) -> Option<(usize, &'a Parameters)> {
+        let at = self.table.get(usize::from(id)).copied().flatten()?.into();
+        Some((at, self.parameter(at)?))
+    }
+
+    fn parameter(&self, at: usize) -> Option<&'a Parameters> {
+        self.parameters.get(at).map(|own| &own.0)
+    }
+}
+
+/// What a frame is read by, and made by.
+pub(crate) struct By<'a> {
+    /// Itself, or its fields in their order.
+    pub(crate) parts: [Option<Stored<'a>>; 2],
+    pub(crate) number: usize,
+    pub(crate) frame: &'a Frame,
+    /// Those that it is made of.
+    pub(crate) uses: &'a [(usize, Arc<Frame>)],
+}
+
+impl<'a> By<'a> {
+    /// Which of those a frame is: see [`Other::place`]. (Of any other it is not said whether it is there: what comes of a damaged picture would
+    /// hang on which ones happen to be held.)
+    fn place(&self, frame: usize) -> Option<u8> {
+        if frame == self.number {
+            return Some(ITSELF);
+        }
+        let shape = self.frame.shape;
+        let mut uses = self.uses.iter();
+        let place = uses.position(|own| own.0 == frame && own.1.shape == shape)?;
+        u8::try_from(place).ok().filter(|own| *own != ITSELF)
+    }
+
+    /// The lines of the first field, if fields are pictures of their own.
+    pub(crate) fn first(&self) -> Lines {
+        self.parts[0].as_ref().map_or(Lines::All, |own| own.head.now.lines)
+    }
+
+    /// The samples of a frame that is chosen from; and which field of it is there, if only one is: of the frame itself, for its second field. (Its first
+    /// can't be made of itself, whatever it says.)
+    #[inline]
+    pub(crate) fn sheets<T: Sample>(
+        &self,
+        own: &Other,
+        is_second: bool,
+    ) -> Option<(&'a Sheets<T>, Option<Lines>)> {
+        if own.place == ITSELF {
+            let own = T::sheets(&self.frame.planes).filter(|_| is_second)?;
+            return Some((own, Some(self.first())));
+        }
+        let (_, frame) = self.uses.get(usize::from(own.place))?;
+        Some((T::sheets(&frame.planes)?, None))
+    }
+}
 
 /// A slice, without what is in it.
 #[derive(Debug)]
@@ -53,66 +109,15 @@ pub(crate) struct Cut {
     /// Which parameters it has.
     pub(crate) parameters: usize,
     /// The pictures it chooses from.
-    lists: [Vec<Other>; 2],
+    pub(crate) lists: [Vec<Other>; 2],
     /// Where its unit lies in the sample.
     pub(crate) at: std::ops::Range<usize>,
-}
-
-/// What was read of a frame: all but its samples.
-#[derive(Debug)]
-pub(crate) struct Told {
-    pub(crate) shape: Shape,
-    /// One, or for planes that are stored apart one each.
-    reads: [Read; 3],
-    /// The slices of the frame, or of each field.
-    cuts: [Vec<Cut>; 2],
-    /// Its two fields are pictures of their own.
-    is_apart: bool,
-    /// All of it was there and valid.
-    is_whole: bool,
-}
-
-impl Told {
-    pub(crate) fn past(&self) -> Past<'_> {
-        Past { motion: self.reads.each_ref().map(|own| &own.motion[..]), is_apart: self.is_apart }
-    }
-}
-
-/// What is needed of another frame to read one.
-#[derive(Clone, Copy)]
-pub(crate) struct Past<'a> {
-    pub(crate) motion: [&'a [Motion]; 3],
-    pub(crate) is_apart: bool,
-}
-
-/// What came of a frame.
-#[derive(Debug)]
-pub(crate) struct Whole {
-    pub(crate) frame: Frame,
-    /// All of it was there and valid.
-    pub(crate) is_whole: bool,
-}
-
-/// How frames are had that others are made of.
-#[derive(Clone, Copy)]
-pub(crate) struct Others<'a, 'b> {
-    /// The number of the frame that is read.
-    pub(crate) number: usize,
-    /// The shape of one that it is made of by its headers: it is there, or will be by then. (Of any other it is not said whether it is
-    /// there: what comes of a damaged picture would hang on which ones happen to be held.)
-    pub(crate) shape: &'b dyn Fn(usize) -> Option<Shape>,
-    /// Its motion, once it is read: this may have to wait for it.
-    pub(crate) past: &'b dyn Fn(usize) -> Option<Past<'a>>,
-    pub(crate) stop: &'b AtomicBool,
 }
 
 pub(crate) type Cuts = Vec<(Cut, Vec<u8>)>;
 
 /// The slices of a picture, with their data: up to one that is of another.
-pub(crate) fn cuts<'a, M: Meant<'a>>(
-    of: &Stored<'a, M>,
-    most: usize,
-) -> Result<(Cuts, bool), Error> {
+pub(crate) fn cuts(of: &Stored<'_>, most: usize) -> Result<(Cuts, bool), Error> {
     let mut all: Cuts = Vec::new();
     let mut is_sound = true;
     for unit in (Units { data: of.data, at: of.at, long: of.long }) {
@@ -125,7 +130,7 @@ pub(crate) fn cuts<'a, M: Meant<'a>>(
         let at = unit.at..unit.at.saturating_add(unit.data.len());
         let mut data = Vec::new();
         plain(body, &mut data)?;
-        let parameters = Slice::whose(&data).ok().and_then(&of.parameters);
+        let parameters = Slice::whose(&data).ok().and_then(|own| of.meant(own));
         let Some((which, parameters)) = parameters else {
             is_sound = false;
             continue;
@@ -149,19 +154,20 @@ pub(crate) fn cuts<'a, M: Meant<'a>>(
     Ok((all, is_sound))
 }
 
-/// Those that a slice chooses from. One that is not there is replaced by another that is.
+/// Those that a slice chooses from; `place` says of each where it is. One that is not there is replaced by another that is.
 pub(crate) fn others(
     list: &List,
     held: &[Held],
-    is_there: impl Fn(usize) -> bool,
+    place: impl Fn(usize) -> Option<u8>,
 ) -> Result<Vec<Other>, Error> {
     let mut all = Vec::new();
     all.try_reserve_exact(list.iter().count()).map_err(|_e| Error::OutOfMemory)?;
     let find = |own: Choice| {
-        let frame = own.frame.filter(|own| is_there(*own))?;
+        let frame = own.frame?;
+        let place = place(frame)?;
         let order = held.iter().find(|own| own.frame == Some(frame)).map(|own| own.order);
         let order = order.unwrap_or_default();
-        Some(Other { frame, lines: own.lines, is_long: own.is_long, order })
+        Some(Other { frame, lines: own.lines, is_long: own.is_long, order, place })
     };
     let spare = list.iter().flatten().find_map(find);
     for own in list.iter() {
@@ -171,50 +177,14 @@ pub(crate) fn others(
     Ok(all)
 }
 
-/// Kinds of planes by their samples.
-trait Kept: Smooth + Blend {
-    fn of(planes: &Planes) -> Option<&Three<Self>>;
-    fn of_mut(planes: &mut Planes) -> Option<&mut Three<Self>>;
-}
-
-impl Kept for u8 {
-    fn of(planes: &Planes) -> Option<&Three<Self>> {
-        match planes {
-            Planes::Narrow(own) => Some(own),
-            Planes::Wide(_) => None,
-        }
-    }
-    fn of_mut(planes: &mut Planes) -> Option<&mut Three<Self>> {
-        match planes {
-            Planes::Narrow(own) => Some(own),
-            Planes::Wide(_) => None,
-        }
-    }
-}
-
-impl Kept for u16 {
-    fn of(planes: &Planes) -> Option<&Three<Self>> {
-        match planes {
-            Planes::Wide(own) => Some(own),
-            Planes::Narrow(_) => None,
-        }
-    }
-    fn of_mut(planes: &mut Planes) -> Option<&mut Three<Self>> {
-        match planes {
-            Planes::Wide(own) => Some(own),
-            Planes::Narrow(_) => None,
-        }
-    }
-}
-
-fn layout(shape: &Shape, head: &Head<'_>) -> Layout {
+pub(crate) fn layout(shape: &Shape, head: &Head<'_>) -> Layout {
     let lines = head.now.lines;
     let is_mixed = head.sequence.is_mixed && lines == Lines::All;
     Layout { across: shape.across, down: shape.down, lines, is_mixed }
 }
 
 /// What a slice goes by, once it is known what that is.
-fn setting<'a>(
+pub(crate) fn setting<'a>(
     cut: &'a Cut,
     parameters: &'a Parameters,
     head: &Head<'a>,
@@ -232,113 +202,33 @@ fn setting<'a>(
     }
 }
 
-/// Reads a frame: itself, or its fields in their order.
-pub(crate) fn told<'a, M: Meant<'a>>(
-    parts: &[Option<Stored<'a, M>>; 2],
-    of: Others<'_, '_>,
-    spare: Read,
-) -> Result<Told, Error> {
-    let missing = Error::Corrupt("a frame that is not there");
-    let first = parts[0].as_ref().ok_or(missing)?;
-    let shape = Shape::of(first.head.sequence);
-    let blocks = shape.across.saturating_mul(shape.down);
-    let planes: usize = if shape.is_apart { 3 } else { 1 };
-    let mut reads = [spare, Read::default(), Read::default()];
-    for own in reads.iter_mut().take(planes) {
-        renew(&mut own.blocks, blocks, Block::EMPTY)?;
-        renew(&mut own.motion, blocks, Motion::NONE)?;
-        renew(&mut own.steps, blocks, [[[0; 2]; 16]; 2])?;
-        own.coefficients.clear();
-    }
-    let is_apart = first.head.now.lines != Lines::All;
-    let cuts = [Vec::new(), Vec::new()];
-    let mut own = Told { shape, reads, cuts, is_apart, is_whole: true };
-    let mut lines = 0;
-    let mut number = 0;
-    for (which, part) in parts.iter().enumerate() {
-        let Some(part) = part else { continue };
-        lines |= part.head.now.lines.mask();
-        if Shape::of(part.head.sequence) != shape {
-            own.is_whole = false;
-            continue;
-        }
-        own.part((which, part), of, &mut number)?;
-    }
-    own.is_whole &= lines == 3;
-    Ok(own)
+/// Memory that a frame was read with, for another.
+#[derive(Default)]
+pub(crate) struct Spare {
+    reads: [Read; 3],
+    borders: Option<Borders>,
 }
 
-impl Told {
-    /// Reads the frame, or a field of it. `number` is that of the next slice.
-    fn part<'a, M: Meant<'a>>(
-        &mut self,
-        (which, part): (usize, &Stored<'a, M>),
-        of: Others<'_, '_>,
-        number: &mut u32,
-    ) -> Result<(), Error> {
-        let shape = self.shape;
-        let head = &part.head;
-        let layout = layout(&shape, head);
-        let planes: usize = if shape.is_apart { 3 } else { 1 };
-        let (all, is_sound) = cuts(part, layout.count().saturating_mul(planes))?;
-        self.is_whole &= is_sound && !all.is_empty();
-        // The second field may be made of the first, which is of the same frame.
-        let mut before: Option<[Vec<Motion>; 3]> = None;
-        let mut map: Option<Map> = None;
-        let Some(to) = self.cuts.get_mut(which) else { return Ok(()) };
-        to.try_reserve_exact(all.len()).map_err(|_e| Error::OutOfMemory)?;
-        for (mut cut, data) in all {
-            if of.stop.load(Ordering::Relaxed) {
-                return Err(Error::Stopped);
-            }
-            let is_there = |own: usize| own == of.number || (of.shape)(own) == Some(shape);
-            let [one, two] = head.now.lists(head.held, &cut.slice);
-            cut.lists = [others(&one, head.held, is_there)?, others(&two, head.held, is_there)?];
-            let plane = if shape.is_apart { usize::from(cut.slice.plane) } else { 0 };
-            let beside = cut.lists[1].first().filter(|_| cut.slice.kind == Kind::Two);
-            let motion = match beside {
-                Some(own) if own.frame == of.number => {
-                    if before.is_none() {
-                        before = Some(copy(&self.reads)?);
-                    }
-                    let motion = before.as_ref().map(|own| own.each_ref().map(|own| &own[..]));
-                    motion.map(|motion| Past { motion, is_apart: true })
-                }
-                Some(own) => (of.past)(own.frame),
-                None => None,
-            };
-            let parameters = Slice::whose(&data).ok().and_then(&part.parameters);
-            let read = self.reads.get_mut(plane);
-            if let (Some((_, parameters)), Some(read)) = (parameters, read) {
-                let mut set = setting(&cut, parameters, head, (&shape, *number));
-                set.beside = motion.and_then(|own| {
-                    Some(Beside { motion: own.motion.get(plane)?, is_apart: own.is_apart })
-                });
-                // (They are the same for all slices of a picture, §7.4.3: made for each, they could take most of the time.)
-                let map = match &mut map {
-                    Some(own) => own,
-                    none => none.insert(Map {
-                        grown: cut.slice.growth,
-                        all: groups(&parameters.groups, head.sequence, &cut.slice)?,
-                    }),
-                };
-                let is_same = map.grown == cut.slice.growth;
-                self.is_whole &= is_same && read_one(read, &data, &set, map.all.as_deref())?;
-            }
-            *number = number.saturating_add(1);
-            to.push(cut);
-        }
-        Ok(())
-    }
+/// How far a slice is read, by one kind of numbers or the other.
+struct Kept {
+    place: Place,
+    by_chance: Option<cabac::Kept>,
+    plain: Option<codes::Kept>,
 }
 
-fn copy(reads: &[Read; 3]) -> Result<[Vec<Motion>; 3], Error> {
-    let mut motion = [Vec::new(), Vec::new(), Vec::new()];
-    for (to, from) in motion.iter_mut().zip(reads) {
-        to.try_reserve_exact(from.motion.len()).map_err(|_e| Error::OutOfMemory)?;
-        to.extend_from_slice(&from.motion);
-    }
-    Ok(motion)
+/// A slice that is being read, with its data, and how far it is.
+struct Open {
+    cut: Cut,
+    data: Vec<u8>,
+    going: Option<Kept>,
+}
+
+/// What was read of a frame, or of a field of it.
+#[derive(Default)]
+struct Part {
+    cuts: Vec<Cut>,
+    /// The number of its first slice.
+    first: u32,
 }
 
 /// The group of each macroblock, and how far they had grown.
@@ -347,39 +237,268 @@ struct Map {
     all: Option<Vec<u8>>,
 }
 
-/// Reads a slice: whether it was sound.
-fn read_one(
+/// A frame that is being read. That can be left at any time, and be gone on with by another thread.
+pub(crate) struct Reading {
+    reads: [Read; 3],
+    parts: [Option<Part>; 2],
+    borders: Option<Borders>,
+    /// Which of its parts is read, whether that is begun, and the slices that are still to be read of it.
+    which: usize,
+    is_begun: bool,
+    rest: std::vec::IntoIter<(Cut, Vec<u8>)>,
+    open: Option<Open>,
+    /// How many slices were read.
+    number: u32,
+    /// The second field may be made of the first, which is of the same frame.
+    before: Option<Motions>,
+    map: Option<Map>,
+    /// Which fields there are.
+    lines: u8,
+    /// All of it was there and valid.
+    is_whole: bool,
+}
+
+impl Reading {
+    pub(crate) fn new(by: &By<'_>, spare: Spare) -> Result<Self, Error> {
+        let Spare { mut reads, borders } = spare;
+        let shape = by.frame.shape;
+        let blocks = shape.across.saturating_mul(shape.down);
+        let mut room = by.frame.room.lock().unwrap_or_else(PoisonError::into_inner);
+        for (own, motion) in reads.iter_mut().zip(&mut *room).take(shape.apart()) {
+            own.motion = std::mem::take(motion);
+            renew(&mut own.blocks, blocks, Block::EMPTY)?;
+            renew(&mut own.motion, blocks, Motion::NONE)?;
+            renew(&mut own.steps, blocks, [[[0; 2]; 16]; 2])?;
+            own.coefficients.clear();
+        }
+        Ok(Self {
+            reads,
+            parts: [None, None],
+            borders,
+            which: 0,
+            is_begun: false,
+            rest: Vec::new().into_iter(),
+            open: None,
+            number: 0,
+            before: None,
+            map: None,
+            lines: 0,
+            is_whole: true,
+        })
+    }
+
+    /// Reads on, about a row of macroblocks, or until `is_over`.
+    ///
+    /// # Errors
+    /// What it is that is not supported, [`Error::OutOfMemory`], and that there are more slices than there can be.
+    pub(crate) fn go_on(&mut self, by: &By<'_>, is_over: &dyn Fn() -> bool) -> Result<Went, Error> {
+        while let Some(part) = by.parts.get(self.which) {
+            if let Some(part) = part {
+                if is_over() {
+                    return Ok(Went::On);
+                }
+                if !self.is_begun {
+                    self.begin(by, part)?;
+                }
+                if self.open.is_none() {
+                    self.open = self.next(by, part)?;
+                }
+                if let Some(open) = self.open.take() {
+                    return self.slice(by, part, open);
+                }
+            }
+            self.which = self.which.saturating_add(1);
+            (self.is_begun, self.before, self.map) = (false, None, None);
+        }
+        Ok(Went::Ended)
+    }
+
+    /// Begins with the frame, or a field of it.
+    fn begin(&mut self, by: &By<'_>, part: &Stored<'_>) -> Result<(), Error> {
+        let head = &part.head;
+        self.is_begun = true;
+        self.lines |= head.now.lines.mask();
+        let mut own = Part { cuts: Vec::new(), first: self.number };
+        let shape = by.frame.shape;
+        if Shape::of(head.sequence) == shape {
+            let count = layout(&shape, head).count().saturating_mul(shape.apart());
+            let (all, is_sound) = cuts(part, count)?;
+            self.is_whole &= is_sound && !all.is_empty();
+            own.cuts.try_reserve_exact(all.len()).map_err(|_e| Error::OutOfMemory)?;
+            self.rest = all.into_iter();
+        } else {
+            self.is_whole = false;
+        }
+        if let Some(to) = self.parts.get_mut(self.which) {
+            *to = Some(own);
+        }
+        Ok(())
+    }
+
+    /// The next slice, if there is one, and what it chooses from.
+    fn next(&mut self, by: &By<'_>, part: &Stored<'_>) -> Result<Option<Open>, Error> {
+        let Some((mut cut, data)) = self.rest.next() else { return Ok(None) };
+        let head = &part.head;
+        let [one, two] = head.now.lists(head.held, &cut.slice);
+        let place = |own| by.place(own);
+        cut.lists = [others(&one, head.held, place)?, others(&two, head.held, place)?];
+        Ok(Some(Open { cut, data, going: None }))
+    }
+
+    /// Reads on in a slice.
+    fn slice(&mut self, by: &By<'_>, part: &Stored<'_>, mut open: Open) -> Result<Went, Error> {
+        let shape = by.frame.shape;
+        let head = &part.head;
+        let cut = &open.cut;
+        let plane = if shape.is_apart { usize::from(cut.slice.plane) } else { 0 };
+        let beside = cut.lists[1].first().filter(|_| cut.slice.kind == Kind::Two);
+        let motion = match beside {
+            Some(own) if own.place == ITSELF => {
+                if self.before.is_none() {
+                    self.before = Some(copy(&self.reads)?);
+                }
+                self.before.as_ref().map(|own| (own, true))
+            }
+            Some(own) => {
+                let Some((_, frame)) = by.uses.get(usize::from(own.place)) else {
+                    return Err(MISSING);
+                };
+                let Some(motion) = frame.motion.get() else {
+                    self.open = Some(open);
+                    // (All of it is wanted: so it is no matter which row that is.)
+                    return Ok(Went::Waits(0));
+                };
+                Some((motion, frame.way == Way::Fields))
+            }
+            None => None,
+        };
+        let parameters = part.parameter(cut.parameters).ok_or(MISSING)?;
+        let mut is_sound = false;
+        if let Some(read) = self.reads.get_mut(plane) {
+            let mut set = setting(cut, parameters, head, (&shape, self.number));
+            set.beside = motion.and_then(|(motion, is_apart)| {
+                Some(Beside { motion: motion.get(plane)?, is_apart })
+            });
+            // (They are the same for all slices of a picture, §7.4.3: made for each, they could take most of the time.)
+            let map = match &mut self.map {
+                Some(own) => own,
+                none => none.insert(Map {
+                    grown: cut.slice.growth,
+                    all: groups(&parameters.groups, head.sequence, &cut.slice)?,
+                }),
+            };
+            if map.grown == cut.slice.growth {
+                let from = (&open.data[..], &mut open.going);
+                match some(from, (&set, map.all.as_deref()), read)? {
+                    More::Going => {
+                        self.open = Some(open);
+                        return Ok(Went::On);
+                    }
+                    More::Ended => is_sound = true,
+                    More::Damaged => {}
+                }
+            }
+        }
+        self.is_whole &= is_sound;
+        self.number = self.number.saturating_add(1);
+        if let Some(Some(own)) = self.parts.get_mut(self.which) {
+            own.cuts.push(open.cut);
+        }
+        Ok(Went::On)
+    }
+
+    /// What was read of the frame.
+    ///
+    /// # Errors
+    /// [`Error::OutOfMemory`].
+    pub(crate) fn end(self, by: &By<'_>) -> Result<Told, Error> {
+        let Self { mut reads, mut parts, borders, lines, .. } = self;
+        let (shape, way) = (by.frame.shape, by.frame.way);
+        let mut is_whole = self.is_whole && lines == 3;
+        let mut all = [None, None];
+        for ((to, own), part) in all.iter_mut().zip(&mut parts).zip(&by.parts) {
+            let (Some(own), Some(part)) = (own.take(), part) else { continue };
+            let layout = layout(&shape, &part.head);
+            for read in reads.iter().take(shape.apart()) {
+                is_whole &= rows::is_all(read, layout, own.first);
+            }
+            *to = Some(Made::new(own, part)?);
+        }
+        let motion = reads.each_mut().map(|own| std::mem::take(&mut own.motion));
+        let _it_is_empty = by.frame.motion.set(motion);
+        let borders = Borders::new(&shape, way, borders)?;
+        Ok(Told { reads, parts: all, borders, is_whole })
+    }
+}
+
+/// How it went with a slice.
+enum More {
+    Going,
+    Ended,
+    Damaged,
+}
+
+/// Reads on in a slice, whose data this is.
+fn some(
+    (data, going): (&[u8], &mut Option<Kept>),
+    (set, map): (&Setting<'_>, Option<&[u8]>),
     to: &mut Read,
-    data: &[u8],
-    set: &Setting<'_>,
-    map: Option<&[u8]>,
-) -> Result<bool, Error> {
+) -> Result<More, Error> {
     let lacks = (0..set.slice.kind.lists())
         .any(|list| set.lists.get(list).is_none_or(|own| own.is_empty()));
     if lacks {
-        return Ok(false);
+        return Ok(More::Damaged);
     }
-    let (slice, parameters) = (set.slice, set.parameters);
-    let own = if parameters.is_arithmetic {
-        let from = slice.long.div_ceil(8);
-        let states = states(slice.table.into(), slice.quantizer.into());
-        read(
-            Cabac::new(data.get(from..).unwrap_or_default(), &states),
-            set,
-            map,
-            to,
-            &mut |_, _, _| {},
-        )
+    let long = set.slice.long;
+    let kept = going.take();
+    let mut place = kept.as_ref().map_or_else(|| Place::first(set), |own| own.place);
+    let from = &mut (to, &mut place);
+    let own = if set.parameters.is_arithmetic {
+        let data = data.get(long.div_ceil(8)..).unwrap_or_default();
+        let codes = kept.and_then(|own| own.by_chance).map_or_else(
+            || Cabac::new(data, &states(set.slice.table.into(), set.slice.quantizer.into())),
+            |own| Cabac::again(data, &own),
+        );
+        row(codes, (set, map), from).map(|own| (own.map(Cabac::kept), None))
     } else {
-        let mut bits = Bits::new(data);
-        bits.skip(u32::try_from(slice.long).unwrap_or(u32::MAX));
-        read(Plain::new(bits), set, map, to, &mut |_, _, _| {})
+        let codes = kept.and_then(|own| own.plain).map_or_else(
+            || {
+                let mut bits = Bits::new(data);
+                bits.skip(u32::try_from(long).unwrap_or(u32::MAX));
+                Plain::new(bits)
+            },
+            |own| Plain::again(data, own),
+        );
+        row(codes, (set, map), from).map(|own| (None, own.map(|own| own.kept())))
     };
     match own {
-        Ok(()) => Ok(true),
+        Ok((None, None)) => Ok(More::Ended),
+        Ok((by_chance, plain)) => {
+            *going = Some(Kept { place, by_chance, plain });
+            Ok(More::Going)
+        }
         Err(Error::OutOfMemory) => Err(Error::OutOfMemory),
-        Err(_) => Ok(false),
+        Err(_) => Ok(More::Damaged),
     }
+}
+
+/// Reads as many macroblocks as a row has, or pairs of them.
+fn row<C: Codes>(
+    codes: C,
+    of: (&Setting<'_>, Option<&[u8]>),
+    (to, place): &mut (&mut Read, &mut Place),
+) -> Result<Option<C>, Error> {
+    let most = of.0.layout.across.max(1);
+    read(codes, of, place, most, to, &mut |_, _, _| {})
+}
+
+fn copy(reads: &[Read; 3]) -> Result<Motions, Error> {
+    let mut motion = Motions::default();
+    for (to, from) in motion.iter_mut().zip(reads) {
+        to.try_reserve_exact(from.motion.len()).map_err(|_e| Error::OutOfMemory)?;
+        to.extend_from_slice(&from.motion);
+    }
+    Ok(motion)
 }
 
 /// So many of one value, in memory that may have been used before: to have new memory for each frame takes as long as a good part of
@@ -391,172 +510,105 @@ fn renew<T: Clone>(own: &mut Vec<T>, count: usize, one: T) -> Result<(), Error> 
     Ok(())
 }
 
-/// Memory of frames that are of no use any more.
-#[derive(Debug, Default)]
-pub(crate) struct Spare {
-    pub(crate) frame: Option<Frame>,
-    pub(crate) reads: Vec<Read>,
+/// A slice that was read, and what its samples are made by.
+pub(crate) struct One {
+    pub(crate) cut: Cut,
+    pub(crate) way: edges::Way,
+    /// Which of [`Made::scales`] it has.
+    scales: usize,
 }
 
-/// What a frame is made with.
-#[derive(Clone, Copy)]
-pub(crate) struct Tools<'a> {
-    pub(crate) number: usize,
-    /// The frames that it is made of, by their numbers.
-    pub(crate) get: &'a dyn Fn(usize) -> Option<&'a Frame>,
-    /// Parameters, by which they are of all.
-    pub(crate) parameters: &'a dyn Fn(usize) -> Option<&'a Parameters>,
-    pub(crate) threads: usize,
-    pub(crate) stop: &'a AtomicBool,
+/// A frame that was read, or a field of it.
+pub(crate) struct Made {
+    pub(crate) all: Vec<One>,
+    /// Parameters differ by slice, but most do not: each has its scales once.
+    scales: Vec<(usize, Scales)>,
+    /// The number of its first slice.
+    pub(crate) first: u32,
 }
 
-/// Makes the samples of a frame that was read.
-pub(crate) fn made(
-    told: Told,
-    parts: &[Option<Head<'_>>; 2],
-    tools: Tools<'_>,
-    spare: &mut Spare,
-) -> Result<Whole, Error> {
-    let shape = told.shape;
-    // (All its samples are written, whatever is missing.)
-    let mut frame = match spare.frame.take().filter(|own| own.shape == shape) {
-        Some(own) => own,
-        None => Frame { shape, planes: Planes::new(&shape)?, ..Frame::default() },
-    };
-    frame.is_apart = told.is_apart;
-    let mut first = 0;
-    let mut lines = 0;
-    let mut is_whole = told.is_whole;
-    for (cuts, head) in told.cuts.iter().zip(parts) {
-        let Some(head) = head else { continue };
-        lines |= head.now.lines.mask();
-        let of = (&told, &cuts[..], first);
-        is_whole &= if shape.is_wide() {
-            part::<u16>(&mut frame, of, head, tools)?
-        } else {
-            part::<u8>(&mut frame, of, head, tools)?
-        };
-        first = first.saturating_add(u32::try_from(cuts.len()).unwrap_or(u32::MAX));
-    }
-    if lines != 3 {
-        match &mut frame.planes {
-            Planes::Narrow(own) => double(own, &shape, lines == 2),
-            Planes::Wide(own) => double(own, &shape, lines == 2),
-        }
-    }
-    let mut reads = told.reads;
-    for (own, read) in frame.motion.iter_mut().zip(&mut reads) {
-        std::mem::swap(own, &mut read.motion);
-    }
-    let [read, ..] = reads;
-    if spare.reads.try_reserve(1).is_ok() {
-        spare.reads.push(read);
-    }
-    Ok(Whole { frame, is_whole })
-}
-
-/// Where one field is missing, its lines are those of the other.
-fn double<T: Sample>(planes: &mut Three<T>, shape: &Shape, is_lower: bool) {
-    for (plane, own) in planes.iter_mut().enumerate() {
-        let line = shape.plane(plane).0.max(1);
-        for pair in own.chunks_mut(line.saturating_mul(2).max(2)) {
-            let Some((upper, lower)) = pair.split_at_mut_checked(line) else { return };
-            let (to, from) = if is_lower { (upper, lower) } else { (lower, upper) };
-            for (to, from) in to.iter_mut().zip(&*from) {
-                *to = *from;
+impl Made {
+    fn new(own: Part, part: &Stored<'_>) -> Result<Self, Error> {
+        let mut scales: Vec<(usize, Scales)> = Vec::new();
+        let mut all = Vec::new();
+        all.try_reserve_exact(own.cuts.len()).map_err(|_e| Error::OutOfMemory)?;
+        for cut in own.cuts {
+            let parameters = part.parameter(cut.parameters).ok_or(MISSING)?;
+            let known = scales.iter().rposition(|own| own.0 == cut.parameters);
+            let which = known.unwrap_or(scales.len());
+            if known.is_none() {
+                scales.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+                scales.push((cut.parameters, Scales::new(&parameters.weights)));
             }
+            let slice = &cut.slice;
+            let way = edges::Way {
+                smoothing: slice.smoothing,
+                offsets: parameters.offsets,
+                is_switching: matches!(slice.kind, Kind::SwitchOne | Kind::SwitchOwn),
+                plane: slice.plane,
+            };
+            all.push(One { cut, way, scales: which });
         }
+        Ok(Self { all, scales, first: own.first })
+    }
+
+    /// A slice by its number.
+    pub(crate) fn slice(&self, number: u32) -> Option<(&One, &Scales)> {
+        let which = usize::try_from(number.checked_sub(self.first)?).ok()?;
+        let own = self.all.get(which)?;
+        Some((own, &self.scales.get(own.scales)?.1))
     }
 }
 
-/// Makes the frame, or a field of it: whether all of it was there. `first` is the number of its first slice.
-fn part<T: Kept>(
-    frame: &mut Frame,
-    (told, cuts, first): (&Told, &[Cut], u32),
-    head: &Head<'_>,
-    tools: Tools<'_>,
-) -> Result<bool, Error> {
-    let shape = told.shape;
-    // The second field may be made of the first, which is in the frame that is made.
-    let uses_own = cuts.iter().flat_map(|own| &own.lists).flatten();
-    let is_own = uses_own.into_iter().any(|own| own.frame == tools.number);
-    let mut before = if is_own { T::of(&frame.planes).map(clone).transpose()? } else { None };
-    if let Some(own) = &mut before {
-        // (The lines of this field are of some other frame still, and what is missing must not be taken from there.)
-        double(own, &shape, head.now.lines == Lines::Upper);
+/// What was read of a frame: all but its samples, which are made of this.
+pub(crate) struct Told {
+    pub(crate) reads: [Read; 3],
+    /// The frame, or each field.
+    parts: [Option<Made>; 2],
+    borders: Borders,
+    /// All of it was there and valid.
+    pub(crate) is_whole: bool,
+}
+
+impl Told {
+    /// How many rows there are to make: those of the first field come before those of the second.
+    pub(crate) fn rows(&self) -> u32 {
+        u32::try_from(self.borders.rows).unwrap_or(0)
     }
-    let find = |number: usize| {
-        if number == tools.number {
-            return before.as_ref();
-        }
-        let own = (tools.get)(number).filter(|own| own.shape == shape);
-        own.and_then(|own| T::of(&own.planes))
-    };
-    // Parameters differ by slice, but most do not: each has its scales once.
-    let mut scales: Vec<(usize, Scales)> = Vec::new();
-    for cut in cuts {
-        if !scales.iter().any(|own| own.0 == cut.parameters) {
-            let Some(own) = (tools.parameters)(cut.parameters) else { return Ok(false) };
-            scales.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
-            scales.push((cut.parameters, Scales::new(&own.weights)));
-        }
-    }
-    let mut sets: Vec<Setting<'_>> = Vec::new();
-    sets.try_reserve_exact(cuts.len()).map_err(|_e| Error::OutOfMemory)?;
-    for (cut, number) in cuts.iter().zip(first..) {
-        let Some(own) = (tools.parameters)(cut.parameters) else { return Ok(false) };
-        sets.push(setting(cut, own, head, (&shape, number)));
-    }
-    let mut sources: Vec<Source<'_, T>> = Vec::new();
-    let mut ways: Vec<Way> = Vec::new();
-    sources.try_reserve_exact(sets.len()).map_err(|_e| Error::OutOfMemory)?;
-    ways.try_reserve_exact(sets.len()).map_err(|_e| Error::OutOfMemory)?;
-    for (set, cut) in sets.iter().zip(cuts) {
-        let own = scales.iter().find(|own| own.0 == cut.parameters);
-        let Some((_, scales)) = own else { return Ok(false) };
-        let mut planes = [Vec::new(), Vec::new()];
-        for (to, list) in planes.iter_mut().zip(&cut.lists) {
-            to.try_reserve_exact(list.len()).map_err(|_e| Error::OutOfMemory)?;
-            to.extend(list.iter().map(|own| find(own.frame)));
-        }
-        sources.push(Source { set, scales, planes });
-        ways.push(Way {
-            smoothing: set.slice.smoothing,
-            offsets: set.parameters.offsets,
-            is_switching: matches!(set.slice.kind, Kind::SwitchOne | Kind::SwitchOwn),
-            plane: set.slice.plane,
-        });
-    }
-    // What is missing is as it was in one that this is made of, if there is one.
-    let spare = sources.iter().flat_map(|own| &own.planes).flatten().flatten().next().copied();
-    let Some(planes) = T::of_mut(&mut frame.planes) else { return Ok(false) };
-    let layout = layout(&shape, head);
-    let count: usize = if shape.is_apart { 3 } else { 1 };
-    let mut is_whole = true;
-    for (plane, read) in told.reads.iter().enumerate().take(count) {
-        let own = rows::Whole {
-            shape,
-            layout,
-            read,
-            sources: &sources,
-            ways: &ways,
-            first,
-            spare,
-            only: shape.is_apart.then_some(plane),
-            stop: tools.stop,
+
+    /// Makes a row. (Rows are begun in their order: so whatever this one waits for is done, or some thread is at it.)
+    ///
+    /// # Errors
+    /// [`Error::OutOfMemory`]. The row is written all the same, so that no one waits for it; but nothing is in it.
+    pub(crate) fn make(&self, by: &By<'_>, row: u32, makers: &mut Makers) -> Result<(), Error> {
+        let row = usize::try_from(row).unwrap_or(usize::MAX);
+        let shape = by.frame.shape;
+        let own = if by.frame.way == Way::Fields {
+            split(row, shape.down.wrapping_div(2))
+        } else {
+            (row, 0)
         };
-        rows::make(planes, &own, tools.threads)?;
-        is_whole &= is_all(read, layout, first);
+        let which = own.1;
+        let first = by.first();
+        let part = by.parts.get(which).and_then(Option::as_ref);
+        let made = self.parts.get(which).and_then(Option::as_ref);
+        // (A second field that is not there is as the first.)
+        let part = part.filter(|own| which == 0 || own.head.now.lines == first.other());
+        let whole = part.zip(made).map(|(part, made)| Whole {
+            shape,
+            layout: layout(&shape, &part.head),
+            head: part.head,
+            parameters: part.parameters,
+            by,
+            told: self,
+            made,
+            is_second: which > 0,
+        });
+        rows::make((by.frame, first), whole.as_ref(), (row, own.0), (&self.borders, makers))
     }
-    Ok(is_whole)
-}
 
-fn clone<T: Sample>(own: &Three<T>) -> Result<Three<T>, Error> {
-    let one = |own: &Vec<T>| -> Result<Vec<T>, Error> {
-        let mut to = Vec::new();
-        to.try_reserve_exact(own.len()).map_err(|_e| Error::OutOfMemory)?;
-        to.extend_from_slice(own);
-        Ok(to)
-    };
-    Ok([one(&own[0])?, one(&own[1])?, one(&own[2])?])
+    /// Its memory, once it is made.
+    pub(crate) fn spare(self) -> Spare {
+        Spare { reads: self.reads, borders: Some(self.borders) }
+    }
 }

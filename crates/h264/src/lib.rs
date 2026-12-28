@@ -20,6 +20,7 @@ mod bits;
 mod cabac;
 mod coded;
 mod codes;
+mod crew;
 mod direct;
 mod edges;
 mod frame;
@@ -36,6 +37,7 @@ mod rows;
 mod run;
 mod sets;
 mod slice;
+mod still;
 mod tables;
 #[cfg(test)]
 mod tests;
@@ -48,6 +50,7 @@ pub use heads::{Head, Heads, Unit, cut};
 pub use run::{Needs, Run, Said};
 pub use sets::{Order, Parameters, Sequence, Weights};
 use std::fmt;
+pub use still::{Row, Still};
 
 /// Units of work a macroblock, whatever is in it; and a byte of what is stored. Both were measured (`tests/meter.rs`): so that films
 /// that are as dense as can be come to less than 4 nanoseconds a unit.

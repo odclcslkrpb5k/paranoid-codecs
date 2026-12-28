@@ -16,6 +16,7 @@
 //! [`Film`] asks. A [`Reel`] holds decoded frames; [`Reel::plan`] says what is still to be decoded for one, and
 //! [`Reel::make_room`] lets go of what is needed least.
 
+pub mod crew;
 mod places;
 
 pub use places::Places;

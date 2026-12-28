@@ -76,10 +76,10 @@ impl Run {
         spend(work.0, work.1, bytes.saturating_mul(BYTE_WORK))?;
         let mut all = Vec::new();
         let Some(number) = number else { return Ok(all) };
-        let (known, long) = self.known();
+        let known = self.known();
         all.try_reserve_exact(2).map_err(|_e| Error::OutOfMemory)?;
         for which in 0..2 {
-            all.extend(known.coded((number, which), sample, (data, long))?);
+            all.extend(known.coded((number, which), sample, data)?);
         }
         Ok(all)
     }
@@ -91,11 +91,11 @@ impl Known {
         &self,
         (number, which): (usize, usize),
         sample: usize,
-        (data, long): (&[u8], usize),
+        data: &[u8],
     ) -> Result<Option<Coded<'_>>, Error> {
         let part = self.frames.get(number).and_then(|own| own.parts.get(which)?.as_ref());
         let Some(part) = part.filter(|own| own.sample == sample) else { return Ok(None) };
-        let Some(of) = self.stored(part, data, long) else { return Ok(None) };
+        let Some(of) = self.stored(part, data) else { return Ok(None) };
         // (Not that of `of`: this one lives as long as the film, that one as the data of the sample.)
         let Some(sequence) = self.sequences.get(part.sequence) else { return Ok(None) };
         let count = usize::try_from(sequence.across.saturating_mul(sequence.down));
@@ -110,7 +110,7 @@ impl Known {
             let Some((parameters, _)) = self.parameters.get(cut.parameters) else { continue };
             let mut lists = [Vec::new(), Vec::new()];
             for (to, list) in lists.iter_mut().zip(part.now.lists(&part.held, &cut.slice)) {
-                let list = others(&list, &part.held, |_| true)?;
+                let list = others(&list, &part.held, |_| Some(0))?;
                 to.try_reserve_exact(list.len()).map_err(|_e| Error::OutOfMemory)?;
                 to.extend(list.iter().map(|own| Reference {
                     sample: self.sample(own.frame),

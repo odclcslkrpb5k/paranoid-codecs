@@ -47,7 +47,12 @@ pub(crate) struct Other {
     pub(crate) lines: Lines,
     pub(crate) is_long: bool,
     pub(crate) order: [i32; 2],
+    /// Which it is of those that the frame is made of.
+    pub(crate) place: u8,
 }
+
+/// Of an [`Other`]: the frame itself, whose first field its second may be made of.
+pub(crate) const ITSELF: u8 = u8::MAX;
 
 /// What a slice says, with all that it goes by.
 #[derive(Debug)]
@@ -114,31 +119,48 @@ struct Reader<'a, 'b, C> {
     near: Near,
 }
 
-/// Reads a slice. All that is read before something that is wrong stands. `watch` is called before each macroblock, or pair of them, with
-/// its number; after the last of the picture; and at the end, with no number: the tests make films by it.
+/// How far a slice is read: which macroblock comes next, and what is taken over from the one before.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Place {
+    number: usize,
+    quantizer: i32,
+    has_changed: bool,
+}
+
+impl Place {
+    /// Where one begins.
+    pub(crate) fn first(set: &Setting<'_>) -> Self {
+        let number = usize::try_from(set.slice.first).unwrap_or(usize::MAX);
+        let by = if set.layout.is_mixed { 2 } else { 1 };
+        let quantizer = set.slice.quantizer.into();
+        Self { number: number.saturating_mul(by), quantizer, has_changed: false }
+    }
+}
+
+/// Reads so many macroblocks of a slice, or pairs of them: if there is more, gives back what it is read by, to go on with. All that is read
+/// before something that is wrong stands. `watch` is called before each macroblock, or pair of them, with its number; after the last of the
+/// picture; and at the end, with no number: the tests make films by it.
 pub(crate) fn read<C: Codes>(
     codes: C,
-    set: &Setting<'_>,
-    map: Map<'_>,
+    (set, map): (&Setting<'_>, Map<'_>),
+    place: &mut Place,
+    most: usize,
     read: &mut Read,
     watch: &mut impl FnMut(&C, &Read, usize),
-) -> Result<(), Error> {
+) -> Result<Option<C>, Error> {
     let mut own = Reader {
         codes,
         set,
         read,
-        quantizer: set.slice.quantizer.into(),
-        has_changed: false,
+        quantizer: place.quantizer,
+        has_changed: place.has_changed,
         at: 0,
         is_field: false,
         near: Near::default(),
     };
-    let mut number = usize::try_from(set.slice.first).unwrap_or(usize::MAX);
-    if set.layout.is_mixed {
-        number = number.saturating_mul(2);
-    }
+    let mut number = place.number;
     let count = set.layout.count();
-    loop {
+    for _ in 0..most {
         watch(&own.codes, own.read, number);
         if number >= count {
             return Err(Error::Corrupt("more macroblocks than a picture has"));
@@ -159,10 +181,12 @@ pub(crate) fn read<C: Codes>(
         }
         if is_end {
             watch(&own.codes, own.read, usize::MAX);
-            return Ok(());
+            return Ok(None);
         }
         number = next(number, map, set.layout.is_mixed);
     }
+    *place = Place { number, quantizer: own.quantizer, has_changed: own.has_changed };
+    Ok(Some(own.codes))
 }
 
 /// The next macroblock of the same group, or pair of them (§8.2.2).
@@ -308,7 +332,7 @@ impl<C: Codes> Reader<'_, '_, C> {
     fn around(&self, list: usize) -> Around {
         let steps = if C::IS_ARITHMETIC { &self.read.steps[..] } else { &[] };
         let all = (&self.read.motion[..], steps, &self.read.blocks[..]);
-        Around::new(list, &self.near, self.is_field, all)
+        Around::new(list, &self.near, (self.set.layout.is_mixed, self.is_field), all)
     }
 
     fn skip(&mut self) -> Result<(), Error> {

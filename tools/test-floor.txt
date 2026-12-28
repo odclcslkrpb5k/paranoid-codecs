@@ -36,7 +36,7 @@ paranoid-subtitles 0
 paranoid-subtitles::films 2
 paranoid-subtitles::read 8
 paranoid-mpeg2 0
-paranoid-h264 5
+paranoid-h264 6
 paranoid-reel 12
 paranoid-pixels 0
 paranoid-png 0

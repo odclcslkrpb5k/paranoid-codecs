@@ -50,7 +50,7 @@ depends on it but the one for HEIC, and `paranoid-film` where it is asked to (it
   made, row by row, each row some blocks behind the one above, on as many threads as there are. *Why:* reading can't be shared among threads
   (CABAC is one chain for each slice), making can; and it is faster on one thread too, as each stage has its own memory at hand. *Cost:* up to
   some MB for a picture, by how much is in it.
-- **Threads work at several pictures at once** (`src/crew.rs`): one is read while another is made, and one is made of another that is not done yet,
+- **Threads work at several pictures at once** (`crew` in `paranoid-reel`): one is read while another is made, and one is made of another that is not done yet,
   row by row behind it. *Why:* one thread at a time can read a picture, a quarter to a third of all work, so that alone four threads were little
   more than twice as fast as one. Rows are begun in their order, and both reading and making can be left after a row: so what a row waits for is
   always being done by some thread, all stop soon when that is wanted, and what was begun is gone on with later.

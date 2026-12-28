@@ -44,8 +44,14 @@ films with several layers or views (Annexes G and H) the first one is shown.
 - **Codes that are none, numbers out of their range and slices with nothing in them break off,** where other decoders read on. The rest
   of a damaged picture is worth more than what is read out of step.
 - **`Run::coded`** says all that hardware has to be told: parameters, where each slice lies, and what it is made of by our numbers.
-- **`Run::read_ahead`** reads frames that come next beside the one that is wanted. Reading one frame can hardly be shared among threads (CABAC
-  is one chain of numbers for each slice), but making its samples can: by rows, each a few blocks behind the one above.
+- **Threads work at several frames at once** (`crew` in `paranoid-reel`): one is read while others are made, and one is made of another that is not
+  done yet, row by row behind it. *Why:* reading one frame can hardly be shared among threads (CABAC is one chain of numbers for each slice),
+  while making its samples can: by rows, each a few blocks behind the one above.
+- **`Run::read_ahead`** lets the frames after the wanted one be begun by threads that would have nothing to do. They cost what they cost when they are
+  asked for, not before; and what is wrong with them is said then.
+- **`Run::still`** gives a picture where it was decoded, without a copy.
+- **A frame is in bands,** one for each row of blocks, or of pairs of them, each of which is there at once when it is written (`OnceLock`): so other
+  threads read what is there of a frame while the rest is made, in safe Rust. *Cost:* a part that is taken from two bands is found row by row.
 - **Memory is used again** from frame to frame: new memory for each took as long as a good part of the decoding.
 - **Threads only when the caller asks:** the `threads` feature is off by default, and only `src/parallel.rs` can make any. The picture, the
   error and the work are those of one thread (`tests/threads.rs`, and fuzzing).
@@ -56,4 +62,10 @@ films with several layers or views (Annexes G and H) the first one is shown.
   `FFmpeg` as here, 804 by both; of the 2, JM stops partway, and no picture was told otherwise by both. (`FFmpeg` errs in films without
   loss whose colours have an offset, and JM at some edges between slices.) 58 of them are in `tests/films`, with the digest of what
   the reference makes of them. They found three faults that the 292 streams did not.
-- **Speed,** measured on 2026-12-27: 35 ms for a picture of 1920 by 1080 at 8 Mbit/s on one thread, 14 ms on four, 12 ms on eight.
+- **Speed,** in ms a picture, `still`, with three pictures begun ahead on four threads and four on eight (2026-12-28, i7-6700T with 4 cores, two
+  films made with x264; the best of two turns). In brackets: built for x86-64-v3.
+
+  | Film | 1 thread | 4 threads | 8 threads |
+  |---|---|---|---|
+  | 1080p | 26.4 (24.3) | 8.0 (7.1) | 6.6 (6.2) |
+  | 2160p | 76.2 (71.4) | 21.2 (20.3) | 17.8 (16.8) |

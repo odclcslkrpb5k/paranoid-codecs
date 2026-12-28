@@ -1,8 +1,8 @@
 # paranoid-reel
 
-Which frames of a film a picture is made of, and which decoded ones to keep: the part of seeking that is the same for all codecs of
-films. No `unsafe` code, no panic sites, no dependencies; it never sees a sample. `paranoid-av1`,
-`paranoid-mpeg2` and `paranoid-h264` use it.
+Which frames of a film a picture is made of, which decoded ones to keep, and how threads share the work at several at once: the part of
+seeking and playing that is the same for all codecs of films. No `unsafe` code, no panic sites, no dependencies; it never sees a sample. `paranoid-av1`,
+`paranoid-mpeg2`, `paranoid-h264`, `paranoid-hevc` and others use it.
 
 ```rust
 let plan = reel.plan(&film, wanted, (&mut work, limits.max_work))?;   // film: what each frame is made of, from headers alone
@@ -29,4 +29,9 @@ let frame = reel.get(wanted);
   next. *Why:* by that alone, the frames that all those near it are made of went first, and it was worse than going by the last use:
   13 frames decoded for 11, in a film of 20 that went back (2026-12-26). With it, in one of 61 frames of which only the first needs
   no other: 87 for 127 with room for 6, 41 for 48 with room for 20, and the same 21 with room for 40.
+- **`crew` is how threads share the work,** for a codec that says how a frame is read and how a row of it is made (`Craft`). One frame is read
+  while others are made, and one is made of another that is not done yet, row by row behind it. What is begun can be left after a row and gone on with
+  later, by any thread: so to stop, to jump and to work ahead are the same thing. Rows are begun in their order: what a row waits for is always
+  being done by some thread. *Why here:* it was written for HEVC, and H.264 needed the same; the hard part, who waits for whom, is there once
+  (Eliminate). It makes no thread itself: the codec hands it those that its caller allows.
 - **At most 512 frames are held,** as each is looked for among all of them; that search is paid for in the work.
