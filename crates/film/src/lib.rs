@@ -255,6 +255,9 @@ impl Track {
     /// What the file holds to set the codec up with, by the name it has there: `av1C`, `avcC`, `hvcC`, `vpcC`, `esds`,
     /// `dOps`. MOV may have it in a box called `wave`, which is looked into.
     ///
+    /// AVI has nothing of the kind for H.264 and HEVC: there `avcC` and `hvcC` are what the first sample begins with, up to its first slice: units with
+    /// start codes, not the box of that name. (Without them, nobody could begin later in such a film.)
+    ///
     /// Of Matroska it is what the film calls `CodecPrivate`, under the name that MP4 has for that codec: `esds` is then an
     /// `AudioSpecificConfig` alone, and `dOps` an `OpusHead`; of plain sound `pcmC`; and `priv` for codecs that MP4 has no name for. The
     /// codec's whole name is `name`.

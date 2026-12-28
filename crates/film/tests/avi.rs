@@ -286,3 +286,32 @@ fn dv_with_its_sound_inside() {
         assert_eq!(reader.film().sample(track, 4).unwrap().begins, Some(true));
     }
 }
+
+/// Who begins later in a film has to know its settings, which AVI has in the first sample only.
+#[test]
+fn what_sets_a_codec_up_comes_from_the_first_sample() {
+    for (how, name) in [
+        ("-c:v libx264 -g 10 -bf 0 -pix_fmt yuv420p -c:a pcm_s16le", *b"avcC"),
+        (
+            "-c:a pcm_s16le -c:v libx265 -x265-params log-level=none -g 10 -pix_fmt yuv420p -tag:v HEVC",
+            *b"hvcC",
+        ),
+    ] {
+        let data = made(how);
+        for range in [0, 100_000] {
+            let (reader, result) = read(&data, range);
+            assert_eq!(result, Ok(()));
+            let film = reader.film();
+            let own = film.tracks()[0].setup(name).unwrap();
+            let first = &all(film, 0, &data)[0];
+            assert!(first.starts_with(own) && own.len() < first.len());
+            // Up to where its first slice is.
+            assert!(first[own.len()..].starts_with(&[0, 0, 1]));
+            let kind = first[own.len() + 3];
+            assert!(if name == *b"avcC" { kind & 31 == 5 } else { kind >> 1 < 32 }, "{kind}");
+        }
+    }
+    let data = made("-c:v mpeg4 -c:a pcm_s16le");
+    let (reader, _) = read(&data, 0);
+    assert_eq!(reader.film().tracks()[0].setup(*b"avcC"), None);
+}

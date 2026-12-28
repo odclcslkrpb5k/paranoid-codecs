@@ -58,6 +58,7 @@ owner() { # path
     fuzz/seeds/adpcm/*) echo paranoid-adpcm ;;
     fuzz/seeds/gsm/*) echo paranoid-gsm ;;
     fuzz/seeds/mpeg4/*) echo paranoid-mpeg4 ;;
+    fuzz/seeds/vc1/*) echo paranoid-vc1 ;;
     fuzz/seeds/dv/*) echo paranoid-dv ;;
     fuzz/seeds/prores/*) echo paranoid-prores ;;
     fuzz/seeds/truehd/*) echo paranoid-truehd ;;

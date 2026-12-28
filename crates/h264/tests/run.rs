@@ -541,3 +541,47 @@ fn places_are_known_from_the_next_key_on() {
     let known: Vec<_> = (0..5).map(|at| run.place(at).is_some()).collect();
     assert_eq!(known, [true, true, true, true, false]);
 }
+
+/// What a picture is made of, by the samples: also if each field is one of its own.
+#[test]
+fn what_a_picture_uses_is_said() {
+    let (mut pairs, mut used) = (0, 0);
+    for film in films("") {
+        let (name, samples) = (&film.name, &film.samples);
+        let mut run = given(samples, Limits::default());
+        // Which samples each is cut into.
+        let (mut parts, mut places) = (Vec::new(), Vec::new());
+        for (sample, at) in samples.iter().zip(0..) {
+            let from = parts.len();
+            let fields = run.coded(at, sample).unwrap();
+            if let Some(second) = fields.get(1) {
+                // (Behind the start code.)
+                let at = second.slices[0].at.start - 3;
+                parts.push(sample[..at].to_vec());
+                parts.push(sample[at..].to_vec());
+                pairs += 1;
+            } else {
+                parts.push(sample.clone());
+            }
+            places.push(from..parts.len());
+        }
+        let sorted = |own: &mut dyn Iterator<Item = usize>| {
+            let mut own: Vec<_> = own.collect();
+            own.sort_unstable();
+            own
+        };
+        let other = given(&parts, Limits::default());
+        for (place, at) in places.iter().zip(0..) {
+            let whole = sorted(&mut run.uses(at));
+            used += whole.len();
+            let mut wanted = sorted(&mut whole.iter().flat_map(|own| places[*own].clone()));
+            for own in place.clone() {
+                assert_eq!(sorted(&mut other.uses(own)), wanted, "{name} {own}");
+                // (And the second of the first.)
+                wanted.push(own);
+                wanted.sort_unstable();
+            }
+        }
+    }
+    assert!(pairs > 20 && used > 100, "{pairs} {used}");
+}

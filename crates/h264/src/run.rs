@@ -315,6 +315,21 @@ impl Run {
         self.places.place(sample)
     }
 
+    /// The samples whose pictures one is made of. Of a frame whose fields are in two samples it is both; and for the second of two fields the sample of
+    /// the first is one of them.
+    pub fn uses(&self, sample: usize) -> impl Iterator<Item = usize> {
+        let get = |number: usize| self.known.frames.get(number);
+        let own = self.number(sample).and_then(get);
+        let both = |own: &Entry| {
+            let [one, other] = own.parts.each_ref().map(|own| own.as_ref().map(|own| own.sample));
+            [one, other.filter(|_| one != other)].into_iter().flatten()
+        };
+        let first =
+            own.and_then(|own| Some(own.parts[0].as_ref()?.sample)).filter(|own| *own < sample);
+        let others = own.map_or(&[][..], |own| &own.uses);
+        others.iter().filter_map(move |own| get(*own)).flat_map(both).chain(first)
+    }
+
     /// Says that no more samples come: then all places are known.
     pub fn end(&mut self) {
         self.places.end();
@@ -374,7 +389,7 @@ impl Run {
                     }
                     if let Some(own) = &mut open {
                         own.recovers = recovers.take().or(own.recovers);
-                        self.uses(own, &slice)?;
+                        self.made_of(own, &slice)?;
                     }
                 }
                 _ => {}
@@ -554,7 +569,7 @@ impl Run {
     }
 
     /// Notes what a slice is made of.
-    fn uses(&mut self, open: &mut Open, slice: &Slice) -> Result<(), Error> {
+    fn made_of(&mut self, open: &mut Open, slice: &Slice) -> Result<(), Error> {
         let Some(entry) = self.known.frames.get_mut(open.frame) else { return Ok(()) };
         let rank = |own: Kind| own.lists();
         if rank(slice.kind) > rank(entry.kind) {

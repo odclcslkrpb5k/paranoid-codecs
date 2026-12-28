@@ -477,3 +477,12 @@ tiff_alpha_of_cmyk_lost|tests|FAIL .* the_alpha_of_cmyk_is_kept_beside_it
 png_probe_says_nothing|tests|FAIL .* work_is_charged_before_the_decode
 reel_place_told_too_early|tests|FAIL .* places_are_told_as_soon_as_they_are_certain
 reel_new_part_unseen|tests|FAIL .* what_begins_anew_comes_after_all_before
+vc1_colour_of_the_other_field_unmarked|tests|FAIL .* (chance_of_interlaced|kept_films|films_are_as_they_were)
+vc1_lines_smoothed_by_block|tests|FAIL .* (chance_of_interlaced|kept_films|films_are_as_they_were)
+vc1_markers_unread|tests|FAIL .* markers_between_rows_are_passed
+vc1_contrast_lost|tests|FAIL .* half_the_contrast_is_as_ffmpeg_has_it
+vc1_small_pictures_large|tests|FAIL .* small_pictures_are_as_in_a_small_film
+vc1_skipped_without_light|tests|FAIL .* a_picture_shown_again_has_the_light_of_its_second_field
+vc1_damage_in_a_field_unsaid|tests|FAIL .* (chance_of_interlaced|kept_films|damage_stays_where_it_is)
+h264_uses_one_field|tests|FAIL .* what_a_picture_uses_is_said
+film_avi_settings_with_the_slice|tests|FAIL .* what_sets_a_codec_up_comes_from_the_first_sample

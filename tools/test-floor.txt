@@ -150,7 +150,7 @@ paranoid-film::plain 13
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
 paranoid-h264::meter 1
-paranoid-h264::run 19
+paranoid-h264::run 20
 paranoid-mpeg2::conformance 7
 paranoid-mpeg2::meter 1
 paranoid-mpeg2::run 19
@@ -184,13 +184,16 @@ paranoid-adpcm 0
 paranoid-adpcm::sound 4
 paranoid-dct 3
 paranoid-dct::formula 3
-paranoid-film::avi 5
+paranoid-film::avi 6
 paranoid-gsm 0
 paranoid-gsm::sound 3
 paranoid-mpeg4 0
 paranoid-mpeg4::conformance 15
 paranoid-mpeg4::meter 1
 paranoid-mpeg4::run 12
+paranoid-vc1 14
+paranoid-vc1::meter 1
+paranoid-vc1::run 12
 paranoid-dv 0
 paranoid-dv::conformance 5
 paranoid-prores 0

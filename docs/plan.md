@@ -326,6 +326,12 @@ What cameras record and editors work with, and the tapes of camcorders. In both 
 transform of paranoid-dct, held to annex A of SMPTE RDD 36. paranoid-film reads `.dv`, and DV that AVI has with its sound inside. Not there: DVCPRO HD,
 and ProRes RAW, which is not published. Decisions: the READMEs of these crates.
 
+### 4.1y paranoid-vc1 (2026-12-28)
+
+The films of Windows Media Video 9, and of discs and broadcasts of those years: the simple, main and advanced profiles, whole pictures and fields. The same as
+`FFmpeg` 8.0.1 on all public films at hand and on thousands that the tests draw by lot, but for nine things that it does not do as the standard says.
+Not there: the "complex" profile, and WMV 7 and 8, which nobody published. Decisions: the README of the crate.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its

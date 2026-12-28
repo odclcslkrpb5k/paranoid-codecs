@@ -32,6 +32,8 @@ tools/check-structure rule 9 checks that each file with a "Copied from" header i
 | crates/dts/src (the rest) | Written after ETSI TS 102 114 V1.6.1; where it leaves something open, as `FFmpeg` does it | Our own code | No text is copied |
 | crates/mpeg4/src/tables.rs | MPEG's working paper WG11 N2202 (ISO/IEC 14496-2, committee draft, 1998-05-15), annex B; the scans, weights and steps in clauses 6 and 7 | The format's own numbers | Taken from its text by a program |
 | crates/mpeg4/src (the rest) | Written after the same, and ITU-T H.263 (01/2005) for films of phones; what later editions added (quarters of samples, turned pictures) as `FFmpeg` 8.0.1 reads them | Our own code | No text is copied |
+| crates/vc1/src/tables.rs, lines.rs | SMPTE ST 421:2013, clauses 7 to 11 | The format's own numbers | Taken from its text by a program |
+| crates/vc1/src (the rest) | Written after SMPTE ST 421:2013; what it leaves open as `FFmpeg` 8.0.1 decodes it, and what older films do otherwise found by trying | Our own code | No text is copied |
 | crates/dct/src/lib.rs | The factors are those of `FFmpeg`'s plain transform, as that of crates/mpeg2 was, whose code this is | Our own code | Moved here, 2026-12-27 |
 | crates/dct/src/fine.rs | Written after the formula of SMPTE RDD 36:2022, §7.4, and its annex A | Our own code | No text is copied |
 | crates/prores/src | Written after SMPTE RDD 36:2022, whose tables it has | Our own code; the tables are the format's own numbers | No text is copied |

@@ -1728,3 +1728,39 @@ plant_reel_new_part_unseen() {
   # What begins anew is not known to be shown after all before it.
   sed -i 's/if own\.0 != self\.last\.0 {/if own.0 > self.last.0.saturating_add(9) {/' crates/reel/src/places.rs
 }
+plant_vc1_colour_of_the_other_field_unmarked() {
+  # Edges of colour between motions to different fields are taken for ones between the same.
+  sed -i 's/own\.others\[0\] |= 0b11_0000;/own.others[0] |= 0;/' crates/vc1/src/fields.rs
+}
+plant_vc1_lines_smoothed_by_block() {
+  # The lines of a field's block are smoothed as if they were of both fields.
+  sed -i 's/(self\.by_lines && block < 4)\.then_some(block > 1)/(self.by_lines \&\& block > 9).then_some(block > 1)/' crates/vc1/src/blocks.rs
+}
+plant_vc1_markers_unread() {
+  # The marks between rows are taken for data.
+  sed -i 's/if has_markers && y\.saturating_add(1) < down/if has_markers \&\& y.saturating_add(999) < down/' crates/vc1/src/blocks.rs
+}
+plant_vc1_contrast_lost() {
+  # A picture that is stored with half the contrast is made whole with a little less.
+  sed -i 's/wrapping_sub(128)\.wrapping_mul(2)\.wrapping_add(128))/wrapping_sub(128).wrapping_mul(2).wrapping_add(127))/' crates/vc1/src/frame.rs
+}
+plant_vc1_small_pictures_large() {
+  # Pictures that are stored half as wide are taken for ones as wide as the film.
+  sed -i 's/own\.is_small = \[small & 1 == 1, small > 1\];/own.is_small = [small == 9, small > 1];/' crates/vc1/src/header.rs
+}
+plant_vc1_skipped_without_light() {
+  # A picture that only shows the last again shows the first field without the light that the second gave it.
+  sed -i 's/let light = other\.lights\.get(light)\.and_then(Option::as_ref);/let light = other.lights.get(light.saturating_add(9)).and_then(Option::as_ref);/' crates/vc1/src/frame.rs
+}
+plant_vc1_damage_in_a_field_unsaid() {
+  # A field of which something is missing is said to be whole.
+  sed -i 's/whole &= is_whole && !state\.lacks;/whole \&= is_whole || !state.lacks;/' crates/vc1/src/frame.rs
+}
+plant_h264_uses_one_field() {
+  # Of a frame whose fields are in two samples only the first is said to be used.
+  sed -i 's/\[one, other\.filter(|_| one != other)\]/[one, other.filter(|_| one == other)]/' crates/h264/src/run.rs
+}
+plant_film_avi_settings_with_the_slice() {
+  # What sets up a codec ends one byte late.
+  sed -i 's/if is_there { Some((name, own\.get(\.\.last)?)) }/if is_there { Some((name, own.get(..last.saturating_add(1))?)) }/' crates/film/src/avi.rs
+}

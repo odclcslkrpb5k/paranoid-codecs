@@ -14,6 +14,8 @@ pub(crate) const PIECE: usize = 1 << 16;
 const HEADS: usize = 1 << 12;
 /// So many bytes of a picture are looked at to know its kind: more than all that comes before it mostly has.
 const LOOKED_AT: usize = 256;
+/// And so many of the first one, for what sets its codec up: 5 times what a film of H.264 has there with the note that its usual encoder adds.
+const FIRST: usize = 1 << 12;
 /// The most streams that are read. (Their names have two digits.)
 const STREAMS: usize = 100;
 /// The most parts of an index that one stream can have: of a gigabyte each, as they are written.
@@ -92,6 +94,11 @@ enum Stage {
     },
     /// There is none, so each sample's head is looked at.
     Walk,
+    /// All are known, and the first of this stream has what sets its codec up: so many bytes of it are wanted.
+    First {
+        stream: usize,
+        size: usize,
+    },
     Over,
 }
 
@@ -157,7 +164,6 @@ fn is_whole(codec: [u8; 4], own: &[u8]) -> bool {
     }
 }
 
-/// What a stream of pictures is, by the head of a picture as Windows has them.
 /// DV with its sound in the same samples ("type 1"). What describes it is what the tape says, and all of that is in each sample too.
 fn taped(count: &Count) -> Option<Track> {
     // (It has 25 pictures a second of 576 lines, or a little less than 30 of 480.)
@@ -178,6 +184,29 @@ pub(crate) fn named(name: [u8; 4], more: &[u8]) -> ([u8; 4], [u8; 4]) {
     }
 }
 
+/// What a sample begins with, up to its first slice, if there is what sets the codec up. (After start codes: nothing here says how long a unit is.)
+fn settings(codec: [u8; 4], own: &[u8]) -> Option<([u8; 4], &[u8])> {
+    let mut is_there = false;
+    let mut last = 0;
+    for (own, at) in own.windows(4).zip(0..usize::MAX) {
+        let &[0, 0, 1, kind] = own else { continue };
+        let (is_slice, is_one) = if codec == *b"avc3" {
+            (matches!(kind & 31, 1..=5), kind & 31 == 7)
+        } else {
+            (kind & 0x7E < 64, kind & 0x7E == 66)
+        };
+        last = at;
+        if is_slice {
+            break;
+        }
+        is_there |= is_one;
+    }
+    // (Without a slice, the last unit may go on beyond what is there.)
+    let name = if codec == *b"avc3" { *b"avcC" } else { *b"hvcC" };
+    if is_there { Some((name, own.get(..last)?)) } else { None }
+}
+
+/// What a stream of pictures is, by the head of a picture as Windows has them.
 fn picture(own: &[u8], count: &Count) -> Result<Option<Track>, Error> {
     let read = |at| low_four(own, at).unwrap_or(0);
     let name = own.get(16..).and_then(<[u8]>::first_chunk::<4>).copied().unwrap_or_default();
@@ -227,6 +256,7 @@ impl Avi {
             let least = match self.stage {
                 Stage::Walk => LOOKED_AT.saturating_add(8),
                 Stage::Lists => PIECE,
+                Stage::First { size, .. } => size,
                 Stage::Index { .. } | Stage::Part { .. } | Stage::Over => 32,
             };
             if own.len() < least && !is_all {
@@ -240,8 +270,22 @@ impl Avi {
                     self.part(own, (stream, part), open, length)?
                 }
                 Stage::Walk => self.walk(own, length, tracks)?,
+                Stage::First { stream, size } => {
+                    let track = self.streams.get(stream).and_then(|own| tracks.get_mut(own.track?));
+                    if let Some(track) = track
+                        && let Some((name, own)) =
+                            settings(track.codec, own.get(..size).unwrap_or(own))
+                    {
+                        put(track, name, own)?;
+                    }
+                    !self.first(stream.saturating_add(1), tracks)
+                }
                 Stage::Over => true,
             };
+            let is_last = matches!(self.stage, Stage::First { .. });
+            if is_done && !is_last && self.first(0, tracks) {
+                continue;
+            }
             if is_done {
                 return if tracks.is_empty() {
                     Err(Error::Invalid("a film without tracks"))
@@ -250,6 +294,21 @@ impl Avi {
                 };
             }
         }
+    }
+
+    /// Goes to the first sample of the next stream, from this one on, whose codec is set up by its samples: whether there is one. Who begins later
+    /// in the film has to know of it too.
+    fn first(&mut self, stream: usize, tracks: &[Track]) -> bool {
+        let next = self.streams.iter().zip(0..usize::MAX).skip(stream).find_map(|(own, stream)| {
+            let codec = tracks.get(own.track?)?.codec;
+            let first = own.line.get(0).filter(|_| matches!(&codec, b"avc3" | b"hev1"))?;
+            let size = usize::try_from(first.size).unwrap_or(FIRST).min(FIRST);
+            Some((first.at, Stage::First { stream, size }))
+        });
+        if let Some((at, stage)) = next {
+            (self.at, self.stage) = (at, stage);
+        }
+        next.is_some()
     }
 
     /// Goes through the samples themselves, as nothing tells where they are.

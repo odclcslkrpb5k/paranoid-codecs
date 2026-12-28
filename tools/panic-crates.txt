@@ -25,6 +25,7 @@ paranoid-adpcm
 paranoid-gsm
 paranoid-dct
 paranoid-mpeg4
+paranoid-vc1
 paranoid-dv
 paranoid-prores
 paranoid-prores features=threads

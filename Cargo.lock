@@ -535,6 +535,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-vc1"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+]
+
+[[package]]
 name = "paranoid-vector"
 version = "0.1.0"
 dependencies = [
