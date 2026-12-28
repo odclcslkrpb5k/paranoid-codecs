@@ -1,11 +1,22 @@
-//! From a block's numbers to its samples (§7.5, Annex A).
+#![deny(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::string_slice,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented
+)]
+#![expect(clippy::many_single_char_names, reason = "lines of a block, and parts of a sum")]
+//! From a block's numbers to its samples, as MPEG-1, MPEG-2 (ITU-T H.262, annex A) and MPEG-4 part 2 have it. Held to the Paranoid standard
+//! (docs/plan.md): no `unsafe` and no panics.
 //!
 //! The standard says how near the result has to come, and not how it is made. This is the plain way: each line is a sum of
 //! eight waves, those that are alike to both sides of the middle and those that are not each taken together. Its numbers are
 //! the ones `FFmpeg`'s plain transform has, so that what comes out can be compared with it to the last bit; and what it encoded
 //! itself, which is most of what is made today, comes out without the small faults that add up elsewhere.
-
-#![expect(clippy::many_single_char_names, reason = "lines of a block, and parts of a sum")]
 
 /// `cos(i * pi / 16) * sqrt(2) * 2^14` for `i` from 1 to 7, to the nearest; but the 4th is one less than 2^14, so that sums stay
 /// in 32 bits.
@@ -20,7 +31,8 @@ const HALF: i32 = 32 * 16383;
 /// What a first number that stands alone is multiplied by, as 2^14 / 2^11: with the 4th of [`W`] it would be a little less.
 const ALONE: u32 = 3;
 
-type Eight = [i16; 8];
+/// A line or a column of a block.
+pub type Eight = [i16; 8];
 
 /// So many of a number.
 #[inline]
@@ -103,7 +115,8 @@ fn turned(all: &[Eight; 8]) -> [Eight; 8] {
 }
 
 /// The samples of a block, a row after the other, of its numbers, a column after the other.
-pub(crate) fn samples(block: &[i16; 64]) -> [Eight; 8] {
+#[must_use]
+pub fn samples(block: &[i16; 64]) -> [Eight; 8] {
     let mut columns = [[0; 8]; 8];
     for (to, from) in columns.iter_mut().zip(block.as_chunks::<8>().0) {
         *to = *from;
@@ -121,7 +134,7 @@ pub(crate) fn samples(block: &[i16; 64]) -> [Eight; 8] {
 
 /// Puts a block's samples where they belong.
 #[inline]
-pub(crate) fn put(samples: &[Eight; 8], to: &mut [u8], step: usize) {
+pub fn put(samples: &[Eight; 8], to: &mut [u8], step: usize) {
     for (row, own) in to.chunks_mut(step.max(1)).zip(samples) {
         if let Some(row) = row.first_chunk_mut::<8>() {
             *row = own.map(within);
@@ -131,7 +144,7 @@ pub(crate) fn put(samples: &[Eight; 8], to: &mut [u8], step: usize) {
 
 /// Adds them to what is there.
 #[inline]
-pub(crate) fn add(samples: &[Eight; 8], to: &mut [u8], step: usize) {
+pub fn add(samples: &[Eight; 8], to: &mut [u8], step: usize) {
     for (row, own) in to.chunks_mut(step.max(1)).zip(samples) {
         if let Some(row) = row.first_chunk_mut::<8>() {
             for (to, own) in row.iter_mut().zip(own) {
@@ -151,7 +164,8 @@ fn within(v: i16) -> u8 {
 
 /// [`samples`] of a block that has its first number only.
 #[inline]
-pub(crate) fn flat(first: i16) -> [Eight; 8] {
+#[must_use]
+pub fn flat(first: i16) -> [Eight; 8] {
     let [_, _, _, four, ..] = W;
     let v = i32::from(first.wrapping_shl(ALONE)).wrapping_mul(four.into());
     [[low(v.wrapping_add(HALF).wrapping_shr(SECOND)); 8]; 8]

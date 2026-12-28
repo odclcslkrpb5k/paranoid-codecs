@@ -1,0 +1,12 @@
+[package]
+name = "paranoid-adpcm"
+description = "Sound of which differences are stored (ADPCM), as WAV, AVI and QuickTime files have it, held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

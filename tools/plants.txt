@@ -451,3 +451,14 @@ font_grammar_looks_for_nothing|work meters (release timing)|(joiners that lead n
 font_components_free|tests|FAIL .* components_are_paid_for_however_little_they_draw
 font_accent_by_the_wrong_number|tests|FAIL .* an_accented_glyph_is_composed_from_two
 font_too_many_arguments|tests|FAIL .* (dict_limits_sit_at_their_bounds|recursion_and_overflow_are_refused)
+dct_factor_one_more|tests|FAIL .* (as_the_formula_has_it|films_of_)
+mpeg4_packets_left_unsaid|tests|FAIL .* damage_stays_where_it_is
+mpeg4_times_believed|tests|FAIL .* times_longer_than_the_header_says
+mpeg4_damage_not_handed_on|tests|FAIL .* damage_stays_where_it_is
+mpeg4_direct_from_the_first|tests|FAIL .* (with_pictures_between|drawn_by_lot)
+adpcm_last_forgotten|tests|FAIL .* quicktimes_sounds_as_it_did
+adpcm_steps_end_early|tests|FAIL .* (the_imas_sounds_as_it_did|quicktimes_sounds_as_it_did)
+gsm_goes_round|tests|FAIL .* (frames_of_their_own|as_microsoft_packs_them)
+film_avi_empty_takes_no_time|tests|FAIL .* samples_are_where_the_index_says
+film_avi_walk_begins_late|tests|FAIL .* samples_are_where_the_index_says
+film_dts_on_discs_alone|tests|FAIL .* (films_that_ffmpeg_writes|sounds_of_a_disc_of_high_definition)

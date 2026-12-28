@@ -169,6 +169,10 @@ name = "paranoid-ac3"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-adpcm"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-alac"
 version = "0.1.0"
 dependencies = [
@@ -237,6 +241,10 @@ name = "paranoid-codecs-lint-canary"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-dct"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-dds"
 version = "0.1.0"
 dependencies = [
@@ -290,6 +298,10 @@ dependencies = [
  "paranoid-pixels",
  "proptest",
 ]
+
+[[package]]
+name = "paranoid-gsm"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-h264"
@@ -379,6 +391,15 @@ version = "0.1.0"
 name = "paranoid-mpeg2"
 version = "0.1.0"
 dependencies = [
+ "paranoid-dct",
+ "paranoid-reel",
+]
+
+[[package]]
+name = "paranoid-mpeg4"
+version = "0.1.0"
+dependencies = [
+ "paranoid-dct",
  "paranoid-reel",
 ]
 

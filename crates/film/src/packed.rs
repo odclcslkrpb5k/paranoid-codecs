@@ -555,8 +555,10 @@ impl Taker for Packed {
                 (0x0F, _) => *b"adts",
                 (0x11, _) => *b"latm",
                 (0x81, _) => *b"ac-3",
+                // (In broadcasts of cable the first is subtitles, but these are not in packets of this kind, and so no track comes of them.)
+                (0x82 | 0x8A, _) => *b"dtsc",
                 // (On discs of high definition alone: elsewhere these are no sound. The last two are second tracks, to be mixed with others.)
-                (0x82 | 0x85 | 0x86 | 0xA2, _) if own.is_disc => *b"dtsc",
+                (0x85 | 0x86 | 0xA2, _) if own.is_disc => *b"dtsc",
                 (0x83, _) if own.is_disc => *b"mlpa",
                 (0x84 | 0xA1, _) if own.is_disc => *b"ec-3",
                 (0x87, _) => *b"ec-3",

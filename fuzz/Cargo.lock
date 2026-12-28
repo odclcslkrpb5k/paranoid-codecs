@@ -93,6 +93,10 @@ name = "paranoid-ac3"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-adpcm"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-alac"
 version = "0.1.0"
 
@@ -135,6 +139,7 @@ dependencies = [
  "miniz_oxide",
  "paranoid-aac",
  "paranoid-ac3",
+ "paranoid-adpcm",
  "paranoid-alac",
  "paranoid-av1",
  "paranoid-avif",
@@ -148,6 +153,7 @@ dependencies = [
  "paranoid-flac",
  "paranoid-font",
  "paranoid-gif",
+ "paranoid-gsm",
  "paranoid-h264",
  "paranoid-hdr",
  "paranoid-heic",
@@ -159,6 +165,7 @@ dependencies = [
  "paranoid-lzw",
  "paranoid-mpa",
  "paranoid-mpeg2",
+ "paranoid-mpeg4",
  "paranoid-opus",
  "paranoid-pcm",
  "paranoid-pixels",
@@ -180,6 +187,10 @@ dependencies = [
  "paranoid-xcf",
  "paranoid-xml",
 ]
+
+[[package]]
+name = "paranoid-dct"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-dds"
@@ -227,6 +238,10 @@ dependencies = [
  "paranoid-lzw",
  "paranoid-pixels",
 ]
+
+[[package]]
+name = "paranoid-gsm"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-h264"
@@ -303,6 +318,15 @@ version = "0.1.0"
 name = "paranoid-mpeg2"
 version = "0.1.0"
 dependencies = [
+ "paranoid-dct",
+ "paranoid-reel",
+]
+
+[[package]]
+name = "paranoid-mpeg4"
+version = "0.1.0"
+dependencies = [
+ "paranoid-dct",
  "paranoid-reel",
 ]
 

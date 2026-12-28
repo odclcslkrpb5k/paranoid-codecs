@@ -35,6 +35,7 @@
 //! # }
 //! ```
 
+mod avi;
 mod bare;
 mod boxes;
 #[cfg(any(feature = "h264", feature = "hevc"))]
@@ -119,6 +120,8 @@ pub enum Container {
     Bare,
     /// Ogg: `.ogg`, `.oga`, `.ogv`, `.opus` and `.spx`.
     Ogg,
+    /// AVI, with one index or many.
+    Avi,
     /// WAV, and what was made of it for more than 4 GB: RF64, BW64 and Sony's W64.
     Wav,
     /// AIFF and AIFF-C.
@@ -168,6 +171,7 @@ pub enum Kind {
 
 /// One of the things that a film holds side by side.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "each is a fact of its own")]
 #[non_exhaustive]
 pub struct Track {
     pub kind: Kind,
@@ -208,6 +212,10 @@ pub struct Track {
     /// Whether the file cuts it into parts, of which only where the first one begins was kept to: times past it are not as
     /// the file means them.
     pub is_edited: bool,
+    /// The file tells no times, but only which picture is stored after which, as AVI does: [`Sample::shown`] is right for each picture unless some
+    /// are stored before others that are shown earlier. Then the pictures have the same times all together, in the order in which their
+    /// codec shows them.
+    pub is_counted: bool,
     /// What the film says of [`Track::light`].
     light: Option<Light>,
     setup: Vec<u8>,
@@ -235,6 +243,7 @@ impl Track {
             after: 0,
             long: None,
             is_edited: false,
+            is_counted: false,
             light: None,
             setup: Vec::new(),
         }
@@ -339,6 +348,7 @@ enum Source {
     Ogg(ogg::Ogg),
     Plain(plain::Plain),
     Bare(bare::Bare),
+    Avi(avi::Avi),
 }
 
 impl Film {
@@ -364,6 +374,7 @@ impl Film {
             Source::Ogg(_) => Container::Ogg,
             Source::Plain(own) => own.container(),
             Source::Bare(own) => return own.container(),
+            Source::Avi(_) => Container::Avi,
             Source::Packed(own) => own.container(),
         })
     }
@@ -395,6 +406,7 @@ impl Film {
             Source::Ogg(own) => Some(&own.notes),
             Source::Plain(own) => Some(&own.notes),
             Source::Bare(own) => Some(&own.notes),
+            Source::Avi(own) => Some(&own.notes),
             Source::None | Source::Ivf(_) | Source::Packed(_) => None,
         }
     }
@@ -414,6 +426,7 @@ impl Film {
             Source::Packed(own) => own.count(track),
             Source::Mkv(own) => own.count(track),
             Source::Ogg(own) => own.count(track),
+            Source::Avi(own) => own.count(track),
             Source::Plain(own) if track == 0 => own.count(),
             Source::Bare(own) if track == 0 => own.count(),
             Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) => 0,
@@ -429,6 +442,7 @@ impl Film {
             Source::Packed(own) => own.sample(track, number),
             Source::Mkv(own) => own.sample(track, number, self.whole),
             Source::Ogg(own) => own.sample(track, number, self.whole),
+            Source::Avi(own) => own.sample(track, number, self.whole),
             Source::Plain(own) if track == 0 => own.sample(number, self.whole),
             Source::Bare(own) if track == 0 => own.sample(number, self.whole),
             Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) => None,
@@ -445,6 +459,7 @@ impl Film {
             Source::Packed(own) => own.begin(track, number),
             Source::Mkv(own) => own.begin(track, number),
             Source::Ogg(own) => own.begin(track, number),
+            Source::Avi(own) => own.begin(track, number),
             Source::Plain(own) if track == 0 => own.begin(number),
             Source::Bare(own) if track == 0 => own.begin(number),
             Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) => None,
@@ -464,6 +479,7 @@ impl Film {
             Source::Packed(own) => own.skipped,
             Source::Mkv(own) => own.skipped,
             Source::Ogg(own) => own.skipped,
+            Source::Avi(own) => own.skipped,
             Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) => 0,
         }
     }
@@ -475,9 +491,12 @@ impl Film {
         match &self.source {
             Source::Packed(_) | Source::Ogg(_) => true,
             Source::Mkv(own) => own.is_packed(),
-            Source::None | Source::Ivf(_) | Source::Mp4(_) | Source::Plain(_) | Source::Bare(_) => {
-                false
-            }
+            Source::None
+            | Source::Ivf(_)
+            | Source::Mp4(_)
+            | Source::Avi(_)
+            | Source::Plain(_)
+            | Source::Bare(_) => false,
         }
     }
 
@@ -534,6 +553,7 @@ impl Film {
             Source::Packed(own) => own.at(track, time, self.whole),
             Source::Mkv(own) => own.at(track, time, self.whole),
             Source::Ogg(own) => own.at(track, time, self.whole),
+            Source::Avi(own) => own.at(track, time, self.whole),
             Source::Plain(own) if track == 0 => own.at(time, self.whole),
             Source::Bare(own) if track == 0 => own.at(time, self.whole),
             Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) => Shown::Nothing,
@@ -609,7 +629,12 @@ impl Reader {
                 reader.want(from, size);
                 return Some(reader);
             }
-            Source::None | Source::Ivf(_) | Source::Mp4(_) | Source::Plain(_) | Source::Bare(_) => {
+            Source::None
+            | Source::Ivf(_)
+            | Source::Mp4(_)
+            | Source::Avi(_)
+            | Source::Plain(_)
+            | Source::Bare(_) => {
                 return None;
             }
         };
@@ -663,6 +688,8 @@ impl Reader {
                 Source::Mkv(mkv::Mkv::new(self.limits.index))
             } else if ogg::is_one(bytes) {
                 Source::Ogg(ogg::Ogg::new(self.limits.index))
+            } else if avi::is_one(bytes) {
+                Source::Avi(avi::Avi::new(self.limits.index))
             } else if let Some(own) = plain::Plain::new(bytes, self.limits.index) {
                 Source::Plain(own)
             } else if bytes.starts_with(b"fLaC") || bytes.starts_with(b"ID3") {
@@ -704,6 +731,7 @@ impl Reader {
             }
             Source::Plain(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
             Source::Bare(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
+            Source::Avi(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
             Source::Ivf(own) => {
                 own.read((from, bytes), self.length, self.limits.index, &mut self.film.tracks)?
             }
@@ -727,6 +755,7 @@ impl Reader {
         let least = match &self.film.source {
             Source::Ogg(_) => ogg::PAGE,
             Source::Plain(_) | Source::Bare(_) => bare::PIECE,
+            Source::Avi(_) => avi::PIECE,
             Source::None | Source::Ivf(_) | Source::Mp4(_) | Source::Packed(_) | Source::Mkv(_) => {
                 if self.is_odd {
                     PACKETS

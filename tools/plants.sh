@@ -1624,3 +1624,47 @@ plant_font_accent_by_the_wrong_number() {
 plant_font_too_many_arguments() {
   sed -i 's/^pub const MAX_STACK: usize = 48;$/pub const MAX_STACK: usize = 49;/' crates/font/src/cff.rs
 }
+plant_dct_factor_one_more() {
+  # One factor of the transform is a little off.
+  sed -i '0,/22725/s//22735/' crates/dct/src/lib.rs
+}
+plant_mpeg4_packets_left_unsaid() {
+  # Damage that looks like macroblocks without data is not told.
+  sed -i 's/ \&\& self\.find(0)\.is_none();$/;/' crates/mpeg4/src/blocks.rs
+}
+plant_mpeg4_times_believed() {
+  # The length of a time is as the header says, whatever comes after it.
+  sed -i 's/^\( *\)self\.time_bits = found\.unwrap_or(self\.time_bits);/\1self.time_bits = found.map_or(self.time_bits, |_| self.time_bits);/' crates/mpeg4/src/header.rs
+}
+plant_mpeg4_damage_not_handed_on() {
+  # A picture that is made of a damaged one says that it is whole.
+  sed -i 's/let whole = made\.whole \&\& !made\.lacks \&\& sound;/let whole = made.whole \&\& !made.lacks \&\& (sound || number < usize::MAX);/' crates/mpeg4/src/run.rs
+}
+plant_mpeg4_direct_from_the_first() {
+  # The second motion of a picture between two is the first less the whole one, also where nothing is added: another rounding.
+  sed -i 's/if delta == 0 { of(before\.wrapping_sub(all)) }/if delta == 9 { of(before.wrapping_sub(all)) }/' crates/mpeg4/src/moves.rs
+}
+plant_adpcm_last_forgotten() {
+  # The seven lowest bits of what a block of QuickTime's begins with are 0, and not what they were.
+  sed -i 's/saturating_abs() < 0x80$/saturating_abs() < 0/' crates/adpcm/src/lib.rs
+}
+plant_adpcm_steps_end_early() {
+  # The largest step is never reached.
+  sed -i 's/step\.clamp(0, 88)/step.clamp(0, 87)/' crates/adpcm/src/lib.rs
+}
+plant_gsm_goes_round() {
+  # What is too loud goes round to the other sign.
+  sed -i 's/self\.last\.saturating_add(self\.last)/self.last.wrapping_add(self.last)/' crates/gsm/src/lib.rs
+}
+plant_film_avi_empty_takes_no_time() {
+  # An empty chunk is passed over, and with it its time.
+  sed -i 's/if unit > 0 { size\.into() } else { 1 }/if unit > 0 { size.into() } else { u64::from(size > 0) }/' crates/film/src/avi.rs
+}
+plant_film_avi_walk_begins_late() {
+  # Without an index the first sample is not seen.
+  sed -i 's/self\.at = self\.samples\.map_or(0, |own| own\.0);/self.at = self.samples.map_or(0, |own| own.0.saturating_add(4));/' crates/film/src/avi.rs
+}
+plant_film_dts_on_discs_alone() {
+  # DTS of a broadcast is taken for no sound, unless it has the rarer number.
+  sed -i 's/(0x82 | 0x8A, _) => /(0x8A, _) => /' crates/film/src/packed.rs
+}

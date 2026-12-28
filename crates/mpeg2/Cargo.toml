@@ -18,6 +18,7 @@ name = "threads"
 required-features = ["threads"]
 
 [dependencies]
+paranoid-dct.workspace = true
 paranoid-reel.workspace = true
 
 [lints]

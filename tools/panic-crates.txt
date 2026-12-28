@@ -21,6 +21,10 @@ paranoid-alac
 paranoid-vorbis
 paranoid-subtitles
 paranoid-dts
+paranoid-adpcm
+paranoid-gsm
+paranoid-dct
+paranoid-mpeg4
 paranoid-truehd
 paranoid-h264
 paranoid-h264 features=threads

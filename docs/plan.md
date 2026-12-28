@@ -313,6 +313,13 @@ The sound without loss of Blu-rays (TrueHD) and of DVDs with sound alone (MLP), 
 all, so it was written after `FFmpeg`, and is the same as it to the last bit on streams that the tests make by lot and on 4 real ones; the
 table of noise was measured. Streams tell a sum of what was recorded, which is handed on. Decisions: crates/truehd/README.md.
 
+### 4.1y paranoid-mpeg4, paranoid-dct, paranoid-adpcm, paranoid-gsm, and AVI (2026-12-27)
+
+Films of the years of DivX and Xvid. MPEG-4 Part 2 of the Simple and Advanced Simple profiles, and H.263 as phones filmed with it; the same as `FFmpeg`
+8.0.1 to the last bit on films of its own encoder, of Xvid, and on films that the tests draw by lot, but for what it does not do as the standard says. The
+transform it shares with MPEG-2 is a crate of its own. AVI is read by paranoid-film. ADPCM and GSM are the sounds of such films that were not
+there yet. Not there: Microsoft's own MPEG-4 (DIV3, MP42), which nobody published. Decisions: the READMEs of these crates.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its

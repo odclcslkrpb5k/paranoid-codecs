@@ -26,6 +26,10 @@ default-members = [
     "crates/truehd",
     "crates/h264",
     "crates/mpeg2",
+    "crates/mpeg4",
+    "crates/dct",
+    "crates/adpcm",
+    "crates/gsm",
     "crates/pixels",
     "crates/png",
     "crates/reel",
@@ -85,6 +89,10 @@ paranoid-vorbis = { path = "crates/vorbis" }
 paranoid-dts = { path = "crates/dts" }
 paranoid-truehd = { path = "crates/truehd" }
 paranoid-mpeg2 = { path = "crates/mpeg2" }
+paranoid-mpeg4 = { path = "crates/mpeg4" }
+paranoid-dct = { path = "crates/dct" }
+paranoid-adpcm = { path = "crates/adpcm" }
+paranoid-gsm = { path = "crates/gsm" }
 paranoid-h264 = { path = "crates/h264" }
 paranoid-reel = { path = "crates/reel" }
 paranoid-png = { path = "crates/png" }

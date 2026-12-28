@@ -1,5 +1,6 @@
 //! The macroblocks of a slice, each read and made at once (§6.2.4 to §6.2.6, §7).
 
+use crate::Chroma;
 use crate::bits::Bits;
 use crate::frame::{GREY, Others, Shape};
 use crate::header::{Head, Kind, Lines};
@@ -8,7 +9,7 @@ use crate::tables::{
     ADDRESSES, BACKWARD, Code, END, ESCAPE, FAR, FORWARD, INTRA, KINDS, MOTIONS, PATTERN,
     PATTERN_CODES, QUANT, SCALES, SIZES_CHROMA, SIZES_LUMA, STEPS_ZERO, Steps,
 };
-use crate::{Chroma, transform};
+use paranoid_dct as transform;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A slice that cannot be read to its end.

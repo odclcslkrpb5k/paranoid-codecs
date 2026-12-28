@@ -9,9 +9,9 @@ enforced before allocating, fuzzed, and checked against an independent reference
 
 | | What can be read |
 |---|---|
-| **Video** | H.264, HEVC, AV1, VP9, VP8, MPEG-2, MPEG-1 |
-| **Sound** | AAC and HE-AAC, Opus, Vorbis, MP3 and MP2, FLAC, ALAC, Dolby Digital and Digital Plus, Dolby TrueHD and MLP, DTS and DTS-HD, PCM |
-| **Files of films and sound** | MP4 and MOV, Matroska and WebM, MPEG transport and program streams, Ogg, WAV and other files of sound alone, bare streams |
+| **Video** | H.264, HEVC, AV1, VP9, VP8, MPEG-4 Part 2 (DivX, Xvid), H.263 of phones, MPEG-2, MPEG-1 |
+| **Sound** | AAC and HE-AAC, Opus, Vorbis, MP3 and MP2, FLAC, ALAC, Dolby Digital and Digital Plus, Dolby TrueHD and MLP, DTS and DTS-HD, PCM, ADPCM, GSM |
+| **Files of films and sound** | MP4 and MOV, Matroska and WebM, MPEG transport and program streams, AVI, Ogg, WAV and other files of sound alone, bare streams |
 | **Subtitles** | SRT, WebVTT, ASS, and text inside films |
 | **Pictures** | JPEG, PNG and APNG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, TGA, PNM, QOI, DDS, OpenEXR, Radiance HDR, PSD, XCF, previews of camera raw files |
 | **Drawings** | SVG with its fonts and text |
@@ -33,6 +33,9 @@ Any picture of a film in any order, decoding only what it needs: made for player
 - **[`paranoid-vp8`](crates/vp8/README.md)**: VP8 video, as in older WebM: any picture of a film in any order.
 - **[`paranoid-mpeg2`](crates/mpeg2/README.md)**: MPEG-1 and MPEG-2 video: any picture of a film, in any order, decoding only what
   it needs; equal to `FFmpeg` to the last bit.
+- **[`paranoid-mpeg4`](crates/mpeg4/README.md)**: MPEG-4 Part 2 video, as DivX and Xvid films have it, and H.263 of phones: any picture of a film in
+  any order.
+- **[`paranoid-dct`](crates/dct/README.md)**: the transform that MPEG-1, MPEG-2 and MPEG-4 Part 2 share.
 - **[`paranoid-reel`](crates/reel/README.md)**: which frames of a film a picture is made of and which to keep, for codecs of films.
 
 ### Sound
@@ -52,13 +55,15 @@ Packets, frames or bytes in any pieces go in, samples come out.
 - **[`paranoid-truehd`](crates/truehd/README.md)**: Dolby TrueHD sound of Blu-rays, and MLP of DVDs with sound alone, both without loss.
 - **[`paranoid-dts`](crates/dts/README.md)**: DTS sound of discs, with all that later forms add to it, DTS-HD Master Audio (without loss) too.
 - **[`paranoid-pcm`](crates/pcm/README.md)**: sound that is stored as plain numbers, of films, WAV files, DVDs and Blu-rays.
+- **[`paranoid-adpcm`](crates/adpcm/README.md)**: sound of which differences are stored (ADPCM), Microsoft's and the IMA's, of WAV, AVI and QuickTime.
+- **[`paranoid-gsm`](crates/gsm/README.md)**: sound of the first digital telephones (GSM 06.10), of WAV, AVI and QuickTime.
 
 ### Films
 
 What lies around the pictures and the sound.
 
 - **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (MP4 and MOV, Matroska and WebM, MPEG
-  streams, Ogg, WAV, IVF, bare streams), when they are shown, and what the file says of itself. It asks for the bytes it wants and
+  streams, AVI, Ogg, WAV, IVF, bare streams), when they are shown, and what the file says of itself. It asks for the bytes it wants and
   reads nothing itself, and can be asked before it is done.
 - **[`paranoid-subtitles`](crates/subtitles/README.md)**: subtitles as text, of files (SRT, WebVTT, ASS) and of films: plain lines, and when they are shown.
 

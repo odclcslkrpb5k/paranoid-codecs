@@ -37,7 +37,7 @@ enum Form {
 
 /// How samples lie in it.
 #[derive(Debug)]
-enum Rows {
+pub(crate) enum Rows {
     Unknown,
     /// So many blocks each, of so many bytes and so many moments of sound.
     Same {
@@ -95,15 +95,15 @@ pub(crate) struct Plain {
     pub(crate) notes: Notes,
 }
 
-fn low_two(own: &[u8], at: usize) -> Option<u16> {
+pub(crate) fn low_two(own: &[u8], at: usize) -> Option<u16> {
     own.get(at..)?.first_chunk().map(|own| u16::from_le_bytes(*own))
 }
 
-fn low_four(own: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn low_four(own: &[u8], at: usize) -> Option<u32> {
     own.get(at..)?.first_chunk().map(|own| u32::from_le_bytes(*own))
 }
 
-fn low_eight(own: &[u8], at: usize) -> Option<u64> {
+pub(crate) fn low_eight(own: &[u8], at: usize) -> Option<u64> {
     own.get(at..)?.first_chunk().map(|own| u64::from_le_bytes(*own))
 }
 
@@ -464,7 +464,7 @@ impl Plain {
                     cookie(track, own)?;
                 }
             }
-            (b"LIST", _) => self.list(own)?,
+            (b"LIST", _) => list(&mut self.notes, own)?,
             (b"bext", _) => {
                 // (What broadcasters write: what it is, who made it, and when.)
                 for (name, from, to) in
@@ -487,19 +487,6 @@ impl Plain {
                 self.notes.text(&head, filled(own), Letters::Mac)?;
             }
             _ => {}
-        }
-        Ok(())
-    }
-
-    /// Texts of WAV: a kind, and then chunks within it.
-    fn list(&mut self, own: &[u8]) -> Result<(), Error> {
-        let Some(mut rest) = own.strip_prefix(b"INFO") else { return Ok(()) };
-        while let (Some(name), Some(size)) = (rest.first_chunk::<4>(), low_four(rest, 4)) {
-            let size = usize::try_from(size).unwrap_or(usize::MAX);
-            let inside = rest.get(8..).unwrap_or_default();
-            let text = filled(inside.get(..size).unwrap_or(inside));
-            self.notes.text(&Head::new(About::Film, letters(name)), text, Letters::Utf8)?;
-            rest = inside.get(size.saturating_add(size & 1)..).unwrap_or_default();
         }
         Ok(())
     }
@@ -688,8 +675,21 @@ impl Plain {
     }
 }
 
-/// What WAV's `fmt ` says.
-fn wave(own: &[u8]) -> Result<Option<(Track, Rows)>, Error> {
+/// Texts of WAV and AVI: a kind, and then chunks within it.
+pub(crate) fn list(to: &mut Notes, own: &[u8]) -> Result<(), Error> {
+    let Some(mut rest) = own.strip_prefix(b"INFO") else { return Ok(()) };
+    while let (Some(name), Some(size)) = (rest.first_chunk::<4>(), low_four(rest, 4)) {
+        let size = usize::try_from(size).unwrap_or(usize::MAX);
+        let inside = rest.get(8..).unwrap_or_default();
+        let text = filled(inside.get(..size).unwrap_or(inside));
+        to.text(&Head::new(About::Film, letters(name)), text, Letters::Utf8)?;
+        rest = inside.get(size.saturating_add(size & 1)..).unwrap_or_default();
+    }
+    Ok(())
+}
+
+/// What WAV's `fmt ` says, and AVI of its sound.
+pub(crate) fn wave(own: &[u8]) -> Result<Option<(Track, Rows)>, Error> {
     let read = |at| low_two(own, at).unwrap_or(0);
     // (0xFFFE is that the number comes later, and how many of the bits are used, and where the channels are.)
     let is_long = read(0) == 0xFFFE;
@@ -711,6 +711,9 @@ fn wave(own: &[u8]) -> Result<Option<(Track, Rows)>, Error> {
     }
     if !is_plain {
         put(&mut track, *b"priv", own)?;
+        if let Some(own) = own.get(18..).filter(|own| codec == *b"mp4a" && !own.is_empty()) {
+            put(&mut track, *b"esds", own)?;
+        }
         // Microsoft's and IMA's ADPCM, and GSM, say how much sound a block has.
         let moments = if matches!(number, 0x02 | 0x11 | 0x31) { read(18).into() } else { 0 };
         return Ok(Some((track, same(block, moments))));

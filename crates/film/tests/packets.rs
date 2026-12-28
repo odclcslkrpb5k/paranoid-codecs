@@ -498,7 +498,8 @@ fn sounds_of_a_disc_of_high_definition() {
     let data = film(false);
     let (reader, _) = read(&data, 0);
     let codecs: Vec<_> = reader.film().tracks().iter().map(|own| own.codec).collect();
-    assert_eq!(codecs, [*b"ac-3"]);
+    // (A broadcast too may have DTS as 0x82: `FFmpeg` writes it so, and says nothing else of it.)
+    assert_eq!(codecs, [*b"dtsc", *b"ac-3"]);
 }
 
 /// While it is read, what is known can be asked, and what is not is told.
@@ -932,6 +933,7 @@ fn films_that_ffmpeg_writes() {
         ("b.m2ts", "-c:v mpeg2video -bf 2 -c:a ac3 -f mpegts -mpegts_m2ts_mode 1"),
         ("l.m2ts", "-c:v mpeg2video -bf 2 -c:a truehd -strict -2 -f mpegts -mpegts_m2ts_mode 1"),
         ("m.m2ts", "-c:v mpeg2video -bf 2 -c:a dca -strict -2 -f mpegts -mpegts_m2ts_mode 1"),
+        ("n.ts", "-c:v mpeg2video -bf 2 -c:a dca -strict -2 -f mpegts"),
         ("c.vob", "-c:v mpeg2video -bf 2 -flags +ildct+ilme -c:a ac3 -f vob"),
         ("d.mpg", "-c:v mpeg1video -bf 2 -c:a mp2 -f mpeg"),
         ("e.dat", "-c:v mpeg1video -bf 1 -c:a mp2 -f vcd -muxrate 1411200"),

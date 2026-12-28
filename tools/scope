@@ -55,6 +55,9 @@ owner() { # path
     fuzz/seeds/vorbis/*) echo paranoid-vorbis ;;
     fuzz/seeds/subtitles/*) echo paranoid-subtitles ;;
     fuzz/seeds/dts/*) echo paranoid-dts ;;
+    fuzz/seeds/adpcm/*) echo paranoid-adpcm ;;
+    fuzz/seeds/gsm/*) echo paranoid-gsm ;;
+    fuzz/seeds/mpeg4/*) echo paranoid-mpeg4 ;;
     fuzz/seeds/truehd/*) echo paranoid-truehd ;;
     fuzz/seeds/h264/*) echo paranoid-h264 ;;
     fuzz/seeds/mpeg2/*) echo paranoid-mpeg2 ;;

@@ -1,0 +1,15 @@
+[package]
+name = "paranoid-gsm"
+description = "GSM full-rate sound (06.10) for untrusted files, held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+
+[dependencies]
+
+[lints]
+workspace = true

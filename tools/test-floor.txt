@@ -180,3 +180,14 @@ paranoid-font::picture 6
 paranoid-font::shaping 27
 paranoid-font::truetype 25
 paranoid-unicode::unicode 7
+paranoid-adpcm 0
+paranoid-adpcm::sound 4
+paranoid-dct 0
+paranoid-dct::formula 3
+paranoid-film::avi 3
+paranoid-gsm 0
+paranoid-gsm::sound 3
+paranoid-mpeg4 0
+paranoid-mpeg4::conformance 15
+paranoid-mpeg4::meter 1
+paranoid-mpeg4::run 12

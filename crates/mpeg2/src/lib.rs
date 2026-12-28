@@ -26,7 +26,6 @@ mod parallel;
 mod run;
 mod slice;
 mod tables;
-mod transform;
 
 pub use run::{Needs, Run, Said};
 use std::fmt;

@@ -1,0 +1,216 @@
+//! AVI, as `FFmpeg` writes it, and as it reads what is in it.
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::disallowed_methods,
+    reason = "a test: small made films, where a failure is a test failure"
+)]
+
+use paranoid_film::{Container, Error, Film, Key, Kind, Limits, Reader, Shown, Value};
+use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+fn path() -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let turn = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{}/avi-{}-{turn}.avi", env!("CARGO_TARGET_TMPDIR"), std::process::id())
+}
+
+fn run(tool: &str, how: &str) -> String {
+    let own = Command::new(tool).args(["-v", "error"]).args(how.split(' ')).output().unwrap();
+    assert!(own.status.success(), "{how}: {}", String::from_utf8_lossy(&own.stderr));
+    String::from_utf8(own.stdout).unwrap()
+}
+
+fn made(how: &str) -> Vec<u8> {
+    let path = path();
+    run(
+        "ffmpeg",
+        &format!(
+            "-y -f lavfi -i testsrc2=s=192x144:r=25:d=2 -f lavfi -i sine=r=44100:d=2 {how} {path}"
+        ),
+    );
+    let own = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    own
+}
+
+fn read(data: &[u8], range: usize) -> (Reader, Result<(), Error>) {
+    let mut reader = Reader::new(data.len() as u64, Limits { range, ..Limits::default() });
+    while let Some(own) = reader.wants() {
+        assert!(own.start < own.end && own.end <= data.len() as u64, "{own:?}");
+        let own = reader.give(&data[own.start as usize..own.end as usize]);
+        if own.is_err() {
+            return (reader, own);
+        }
+    }
+    (reader, Ok(()))
+}
+
+/// Where each sample is, how long, and whether one can begin with it.
+type List = Vec<(u64, u32, bool)>;
+
+fn ours(film: &Film, track: usize) -> List {
+    let all = (0..film.count(track)).map(|own| film.sample(track, own).unwrap());
+    all.map(|own| (own.at, own.size, own.begins == Some(true))).collect()
+}
+
+fn theirs(data: &[u8], track: usize) -> List {
+    let path = path();
+    std::fs::write(&path, data).unwrap();
+    let how =
+        format!("-select_streams {track} -show_entries packet=pos,size,flags -of csv=p=0 {path}");
+    let text = run("ffprobe", &how);
+    std::fs::remove_file(&path).unwrap();
+    let mut all = Vec::new();
+    for line in text.lines() {
+        let mut parts = line.split(',');
+        let size: u32 = parts.next().unwrap().parse().unwrap();
+        let at: u64 = parts.next().unwrap().parse().unwrap();
+        if size > 0 {
+            all.push((at, size, parts.next().unwrap().starts_with('K')));
+        }
+    }
+    all
+}
+
+/// When each picture is read, where that is told.
+fn times(data: &[u8]) -> Vec<Option<i64>> {
+    let path = path();
+    std::fs::write(&path, data).unwrap();
+    let how = format!("-select_streams 0 -show_entries packet=dts,size -of csv=p=0 {path}");
+    let text = run("ffprobe", &how);
+    std::fs::remove_file(&path).unwrap();
+    let all = text.lines().filter(|own| !own.ends_with(",0"));
+    all.map(|own| own.split(',').next().unwrap().parse().ok()).collect()
+}
+
+#[test]
+fn samples_are_where_the_index_says() {
+    for (how, picture, sound) in [
+        ("-c:v mpeg4 -g 10 -c:a libmp3lame -b:a 128k", b"mp4v", b"mpga"),
+        ("-c:v mpeg4 -vtag XVID -bf 2 -c:a pcm_s16le", b"mp4v", b"ipcm"),
+        ("-c:v msmpeg4 -c:a adpcm_ms", b"MP43", b"ms\0\x02"),
+        ("-c:v msmpeg4v2 -c:a adpcm_ima_wav", b"MP42", b"ms\0\x11"),
+        ("-c:v mjpeg -c:a ac3", b"jpeg", b"ac-3"),
+        ("-c:v libx264 -bf 0 -g 12 -c:a mp2", b"avc3", b"mpga"),
+        ("-c:v mpeg2video -c:a libmp3lame -q:a 3", b"mpgv", b"mpga"),
+        ("-c:v rawvideo -pix_fmt bgr24 -frames:v 4 -c:a pcm_u8", b"raw ", b"raw "),
+        ("-c:v mpeg4 -c:a wmav2", b"mp4v", b"ms\x01\x61"),
+    ] {
+        let data = made(how);
+        let (reader, result) = read(&data, 0);
+        assert_eq!(result, Ok(()), "{how}");
+        let film = reader.film();
+        assert_eq!(film.container(), Some(Container::Avi));
+        let [one, two] = film.tracks() else { panic!("{how}: {:?}", film.tracks()) };
+        assert_eq!((&one.codec, &two.codec), (picture, sound), "{how}");
+        assert_eq!((one.kind, one.size, one.second), (Kind::Picture, (192, 144), (25, 1)), "{how}");
+        assert_eq!((two.kind, two.second), (Kind::Sound, (44_100, 1)), "{how}");
+        assert!(one.is_counted && !two.is_counted);
+        for track in 0..2 {
+            assert_eq!(ours(film, track), theirs(&data, track), "{how}: {track}");
+        }
+        // Each picture has its time, and sound goes on to the end.
+        // (`FFmpeg` puts an empty one after the first now and then, which takes a time and is no sample.)
+        let times = times(&data);
+        assert_eq!(times.len(), film.count(0), "{how}");
+        for (number, wanted) in times.into_iter().enumerate() {
+            let time = film.sample(0, number).unwrap().shown;
+            assert!(wanted.is_none_or(|own| own == time), "{how}: {number} {time} {wanted:?}");
+            assert_eq!(film.at(0, time), Shown::Sample(number));
+        }
+        let last = film.sample(1, film.count(1) - 1).unwrap().shown;
+        assert!((70_000..90_000).contains(&last) || how.contains("raw"), "{how}: {last}");
+        // Without its index, and as far as there is something, it is the same.
+        let at = data.windows(4).rposition(|own| own == b"idx1").unwrap();
+        for range in [0, 1 << 20] {
+            let (walked, result) = read(&data[..at], range);
+            assert_eq!(result, Ok(()), "{how}");
+            for track in 0..2 {
+                let (ours, all) = (ours(walked.film(), track), ours(film, track));
+                assert_eq!(ours, all, "{how}: {track}");
+            }
+        }
+    }
+}
+
+/// An index in parts, as films of more than a gigabyte have it: made of the old one.
+#[test]
+fn an_index_in_parts_is_read() {
+    let mut data = made("-c:v mpeg4 -g 10 -c:a libmp3lame -b:a 128k");
+    let wanted: Vec<_> = (0..2).map(|own| ours(read(&data, 0).0.film(), own)).collect();
+    let times: Vec<_> = {
+        let (reader, _) = read(&data, 0);
+        let film = reader.film();
+        (0..film.count(1)).map(|own| film.sample(1, own).unwrap().shown).collect()
+    };
+    let at = data.windows(4).rposition(|own| own == b"idx1").unwrap();
+    data.truncate(at);
+    // (`FFmpeg` leaves room for one in each stream's list, named as nothing.)
+    let mut from = 0;
+    for (track, all) in wanted.iter().enumerate() {
+        let place = from + data[from..].windows(4).position(|own| own == b"JUNK").unwrap();
+        from = place + 8;
+        let mut parts = Vec::new();
+        for (number, all) in all.chunks(20).enumerate() {
+            parts.push((data.len() as u64, 24 + 8 * all.len() as u32 + 8));
+            let base = all[0].0 - number as u64;
+            data.extend_from_slice(format!("ix{track:02}").as_bytes());
+            data.extend_from_slice(&(24 + 8 * all.len() as u32).to_le_bytes());
+            data.extend_from_slice(&[2, 0, 0, 1]);
+            data.extend_from_slice(&(all.len() as u32).to_le_bytes());
+            data.extend_from_slice(b"00dc");
+            data.extend_from_slice(&base.to_le_bytes());
+            data.extend_from_slice(&[0; 4]);
+            for own in all {
+                data.extend_from_slice(&((own.0 - base) as u32).to_le_bytes());
+                data.extend_from_slice(&(own.1 | u32::from(!own.2) << 31).to_le_bytes());
+            }
+        }
+        let mut own = b"indx".to_vec();
+        own.extend_from_slice(&data[place + 4..place + 8]);
+        own.extend_from_slice(&[4, 0, 0, 0]);
+        own.extend_from_slice(&(parts.len() as u32).to_le_bytes());
+        own.extend_from_slice(b"00dc\0\0\0\0\0\0\0\0\0\0\0\0");
+        for (at, size) in parts {
+            own.extend_from_slice(&at.to_le_bytes());
+            own.extend_from_slice(&size.to_le_bytes());
+            own.extend_from_slice(&[0; 4]);
+        }
+        data[place..place + own.len()].copy_from_slice(&own);
+    }
+    let (reader, result) = read(&data, 0);
+    assert_eq!(result, Ok(()));
+    let film = reader.film();
+    for (track, all) in wanted.iter().enumerate() {
+        assert_eq!(&ours(film, track), all);
+    }
+    let shown: Vec<_> = (0..film.count(1)).map(|own| film.sample(1, own).unwrap().shown).collect();
+    assert_eq!(shown, times);
+}
+
+#[test]
+fn a_film_that_is_cut_off_or_damaged_goes_on() {
+    let data = made("-c:v mpeg4 -g 10 -c:a libmp3lame -b:a 128k -metadata title=Ein_Film");
+    let (whole, _) = read(&data, 0);
+    let all = ours(whole.film(), 0);
+    let title = whole.film().notes().iter().find(|own| own.key == Key::Title).unwrap();
+    assert_eq!(title.value, Value::Text("Ein_Film".into()));
+    let (cut, result) = read(&data[..all[30].0 as usize + 10], 0);
+    assert_eq!((result, ours(cut.film(), 0)), (Err(Error::Truncated), all[..30].to_vec()));
+    // Without an index, and with a head that is none.
+    let at = data.windows(4).rposition(|own| own == b"idx1").unwrap();
+    let mut data = data[..at].to_vec();
+    let from = all[20].0 as usize - 8;
+    data[from..from + 8].fill(0xFF);
+    for range in [0, 1 << 20] {
+        let (reader, result) = read(&data, range);
+        assert_eq!(result, Ok(()));
+        let mut wanted = all.clone();
+        wanted.remove(20);
+        assert_eq!(ours(reader.film(), 0), wanted);
+    }
+}
