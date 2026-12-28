@@ -9,7 +9,7 @@
     clippy::todo,
     clippy::unimplemented
 )]
-//! A decoder of Windows Media Audio, versions 1 and 2, as of .wma and .wmv files, held to the Paranoid standard (docs/plan.md): no `unsafe`, no
+//! A decoder of Windows Media Audio, versions 1 and 2 and Professional, as of .wma and .wmv files, held to the Paranoid standard (docs/plan.md): no `unsafe`, no
 //! panics, and any packet from the one before it on.
 //!
 //! There is no public description of it. How it was found out is in the README.
@@ -19,9 +19,12 @@ mod book;
 mod old_codes;
 mod old_numbers;
 mod older;
+mod pro;
+mod pro_codes;
 mod transform;
 
 use older::Older;
+use pro::Pro;
 use std::f64::consts::PI;
 use std::fmt;
 use transform::{real, single};
@@ -29,6 +32,8 @@ use transform::{real, single};
 /// How files call version 1, and version 2.
 pub const FIRST: u16 = 0x160;
 pub const SECOND: u16 = 0x161;
+/// And version 9 or 10 Professional.
+pub const PRO: u16 = 0x162;
 
 /// Packets that a decoder must be given before those that are to be heard, where it does not begin at the start: the first brings what began
 /// before it, and the sound of the next still has some of what was not there.
@@ -64,7 +69,7 @@ impl std::error::Error for Error {}
 /// What a file says of its sound: the fields of a `WAVEFORMATEX`, as ASF, AVI, WAV and Matroska have it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Format<'a> {
-    /// Which kind it is: [`FIRST`] or [`SECOND`].
+    /// Which kind it is: [`FIRST`], [`SECOND`] or [`PRO`].
     pub tag: u16,
     pub channels: usize,
     /// Samples of each channel a second.
@@ -101,12 +106,22 @@ pub struct Frame<'a> {
     pub samples: &'a [f32],
     /// Some of the packet is not what it was: that is silent.
     pub is_damaged: bool,
+    /// There is more to it, stored in a way that nobody has published: version 10 has the higher sounds so at low rates, or all of them. What is
+    /// handed on is without that, and can be silent.
+    pub is_partial: bool,
+}
+
+/// The kinds that there are.
+#[derive(Clone, Debug)]
+enum Kind {
+    Older(Older),
+    Pro(Pro),
 }
 
 /// Decodes packets.
 #[derive(Clone, Debug)]
 pub struct Decoder {
-    own: Older,
+    own: Kind,
     sound: Vec<f32>,
 }
 
@@ -114,16 +129,40 @@ impl Decoder {
     /// # Errors
     /// If the format is not known, or there is no memory.
     pub fn new(format: &Format<'_>) -> Result<Self, Error> {
-        if !matches!(format.tag, FIRST | SECOND) {
-            return Err(Error::Unknown);
-        }
-        Ok(Self { own: Older::new(format)?, sound: Vec::new() })
+        let own = match format.tag {
+            FIRST | SECOND => Kind::Older(Older::new(format)?),
+            PRO => Kind::Pro(Pro::new(format)?),
+            _ => return Err(Error::Unknown),
+        };
+        Ok(Self { own, sound: Vec::new() })
     }
 
-    /// Samples of each channel that come before the first that was recorded: what an encoder needs to begin.
+    /// Samples of each channel that come before the first that was recorded: what an encoder needs to begin. (None in [`PRO`]: its frames say
+    /// themselves what of them is not to be heard, and that is not handed on.)
     #[must_use]
     pub fn lead(&self) -> usize {
-        self.own.lead()
+        match &self.own {
+            Kind::Older(own) => own.lead(),
+            Kind::Pro(_) => 0,
+        }
+    }
+
+    /// How many channels the sound has.
+    #[must_use]
+    pub fn channels(&self) -> usize {
+        match &self.own {
+            Kind::Older(own) => own.channels(),
+            Kind::Pro(own) => own.channels(),
+        }
+    }
+
+    /// Where the channels are to be heard, as a `WAVEFORMATEXTENSIBLE` says it: a bit for each, in their order. 0 if that is not told.
+    #[must_use]
+    pub fn speakers(&self) -> u32 {
+        match &self.own {
+            Kind::Older(_) => 0,
+            Kind::Pro(own) => own.speakers(),
+        }
     }
 
     /// Makes the sound of a packet, or of several one after the other: that of all frames that end in them, which can be none.
@@ -134,31 +173,55 @@ impl Decoder {
     pub fn frame(&mut self, packet: &[u8]) -> Result<Frame<'_>, Error> {
         self.sound.clear();
         // (One that is empty is one that was lost.)
-        let mut is_damaged = packet.is_empty() && !self.own.packet(packet, &mut self.sound)?;
-        for own in packet.chunks(self.own.align().max(1)) {
+        let align = match &self.own {
+            Kind::Older(own) => own.align(),
+            Kind::Pro(own) => own.align(),
+        };
+        let mut is_damaged = packet.is_empty() && !self.packet(packet)?;
+        for own in packet.chunks(align.max(1)) {
             if self.sound.len() >= MOST {
                 is_damaged = true;
                 break;
             }
-            is_damaged |= !self.own.packet(own, &mut self.sound)?;
+            is_damaged |= !self.packet(own)?;
         }
-        Ok(Frame { samples: &self.sound, is_damaged })
+        let is_partial = match &mut self.own {
+            Kind::Older(_) => false,
+            Kind::Pro(own) => own.is_partial(),
+        };
+        Ok(Frame { samples: &self.sound, is_damaged, is_partial })
     }
 
-    /// What is left when there is no further packet: one frame.
+    fn packet(&mut self, own: &[u8]) -> Result<bool, Error> {
+        match &mut self.own {
+            Kind::Older(kind) => kind.packet(own, &mut self.sound),
+            Kind::Pro(kind) => kind.packet(own, &mut self.sound),
+        }
+    }
+
+    /// What is left when there is no further packet: one frame, or half of one.
     ///
     /// # Errors
     /// If there is no memory.
     pub fn finish(&mut self) -> Result<Frame<'_>, Error> {
         self.sound.clear();
-        self.own.finish(&mut self.sound)?;
-        self.own.reset();
-        Ok(Frame { samples: &self.sound, is_damaged: false })
+        let (is_damaged, is_partial) = match &mut self.own {
+            Kind::Older(own) => {
+                own.finish(&mut self.sound)?;
+                (false, false)
+            }
+            Kind::Pro(own) => (!own.finish(&mut self.sound)?, own.is_partial()),
+        };
+        self.reset();
+        Ok(Frame { samples: &self.sound, is_damaged, is_partial })
     }
 
     /// Forgets all sound: for a packet that does not follow the last one.
     pub fn reset(&mut self) {
-        self.own.reset();
+        match &mut self.own {
+            Kind::Older(own) => own.reset(),
+            Kind::Pro(own) => own.reset(),
+        }
     }
 }
 

@@ -87,6 +87,10 @@ fn drawn(lot: &mut Lot, mut stream: Stream) -> Stream {
                 own[0] = own[0] & 0xF0 | (2 + own[0] % 2);
                 own[1] &= 0x1F;
             }
+            if has_kept && all.len() == 1 {
+                // (Nothing began before the first.)
+                own[1..3].fill(0);
+            }
             let mut decoder = all.last().unwrap().0.clone();
             let is_good = decoder
                 .frame(&own)
@@ -179,8 +183,11 @@ fn from_any_packet_on() {
     for from in 0..packets.len() - lead {
         // (Where noise begins is not told: only what has none is the same.)
         decoder.reset();
-        for own in &packets[from..from + lead] {
-            decoder.frame(own).unwrap();
+        for (own, wanted) in packets.iter().zip(&all).skip(from).take(lead) {
+            // (What began before is silent, and as long as it was: so the times are right.)
+            let own = decoder.frame(own).unwrap();
+            assert!(!own.is_damaged);
+            assert_eq!(own.samples.len(), wanted.len(), "{from}");
         }
         let own = decoder.frame(packets[from + lead]).unwrap();
         assert!(!own.is_damaged);
@@ -249,7 +256,7 @@ fn what_is_not_known_has_no_decoder() {
     };
     assert!(Decoder::new(&known).is_ok());
     for own in [
-        Format { tag: 0x162, ..known },
+        Format { tag: 0x163, ..known },
         Format { channels: 0, ..known },
         Format { channels: 3, ..known },
         Format { rate: 0, ..known },

@@ -336,8 +336,8 @@ in, ASF (`.wmv`, `.wma`).
 ### 4.1y paranoid-wma (2026-12-28)
 
 The sound of the files of 4.1y paranoid-vc1, versions 1 and 2, which most of them have. Nobody published it; its tables were measured by playing streams made for that,
-and three oddities were decided by real files. The same as `FFmpeg` 8.0.1 on what its encoder writes, on streams by lot and on public files. Not there yet: WMA Pro,
-Lossless and Voice, which are other formats. Decisions: the README of the crate.
+and three oddities were decided by real files. The same as `FFmpeg` 8.0.1 on what its encoder writes, on streams by lot and on public files. Professional came the same day: up to
+eight channels, its seven books measured too, the same as `FFmpeg` on 33 public files and on streams by lot. Not there yet: Lossless and Voice, which are other formats. Decisions: the README of the crate.
 
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 

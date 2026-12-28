@@ -201,4 +201,5 @@ paranoid-prores 0
 paranoid-prores::conformance 6
 paranoid-prores::meter 1
 paranoid-wma 1
+paranoid-wma::pro 8
 paranoid-wma::sound 11

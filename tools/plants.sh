@@ -1794,7 +1794,33 @@ plant_wma_first_lines_as_loud_as_their_place() {
 }
 plant_wma_kept_from_a_byte() {
   # A frame that goes on in the next packet forgets where in its first byte it began.
-  sed -i 's/let from = bits\.at() & 7;/let from = bits.at().saturating_sub(usize::MAX);/' crates/wma/src/older.rs
+  sed -i 's/let from = bits\.at() & 7;/let from = bits.at().saturating_sub(usize::MAX);/' crates/wma/src/bits.rs
+}
+plant_wma_what_began_before_is_left_out() {
+  # After a jump, the frame that began before it is not there: what follows is too early.
+  sed -i 's/} else if offset > 0 \&\& is_good {/} else if offset > usize::MAX - 1 \&\& is_good {/' crates/wma/src/older.rs
+}
+plant_wma_pro_what_began_before_is_left_out() {
+  sed -i 's/None if before > 0 \&\& before <= bits\.left() => self\.silent(to)?,/None if before > 0 \&\& before <= bits.left() => self.channels.truncate(CHANNELS),/' crates/wma/src/pro.rs
+}
+plant_wma_pro_third_channel_last() {
+  # Of three channels that are joined the fixed way, the last is not between the others.
+  sed -i 's/let rows = if count == 3 {/let rows = if count == 9 {/' crates/wma/src/pro.rs
+}
+plant_wma_pro_groups_of_none() {
+  # Groups go on until all channels are in one, though a block has no more groups than channels.
+  sed -i 's/for to in all\.iter_mut()\.take(left) {/for to in \&mut all {/' crates/wma/src/pro.rs
+}
+plant_wma_pro_apart_as_loud() {
+  # Two channels are as loud where they are not joined as if they never were.
+  sed -i 's|^const APART: f32 = 181\.0 / 128\.0;|const APART: f32 = 1.0;|' crates/wma/src/pro.rs
+}
+plant_wma_pro_last_packet() {
+  # A frame whose packet says that more is to come is waited for, though it is whole.
+  sed -i 's/ \&\& !self\.is_whole(\&kept) {/ \&\& !(self.is_whole(\&kept) \&\& before == 0) {/' crates/wma/src/pro.rs
+}
+plant_wma_pro_says_nothing_of_the_unknown() {
+  sed -i 's/self\.is_partial |= self\.says\.is_extended \&\& count > 7;/self.is_partial |= self.says.is_extended \&\& count > 70_000;/' crates/wma/src/pro.rs
 }
 plant_wma_short_curves_coarser() {
   # The curve of a short block is all of what its angles mean, only coarser.

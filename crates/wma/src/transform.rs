@@ -4,14 +4,10 @@ use crate::{Error, grow};
 use std::f64::consts::PI;
 
 /// A number of two parts.
-type Pair = (f32, f32);
+pub(crate) type Pair = (f32, f32);
 
-/// Waves of a block at the most.
-const LONG: usize = 2048;
-/// Pairs of the largest fast transform.
-const PAIRS: usize = LONG / 2;
-/// Steps of the largest one: 1,024 pairs are 4 * 4 * 4 * 4 * 4.
-const STEPS: usize = 5;
+/// Steps of the largest fast transform: 4,096 pairs are 4 * 4 * 4 * 4 * 4 * 4.
+const STEPS: usize = 6;
 
 pub(crate) fn real(own: usize) -> f64 {
     u32::try_from(own).map_or(0.0, f64::from)
@@ -80,15 +76,12 @@ impl Cosines {
         Ok(Self { count, around, turns })
     }
 
-    /// Makes `values` their transform.
-    pub(crate) fn turn(&self, values: &mut [f32]) {
+    /// Makes `values` their transform. `work` is room for as many pairs.
+    pub(crate) fn turn(&self, values: &mut [f32], work: &mut [Pair]) {
         let Some(values) = values.get_mut(..self.count) else { return };
         let half = self.count.wrapping_shr(1);
-        let mut one = [(0.0, 0.0); PAIRS];
-        let mut two = [(0.0, 0.0); PAIRS];
-        let (Some(mut from), Some(mut to)) = (one.get_mut(..half), two.get_mut(..half)) else {
-            return;
-        };
+        let Some((mut from, rest)) = work.split_at_mut_checked(half) else { return };
+        let Some(mut to) = rest.get_mut(..half) else { return };
         let ends = values.as_chunks::<2>().0;
         let pairs = ends.iter().zip(ends.iter().rev());
         for ((own, ([even, _], [_, odd])), by) in from.iter_mut().zip(pairs).zip(&self.around) {
@@ -219,12 +212,12 @@ mod tests {
 
     #[test]
     fn it_is_what_its_sum_is() {
-        for count in [32usize, 64, 128, 256, 512, 1024, 2048] {
+        for count in [32usize, 64, 128, 256, 512, 1024, 2048, 8192] {
             let from: Vec<f32> = (0..count)
                 .map(|at| single((real(at) * 1.7).sin() / (1.0 + real(at) / 90.0)))
                 .collect();
             let mut own = from.clone();
-            Cosines::new(count).unwrap().turn(&mut own);
+            Cosines::new(count).unwrap().turn(&mut own, &mut vec![(0.0, 0.0); count]);
             for (at, own) in own.iter().enumerate() {
                 let wave = |(k, own): (usize, &f32)| {
                     f64::from(*own) * (PI / real(count) * (real(at) + 0.5) * (real(k) + 0.5)).cos()

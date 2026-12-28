@@ -1,10 +1,10 @@
 //! Versions 1 and 2: blocks of lines, each with a curve of how loud they are, and what is not stored filled with noise.
 
-use crate::bits::Bits;
+use crate::bits::{Bits, Kept};
 use crate::book::{Book, ESCAPE};
 use crate::old_codes::{LOUD, LOUD_SIDE, MIDDLE, MIDDLE_SIDE, QUIET, QUIET_SIDE};
 use crate::old_numbers::{BANDS, CURVE, EDGES, GAIN, SHAPES};
-use crate::transform::{Cosines, real, single};
+use crate::transform::{Cosines, Pair, real, single};
 use crate::{Error, Format, grow};
 
 /// Lines of a block at least, and the power of two that this is.
@@ -13,8 +13,8 @@ const SHORT: u32 = 7;
 const SIZES: usize = 5;
 /// Bands of a block at the most.
 const MOST_BANDS: usize = 25;
-/// Bytes that are kept of a frame that goes on in the next packet, at the most.
-const MOST_KEPT: usize = 1 << 15;
+/// Bits that are kept of a frame that goes on in the next packet, at the most.
+const MOST_KEPT: usize = 1 << 18;
 /// Numbers of the noise, after which it begins anew.
 const NOISE: usize = 8192;
 /// Bits of a sample at the most of 1/16 steps of the curve's codes: a code says how much louder a band is than the last, less this.
@@ -73,15 +73,6 @@ struct Channel {
     sound: Vec<f32>,
 }
 
-/// A frame of which not all is there.
-#[derive(Clone, Debug, Default)]
-struct Kept {
-    data: Vec<u8>,
-    /// Where in its first byte it begins, for version 1 goes on where bytes begin; and where it ends.
-    from: usize,
-    end: usize,
-}
-
 /// The sizes of blocks: of the last, of this and of the next, by how often the longest is halved.
 #[derive(Clone, Copy, Debug, Default)]
 struct Turn {
@@ -106,6 +97,8 @@ pub(crate) struct Older {
     start: usize,
     sizes: Vec<Size>,
     turns: Vec<Cosines>,
+    /// Room for them.
+    work: Vec<Pair>,
     rises: Vec<Vec<f32>>,
     /// How loud noise is, if there is any.
     noise: Option<f32>,
@@ -290,6 +283,8 @@ impl Older {
             turns.push(Cosines::new(count)?);
             rises.push(crate::rise(count)?);
         }
+        let mut work = Vec::new();
+        grow(&mut work, long, (0.0, 0.0))?;
         let has_codes = flags & 1 != 0;
         let noise = share.map(|_| if has_codes { 0.02 } else { 0.04 });
         let (mut numbers, mut waves) = (Vec::new(), Vec::new());
@@ -319,6 +314,7 @@ impl Older {
             start: if is_first { 3 } else { 0 },
             sizes,
             turns,
+            work,
             rises,
             noise,
             numbers,
@@ -378,6 +374,10 @@ impl Older {
         self.long.saturating_mul(2)
     }
 
+    pub(crate) fn channels(&self) -> usize {
+        self.channels.len()
+    }
+
     pub(crate) fn align(&self) -> usize {
         self.align
     }
@@ -426,7 +426,7 @@ impl Older {
         if count == 0 {
             // All of it belongs to a frame that is longer still.
             let Some(kept) = &mut self.kept else { return Ok(true) };
-            let is_good = kept.add(&mut bits)?;
+            let is_good = kept.add(&mut bits, MOST_KEPT)?;
             if !is_good {
                 self.kept = None;
             }
@@ -438,9 +438,11 @@ impl Older {
         // The one that began before; who begins here has not got it.
         if let Some(mut kept) = self.kept.take() {
             let mut rest = Bits::new(data, bits.at(), first);
-            is_good = kept.add(&mut rest)? && is_good;
-            let mut own = Bits::new(&kept.data, kept.from, kept.end);
-            is_good = self.frame(&mut own, to)? && is_good;
+            is_good = kept.add(&mut rest, MOST_KEPT)? && is_good;
+            is_good = self.frame(&mut kept.bits(), to)? && is_good;
+        } else if offset > 0 && is_good {
+            // (It ends here, and is as long as it was.)
+            self.silent(0, to)?;
         }
         let mut bits = Bits::new(data, first, data.len().saturating_mul(8));
         self.is_anew = true;
@@ -452,9 +454,8 @@ impl Older {
             }
         }
         if is_good {
-            let from = bits.at() & 7;
-            let mut kept = Kept { data: Vec::new(), from, end: from };
-            if kept.add(&mut bits)? {
+            let mut kept = Kept::new(&bits);
+            if kept.add(&mut bits, MOST_KEPT)? {
                 self.kept = Some(kept);
             }
         }
@@ -660,7 +661,7 @@ impl Older {
         for channel in &mut self.channels {
             let lines = channel.all.get_mut(..count).unwrap_or_default();
             if channel.is_coded {
-                turn.turn(lines);
+                turn.turn(lines, &mut self.work);
             }
             let (low, high) = lines.split_at_mut_checked(half).unwrap_or_default();
             let kept = channel.kept.get_mut(..of_before).unwrap_or_default();
@@ -870,32 +871,4 @@ fn angles(bits: &mut Bits<'_>, waves: &[f32], to: &mut [f32]) -> f32 {
         most = most.max(own);
     }
     most
-}
-
-impl Kept {
-    /// Adds the rest of these bits. False if it is longer than any frame.
-    fn add(&mut self, bits: &mut Bits<'_>) -> Result<bool, Error> {
-        let count = bits.left();
-        if self.end.saturating_add(count) > MOST_KEPT.saturating_mul(8) {
-            return Ok(false);
-        }
-        self.data
-            .try_reserve(count.div_ceil(8).saturating_add(1))
-            .ok()
-            .ok_or(Error::OutOfMemory)?;
-        while bits.left() > 0 {
-            // (Up to where a byte of what is kept begins, and then whole ones.)
-            let free = 8usize.saturating_sub(self.end & 7);
-            let count = free.min(bits.left());
-            let own = bits.get(u8::try_from(count).unwrap_or(0));
-            let own = own.wrapping_shl(u32::try_from(free.saturating_sub(count)).unwrap_or(0));
-            let own = own.to_le_bytes()[0];
-            match self.data.last_mut() {
-                Some(last) if free < 8 => *last |= own,
-                _ => self.data.push(own),
-            }
-            self.end = self.end.saturating_add(count);
-        }
-        Ok(true)
-    }
 }

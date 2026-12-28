@@ -494,6 +494,13 @@ film_avi_settings_with_the_slice|tests|FAIL .* what_sets_a_codec_up_comes_from_t
 wma_side_the_wrong_way|tests|FAIL .* (all_books_and_noise|all_rates|by_lot_.*)
 wma_first_lines_as_loud_as_their_place|tests|FAIL .* by_lot_blocks_of_one_size
 wma_kept_from_a_byte|tests|FAIL .* by_lot_frames_that_go_on
+wma_what_began_before_is_left_out|tests|FAIL .* from_any_packet_on
+wma_pro_what_began_before_is_left_out|tests|FAIL .* from_any_packet_on
+wma_pro_third_channel_last|tests|FAIL .* all_divisions_and_channels
+wma_pro_groups_of_none|tests|FAIL .* all_divisions_and_channels
+wma_pro_apart_as_loud|tests|FAIL .* (all_rates_and_lengths|what_frames_can_have|all_divisions_and_channels)
+wma_pro_last_packet|tests|FAIL .* the_last_packet_can_be_wrong
+wma_pro_says_nothing_of_the_unknown|tests|FAIL .* what_nobody_knows_is_told
 wma_short_curves_coarser|tests|FAIL .* by_lot_curves_by_angles
 wma_call_without_end|tests|FAIL .* a_call_makes_some_minutes_at_the_most
 zip_takes_one_too_many|zips that take one too many|crates/pixels/src/lib.rs
