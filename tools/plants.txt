@@ -297,6 +297,11 @@ hevc_vectors_as_if_nearer|tests|FAIL .* films_are_what_their_encoder_says
 hevc_mean_rounded_down|tests|FAIL .* films_are_what_their_encoder_says
 hevc_doubt_not_handed_on|tests|FAIL .* a_lost_sample_leaves_doubt_until_the_next_key
 hevc_damage_not_handed_on|tests|FAIL .* damage_is_handed_on
+hevc_begun_twice|tests|FAIL .* what_is_begun_ahead_is_as_if_it_were_not
+hevc_ahead_for_nothing|tests|FAIL .* what_is_begun_ahead_is_as_if_it_were_not
+hevc_free_ahead|tests|FAIL .* threads_change_nothing_but_time
+hevc_bands_from_the_first|tests|FAIL .* films_are_what_their_encoder_says
+hevc_row_of_another|tests|FAIL .* what_is_hidden_is_not_in_a_picture
 hevc_slices_begin_elsewhere|tests|FAIL .* (headers_are_as_ffmpeg_reads_them|squares_begin_after_all_that_is_said)
 hevc_slices_lie_elsewhere|tests|FAIL .* where_slices_lie_and_what_is_missing
 hevc_sets_too_long|tests|FAIL .* headers_are_as_ffmpeg_reads_them

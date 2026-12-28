@@ -12,7 +12,7 @@ use paranoid_hevc::{Limits, Run};
 let mut run = Run::new(Limits::default());
 run.setup(&hvcc)?;                                       // what the container has apart from all samples: `hvcC`, or units with start codes
 let said = run.push(&sample)?;                           // for each: headers only, some microseconds
-let picture = run.picture(which, |i| &samples[i], &stop)?;   // any of them; `stop` may be set by another thread
+let picture = run.picture(which, |i| &samples[i], &stop)?;   // any of them (`still`: without a copy); `stop` may be set by another thread
 ```
 
 A sample is one picture with the headers before it; `cut` makes them of a film without a container. One picture that is made of no
@@ -50,8 +50,15 @@ depends on it but the one for HEIC, and `paranoid-film` where it is asked to (it
   made, row by row, each row some blocks behind the one above, on as many threads as there are. *Why:* reading can't be shared among threads
   (CABAC is one chain for each slice), making can; and it is faster on one thread too, as each stage has its own memory at hand. *Cost:* up to
   some MB for a picture, by how much is in it.
-- **Pictures are read at the same time** (`Run::read_ahead`), though they need the vectors of others: those are told row by row, and who needs one
-  waits for its row.
+- **Threads work at several pictures at once** (`src/crew.rs`): one is read while another is made, and one is made of another that is not done yet,
+  row by row behind it. *Why:* one thread at a time can read a picture, a quarter to a third of all work, so that alone four threads were little
+  more than twice as fast as one. Rows are begun in their order, and both reading and making can be left after a row: so what a row waits for is
+  always being done by some thread, all stop soon when that is wanted, and what was begun is gone on with later.
+- **`Run::read_ahead`** lets the pictures after the wanted one be begun by threads that would have nothing to do. They cost what they cost when they are
+  asked for, not before; and what is wrong with them is said then.
+- **`Run::still`** gives a picture where it was decoded, without a copy: at 3840 by 2160 with 10 bits a copy takes 5 ms.
+- **A frame is in bands,** one for each row of the largest squares, each of which is there at once when it is written (`OnceLock`): so other threads
+  read what is there of a frame while the rest is made, in safe Rust. *Cost:* a block that is taken from two bands is put together of both.
 - **What a picture shows does not hang on what was there before it.** What is lost is as it is in the first picture it is made of, or else grey;
   `complete` is false then, and for all that is made of it. The same comes out in any order, with any memory, and on any number of threads
   (`tests/threads.rs`, `tests/run.rs`, and fuzzing).
@@ -80,5 +87,14 @@ depends on it but the one for HEIC, and `paranoid-film` where it is asked to (it
   its tools as the tests run, with an MD5 of each plane of each picture. On 2026-12-27 of ITU-T H.265.1's 205 streams for which this is
   meant 176 were right in every picture that has a sum, or as a whole where they come with one; the other 29 are refused for what is
   named above. They come without a licence to pass them on.
-- **Speed,** measured on 2026-12-27 on films of `x265` at 1920 by 1080: 26 ms a picture on one thread, 12 ms on four, 11 ms on eight; with 10 bits
-  32, 16 and 15 ms.
+- **Speed,** measured on 2026-12-28 on an i7-6700T (four cores) with films of `x265`, by `Run::still` in the order in which they are shown, in ms a
+  picture; "ahead" is with `read_ahead(3)`. The figures before that day, with a copy and with the next ones only read ahead, are in brackets.
+
+  | Film | One thread | Four | Four, ahead |
+  |---|---|---|---|
+  | 1920 by 1080, 10 bits, 15 Mbit/s at 60 a second | 31 (31) | 16 (18) | 10 (16) |
+  | 3840 by 2160, 8 bits, 37 Mbit/s | 56 (60) | 23 (28) | 17 (25) |
+  | 3840 by 2160, 10 bits, 37 Mbit/s | 70 (76) | 28 (37) | 21 (34) |
+
+  Built for `x86-64-v3` it takes 5 to 10% less; and with large pages for its memory (`GLIBC_TUNABLES=glibc.malloc.hugetlb=1`, where the system
+  leaves that to programs) 5 to 9% less again.

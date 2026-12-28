@@ -23,6 +23,7 @@ mod bits;
 mod blend;
 mod cabac;
 mod coded;
+mod crew;
 mod edges;
 mod frame;
 mod grid;
@@ -55,11 +56,13 @@ pub use sets::{
 pub use weights::{Weight, Weights};
 
 use bits::{Bits, plain};
-use frame::{Frame, Olds, Planes};
-use picture::{Making, Read, Spare, Ways, With};
+use frame::{Frame, Planes};
+use picture::{By, Reading, Spare};
+use rows::Makers;
 use slice::kind;
 use std::fmt;
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Units of work a sample, whatever it is of; and a byte of what is stored.
 const SAMPLE_WORK: u64 = 50;
@@ -211,6 +214,33 @@ pub struct Picture {
     pub complete: bool,
 }
 
+/// A picture where it was decoded: no sample is copied. As long as it is there, a [`Run`] can make no other in its place, and it takes room
+/// that [`Limits::max_pixels`] does not count once the run has let go of it: so it should go before the next picture is asked for, or soon after.
+#[derive(Clone)]
+pub struct Still {
+    pub width: u32,
+    pub height: u32,
+    pub format: Format,
+    /// Whether all of it was there.
+    pub complete: bool,
+    frame: Arc<Frame>,
+    parts: [Part; 3],
+}
+
+impl std::fmt::Debug for Still {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut own = f.debug_struct("Still");
+        own.field("width", &self.width).field("height", &self.height).finish_non_exhaustive()
+    }
+}
+
+/// Samples in a line, of 8 bits or of more, as [`Samples`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row<'a> {
+    Narrow(&'a [u8]),
+    Wide(&'a [u16]),
+}
+
 fn size(v: u32) -> usize {
     usize::try_from(v).unwrap_or(usize::MAX)
 }
@@ -233,6 +263,18 @@ fn renew<T: Clone>(own: &mut Vec<T>, len: usize, one: T) -> Result<(), Error> {
     own.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
     own.resize(len, one);
     Ok(())
+}
+
+/// One that several have. Std ends the program where there is no memory for that: so as much is tried first, and given back. Another thread may
+/// take it meanwhile, which makes such an end unlikely, and not impossible.
+fn shared<T>(own: T) -> Result<Arc<T>, Error> {
+    let mut trial = Vec::<T>::new();
+    // (Itself, and besides it two counts, which are less than any that is shared here.)
+    trial.try_reserve_exact(2).map_err(|_e| Error::OutOfMemory)?;
+    // Seen from outside, or the compiler may leave out an allocation nothing uses.
+    std::hint::black_box(&mut trial);
+    drop(trial);
+    Ok(Arc::new(own))
 }
 
 fn spend(work: &mut u64, limits: Limits, units: u64) -> Result<(), Error> {
@@ -414,80 +456,146 @@ fn metered(
     let Begin { sequence, settings, number, before } = begin(units, limits)?;
     let samples = u64::from(sequence.size.0).saturating_mul(sequence.size.1.into());
     spend(work, limits, samples.saturating_mul(SAMPLE_WORK))?;
-    let stop = AtomicBool::new(false);
-    let old = Olds::new(&sequence, 0)?;
-    let sets = (&sequence, &settings);
-    let mut making = Making::new(
-        (sets.0, sets.1, number),
-        None,
-        Read::default(),
-        Ways { old: &old, stop: &stop },
-    )?;
+    let frame = Frame::new(&sequence, 0, None)?;
+    let by = By { sequence: &sequence, settings: &settings, number, others: None, old: &frame.old };
+    let mut reading = Reading::new(&by, Spare::default())?;
     for (kind, data) in units.iter().skip(before).filter_map(open) {
-        if !making.unit(kind, data)? {
+        if !reading.whole_unit(&by, kind, data)? {
             break;
         }
     }
-    let with = With { sets, get: &|_| None, spare: None, threads, stop: &stop };
-    let told = making.end()?;
-    shown(&picture::make((told, old), &with, &mut Spare::default())?, &sequence)
-}
-
-/// What of a frame is to be seen.
-fn shown(frame: &Frame, sequence: &Sequence) -> Result<Picture, Error> {
-    let mut out: Vec<Layer> = Vec::new();
-    out.try_reserve_exact(3).map_err(|_e| Error::OutOfMemory)?;
-    for number in 0..frame.shape.count() {
-        let (stride, _) = frame.shape.plane(number);
-        let part = Part::of(sequence, stride, frame.shape.format.shifts(number));
-        let samples = match &frame.planes {
-            Planes::Narrow(own) => Samples::Narrow(part.cut(own.get(number))?),
-            Planes::Wide(own) => Samples::Wide(part.cut(own.get(number))?),
-        };
-        out.push(Layer { width: part.width, height: part.height, samples });
+    let told = reading.end(&by)?;
+    let rows = told.rows();
+    let mut jobs = Vec::new();
+    let threads = threads.min(size(rows)).max(1);
+    jobs.try_reserve_exact(threads).map_err(|_e| Error::OutOfMemory)?;
+    jobs.resize_with(threads, || (Makers::default(), Ok(())));
+    let next = AtomicU32::new(0);
+    parallel::run(&mut jobs, |(makers, done)| {
+        loop {
+            let row = next.fetch_add(1, Ordering::Relaxed);
+            if row >= rows {
+                return;
+            }
+            *done = done.and(told.make(&by, &frame, row, makers));
+        }
+    });
+    for (_, done) in jobs {
+        done?;
     }
-    let Info { width, height, format, .. } = info(sequence);
-    Ok(Picture { width, height, format, planes: out, complete: frame.is_whole })
+    let _it_is_empty = frame.is_whole.set(told.is_whole);
+    shown(shared(frame)?, &sequence)
 }
 
-/// What of a plane is shown, whose rows are so long.
+/// Copies what is to be seen of a frame.
+fn shown(frame: Arc<Frame>, sequence: &Sequence) -> Result<Picture, Error> {
+    let is_whole = frame.is_whole.get() == Some(&true);
+    Still::of(frame, sequence, is_whole).picture()
+}
+
+impl Still {
+    fn of(frame: Arc<Frame>, sequence: &Sequence, complete: bool) -> Self {
+        let parts = [0, 1, 2].map(|plane| Part::of(sequence, frame.shape.format.shifts(plane)));
+        let Info { width, height, format, .. } = info(sequence);
+        Self { width, height, format, complete, frame, parts }
+    }
+
+    /// How many planes there are: how light it is, and then the two colours, unless there are none.
+    #[must_use]
+    pub fn planes(&self) -> usize {
+        self.frame.shape.count()
+    }
+
+    /// How many samples a plane has across and down; none if there is no such plane.
+    #[must_use]
+    pub fn size(&self, plane: usize) -> (usize, usize) {
+        if plane >= self.planes() {
+            return (0, 0);
+        }
+        self.parts.get(plane).map_or((0, 0), |own| (own.width, own.height))
+    }
+
+    /// The samples of a row of a plane; none if there is no such row.
+    /// (Several threads may ask at once.)
+    #[must_use]
+    pub fn row(&self, plane: usize, y: usize) -> Row<'_> {
+        let is_there = y < self.size(plane).1;
+        let own = self.parts.get(plane).filter(|_| is_there).copied().unwrap_or_default();
+        let (y, to) = (y.saturating_add(own.above), own.left.saturating_add(own.width));
+        match &self.frame.planes {
+            Planes::Narrow(bands) => {
+                Row::Narrow(bands.line(plane, y).get(own.left..to).unwrap_or_default())
+            }
+            Planes::Wide(bands) => {
+                Row::Wide(bands.line(plane, y).get(own.left..to).unwrap_or_default())
+            }
+        }
+    }
+
+    /// A copy of it, that takes no part in what a [`Run`] holds.
+    ///
+    /// # Errors
+    /// [`Error::OutOfMemory`].
+    pub fn picture(&self) -> Result<Picture, Error> {
+        let mut planes: Vec<Layer> = Vec::new();
+        planes.try_reserve_exact(3).map_err(|_e| Error::OutOfMemory)?;
+        for number in 0..self.planes() {
+            let (width, height) = self.size(number);
+            let count = width.checked_mul(height).ok_or(Error::OutOfMemory)?;
+            let samples = if self.frame.shape.is_wide() {
+                let mut all = Vec::new();
+                all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+                for y in 0..height {
+                    if let Row::Wide(own) = self.row(number, y) {
+                        all.extend_from_slice(own);
+                    }
+                }
+                Samples::Wide(all)
+            } else {
+                let mut all = Vec::new();
+                all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+                for y in 0..height {
+                    if let Row::Narrow(own) = self.row(number, y) {
+                        all.extend_from_slice(own);
+                    }
+                }
+                Samples::Narrow(all)
+            };
+            planes.push(Layer { width, height, samples });
+        }
+        let Self { width, height, format, complete, .. } = *self;
+        Ok(Picture { width, height, format, planes, complete })
+    }
+}
+
+/// What of a plane is shown.
+#[derive(Clone, Copy, Default)]
 struct Part {
     left: usize,
     above: usize,
     width: usize,
     height: usize,
-    stride: usize,
 }
 
 impl Part {
-    fn of(sequence: &Sequence, stride: usize, (x_by, y_by): (u32, u32)) -> Self {
+    fn of(sequence: &Sequence, (x_by, y_by): (u32, u32)) -> Self {
         let [left, _, above, _] = sequence.hidden;
         let shown = sequence.shown();
         let side = |v: u32, by: u32| size(v.wrapping_add(by).wrapping_shr(by));
         let (width, height) = (side(shown.0, x_by), side(shown.1, y_by));
         let (left, above) = (size(left.wrapping_shr(x_by)), size(above.wrapping_shr(y_by)));
-        Self { left, above, width, height, stride }
-    }
-
-    fn cut<T: Copy>(&self, plane: Option<&Vec<T>>) -> Result<Vec<T>, Error> {
-        let mut all = Vec::new();
-        let count = self.width.checked_mul(self.height).ok_or(Error::OutOfMemory)?;
-        all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
-        let rows = plane.map_or(&[][..], Vec::as_slice).chunks_exact(self.stride.max(1));
-        for row in rows.skip(self.above).take(self.height) {
-            let to = self.left.saturating_add(self.width);
-            all.extend_from_slice(row.get(self.left..to).unwrap_or_default());
-        }
-        Ok(all)
+        Self { left, above, width, height }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, Limits, bytes, check, open};
+    use super::{Error, Limits, Row, Samples, Still, bytes, check, open};
     use crate::bits::Bits;
+    use crate::frame::{Frame, LATE, Planes};
     use crate::sets::Sequence;
     use crate::sets::tests::sequence;
+    use std::sync::Arc;
 
     #[test]
     fn errors_say_what_is_wrong() {
@@ -521,6 +629,40 @@ mod tests {
             assert_eq!(open(&&other[..]), None, "{other:?}");
         }
         assert_eq!(open(&&[0x42][..]), None);
+    }
+
+    /// Each sample says where it is stored: what is shown begins behind what is hidden at the left and above, and ends before the rest.
+    #[test]
+    fn what_is_hidden_is_not_in_a_picture() {
+        let (left, right, above, below) = (3u8, 5, 9, 2);
+        let data = sequence((128, 64), [left, right, above, below].map(u32::from), "u0 0");
+        let own = Sequence::read(&mut Bits::new(&data)).unwrap().1;
+        let frame = Frame::new(&own, 0, None).unwrap();
+        let Planes::Narrow(bands) = &frame.planes else { panic!("8 bits") };
+        let mut line = 0u8.wrapping_sub(u8::try_from(LATE).unwrap());
+        for band in 0..64usize.div_ceil(1 << own.blocks.1) {
+            let mut room = bands.room(band);
+            for row in room[0].chunks_mut(128) {
+                for (x, slot) in (0u8..).zip(row) {
+                    *slot = line.wrapping_mul(16).wrapping_add(x);
+                }
+                line = line.wrapping_add(1);
+            }
+            bands.put(band, room);
+        }
+        let still = Still::of(Arc::new(frame), &own, true);
+        assert_eq!((still.width, still.height, still.size(0)), (120, 53, (120, 53)));
+        let row = |y: u8| -> Vec<u8> {
+            let first = y.wrapping_add(above).wrapping_mul(16).wrapping_add(left);
+            (0..120).map(|x| first.wrapping_add(x)).collect()
+        };
+        let mut all = Vec::new();
+        for y in 0..53 {
+            assert_eq!(still.row(0, y.into()), Row::Narrow(&row(y)), "{y}");
+            all.extend(row(y));
+        }
+        assert_eq!(still.row(0, 53), Row::Narrow(&[]));
+        assert_eq!(still.picture().unwrap().planes[0].samples, Samples::Narrow(all));
     }
 
     #[test]

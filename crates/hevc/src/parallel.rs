@@ -22,13 +22,19 @@ fn room(threads: usize) -> bool {
 #[cfg(feature = "threads")]
 pub(crate) fn run<T: Send>(jobs: &mut [T], one: impl Fn(&mut T) + Sync) {
     let Some((own, others)) = jobs.split_last_mut() else { return };
-    if others.is_empty() {
-        one(own);
-        return;
-    }
-    if !room(others.len()) {
-        one(own);
-        return;
+    beside(others, &one, || one(own));
+}
+
+/// Does `own` on this thread, and each of the other jobs on one of its own, if there is room: so all of it has to be done by `own` where no
+/// other takes its share.
+#[cfg(feature = "threads")]
+pub(crate) fn beside<T: Send, R>(
+    others: &mut [T],
+    one: impl Fn(&mut T) + Sync,
+    own: impl FnOnce() -> R,
+) -> R {
+    if others.is_empty() || !room(others.len()) {
+        return own();
     }
     let one = &one;
     #[expect(clippy::disallowed_methods, reason = "the one place a codec may run threads")]
@@ -37,8 +43,14 @@ pub(crate) fn run<T: Send>(jobs: &mut [T], one: impl Fn(&mut T) + Sync) {
             #[expect(clippy::disallowed_methods, reason = "the one place a codec may run threads")]
             let _refused = std::thread::Builder::new().spawn_scoped(scope, move || one(job));
         }
-        one(own);
-    });
+        own()
+    })
+}
+
+/// Does `own`, and no other.
+#[cfg(not(feature = "threads"))]
+pub(crate) fn beside<T, R>(_: &mut [T], _: impl Fn(&mut T), own: impl FnOnce() -> R) -> R {
+    own()
 }
 
 /// Does all jobs, one after the other.

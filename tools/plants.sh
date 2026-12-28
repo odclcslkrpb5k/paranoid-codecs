@@ -1057,11 +1057,31 @@ plant_hevc_mean_rounded_down() {
 }
 plant_hevc_doubt_not_handed_on() {
   # A picture that is made of one that is missing is called whole.
-  sed -i 's/own\.complete &= !entry\.doubt;/own.complete \&= !entry.is_hidden;/' crates/hevc/src/run.rs
+  sed -i 's/== Some(&true) && !entry\.doubt;/== Some(\&true) \&\& !entry.is_hidden;/' crates/hevc/src/run.rs
 }
 plant_hevc_damage_not_handed_on() {
   # A picture that is made of a damaged one is called whole.
-  sed -i 's/self\.reel\.get(used)\.is_some_and(|own| own\.is_whole)/self.reel.get(used).is_some()/' crates/hevc/src/run.rs
+  sed -i 's/uses\.iter()\.all(|own| own\.1\.is_whole\.get() == Some(&true))/uses.iter().all(|own| own.1.is_whole.get().is_some())/' crates/hevc/src/run.rs
+}
+plant_hevc_begun_twice() {
+  # A picture that was begun at an earlier call, and is done by now, is begun again.
+  sed -i '/^        self\.opened = self\.opened\.max(self\.turn);$/d' crates/hevc/src/run.rs
+}
+plant_hevc_ahead_for_nothing() {
+  # Pictures that are begun ahead of their time are not counted among those that are held.
+  sed -i 's/pixels: board\.pixels() };$/pixels: 0 };/' crates/hevc/src/run.rs
+}
+plant_hevc_free_ahead() {
+  # What was done ahead of its time is not paid for.
+  sed -i 's/^                spend(self\.work, self\.limits, cost)?;$/                spend(self.work, self.limits, if self.opened > self.turn { 0 } else { cost })?;/' crates/hevc/src/run.rs
+}
+plant_hevc_bands_from_the_first() {
+  # Of a block that lies in two bands the second part is taken a line too high.
+  sed -i 's/let next = y\.wrapping_add(count);/let next = y.wrapping_add(count).wrapping_sub(1);/' crates/hevc/src/blend.rs
+}
+plant_hevc_row_of_another() {
+  # A picture that lies where it was decoded has its rows from the first that is stored, and not from the first that is shown.
+  sed -i 's/(y\.saturating_add(own\.above), own\.left/(y.saturating_sub(own.above), own.left/' crates/hevc/src/lib.rs
 }
 plant_hevc_slices_begin_elsewhere() {
   # Bytes that are only there as guards are left out where it is told where a slice's squares begin.

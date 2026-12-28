@@ -1,18 +1,16 @@
-//! Makes a picture row by row, on one thread or several at once.
+//! Makes a picture row by row, of which threads can make several at once.
 //!
 //! A row of the largest squares is made in room of its own, which stays in the processor's cache; then its edges are filtered, and what is done is
 //! written to the frame with its offsets. The next row needs the last line of it as it was made, for what is predicted from its own picture:
 //! that is handed on in pieces, so that it can begin long before this one ends. And it needs the last [`ABOVE`] lines as they are once the
 //! edges between columns are filtered: no edge between rows of this one reaches those, so no row waits for a filtered one.
 
-use crate::frame::{Sample, Shape};
+use crate::frame::{Bands, Lines, Planes, Sample, Shape};
+use crate::grid::Grid;
 use crate::make::{ABOVE, Maker, Whole};
-use crate::{Error, edges, many, offsets, parallel, size};
-use std::sync::atomic::Ordering;
+use crate::{Error, edges, many, offsets, size};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
-/// The last lines of a row that are written with the next one, as its upper edge changes some of them, and their offsets look at the one after.
-pub(crate) const LATE: usize = 4;
 /// How many samples a piece has across, as a power of two: as many as the largest square, whatever the squares are.
 const PIECE: u32 = 6;
 
@@ -101,93 +99,129 @@ struct Border<T> {
     filtered: Lane<T>,
 }
 
-/// The lines of a frame that are not given to a row yet.
-struct Bands<'a, T> {
-    rest: [&'a mut [T]; 3],
-    row: u32,
-}
+impl<T: Sample> Border<T> {
+    fn new(shape: &Shape, across: usize) -> Result<Self, Error> {
+        Ok(Self {
+            made: Lane::new(shape, across, size(1u32.wrapping_shl(PIECE)), 1)?,
+            filtered: Lane::new(shape, across, across, ABOVE)?,
+        })
+    }
 
-impl<'a, T> Bands<'a, T> {
-    /// The next row, and its lines: all but those which the row after it changes, and with those of the row before it.
-    fn next(&mut self, whole: &Whole<'_>) -> Option<(u32, [&'a mut [T]; 3])> {
-        let row = self.row;
-        let grid = &whole.map.grid;
-        if row >= grid.down {
-            return None;
+    /// Nothing is there yet.
+    fn clear(&mut self) {
+        for own in [&mut self.made.done, &mut self.filtered.done] {
+            *own.get_mut().unwrap_or_else(PoisonError::into_inner) = 0;
         }
-        self.row = row.wrapping_add(1);
-        let is_last = self.row == grid.down;
-        let mut plane = 0usize;
-        let own = self.rest.each_mut().map(|rest| {
-            let (wide, _) = whole.shape.plane(plane);
-            let halved = whole.shape.format.shifts(plane).1;
-            plane = plane.wrapping_add(1);
-            let mut lines = size(1u32.wrapping_shl(grid.side).wrapping_shr(halved));
-            if row == 0 {
-                lines = lines.saturating_sub(LATE);
-            }
-            let all = std::mem::take(rest);
-            let size = wide.wrapping_mul(lines);
-            let size = if is_last { all.len() } else { size.min(all.len()) };
-            let (own, others) = all.split_at_mut_checked(size).unwrap_or_default();
-            *rest = others;
-            own
-        });
-        Some((row, own))
+    }
+
+    /// Whatever there is, no one waits for more.
+    fn end(&self) {
+        self.made.say(usize::MAX);
+        self.filtered.say(usize::MAX);
     }
 }
 
-/// Makes all of a picture, on so many threads.
-pub(crate) fn make<T: Sample>(
-    planes: &mut [Vec<T>; 3],
-    whole: &Whole<'_>,
-    threads: usize,
-) -> Result<(), Error> {
-    let grid = &whole.map.grid;
-    let rows = size(grid.down);
-    let threads = threads.max(1).min(rows.max(1));
+/// What each row of a picture hands on.
+pub(crate) struct Borders {
+    all: All,
+    /// Which pictures it is for.
+    like: (Shape, u32),
+}
+
+enum All {
+    Narrow(Vec<Border<u8>>),
+    Wide(Vec<Border<u16>>),
+}
+
+fn borders<T: Sample>(shape: &Shape, grid: &Grid) -> Result<Vec<Border<T>>, Error> {
     let across = size(grid.across.wrapping_shl(grid.side));
-    let mut borders: Vec<Border<T>> = Vec::new();
-    borders.try_reserve_exact(rows).map_err(|_e| Error::OutOfMemory)?;
-    for _ in 0..rows {
-        borders.push(Border {
-            made: Lane::new(&whole.shape, across, size(1u32.wrapping_shl(PIECE)), 1)?,
-            filtered: Lane::new(&whole.shape, across, across, ABOVE)?,
-        });
+    let mut all = Vec::new();
+    all.try_reserve_exact(size(grid.down)).map_err(|_e| Error::OutOfMemory)?;
+    for _ in 0..grid.down {
+        all.push(Border::new(shape, across)?);
     }
-    let mut makers: Vec<Maker<T>> = Vec::new();
-    makers.try_reserve_exact(threads).map_err(|_e| Error::OutOfMemory)?;
-    for _ in 0..threads {
-        makers.push(Maker::new(whole)?);
-    }
-    let bands = Mutex::new(Bands { rest: planes.each_mut().map(|own| &mut own[..]), row: 0 });
-    let borders = &borders;
-    parallel::run(&mut makers, |maker| {
-        loop {
-            // (Rows are taken in their order: so the one before is done, or some thread is at it.)
-            let own = lock(&bands).next(whole);
-            let Some((row, bands)) = own else { return };
-            let above = row.checked_sub(1).and_then(|own| borders.get(size(own)));
-            let Some(below) = borders.get(size(row)) else { return };
-            one(whole, row, (maker, bands), (above, below));
-            // (Whatever there was, no one waits for more.)
-            below.made.say(usize::MAX);
-            below.filtered.say(usize::MAX);
+    Ok(all)
+}
+
+impl Borders {
+    /// In the memory of others, if they are for pictures like this one.
+    pub(crate) fn new(shape: &Shape, grid: &Grid, spare: Option<Self>) -> Result<Self, Error> {
+        let like = (*shape, grid.side);
+        if let Some(mut own) = spare.filter(|own| own.like == like) {
+            match &mut own.all {
+                All::Narrow(own) => own.iter_mut().for_each(Border::clear),
+                All::Wide(own) => own.iter_mut().for_each(Border::clear),
+            }
+            return Ok(own);
         }
-    });
-    if whole.stop.load(Ordering::Relaxed) { Err(Error::Stopped) } else { Ok(()) }
+        let all = if shape.is_wide() {
+            All::Wide(borders(shape, grid)?)
+        } else {
+            All::Narrow(borders(shape, grid)?)
+        };
+        Ok(Self { all, like })
+    }
+}
+
+/// Room of one thread, for samples of either kind.
+#[derive(Default)]
+pub(crate) struct Makers {
+    narrow: Option<Maker<u8>>,
+    wide: Option<Maker<u16>>,
+}
+
+/// Makes a row of the largest squares, and writes it to its picture. (Rows are begun in their order: so the one before is done, or some thread is at
+/// it.)
+///
+/// # Errors
+/// [`Error::OutOfMemory`]. The row is written all the same, so that no one waits for it; but nothing is in it.
+pub(crate) fn make(
+    whole: &Whole<'_>,
+    (planes, borders): (&Planes, &Borders),
+    row: u32,
+    makers: &mut Makers,
+) -> Result<(), Error> {
+    match (planes, &borders.all) {
+        (Planes::Narrow(own), All::Narrow(all)) => one(whole, own, all, row, &mut makers.narrow),
+        (Planes::Wide(own), All::Wide(all)) => one(whole, own, all, row, &mut makers.wide),
+        // (Both are made for the same shape.)
+        (Planes::Narrow(_), All::Wide(_)) | (Planes::Wide(_), All::Narrow(_)) => Ok(()),
+    }
+}
+
+fn one<T: Sample>(
+    whole: &Whole<'_>,
+    bands: &Bands<T>,
+    borders: &[Border<T>],
+    row: u32,
+    room: &mut Option<Maker<T>>,
+) -> Result<(), Error> {
+    let above = row.checked_sub(1).and_then(|own| borders.get(size(own)));
+    let Some(below) = borders.get(size(row)) else { return Ok(()) };
+    let mut lines = bands.room(size(row));
+    let mut done = Ok(());
+    if room.as_ref().is_none_or(|own| !own.is_for(whole)) {
+        *room = None;
+        match Maker::new(whole) {
+            Ok(own) => *room = Some(own),
+            Err(why) => done = Err(why),
+        }
+    }
+    if let Some(maker) = room {
+        squares(whole, row, (maker, &mut lines), (above, below));
+    }
+    below.end();
+    bands.put(size(row), lines);
+    done
 }
 
 /// Makes a row.
-fn one<T: Sample>(
+fn squares<T: Sample>(
     whole: &Whole<'_>,
     row: u32,
-    (maker, bands): (&mut Maker<T>, [&mut [T]; 3]),
+    (maker, lines): (&mut Maker<T>, &mut Lines<T>),
     (above, below): (Option<&Border<T>>, &Border<T>),
 ) {
-    if whole.stop.load(Ordering::Relaxed) {
-        return;
-    }
     let shape = &whole.shape;
     let grid = &whole.map.grid;
     let each = 1u32.wrapping_shl(PIECE.saturating_sub(grid.side));
@@ -216,5 +250,5 @@ fn one<T: Sample>(
         above.filtered.copy(0, shape, maker, Copy::In);
     }
     edges::rows(whole, &mut maker.planes, row);
-    offsets::write(whole, &maker.planes, row, bands);
+    offsets::write(whole, &maker.planes, row, lines);
 }

@@ -29,12 +29,10 @@ use crate::sets::{Sequence, Settings};
 use crate::tree::{self, Carried};
 use crate::works::Works;
 use crate::{Limits, Picture, Samples, decode, slice};
-use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
-use std::rc::Rc;
-use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 /// Chance that is the same each time.
 #[derive(Clone)]
@@ -76,7 +74,7 @@ pub(crate) struct Pen {
     /// The same of what is asked for next.
     end: Option<bool>,
     /// What samples that are stored as they are come from.
-    samples: Rc<Vec<u8>>,
+    samples: Arc<Vec<u8>>,
 }
 
 impl Pen {
@@ -85,10 +83,10 @@ impl Pen {
     fn new(
         chance: &mut Chance,
         (often, even): (&[u32], u32),
-        samples: &Rc<Vec<u8>>,
+        samples: &Arc<Vec<u8>>,
         slice_ends: Vec<Option<bool>>,
-    ) -> Rc<RefCell<Self>> {
-        Rc::new(RefCell::new(Self {
+    ) -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self {
             chance: Chance(u64::from(chance.next()) << 20 | u64::from(chance.next())),
             often: often.to_vec(),
             even,
@@ -598,8 +596,8 @@ fn stream(seed: u64, tools: Tools) -> Option<(Vec<u8>, String)> {
     let mut works = Works::default();
     let old = Olds::new(&sequence, 0).unwrap();
     let mut carried = Carried::default();
-    let samples: Rc<Vec<u8>> =
-        Rc::new((0..1 << 19).map(|_| chance.next().to_le_bytes()[0]).collect());
+    let samples: Arc<Vec<u8>> =
+        Arc::new((0..1 << 19).map(|_| chance.next().to_le_bytes()[0]).collect());
     let often = often(chance);
     let even = 30 + chance.below(25);
     let count = map.grid.count();
@@ -648,15 +646,16 @@ fn stream(seed: u64, tools: Tools) -> Option<(Vec<u8>, String)> {
         let pen = Pen::new(chance, (&often, even), &samples, slice_ends);
         let mut cabac = Cabac::new(&samples);
         cabac.pen = Some(pen.clone());
-        tree::slice(
-            (&sequence, &settings),
-            (own, from, dependent, None),
-            cabac,
-            (&mut map, &mut works),
-            (&mut carried, &old, &AtomicBool::new(false)),
-        )
-        .ok()?;
-        let pen = pen.borrow();
+        let begun = tree::begin((own, from, dependent, None), cabac, &mut map, &carried);
+        let mut slicing = Some(begun.unwrap());
+        while let Some(own) = slicing.take() {
+            let sets = (&sequence, &settings);
+            let (map, works) = (&mut map, &mut works);
+            let goes_on: &dyn Fn() -> bool = &|| false;
+            let all = (&mut carried, &old, goes_on);
+            slicing = tree::go_on(sets, own, (&samples, None), (map, works), all).ok()?.1;
+        }
+        let pen = pen.lock().unwrap();
         let data = bytes(&pen.bits);
         let mut whole = start.clone();
         if settings.tiles.is_some() || settings.rows_apart {

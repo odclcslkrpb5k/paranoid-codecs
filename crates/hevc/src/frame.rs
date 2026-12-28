@@ -5,7 +5,7 @@ use crate::sets::Sequence;
 use crate::slice::MOST;
 use crate::vectors::{Motion, Old};
 use crate::{Error, Format, at, many, renew, size};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// Vectors are kept of one block of so many samples a side, as a power of two (§8.5.3.2.8).
 const OLD_SIDE: u32 = 4;
@@ -54,7 +54,7 @@ pub(crate) trait Sample:
         shift: u32,
         to: &mut [i16; W],
     );
-    fn planes(own: &Planes) -> Option<&[Vec<Self>; 3]>;
+    fn planes(own: &Planes) -> Option<&Bands<Self>>;
 }
 
 /// Sums of `N` lines of 32 bits, with `shift` cut off. (Each is put where it belongs at once: so a compiler sees that they are alike, and
@@ -138,7 +138,7 @@ impl Sample for u8 {
         }
     }
 
-    fn planes(own: &Planes) -> Option<&[Vec<Self>; 3]> {
+    fn planes(own: &Planes) -> Option<&Bands<Self>> {
         if let Planes::Narrow(own) = own { Some(own) } else { None }
     }
 }
@@ -198,7 +198,7 @@ impl Sample for u16 {
         sum_long(own, by, shift, to);
     }
 
-    fn planes(own: &Planes) -> Option<&[Vec<Self>; 3]> {
+    fn planes(own: &Planes) -> Option<&Bands<Self>> {
         if let Planes::Wide(own) = own { Some(own) } else { None }
     }
 }
@@ -244,35 +244,142 @@ impl Shape {
     }
 }
 
-/// The planes of a picture, a row after the other.
-pub(crate) enum Planes {
-    Narrow([Vec<u8>; 3]),
-    Wide([Vec<u16>; 3]),
+/// The last lines of a row of the largest squares are written with the next one, as its upper edge changes some of them, and their offsets look
+/// at the one after: so many.
+pub(crate) const LATE: usize = 4;
+
+/// So many lines of all planes, a row after the other: as many as a row of the largest squares has, from [`LATE`] lines before it on.
+pub(crate) type Lines<T> = [Vec<T>; 3];
+
+/// Lines of a picture, which are written all at once: others that are made of them at the same time wait for them.
+struct Band<T> {
+    /// Memory for them, until they are written.
+    room: Mutex<Lines<T>>,
+    made: OnceLock<Lines<T>>,
 }
 
-/// The middle of all values.
-fn blank<T: Sample>(shape: &Shape) -> Result<[Vec<T>; 3], Error> {
-    let one = |plane: usize| {
-        let (wide, high) = shape.plane(plane);
-        let middle = 1u16.wrapping_shl(u32::from(shape.depth(plane)).wrapping_sub(1));
-        many(wide.checked_mul(high).ok_or(Error::OutOfMemory)?, T::narrow(middle))
-    };
-    Ok([one(0)?, one(1)?, one(2)?])
+/// The planes of a picture.
+pub(crate) struct Bands<T> {
+    /// (Before the first line of the picture there are [`LATE`] that mean nothing.)
+    all: Vec<Band<T>>,
+    /// How many samples a row of each plane has.
+    wide: [usize; 3],
+    /// How many lines a band has of each plane, as a power of two.
+    high: [u32; 3],
 }
 
-impl Planes {
-    pub(crate) fn new(shape: &Shape) -> Result<Self, Error> {
-        Ok(if shape.is_wide() { Self::Wide(blank(shape)?) } else { Self::Narrow(blank(shape)?) })
+impl<T: Sample> Bands<T> {
+    /// `side` is that of the largest squares, as a power of two.
+    fn new(shape: &Shape, side: u32) -> Result<Self, Error> {
+        let count = size(shape.size.1.div_ceil(1u32.wrapping_shl(side)));
+        let high = [0, 1, 2].map(|plane| side.wrapping_sub(shape.format.shifts(plane).1));
+        let mut bands = Vec::new();
+        bands.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+        for band in 0..count {
+            let one = |plane: usize| {
+                let (wide, all) = shape.plane(plane);
+                let each = 1usize.wrapping_shl(at(&high, plane));
+                let is_last = band.wrapping_add(1) == count;
+                let rest = all.saturating_add(LATE).saturating_sub(band.wrapping_mul(each));
+                let lines = if is_last { rest } else { each };
+                many(wide.checked_mul(lines).ok_or(Error::OutOfMemory)?, T::default())
+            };
+            let room = Mutex::new([one(0)?, one(1)?, one(2)?]);
+            bands.push(Band { room, made: OnceLock::new() });
+        }
+        Ok(Self { all: bands, wide: [0, 1, 2].map(|plane| shape.plane(plane).0), high })
     }
+
+    /// Memory for a band, for whoever writes it.
+    pub(crate) fn room(&self, band: usize) -> Lines<T> {
+        let Some(own) = self.all.get(band) else { return Lines::default() };
+        std::mem::take(&mut *own.room.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// A band is written: now others can be made of it.
+    pub(crate) fn put(&self, band: usize, lines: Lines<T>) {
+        if let Some(own) = self.all.get(band) {
+            // (Each is written once.)
+            let _it_is_empty = own.made.set(lines);
+        }
+    }
+
+    /// Samples of a plane from the first of a line on, to the end of its band; this waits for them.
+    #[inline]
+    pub(crate) fn lines(&self, plane: usize, y: usize) -> &[T] {
+        let high = at(&self.high, plane);
+        let y = y.wrapping_add(LATE);
+        // (The last band goes on to the end.)
+        let band = y.wrapping_shr(high).min(self.all.len().saturating_sub(1));
+        let Some(own) = self.all.get(band) else { return &[] };
+        let from = y.wrapping_sub(band.wrapping_shl(high)).wrapping_mul(at(&self.wide, plane));
+        own.made.wait().get(plane).and_then(|own| own.get(from..)).unwrap_or_default()
+    }
+
+    /// How many lines there are from one on, to the end of its band.
+    #[inline]
+    pub(crate) fn count(&self, plane: usize, y: usize) -> usize {
+        let high = at(&self.high, plane);
+        let y = y.wrapping_add(LATE);
+        let band = y.wrapping_shr(high);
+        if band.wrapping_add(1) >= self.all.len() {
+            return usize::MAX;
+        }
+        band.wrapping_add(1).wrapping_shl(high).wrapping_sub(y)
+    }
+
+    /// One line of a plane.
+    #[inline]
+    pub(crate) fn line(&self, plane: usize, y: usize) -> &[T] {
+        self.lines(plane, y).get(..at(&self.wide, plane)).unwrap_or_default()
+    }
+
+    /// All bands can be written again.
+    fn clear(&mut self) {
+        for own in &mut self.all {
+            if let Some(lines) = own.made.take() {
+                *own.room.get_mut().unwrap_or_else(PoisonError::into_inner) = lines;
+            }
+        }
+    }
+}
+
+pub(crate) enum Planes {
+    Narrow(Bands<u8>),
+    Wide(Bands<u16>),
 }
 
 pub(crate) struct Frame {
     pub(crate) shape: Shape,
+    /// The side of the largest squares, as a power of two.
+    side: u32,
     pub(crate) planes: Planes,
     /// What later ones may take from it.
     pub(crate) old: Olds,
-    /// All of it was there, and all that it is made of.
-    pub(crate) is_whole: bool,
+    /// Once it is made: all of it was there, and all that it is made of.
+    pub(crate) is_whole: OnceLock<bool>,
+}
+
+impl Frame {
+    /// One that is still to be made, and is shown at `order`: in the memory of another, if there is one that is as large.
+    pub(crate) fn new(own: &Sequence, order: i32, spare: Option<Self>) -> Result<Self, Error> {
+        let (shape, side) = (Shape::of(own), own.blocks.1);
+        let old = Olds::new(own, order)?;
+        if let Some(mut own) = spare.filter(|own| own.shape == shape && own.side == side) {
+            match &mut own.planes {
+                Planes::Narrow(own) => own.clear(),
+                Planes::Wide(own) => own.clear(),
+            }
+            (own.old, own.is_whole) = (old, OnceLock::new());
+            return Ok(own);
+        }
+        let planes = if shape.is_wide() {
+            Planes::Wide(Bands::new(&shape, side)?)
+        } else {
+            Planes::Narrow(Bands::new(&shape, side)?)
+        };
+        Ok(Self { shape, side, planes, old, is_whole: OnceLock::new() })
+    }
 }
 
 /// The pictures of a slice's lists: when each is shown, and whether it is of long before.
@@ -316,17 +423,12 @@ impl Olds {
         Ok(())
     }
 
-    /// No more will be read: whoever waits for a row has what there is of it.
-    pub(crate) fn end(&self, map: Option<&Map>) -> Result<(), Error> {
-        let mut told = Ok(());
-        for (row, slot) in (0u32..u32::MAX).zip(&self.rows) {
-            if let (Some(map), Ok(())) = (map, told) {
-                told = self.tell(row, map);
-            }
-            // (It is set by now, unless there is no memory or no map.)
-            let _is_set = slot.set(Vec::new());
+    /// No more will be read: of each row there is what there is.
+    pub(crate) fn end(&self, map: &Map) -> Result<(), Error> {
+        for (row, _) in (0u32..u32::MAX).zip(&self.rows) {
+            self.tell(row, map)?;
         }
-        told
+        Ok(())
     }
 
     fn row(&self, row: u32, map: &Map) -> Result<Row, Error> {
@@ -358,12 +460,18 @@ impl Olds {
         Ok(all)
     }
 
-    /// What the block is made of that has this sample; this waits for it.
+    /// Whether a row of the largest squares is read, or never will be.
+    pub(crate) fn has(&self, row: u32) -> bool {
+        self.rows.get(size(row)).is_none_or(|own| own.get().is_some())
+    }
+
+    /// What the block is made of that has this sample. (Its row is there: see [`Self::has`].)
     pub(crate) fn of(&self, (x, y): (u32, u32)) -> [Option<Old>; 2] {
         let Some(row) = self.rows.get(size(y.wrapping_shr(self.side))) else { return [None; 2] };
         let inside = y & 1u32.wrapping_shl(self.side).wrapping_sub(1);
         let from = inside.wrapping_shr(OLD_SIDE).wrapping_mul(self.across);
-        let own = row.wait().get(size(from.wrapping_add(x.wrapping_shr(OLD_SIDE))));
+        let own =
+            row.get().and_then(|own| own.get(size(from.wrapping_add(x.wrapping_shr(OLD_SIDE)))));
         own.copied().unwrap_or([None; 2])
     }
 }

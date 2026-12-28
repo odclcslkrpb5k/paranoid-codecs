@@ -114,8 +114,14 @@ fuzz_target!(|data: &[u8]| {
     // The last first, and those near it kept. (Where there was no limit in the way, all are the same, damaged or not.)
     for at in (0..samples.len()).rev() {
         let near = |own: usize| 100 - own.abs_diff(at) as u64;
-        let own =
-            other.picture_by(at, |at| samples.get(at).copied().unwrap_or_default(), &go, near);
+        let get = |at: usize| samples.get(at).copied().unwrap_or_default();
+        // (Every other one where it was decoded.)
+        let own = if at % 2 == 0 {
+            other.picture_by(at, get, &go, near)
+        } else {
+            let still = other.still(at, get, &go, near, |_| {});
+            still.and_then(|own| own.map(|own| own.picture()).transpose())
+        };
         assert!(other.spent() <= limits.max_work && other.held() <= limits.max_pixels);
         if at % 4 == 3 {
             other.let_go_by(limits.max_pixels / 2, near);

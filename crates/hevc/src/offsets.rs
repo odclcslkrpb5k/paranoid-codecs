@@ -1,9 +1,8 @@
 //! Offsets that are added to some samples of a square (§8.7.3).
 
-use crate::frame::Sample;
+use crate::frame::{LATE, Lines, Sample};
 use crate::grid::{Map, Offsets};
 use crate::make::{ABOVE, Plane, Whole};
-use crate::rows::LATE;
 use crate::{at, size};
 use std::ops::Range;
 
@@ -19,15 +18,18 @@ pub(crate) fn write<T: Sample>(
     whole: &Whole<'_>,
     planes: &[Plane<T>; 3],
     row: u32,
-    bands: [&mut [T]; 3],
+    lines: &mut Lines<T>,
 ) {
     let grid = &whole.map.grid;
-    for (number, (band, plane)) in (0..whole.shape.count()).zip(bands.into_iter().zip(planes)) {
+    for (number, (band, plane)) in (0..whole.shape.count()).zip(lines.iter_mut().zip(planes)) {
         let (wide, high) = whole.shape.plane(number);
         let halved = whole.shape.format.shifts(number).1;
         let tall = size(1u32.wrapping_shl(grid.side).wrapping_shr(halved));
         let top = size(row).wrapping_mul(tall);
         let first = if row == 0 { 0 } else { top.saturating_sub(LATE) };
+        // (Before the first line of the picture some mean nothing.)
+        let nothing = if row == 0 { LATE.wrapping_mul(wide) } else { 0 };
+        let band = band.get_mut(nothing..).unwrap_or_default();
         let count = band.len().checked_div(wide).unwrap_or(0);
         let own = plane.samples.chunks(plane.stride.max(1));
         let skip = ABOVE.wrapping_add(first).wrapping_sub(top);

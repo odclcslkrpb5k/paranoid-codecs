@@ -229,9 +229,20 @@ pub(crate) struct Cabac<'a> {
     pub(crate) pen: Option<Pen>,
 }
 
+/// A [`Cabac`] without what it reads.
+pub(crate) struct Kept {
+    at: usize,
+    value: u64,
+    have: u32,
+    range: u32,
+    codes: Codes,
+    #[cfg(test)]
+    pen: Option<Pen>,
+}
+
 /// See [`crate::made`].
 #[cfg(test)]
-pub(crate) type Pen = std::rc::Rc<std::cell::RefCell<crate::made::Pen>>;
+pub(crate) type Pen = std::sync::Arc<std::sync::Mutex<crate::made::Pen>>;
 
 /// A range has so many bits.
 const RANGE_BITS: u32 = 9;
@@ -253,6 +264,32 @@ impl<'a> Cabac<'a> {
         own
     }
 
+    /// Where it is: with the same data [`Self::again`] goes on from there.
+    pub(crate) fn kept(self) -> Kept {
+        Kept {
+            at: self.at,
+            value: self.value,
+            have: self.have,
+            range: self.range,
+            codes: self.codes,
+            #[cfg(test)]
+            pen: self.pen,
+        }
+    }
+
+    pub(crate) fn again(data: &'a [u8], own: &Kept) -> Self {
+        Self {
+            data,
+            at: own.at,
+            value: own.value,
+            have: own.have,
+            range: own.range,
+            codes: own.codes,
+            #[cfg(test)]
+            pen: own.pen.clone(),
+        }
+    }
+
     /// What is read, from a byte on.
     pub(crate) fn rest(&self, from: usize) -> &'a [u8] {
         self.data.get(from..).unwrap_or_default()
@@ -262,7 +299,7 @@ impl<'a> Cabac<'a> {
     pub(crate) fn begin(&mut self, at: usize) {
         #[cfg(test)]
         if let Some(pen) = &self.pen {
-            return pen.borrow_mut().begin(at);
+            return pen.lock().unwrap().begin(at);
         }
         (self.at, self.value, self.have, self.range) = (at, 0, 0, 510);
         for _ in 0..4 {
@@ -309,7 +346,7 @@ impl<'a> Cabac<'a> {
     pub(crate) fn next_byte(&self) -> usize {
         #[cfg(test)]
         if let Some(pen) = &self.pen {
-            return pen.borrow().next_byte();
+            return pen.lock().unwrap().next_byte();
         }
         let have = usize::try_from(self.have / 8).unwrap_or(0);
         self.at.saturating_sub(have)
@@ -321,7 +358,7 @@ impl<'a> Cabac<'a> {
         let Some(slot) = self.codes.states.get_mut(which) else { return false };
         #[cfg(test)]
         if let Some(pen) = &self.pen {
-            return pen.borrow_mut().yes(slot, which);
+            return pen.lock().unwrap().yes(slot, which);
         }
         let state = *slot;
         let (unlikely, likelier) = (state.wrapping_shr(1), state & 1);
@@ -360,7 +397,7 @@ impl<'a> Cabac<'a> {
     pub(crate) fn bit(&mut self) -> bool {
         #[cfg(test)]
         if let Some(pen) = &self.pen {
-            return pen.borrow_mut().bit();
+            return pen.lock().unwrap().bit();
         }
         self.have = self.have.wrapping_sub(1);
         let bound = u64::from(self.range).wrapping_shl(self.have);
@@ -380,7 +417,7 @@ impl<'a> Cabac<'a> {
     pub(crate) fn ends(&mut self) -> bool {
         #[cfg(test)]
         if let Some(pen) = &self.pen {
-            return pen.borrow_mut().ends();
+            return pen.lock().unwrap().ends();
         }
         self.range = self.range.wrapping_sub(2);
         if self.value >= u64::from(self.range).wrapping_shl(self.have) {

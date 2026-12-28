@@ -161,6 +161,8 @@ pub(crate) struct Square {
     /// The first square of that.
     begins: u32,
     pub(crate) offsets: [Offsets; 3],
+    /// How strong its strongest edges are, of those between columns and of those between rows ([`Map::mark`]).
+    pub(crate) strongest: [u8; 2],
     /// What there is to do for its samples.
     pub(crate) from: Mark,
     pub(crate) to: Mark,
@@ -251,13 +253,83 @@ impl Map {
         own.get(..count).unwrap_or(own)
     }
 
-    /// An edge is at least so strong.
-    pub(crate) fn set_edge(&mut self, (x, y): (u32, u32), is_down: bool, own: u8) {
-        let at = size((y / 4).wrapping_mul(self.wide).wrapping_add(x / 4));
-        let [left, above] = &mut self.edges;
-        if let Some(slot) = (if is_down { above } else { left }).get_mut(at) {
-            *slot = own.max(*slot);
+    /// The same of four cells that are along an edge, one below the other or in a row: 0 where there are none.
+    #[inline]
+    pub(crate) fn strengths(&self, x: u32, y: u32, is_down: bool) -> [u8; 4] {
+        let wide = size(self.wide);
+        let from = size(y / 4).wrapping_mul(wide).wrapping_add(size(x / 4));
+        let [left, above] = &self.edges;
+        if x / 4 >= self.wide {
+            return [0; 4];
         }
+        if is_down {
+            let inside = wide.wrapping_sub(size(x / 4));
+            if inside >= 4
+                && let Some(own) = above.get(from..).and_then(|own| own.first_chunk::<4>())
+            {
+                return *own;
+            }
+            let mut to = [0; 4];
+            let own = above.get(from..from.wrapping_add(inside)).unwrap_or_default();
+            to.iter_mut().zip(own).for_each(|(to, own)| *to = *own);
+            return to;
+        }
+        let mut own = left.get(from..).unwrap_or_default().iter().step_by(wide.max(1));
+        [0; 4].map(|_: u8| own.next().copied().unwrap_or(0))
+    }
+
+    /// Notes how strong the edge at the left of so many cells is that are one below the other, or above some in a row (§8.7.2.4): `whole` is
+    /// one between blocks that are transformed, and `differ` says of two that are made of others whether they are made of so different ones that
+    /// there is an edge.
+    pub(crate) fn mark(
+        &mut self,
+        (x, y): (u32, u32),
+        (count, is_down): (u32, bool),
+        whole: bool,
+        differ: impl Fn(&[Turns], Motion, Motion) -> bool,
+    ) {
+        let wide = size(self.wide);
+        let first = size(y / 4).wrapping_mul(wide).wrapping_add(size(x / 4));
+        let (along, across) = if is_down { (1, wide) } else { (wide, 1) };
+        let [left, above] = &mut self.edges;
+        let edges = if is_down { above } else { left };
+        // (Mostly many cells beside each other are made of the same.)
+        let (mut last, mut strongest) = (None, 0);
+        for i in 0..size(count) {
+            let own = first.wrapping_add(along.wrapping_mul(i));
+            let other = own.wrapping_sub(across);
+            let (a, b) = (at(&self.cells, own), at(&self.cells, other));
+            let strength = if a.kind == Kind::Own || b.kind == Kind::Own {
+                2
+            } else if whole && (a.coded || b.coded) {
+                1
+            } else {
+                let both = (at(&self.motion, own), at(&self.motion, other));
+                match last {
+                    Some((then, strength)) if then == both => strength,
+                    _ => {
+                        let strength = u8::from(differ(&self.lists, both.0, both.1));
+                        last = Some((both, strength));
+                        strength
+                    }
+                }
+            };
+            strongest = strength.max(strongest);
+            if let Some(slot) = edges.get_mut(own) {
+                *slot = strength.max(*slot);
+            }
+        }
+        let square = self.square_of(x, y);
+        if let Some(own) = self.squares.get_mut(size(square)) {
+            let [left, above] = &mut own.strongest;
+            let slot = if is_down { above } else { left };
+            *slot = strongest.max(*slot);
+        }
+    }
+
+    /// Which of [`Self::lists`] the slice of a square has.
+    pub(crate) fn lists_of(&self, square: u32) -> Option<usize> {
+        self.slice(square).map(|own| own.lists)
     }
 
     /// A slice that is made of other pictures begins: its number among them.

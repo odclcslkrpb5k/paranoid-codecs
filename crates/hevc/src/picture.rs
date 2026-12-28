@@ -2,168 +2,260 @@
 
 use crate::bits::{Bits, plain};
 use crate::cabac::Cabac;
-use crate::frame::{Frame, Olds, Planes, Shape};
+use crate::frame::{Frame, Olds, Shape};
 use crate::grid::{Map, Square};
 use crate::make::{Frames, Lists, Whole};
-use crate::run::Listed;
+use crate::rows::{self, Borders, Makers};
+use crate::run::{Listed, Other, Units};
 use crate::sets::{Sequence, Settings};
-use crate::slice::{self, Between, kind};
-use crate::tree::{self, Carried};
+use crate::slice::{self, Between, MOST, kind};
+use crate::tree::{self, Carried, Slicing, Went};
 use crate::vectors::Made;
 use crate::works::Works;
-use crate::{Error, rows};
-use std::sync::atomic::AtomicBool;
+use crate::{Error, open};
+use std::sync::Arc;
+
+/// Pictures that one is made of, by their numbers.
+pub(crate) type Uses = [(usize, Arc<Frame>)];
 
 /// Other pictures, by what is said of all.
 pub(crate) struct Others<'a> {
     pub(crate) listed: &'a Listed,
     pub(crate) order: i32,
-    /// The vectors of one, by its number, and what shape it has.
-    pub(crate) old: &'a dyn Fn(usize) -> Option<(Shape, &'a Olds)>,
+    pub(crate) uses: &'a Uses,
 }
 
-/// Where it is told what a picture is, for others that are read at the same time; and by whom it can be stopped.
-#[derive(Clone, Copy)]
-pub(crate) struct Ways<'a> {
+/// By what a picture is read.
+pub(crate) struct By<'a> {
+    pub(crate) sequence: &'a Sequence,
+    pub(crate) settings: &'a Settings,
+    /// The number of these.
+    pub(crate) number: usize,
+    pub(crate) others: Option<Others<'a>>,
+    /// Where it is told what it is made of, for others that are read at the same time.
     pub(crate) old: &'a Olds,
-    pub(crate) stop: &'a AtomicBool,
 }
 
-/// What was read of a picture; or memory for that.
+impl<'a> By<'a> {
+    /// (Of one that a picture is not made of by its headers it is not said whether it is there: what comes of a damaged picture would hang on
+    /// which ones happen to be held.)
+    fn get(&self, number: usize) -> Option<&'a Arc<Frame>> {
+        let uses = self.others.as_ref()?.uses;
+        uses.iter().find(|own| own.0 == number).map(|own| &own.1)
+    }
+}
+
+/// Memory for a picture that is to be read.
 #[derive(Default)]
-pub(crate) struct Read {
+pub(crate) struct Spare {
     map: Option<Map>,
     works: Works,
     lists: Vec<Lists>,
+    frames: Vec<Frames>,
+    borders: Option<Borders>,
 }
 
-/// A picture that is being read.
-pub(crate) struct Making<'a> {
-    sequence: &'a Sequence,
-    settings: &'a Settings,
-    /// The number of these.
-    number: usize,
-    others: Option<Others<'a>>,
+/// A slice that is being read.
+struct Open {
+    /// What it holds after its header.
+    data: Vec<u8>,
+    slicing: Slicing,
+    lists: [[Other; MOST]; 2],
+    /// The number of the picture that vectors are taken from.
+    old: Option<usize>,
+}
+
+/// A picture that is being read. That can be left at any time, and be gone on with by another thread.
+pub(crate) struct Reading {
     map: Map,
     works: Works,
     lists: Vec<Lists>,
+    frames: Vec<Frames>,
+    borders: Option<Borders>,
     carried: Carried,
     between: Between,
+    open: Option<Open>,
     some: bool,
     /// What was wrong first.
     wrong: Option<Error>,
-    ways: Ways<'a>,
 }
 
 /// All that was read of a picture, from which its samples are made.
 pub(crate) struct Told {
-    pub(crate) shape: Shape,
     map: Map,
     works: Works,
     lists: Vec<Lists>,
+    frames: Vec<Frames>,
+    borders: Borders,
     /// All of it was there.
     pub(crate) is_whole: bool,
 }
 
-impl<'a> Making<'a> {
-    pub(crate) fn new(
-        (sequence, settings, number): (&'a Sequence, &'a Settings, usize),
-        others: Option<Others<'a>>,
-        Read { map, mut works, mut lists }: Read,
-        ways: Ways<'a>,
-    ) -> Result<Self, Error> {
+impl Reading {
+    pub(crate) fn new(by: &By<'_>, spare: Spare) -> Result<Self, Error> {
+        let Spare { map, mut works, mut lists, mut frames, borders } = spare;
         works.clear();
         lists.clear();
+        frames.clear();
         Ok(Self {
-            sequence,
-            settings,
-            number,
-            others,
-            map: Map::new(sequence, settings, map)?,
+            map: Map::new(by.sequence, by.settings, map)?,
             works,
             lists,
+            frames,
+            borders,
             carried: Carried::default(),
             between: Between::default(),
+            open: None,
             some: false,
             wrong: None,
-            ways,
         })
     }
 
-    /// Reads one unit more: whether there may be more of this picture. What is wrong with a slice is kept, and those after it are read all the same.
+    /// Reads on, about a row of the largest squares, or until `is_over`. The picture's units are in `sample`, of which `at` bytes were taken.
     ///
     /// # Errors
-    /// [`Error::OutOfMemory`], and [`Error::Stopped`].
-    pub(crate) fn unit(&mut self, unit: u8, data: &[u8]) -> Result<bool, Error> {
-        if unit >= kind::NO_SLICE {
-            return Ok(true);
-        }
-        match self.slice(unit, data) {
-            Ok(more) => Ok(more),
-            Err(own @ (Error::OutOfMemory | Error::Stopped)) => Err(own),
-            Err(why) => {
-                // (Those that depend on it have nothing to go on from.)
-                self.carried = Carried::default();
-                self.wrong = self.wrong.or(Some(why));
-                Ok(true)
+    /// [`Error::OutOfMemory`].
+    pub(crate) fn go_on(
+        &mut self,
+        by: &By<'_>,
+        (sample, at, long): (&[u8], &mut usize, usize),
+        is_over: &dyn Fn() -> bool,
+    ) -> Result<Went, Error> {
+        loop {
+            if self.open.is_some() {
+                let went = self.squares(by, is_over)?;
+                if went != Went::Ended {
+                    return Ok(went);
+                }
+            }
+            if is_over() {
+                return Ok(Went::On);
+            }
+            let mut units = Units { data: sample.get(*at..).unwrap_or_default(), long };
+            let Some(unit) = units.next() else { return Ok(Went::Ended) };
+            *at = sample.len().saturating_sub(units.data.len());
+            let Some((kind, body)) = open(&unit) else { continue };
+            if !self.unit(by, kind, body)? {
+                return Ok(Went::Ended);
             }
         }
     }
 
-    fn slice(&mut self, unit: u8, data: &[u8]) -> Result<bool, Error> {
-        let data = plain(data)?;
+    /// Reads all of one unit more: whether there may be more of this picture.
+    ///
+    /// # Errors
+    /// [`Error::OutOfMemory`].
+    pub(crate) fn whole_unit(&mut self, by: &By<'_>, kind: u8, data: &[u8]) -> Result<bool, Error> {
+        let more = self.unit(by, kind, data)?;
+        while self.open.is_some() {
+            self.squares(by, &|| false)?;
+        }
+        Ok(more)
+    }
+
+    /// Begins with one unit more: whether there may be more of this picture. What is wrong with a slice is kept, and those after it are read
+    /// all the same.
+    fn unit(&mut self, by: &By<'_>, unit: u8, data: &[u8]) -> Result<bool, Error> {
+        if unit >= kind::NO_SLICE {
+            return Ok(true);
+        }
+        let own = self.slice(by, unit, data);
+        self.keep(own, true)
+    }
+
+    /// Reads on in a slice.
+    fn squares(&mut self, by: &By<'_>, is_over: &dyn Fn() -> bool) -> Result<Went, Error> {
+        let Some(Open { data, slicing, lists, old }) = self.open.take() else {
+            return Ok(Went::Ended);
+        };
+        let made = (self.between.lists > 0).then(|| Made {
+            own: &self.between,
+            lists,
+            // (One that is another way is none that it can be made of.)
+            old: old
+                .and_then(|own| by.get(own))
+                .filter(|own| own.shape.is_like(&Shape::of(by.sequence)))
+                .map(|own| &own.old),
+            order: by.others.as_ref().map_or(0, |own| own.order),
+            size: by.sequence.size,
+        });
+        let own = tree::go_on(
+            (by.sequence, by.settings),
+            slicing,
+            (&data, made.as_ref()),
+            (&mut self.map, &mut self.works),
+            (&mut self.carried, by.old, is_over),
+        );
+        let own = own.map(|(went, slicing)| {
+            self.open = slicing.map(|slicing| Open { data, slicing, lists, old });
+            went
+        });
+        self.keep(own, Went::Ended)
+    }
+
+    /// Notes what is wrong with a slice.
+    fn keep<T>(&mut self, own: Result<T, Error>, other: T) -> Result<T, Error> {
+        own.or_else(|why| {
+            if why == Error::OutOfMemory {
+                return Err(why);
+            }
+            // (Those that depend on it have nothing to go on from.)
+            self.carried = Carried::default();
+            self.wrong = self.wrong.or(Some(why));
+            Ok(other)
+        })
+    }
+
+    fn slice(&mut self, by: &By<'_>, unit: u8, data: &[u8]) -> Result<bool, Error> {
+        let mut data = plain(data)?;
         let mut bits = Bits::new(&data);
         let (first, number) = slice::begin(&mut bits, unit)?;
         // (What begins now is another picture.)
         if first && (self.some || self.wrong.is_some()) {
             return Ok(false);
         }
-        if number != self.number {
+        if number != by.number {
             return Err(Error::Corrupt("a slice with other settings"));
         }
-        let sets = (self.sequence, self.settings);
         let (from, dependent, mut own) = slice::read(
             &mut bits,
             (unit, first),
-            (sets.0, sets.1, self.map.grid.count()),
+            (by.sequence, by.settings, self.map.grid.count()),
             self.carried.slice,
             &mut self.between,
         )?;
+        let head = bits.next_byte();
+        let (mut lists, mut old) = ([[Other::default(); MOST]; 2], None);
         let mut made = None;
         if self.between.lists > 0 {
-            let others = self.others.as_ref();
+            let others = by.others.as_ref();
             let others = others.ok_or(Error::Unsupported("pictures made of others"))?;
-            let lists = others.listed.lists(&self.between);
+            lists = others.listed.lists(&self.between);
             if !dependent {
                 own.lists = self
                     .map
                     .begin_lists(lists.map(|own| own.map(|own| (own.order, own.is_long))))?;
-            }
-            let old = self.between.old.and_then(|(list, which)| {
-                let (shape, old) = (others.old)(lists.get(list)?.get(which)?.number?)?;
-                // (One that is another way is none that it can be made of.)
-                shape.is_like(&Shape::of(sets.0)).then_some(old)
-            });
-            if !dependent {
                 self.lists.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
                 self.lists.push(Lists {
                     numbers: lists.map(|own| own.map(|own| own.number)),
                     weights: self.between.weights.clone(),
                 });
             }
-            let size = sets.0.size;
-            made = Some(Made { own: &self.between, lists, old, order: others.order, size });
+            old = self.between.old.and_then(|(list, which)| lists.get(list)?.get(which)?.number);
+            let (order, size) = (others.order, by.sequence.size);
+            // (Where vectors come from is of no matter yet.)
+            made = Some(Made { own: &self.between, lists, old: None, order, size });
         }
         self.carried.slice = Some(own);
         self.some = true;
-        let rest = data.get(bits.next_byte()..).unwrap_or_default();
-        tree::slice(
-            sets,
+        data.drain(..head.min(data.len()));
+        let slicing = tree::begin(
             (own, from, dependent, made.as_ref()),
-            Cabac::new(rest),
-            (&mut self.map, &mut self.works),
-            (&mut self.carried, self.ways.old, self.ways.stop),
+            Cabac::new(&data),
+            &mut self.map,
+            &self.carried,
         )?;
+        self.open = Some(Open { data, slicing, lists, old });
         Ok(true)
     }
 
@@ -171,80 +263,73 @@ impl<'a> Making<'a> {
     ///
     /// # Errors
     /// What was wrong, if there is no slice of it; and [`Error::OutOfMemory`].
-    pub(crate) fn end(self) -> Result<Told, Error> {
+    pub(crate) fn end(self, by: &By<'_>) -> Result<Told, Error> {
+        let Self { map, works, lists, mut frames, borders, .. } = self;
         if !self.some {
             return Err(self.wrong.unwrap_or(Error::Truncated));
         }
-        let is_whole = self.wrong.is_none() && self.map.squares.iter().all(Square::is_there);
-        let shape = Shape::of(self.sequence);
-        self.ways.old.end(Some(&self.map))?;
-        let Self { map, works, lists, .. } = self;
-        Ok(Told { shape, map, works, lists, is_whole })
+        by.old.end(&map)?;
+        let shape = Shape::of(by.sequence);
+        let borders = Borders::new(&shape, &map.grid, borders)?;
+        // (One that is another way is none that it can be made of. In the place of one that is missing there is another: it is more like what was
+        // meant than grey is.)
+        let spare = by.spare(&shape);
+        frames.try_reserve_exact(lists.len()).map_err(|_e| Error::OutOfMemory)?;
+        for own in &lists {
+            frames.push(own.numbers.map(|own| {
+                own.map(|own| {
+                    let own = by.get(own?).filter(|own| own.shape.is_like(&shape));
+                    own.or(spare).cloned()
+                })
+            }));
+        }
+        let is_whole = self.wrong.is_none() && map.squares.iter().all(Square::is_there);
+        Ok(Told { map, works, lists, frames, borders, is_whole })
     }
 }
 
-/// What the samples of a picture are made with.
-pub(crate) struct With<'a, 'b> {
-    pub(crate) sets: (&'a Sequence, &'a Settings),
-    /// Another picture, by its number.
-    pub(crate) get: &'b dyn Fn(usize) -> Option<&'a Frame>,
-    /// One that is in the place of what is missing.
-    pub(crate) spare: Option<&'a Frame>,
-    pub(crate) threads: usize,
-    pub(crate) stop: &'a AtomicBool,
+impl<'a> By<'a> {
+    /// The picture that is in the place of what is missing.
+    fn spare(&self, shape: &Shape) -> Option<&'a Arc<Frame>> {
+        let first = self.others.as_ref()?.uses.first();
+        first.map(|own| &own.1).filter(|own| own.shape.is_like(shape))
+    }
 }
 
-/// Memory for pictures to come.
-#[derive(Default)]
-pub(crate) struct Spare {
-    pub(crate) frame: Option<Frame>,
-    pub(crate) reads: Vec<Read>,
-}
+impl Told {
+    /// How many rows of the largest squares there are to make.
+    pub(crate) fn rows(&self) -> u32 {
+        self.map.grid.down
+    }
 
-/// Makes a picture from what was read of it.
-///
-/// # Errors
-/// [`Error::OutOfMemory`], and [`Error::Stopped`].
-pub(crate) fn make(
-    (told, old): (Told, Olds),
-    with: &With<'_, '_>,
-    room: &mut Spare,
-) -> Result<Frame, Error> {
-    let Told { shape, map, works, lists, is_whole } = told;
-    // (One that is another way is none that it can be made of.)
-    let like = |own: &&Frame| own.shape.is_like(&shape);
-    let spare = with.spare.filter(like);
-    let mut frames: Vec<Frames<'_>> = Vec::new();
-    frames.try_reserve_exact(lists.len()).map_err(|_e| Error::OutOfMemory)?;
-    for own in &lists {
-        // (In the place of one that is missing there is another: it is more like what was meant than grey is.)
-        frames.push(own.numbers.map(|own| own.map(|own| (with.get)(own?).filter(like).or(spare))));
+    /// Makes a row of the picture: see [`rows::make`].
+    pub(crate) fn make(
+        &self,
+        by: &By<'_>,
+        frame: &Frame,
+        row: u32,
+        makers: &mut Makers,
+    ) -> Result<(), Error> {
+        let whole = Whole {
+            shape: frame.shape,
+            sequence: by.sequence,
+            settings: by.settings,
+            map: &self.map,
+            works: &self.works,
+            lists: &self.lists,
+            frames: &self.frames,
+            is_all: self.is_whole,
+            spare: by.spare(&frame.shape).map(|own| &**own),
+        };
+        rows::make(&whole, (&frame.planes, &self.borders), row, makers)
     }
-    let whole = Whole {
-        shape,
-        sequence: with.sets.0,
-        settings: with.sets.1,
-        map: &map,
-        works: &works,
-        lists: &lists,
-        frames: &frames,
-        is_all: is_whole,
-        spare,
-        stop: with.stop,
-    };
-    // (All samples are written, whatever is missing: nothing of what was in that memory is left.)
-    let frame = room.frame.take().filter(|own| own.shape == shape);
-    let mut planes = match frame {
-        Some(own) => own.planes,
-        None => Planes::new(&shape)?,
-    };
-    match &mut planes {
-        Planes::Narrow(own) => rows::make(own, &whole, with.threads)?,
-        Planes::Wide(own) => rows::make(own, &whole, with.threads)?,
+
+    /// Its memory, once it is made.
+    pub(crate) fn spare(self) -> Spare {
+        let Self { map, works, mut lists, mut frames, borders, .. } = self;
+        lists.clear();
+        // (These would hold on to other pictures.)
+        frames.clear();
+        Spare { map: Some(map), works, lists, frames, borders: Some(borders) }
     }
-    drop(frames);
-    if room.reads.try_reserve(1).is_ok() {
-        room.reads.push(Read { map: Some(map), works, lists });
-    }
-    Ok(Frame { shape, planes, old, is_whole })
 }

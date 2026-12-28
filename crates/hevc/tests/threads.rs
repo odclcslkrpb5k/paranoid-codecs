@@ -3,9 +3,9 @@
 
 mod x265;
 
-use paranoid_hevc::{Error, Limits, Picture, Run, cut};
+use paranoid_hevc::{Error, Limits, Picture, Row, Run, Samples, Still, cut};
 use std::num::NonZeroUsize;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use x265::{Asked, Drawn, moving};
 
 type All = Vec<(Result<Option<Picture>, Error>, u64)>;
@@ -52,15 +52,101 @@ fn films() -> Vec<Vec<Vec<u8>>> {
     .collect()
 }
 
-#[test]
-fn threads_change_nothing_but_time() {
+/// Numbers by chance, always the same.
+fn lot() -> impl FnMut(usize) -> usize {
     let mut chance = 0x9E37_79B9u32;
-    let mut below = |most: usize| {
+    move |most: usize| {
         chance ^= chance << 13;
         chance ^= chance >> 17;
         chance ^= chance << 5;
         usize::try_from(chance).unwrap() % most
-    };
+    }
+}
+
+/// Whether a picture that lies where it was decoded is as its copy.
+fn is_same(still: &Still, whole: &Picture) -> bool {
+    let sizes = (0..4).map(|plane| still.size(plane));
+    let is_like = sizes.eq(whole.planes.iter().map(|own| (own.width, own.height)).chain([(0, 0)]));
+    let rows = whole.planes.iter().zip(0..).all(|(own, plane)| match &own.samples {
+        Samples::Narrow(all) => {
+            all.chunks(own.width).zip(0..).all(|(row, y)| still.row(plane, y) == Row::Narrow(row))
+        }
+        Samples::Wide(all) => {
+            all.chunks(own.width).zip(0..).all(|(row, y)| still.row(plane, y) == Row::Wide(row))
+        }
+    });
+    let after = [still.row(0, still.size(0).1), still.row(3, 0)];
+    let is_none = after.iter().all(|own| matches!(own, Row::Narrow([]) | Row::Wide([])));
+    let own = (still.width, still.height, still.format, still.complete, still.planes());
+    is_like
+        && rows
+        && is_none
+        && own == (whole.width, whole.height, whole.format, whole.complete, whole.planes.len())
+}
+
+/// Several threads may read the rows of one picture at once, as a player does that paints on them.
+#[test]
+fn a_still_can_be_shared() {
+    fn shared<T: Send + Sync>() {}
+    shared::<Still>();
+}
+
+/// As a player asks: in the order in which pictures are shown, with some begun ahead of their time, now and then somewhere else; and it stops in
+/// between, and goes on where it was.
+#[test]
+fn what_is_begun_ahead_is_as_if_it_were_not() {
+    let mut below = lot();
+    let mut stopped = 0;
+    for film in &films() {
+        let whole = all(film, (1, 0), Limits::default());
+        let whole: Vec<_> = whole.into_iter().rev().map(|own| own.0.unwrap().unwrap()).collect();
+        let pixels = u64::from(whole[0].width.next_multiple_of(16));
+        let pixels = pixels * u64::from(whole[0].height.next_multiple_of(16));
+        // (Room for what one needs, and not much more; and for all.)
+        for (room, threads) in [(7, 2), (9, 4), (100, 3), (100, 8)] {
+            let limits = Limits { max_pixels: pixels * room, ..Limits::default() };
+            let mut run = Run::new(limits).on_threads(NonZeroUsize::new(threads).unwrap());
+            run.read_ahead(1 + below(5));
+            let mut order = Vec::new();
+            for (sample, at) in film.iter().zip(0..) {
+                order.push((run.push(sample).unwrap().turn, at));
+            }
+            order.sort_unstable();
+            let mut next = 0;
+            for _ in 0..40 {
+                next = if below(8) == 0 { below(order.len()) } else { (next + 1) % order.len() };
+                let at = order[next].1;
+                let mut again = below(3);
+                loop {
+                    let stop = AtomicBool::new(false);
+                    let is_now = below(3);
+                    let each = |left: usize| {
+                        stop.store(again > 0 && left <= 1 + is_now, Ordering::Relaxed);
+                    };
+                    let data = |at: usize| film.get(at).map(Vec::as_slice).unwrap_or_default();
+                    match run.still(at, data, &stop, |_| 0, each) {
+                        Err(Error::Stopped) => {
+                            stopped += 1;
+                            again -= 1;
+                        }
+                        own => {
+                            let own = own.unwrap().unwrap();
+                            assert!(is_same(&own, &whole[at]), "{at}, {threads} in {room}");
+                            break;
+                        }
+                    }
+                    assert!(run.held() <= limits.max_pixels);
+                }
+                assert!(run.held() <= limits.max_pixels);
+            }
+        }
+    }
+    assert!(stopped > 20, "{stopped}");
+}
+
+#[test]
+fn threads_change_nothing_but_time() {
+    let mut below = lot();
     let (mut refused, mut damaged) = (0, 0);
     let films = films();
     // (Six rounds, each with other damage.)

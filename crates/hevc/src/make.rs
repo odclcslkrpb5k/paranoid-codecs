@@ -10,7 +10,7 @@ use crate::transform::{Block, transform};
 use crate::weights::Weights;
 use crate::works::{One, Rest, Work, Works};
 use crate::{Error, at, many, size};
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 /// Lines of a plane, one after the other.
 pub(crate) struct Plane<T> {
@@ -45,7 +45,7 @@ pub(crate) struct Lists {
 }
 
 /// These pictures themselves; none where one is missing.
-pub(crate) type Frames<'a> = [[Option<&'a Frame>; MOST]; 2];
+pub(crate) type Frames = [[Option<Arc<Frame>>; MOST]; 2];
 
 /// All that a picture is made from.
 pub(crate) struct Whole<'a> {
@@ -56,11 +56,10 @@ pub(crate) struct Whole<'a> {
     pub(crate) works: &'a Works,
     /// By [`crate::slice::Slice::lists`].
     pub(crate) lists: &'a [Lists],
-    pub(crate) frames: &'a [Frames<'a>],
+    pub(crate) frames: &'a [Frames],
     /// Something of it is missing: another picture, or nothing, is in its place.
     pub(crate) is_all: bool,
     pub(crate) spare: Option<&'a Frame>,
-    pub(crate) stop: &'a AtomicBool,
 }
 
 /// Room for what is made.
@@ -72,6 +71,8 @@ pub(crate) struct Maker<T> {
     waves: Vec<i16>,
     light: Vec<i32>,
     room: Room<T>,
+    /// Which pictures it is for.
+    like: (Shape, u32),
 }
 
 /// So many lines of the row above are with a row: what the filters of edges and offsets look at (see [`crate::rows`]).
@@ -96,7 +97,12 @@ impl<T: Sample> Maker<T> {
             waves: many(crate::transform::MOST, 0)?,
             light: many(crate::transform::MOST, 0)?,
             room: Room::new()?,
+            like: (whole.shape, grid.side),
         })
+    }
+
+    pub(crate) fn is_for(&self, whole: &Whole<'_>) -> bool {
+        self.like == (whole.shape, whole.map.grid.side)
     }
 
     /// Makes a square of the picture.
@@ -142,15 +148,14 @@ impl<T: Sample> Maker<T> {
             let (wide, high) = whole.shape.plane(number);
             let (x, y) = (size(left.wrapping_shr(x_by)), size(top.wrapping_shr(y_by)));
             let (across, down) = (size(side.wrapping_shr(x_by)), size(side.wrapping_shr(y_by)));
-            let from = spare.and_then(|own| own.get(number)).map_or(&[][..], Vec::as_slice);
             let Some(plane) = self.planes.get_mut(number) else { return };
             for line in 0..down {
                 let to = plane.row(x, line.wrapping_add(ABOVE), across);
                 to.fill(middle);
                 let line = y.wrapping_add(line);
-                let first = line.wrapping_mul(wide).wrapping_add(x);
                 let count = across.min(wide.saturating_sub(x));
-                let own = from.get(first..first.wrapping_add(count)).filter(|_| line < high);
+                let own = spare.filter(|_| line < high).map(|own| own.line(number, line));
+                let own = own.and_then(|own| own.get(x..x.wrapping_add(count)));
                 to.iter_mut().zip(own.unwrap_or_default()).for_each(|(to, own)| *to = *own);
             }
         }
@@ -190,8 +195,7 @@ impl<T: Sample> Maker<T> {
     ) {
         let motion = whole.map.motion(left.wrapping_add(x), top.wrapping_add(y));
         let Some(lists) = whole.map.slice_of(square).map(|own| own.lists) else { return };
-        let none = [[None; MOST]; 2];
-        let frames = whole.frames.get(lists).unwrap_or(&none);
+        let frames = whole.frames.get(lists);
         let weights = whole.lists.get(lists).and_then(|own| own.weights.as_ref());
         let is_used = motion.which.map(|own| own.is_some());
         for (number, plane) in (0..whole.shape.count()).zip(&mut self.planes) {
@@ -209,13 +213,14 @@ impl<T: Sample> Maker<T> {
             to.y = y.wrapping_shr(shifts.1).wrapping_add(u32::try_from(ABOVE).unwrap_or(0));
             spot.y = top.wrapping_shr(shifts.1).wrapping_add(y.wrapping_shr(shifts.1));
             let view = |list: usize| {
-                let frame = at(frames.get(list)?, at(&motion.which, list)?.into())?;
+                let which = usize::from(at(&motion.which, list)?);
+                let frame = frames?.get(list)?.get(which)?.as_ref()?;
                 Some(View {
-                    samples: T::planes(&frame.planes)?.get(number)?.as_slice(),
+                    bands: T::planes(&frame.planes)?,
+                    plane: number,
                     wide: size_of.0,
                     high: size_of.1,
                     shifts,
-                    is_light: number == 0,
                 })
             };
             let views = [view(0), view(1)];

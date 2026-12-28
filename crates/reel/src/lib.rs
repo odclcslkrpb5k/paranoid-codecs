@@ -80,8 +80,7 @@ struct Held<F> {
 impl<F> Held<F> {
     /// What is lowest goes first.
     fn rank(&self, worth: &Worth) -> (u64, u64, usize) {
-        let worth = worth.all.get(self.number).copied().unwrap_or(0);
-        (worth, self.turn, self.number)
+        (worth.of(self.number), self.turn, self.number)
     }
 }
 
@@ -89,6 +88,22 @@ impl<F> Held<F> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Worth {
     all: Vec<u64>,
+}
+
+impl Worth {
+    /// What a frame is worth by this.
+    #[must_use]
+    pub fn of(&self, number: usize) -> u64 {
+        self.all.get(number).copied().unwrap_or(0)
+    }
+}
+
+/// Frames that are not held yet, as they are still being made: see [`Reel::make_room_beside`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Beside {
+    pub frames: usize,
+    /// How many pixels they have together.
+    pub pixels: u64,
 }
 
 /// Frames that are decoded.
@@ -252,11 +267,32 @@ impl<F> Reel<F> {
         most: u64,
         worth: &Worth,
     ) -> Result<Option<F>, Error> {
-        let own = film.pixels(number).ok_or(Error::Missing)?;
+        self.make_room_beside(film, (number, plan), most, worth, (Beside::default(), &|_| false))
+    }
+
+    /// [`Self::make_room`] while others are still being made, for which there has to be room too; and those that they need are kept,
+    /// as `is_kept` says.
+    ///
+    /// # Errors
+    /// As [`Self::make_room`].
+    pub fn make_room_beside(
+        &mut self,
+        film: &impl Film,
+        (number, plan): (usize, &Plan),
+        most: u64,
+        worth: &Worth,
+        (beside, is_kept): (Beside, &dyn Fn(usize) -> bool),
+    ) -> Result<Option<F>, Error> {
+        let own = film.pixels(number).ok_or(Error::Missing)?.saturating_add(beside.pixels);
         let mut free = None;
-        self.held.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
-        while self.pixels().saturating_add(own) > most || self.held.len() >= HELD {
-            let spare = self.held.iter().filter(|own| !plan.needs(own.number, number));
+        // (Room for all of them, so that none is needed when they are put in.)
+        let count = beside.frames.saturating_add(1);
+        self.held.try_reserve(count).map_err(|_e| Error::OutOfMemory)?;
+        while self.pixels().saturating_add(own) > most
+            || self.held.len().saturating_add(beside.frames) >= HELD
+        {
+            let spare = self.held.iter();
+            let spare = spare.filter(|own| !plan.needs(own.number, number) && !is_kept(own.number));
             let least = spare.min_by_key(|own| own.rank(worth));
             let gone = least.map(|own| own.number).ok_or(Error::Full)?;
             let at = self.held.iter().position(|own| own.number == gone).ok_or(Error::Full)?;
@@ -350,6 +386,33 @@ mod tests {
             let room = reel.make_room(&film, (number, &plan), 20, &Worth::default());
             assert_eq!(room, Err(wanted));
         }
+    }
+
+    /// While others are being made there is less room, and what they need stays.
+    #[test]
+    fn there_is_room_beside_what_is_being_made() {
+        let film = made(&[&[], &[], &[], &[], &[]]);
+        let mut reel = Reel::default();
+        for wanted in 0..3 {
+            decode(&mut reel, &film, wanted, NO_LIMIT);
+        }
+        let plan = reel.plan(&film, 3, (&mut 0, NO_LIMIT)).unwrap();
+        let held = |reel: &Reel<_>| [0, 1, 2].map(|own| reel.get(own).is_some());
+        let beside = Beside { frames: 1, pixels: 10 };
+        let none = Worth::default();
+        let mut room = |most, kept: &dyn Fn(usize) -> bool| {
+            reel.make_room_beside(&film, (3, &plan), most, &none, (beside, kept))
+                .map(|_| held(&reel))
+        };
+        assert_eq!(room(50, &|_| false), Ok([true; 3]));
+        // (The first would go first.)
+        assert_eq!(room(40, &|own| own == 0), Ok([true, false, true]));
+        assert_eq!(room(30, &|own| own != 1), Err(Error::Full));
+        assert_eq!(room(20, &|_| false), Ok([false; 3]));
+        assert_eq!(room(19, &|_| false), Err(Error::Full));
+        let far = |own: usize| u64::try_from(own).unwrap();
+        let worth = reel.worth(&film, (3, far), (&mut 0, NO_LIMIT)).unwrap();
+        assert_eq!([0, 2, 7].map(|own| worth.of(own)), [0, 2, 0]);
     }
 
     #[test]
