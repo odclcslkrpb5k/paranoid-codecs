@@ -2,10 +2,13 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_wma::{Decoder, FIRST, Format, LOSSLESS, PRO, SECOND};
+use paranoid_wma::{Decoder, FIRST, Format, LOSSLESS, PRO, SECOND, VOICE};
 
 /// Packets for a decoder at the most.
 const PACKETS: usize = 16;
+
+/// Bytes that say which code each kind of a voice's frames has.
+const KINDS: usize = 7;
 
 /// Which packets of all are damaged, or have something that nobody knows; and how much sound each has.
 fn all(decoder: &mut Decoder, packets: &[&[u8]]) -> Vec<(bool, bool, usize)> {
@@ -32,7 +35,16 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let rates = [8000, 11_025, 16_000, 22_050, 32_000, 44_100, 48_000, 12_345, 96_000, 192_000];
+    let mut rest = rest;
     let (tag, extra, channels) = match kind & 3 {
+        _ if kind & 0x20 != 0 => {
+            let Some((kinds, more_of_it)) = rest.split_at_checked(KINDS) else { return };
+            rest = more_of_it;
+            let mut extra = vec![0; 46];
+            extra[18..21].copy_from_slice(&[more, less, flags]);
+            extra[22..22 + KINDS].copy_from_slice(kinds);
+            (VOICE, extra, 1)
+        }
         0 => (FIRST, vec![0, 0, flags, high], 1 + usize::from(kind >> 2 & 1)),
         1 => (SECOND, vec![0, 0, 0, 0, flags, high], 1 + usize::from(kind >> 2 & 1)),
         own => {

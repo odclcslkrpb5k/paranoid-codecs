@@ -42,6 +42,7 @@ tools/check-structure rule 9 checks that each file with a "Copied from" header i
 | crates/gsm/src | Written after ETSI EN 300 961 (GSM 06.10), whose steps and tables it has | Our own code; the tables are the format's own numbers | No text is copied |
 | crates/wma/src/old_codes.rs; `GAIN`, `SHAPES` and `BANDS` in crates/wma/src/old_numbers.rs | Measured: read out of the sound that `FFmpeg` 8.0.1 makes of streams made for it. Nobody published them | The format's own numbers | Made, not copied |
 | crates/wma/src/pro_codes.rs | Measured, as those | The format's own numbers | Made, not copied |
+| crates/wma/src/voice_numbers.rs | Measured, as those | The format's own numbers | Made, not copied |
 | crates/wma/src/old_numbers.rs (the rest) | `EDGES`: the critical bands as E. Zwicker published them (1961), and one more; `CURVE`: ISO/IEC 14496-3, as crates/aac has it | The format's own numbers | |
 | crates/wma/src (the rest) | Written after what `FFmpeg` 8.0.1 does, which was read (LGPL-2.1), and after real files; the transform is that of crates/vorbis | Our own code | No text and no table is copied |
 | crates/adpcm/src | Written after the IMA's Recommended Practices (1992) and Microsoft's Multimedia Data Standards Update (1994), whose tables it has | Our own code; the tables are the format's own numbers | No text is copied |

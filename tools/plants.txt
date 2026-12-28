@@ -507,6 +507,15 @@ wma_lossless_wrong_part_for_first_encoders|tests|FAIL .* what_frames_can_have
 wma_lossless_heard_before_it_begins|tests|FAIL .* from_any_packet_on
 wma_lossless_remembers_what_no_sample_can_be|tests|FAIL .* all_channels_and_divisions
 wma_lossless_says_nothing_of_the_unknown|tests|FAIL .* paranoid-wma::lossless what_nobody_knows_is_told
+wma_voice_wave_as_ffmpeg_says|tests|FAIL .* each_kind_of_frame
+wma_voice_forgets_where_the_next_pulse_is|tests|FAIL .* pulses_that_come_again
+wma_voice_highest_frequency_in_the_middle|tests|FAIL .* paranoid-wma::voice smooth
+wma_voice_nothing_is_less|tests|FAIL .* paranoid-wma::voice smooth
+wma_voice_low_sounds_stay|tests|FAIL .* smooth_where_it_is_still
+wma_voice_not_level|tests|FAIL .* paranoid-wma::voice smooth
+wma_voice_no_more_than_62_in_a_packet|tests|FAIL .* what_three_frames_can_say
+wma_voice_says_nothing_of_music|tests|FAIL .* music_is_silent_and_said
+wma_voice_what_began_before_is_left_out|tests|FAIL .* paranoid-wma::voice (from_any_packet_on|what_is_missing_is_silent)
 wma_short_curves_coarser|tests|FAIL .* by_lot_curves_by_angles
 wma_call_without_end|tests|FAIL .* a_call_makes_some_minutes_at_the_most
 zip_takes_one_too_many|zips that take one too many|crates/pixels/src/lib.rs

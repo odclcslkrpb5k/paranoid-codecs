@@ -59,7 +59,7 @@ Packets, frames or bytes in any pieces go in, samples come out.
 - **[`paranoid-dts`](crates/dts/README.md)**: DTS sound of discs, with all that later forms add to it, DTS-HD Master Audio (without loss) too.
 - **[`paranoid-pcm`](crates/pcm/README.md)**: sound that is stored as plain numbers, of films, WAV files, DVDs and Blu-rays.
 - **[`paranoid-adpcm`](crates/adpcm/README.md)**: sound of which differences are stored (ADPCM), Microsoft's and the IMA's, of WAV, AVI and QuickTime.
-- **[`paranoid-wma`](crates/wma/README.md)**: Windows Media Audio, versions 1 and 2, Professional and Lossless, of `.wma` and `.wmv` files.
+- **[`paranoid-wma`](crates/wma/README.md)**: Windows Media Audio, versions 1 and 2, Professional, Lossless and Voice, of `.wma` and `.wmv` files.
 - **[`paranoid-gsm`](crates/gsm/README.md)**: sound of the first digital telephones (GSM 06.10), of WAV, AVI and QuickTime.
 
 ### Films

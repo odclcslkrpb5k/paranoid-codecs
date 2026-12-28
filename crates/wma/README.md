@@ -1,15 +1,15 @@
 # paranoid-wma
 
-Windows Media Audio, versions 1 and 2, 9 and 10 Professional, and Lossless, as `.wma` and `.wmv` files, and some AVI and WAV files, have it, for files that nobody vouches for. Held to
+Windows Media Audio, versions 1 and 2, 9 and 10 Professional, Lossless, and Voice, as `.wma` and `.wmv` files, and some AVI and WAV files, have it, for files that nobody vouches for. Held to
 the Paranoid standard: no dependencies, no `unsafe` code, no panics.
 
 ```rust
-let format = Format::read(track.setup(*b"priv")?)?;    // as `paranoid-film` has it, for tracks of `ms` 0x0160 to 0x0163
+let format = Format::read(track.setup(*b"priv")?)?;    // as `paranoid-film` has it, for tracks of `ms` 0x0160 to 0x0163 and 0x000A
 let mut decoder = Decoder::new(&format)?;
 let frame = decoder.frame(packet)?;                    // f32, all channels for a time and then for the next
 ```
 
-Not there yet: Voice (0x000A). It has nothing in common with these but the name.
+Voice has nothing in common with the others but the name: it is made for speech, of one channel, and tells what vocal cords and a mouth do.
 
 ## Where it comes from
 
@@ -22,6 +22,10 @@ out. That decoder is under the LGPL and this crate is not, so nothing was copied
 - **So were the seven books of Pro,** 1,122 codes: how much louder a band is, what of that has changed, one, two and four lines, and two of runs of zeros.
 - **The bands of long blocks**, and all of Pro, come from the critical bands of hearing, as Zwicker published them; the codes of a curve's steps are AAC's (ISO/IEC 14496-3).
 - **Lossless has no tables at all**: it is whole numbers and filters that learn.
+- **So were all of Voice**: the fifteen books that tell the frequencies of its filters, how those of three frames come from each other, the noise and how loud it is, how loud pulses and
+  what was before them are, and what a sample between two is made of. Each was read from the sound as a sum of least squares, and each is proven by how it came out: the books' numbers are
+  whole steps to a thousandth of one, and how loud pulses are is in whole hundredths and thousandths. *What was not measured:* the constants of the part that makes a voice smooth, and its two curves, are as
+  `FFmpeg` tells them, and the filter for low sounds is that of G.729 (ITU-T).
 - **How Pro joins three to six channels when it says no more** is a cosine transform, rounded to 256ths: it is computed, not a table.
 - **The numbers that noise is made of** are not in the streams, and each decoder may have its own. Here they are made as `FFmpeg` makes them, so that the two
   can be compared.
@@ -52,6 +56,12 @@ out. That decoder is under the LGPL and this crate is not, so nothing was copied
   `is_partial` says so. *Why:* `FFmpeg` plays the second without its filter, and that is noise.
 - **The first encoders of Lossless had a mistake**, and it is kept: as filters change how fast they learn, a part of what they remember is changed that is not theirs.
   *Why:* sound is only what it was if the decoder does the same.
+- **Voice is made smooth as `FFmpeg` did it before version 8, not as it does now.** Its present decoder puts the highest frequency of a filter where the middle one is, and its sound is 17 to
+  24 dB from the sound that its own tests are held to. Here it is 72 to 76 dB, which is one to two steps of the 16 bits of that sound.
+- **What Voice has between two samples** is a wave that is cut off by 0.5 + 0.46 cos(x), and not by 0.54 + 0.46 cos(x), as a comment in `FFmpeg` has it: its table is right, and the comment is not.
+- **Music in Voice is known to nobody.** A bit says that what follows is stored in some way of Pro. Of five public files one has it, in half of its packets. It is silent, with all that comes after it in the
+  packet, and `is_partial` says so.
+- **Voice is decoded at 8 to 22.05 kHz.** *Why:* a turn of a voice is counted in samples, and with fewer there is no room for what a sample between two is made of; above that no encoder goes.
 - **`LEAD` is two packets.** *Why:* the first brings only what began in it, and the next still has some of what was not there. Noise is another after a
   jump, as nothing says where it was.
 - **`Decoder::lead` says how many samples come before the first that was recorded**, and `finish` hands on the last ones. For Pro it is 0: its frames say which of
@@ -62,7 +72,7 @@ out. That decoder is under the LGPL and this crate is not, so nothing was copied
 - **A call makes some three minutes of sound at the most** (2^24 samples). *Why:* a file may say that its packets have one byte, and each of those can stand for 15
   silent frames: a megabyte would ask for a hundred gigabytes.
 - **What is louder than a million times the loudest, or no number, is silent.**
-- **There is no meter.** In Lossless each sample of each channel is run through eight filters of 256 at the most, and has a bit or more for itself. A frame has 2,048 lines of each channel at the most, and a packet 15 frames; Pro has 8,192 lines of 8 channels, and a frame has 16 bits or more
+- **There is no meter.** Voice is about five million multiplications for a second of sound, and 480 samples have 64 bits or more. In Lossless each sample of each channel is run through eight filters of 256 at the most, and has a bit or more for itself. A frame has 2,048 lines of each channel at the most, and a packet 15 frames; Pro has 8,192 lines of 8 channels, and a frame has 16 bits or more
   for its length alone.
 
 ## How it was tested
@@ -90,3 +100,11 @@ Lossless:
   filters, both kinds of encoder, and blocks of samples as they are. The longest frames (16,384 samples) are only read, for `FFmpeg` has no room for such packets.
 - **On six public files** the same bit for bit, but for the last frame of three that are cut off in the middle of it: that is damaged here, and noise in `FFmpeg`. No file
   with more than two channels was found: those are proven by streams by lot alone.
+
+Voice:
+
+- **Against `FFmpeg` 8.0.1,** as the tests run, without what makes it smooth: a writer in the tests draws streams by lot, of all seventeen kinds of frames, at four rates, with ten and sixteen
+  frequencies, alone and three together, with both ways and both beginnings of them, and with all else that a stream can say. The same to a thousandth of the loudest nearby, but for some filters that are near to howling.
+  With it, where there is only noise that no bits tell of: there `FFmpeg` is right.
+- **Against the sound that `FFmpeg`'s tests are held to** (by hand, 2026-12-28; not part of the tests): three files of 16.5 seconds. As many samples, and 72 to 76 dB. The tests keep some samples from that day.
+- **On two more public files,** one of them with music.

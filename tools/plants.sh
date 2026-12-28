@@ -1841,6 +1841,42 @@ plant_wma_lossless_remembers_what_no_sample_can_be() {
 plant_wma_lossless_says_nothing_of_the_unknown() {
   sed -i 's/self\.is_partial = true;/self.is_partial = false;/' crates/wma/src/lossless.rs
 }
+plant_wma_voice_wave_as_ffmpeg_says() {
+  # What is between two samples would be as FFmpeg's comment on its table says, and not as the table is.
+  sed -i 's/(0\.5 + 0\.46 \* (own/(0.54 + 0.46 * (own/' crates/wma/src/voice.rs
+}
+plant_wma_voice_forgets_where_the_next_pulse_is() {
+  # Where a frame has no place for a pulse, the next block takes the one from before the frame.
+  sed -i 's/self\.next = again\.next;/self.next = 0;/' crates/wma/src/voice.rs
+}
+plant_wma_voice_highest_frequency_in_the_middle() {
+  # FFmpeg 8 has the highest frequency in the wrong place, and that is heard.
+  sed -i 's/turned(at, plain\[HALF\])/turned(at, plain[HALF \/ 2])/' crates/wma/src/smooth.rs
+}
+plant_wma_voice_nothing_is_less() {
+  # A phase of -0 is one of 0: real files differed by it.
+  sed -i 's/let way = if steps < 0\.0 {/let way = if steps.is_sign_negative() {/' crates/wma/src/smooth.rs
+}
+plant_wma_voice_low_sounds_stay() {
+  # No real file asks for them to be taken away.
+  sed -i 's/^const LOW: u32 = 8;/const LOW: u32 = 14;/' crates/wma/src/smooth.rs
+}
+plant_wma_voice_not_level() {
+  # The filter that makes a voice softer would make it duller too.
+  sed -i 's/^        if self\.is_level {/        if self.is_level \&\& self.order > ORDER {/' crates/wma/src/smooth.rs
+}
+plant_wma_voice_no_more_than_62_in_a_packet() {
+  # Six bits that are all set say that six more follow.
+  sed -i 's/^const MORE: usize = 63;/const MORE: usize = 64;/' crates/wma/src/voice.rs
+}
+plant_wma_voice_says_nothing_of_music() {
+  # A player could not say why nothing is to be heard.
+  sed -i 's/self\.is_partial = true;/self.is_partial = false;/' crates/wma/src/voice.rs
+}
+plant_wma_voice_what_began_before_is_left_out() {
+  # After a jump all would be too early.
+  sed -i 's/None if before > 0 => self\.silent(to)?,/None if before > 0 => {}/' crates/wma/src/voice.rs
+}
 plant_wma_short_curves_coarser() {
   # The curve of a short block is all of what its angles mean, only coarser.
   sed -i 's/^    for (to, wave) in to\.iter_mut()\.zip(waves) {/    let every = waves.len().checked_div(to.len()).unwrap_or(1).max(1);\n    for (to, wave) in to.iter_mut().zip(waves.iter().step_by(every)) {/' crates/wma/src/older.rs

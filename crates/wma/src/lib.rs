@@ -9,7 +9,7 @@
     clippy::todo,
     clippy::unimplemented
 )]
-//! A decoder of Windows Media Audio, versions 1 and 2 and Professional, as of .wma and .wmv files, held to the Paranoid standard (docs/plan.md): no `unsafe`, no
+//! A decoder of Windows Media Audio, versions 1 and 2, Professional, Lossless and Voice, as of .wma and .wmv files, held to the Paranoid standard (docs/plan.md): no `unsafe`, no
 //! panics, and any packet from the one before it on.
 //!
 //! There is no public description of it. How it was found out is in the README.
@@ -23,7 +23,10 @@ mod old_numbers;
 mod older;
 mod pro;
 mod pro_codes;
+mod smooth;
 mod transform;
+mod voice;
+mod voice_numbers;
 
 use frames::Packets;
 use lossless::Lossless;
@@ -32,6 +35,7 @@ use pro::Pro;
 use std::f64::consts::PI;
 use std::fmt;
 use transform::{real, single};
+use voice::Voice;
 
 /// How files call version 1, and version 2.
 pub const FIRST: u16 = 0x160;
@@ -40,6 +44,8 @@ pub const SECOND: u16 = 0x161;
 pub const PRO: u16 = 0x162;
 /// And version 9 Lossless.
 pub const LOSSLESS: u16 = 0x163;
+/// And version 9 Voice.
+pub const VOICE: u16 = 0x0A;
 
 /// Packets that a decoder must be given before those that are to be heard, where it does not begin at the start: the first brings what began
 /// before it, and the sound of the next still has some of what was not there.
@@ -75,7 +81,7 @@ impl std::error::Error for Error {}
 /// What a file says of its sound: the fields of a `WAVEFORMATEX`, as ASF, AVI, WAV and Matroska have it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Format<'a> {
-    /// Which kind it is: [`FIRST`], [`SECOND`], [`PRO`] or [`LOSSLESS`].
+    /// Which kind it is: [`FIRST`], [`SECOND`], [`PRO`], [`LOSSLESS`] or [`VOICE`].
     pub tag: u16,
     pub channels: usize,
     /// Samples of each channel a second.
@@ -114,11 +120,13 @@ pub struct Frame<'a> {
     /// begins in it, but what is handed on is often of frames that began before. Of several packets, the first counts.) By this the times are
     /// right at once after a jump, and again after damage. In version 1 and 2 it is so when [`Decoder::lead`] is left out at the beginning; the
     /// file does not say it of the packets that have that.
+    ///
+    /// Where there are no samples it says nothing.
     pub early: usize,
     /// Some of the packet is not what it was: that is silent.
     pub is_damaged: bool,
-    /// There is more to it, stored in a way that nobody has published: version 10 has the higher sounds so at low rates, or all of them. What is
-    /// handed on is without that, and can be silent.
+    /// There is more to it, stored in a way that nobody has published: version 10 has the higher sounds so at low rates, or all of them, and
+    /// Voice has music so. What is handed on is without that, and can be silent.
     pub is_partial: bool,
 }
 
@@ -130,11 +138,13 @@ struct Part {
 }
 
 /// The kinds that there are.
+#[expect(clippy::large_enum_variant, reason = "a decoder has one of them")]
 #[derive(Clone, Debug)]
 enum Kind {
     Older(Older),
     Pro(Packets, Pro),
     Lossless(Packets, Lossless),
+    Voice(Voice),
 }
 
 /// Decodes packets.
@@ -158,6 +168,7 @@ impl Decoder {
                 let own = Lossless::new(format)?;
                 Kind::Lossless(Packets::new(format.align, own.is_told()), own)
             }
+            VOICE => Kind::Voice(Voice::new(format)?),
             _ => return Err(Error::Unknown),
         };
         Ok(Self { own, sound: Vec::new() })
@@ -169,7 +180,7 @@ impl Decoder {
     pub fn lead(&self) -> usize {
         match &self.own {
             Kind::Older(own) => own.lead(),
-            Kind::Pro(..) | Kind::Lossless(..) => 0,
+            Kind::Pro(..) | Kind::Lossless(..) | Kind::Voice(_) => 0,
         }
     }
 
@@ -180,6 +191,7 @@ impl Decoder {
             Kind::Older(own) => own.channels(),
             Kind::Pro(_, own) => own.channels(),
             Kind::Lossless(_, own) => own.channels(),
+            Kind::Voice(_) => 1,
         }
     }
 
@@ -187,7 +199,7 @@ impl Decoder {
     #[must_use]
     pub fn speakers(&self) -> u32 {
         match &self.own {
-            Kind::Older(_) => 0,
+            Kind::Older(_) | Kind::Voice(_) => 0,
             Kind::Pro(_, own) => own.speakers(),
             Kind::Lossless(_, own) => own.speakers(),
         }
@@ -198,7 +210,7 @@ impl Decoder {
     #[must_use]
     pub fn begins(&self, packet: &[u8]) -> bool {
         match &self.own {
-            Kind::Older(_) | Kind::Pro(..) => true,
+            Kind::Older(_) | Kind::Pro(..) | Kind::Voice(_) => true,
             Kind::Lossless(..) => packet.first().is_some_and(|own| own & 8 != 0),
         }
     }
@@ -214,6 +226,7 @@ impl Decoder {
         let align = match &self.own {
             Kind::Older(own) => own.align(),
             Kind::Pro(own, _) | Kind::Lossless(own, _) => own.align(),
+            Kind::Voice(own) => own.align(),
         };
         let (mut is_damaged, mut early) = (false, None);
         for own in packet.chunks(align.max(1)).chain(packet.is_empty().then_some(packet)) {
@@ -229,6 +242,7 @@ impl Decoder {
             Kind::Older(_) => false,
             Kind::Pro(_, own) => own.is_partial(),
             Kind::Lossless(_, own) => own.is_partial(),
+            Kind::Voice(own) => own.is_partial(),
         };
         let early = early.unwrap_or(0).checked_div(self.channels()).unwrap_or(0);
         Ok(Frame { samples: &self.sound, early, is_damaged, is_partial })
@@ -239,6 +253,7 @@ impl Decoder {
             Kind::Older(kind) => kind.packet(own, &mut self.sound),
             Kind::Pro(packets, kind) => packets.packet(own, &mut self.sound, kind),
             Kind::Lossless(packets, kind) => packets.packet(own, &mut self.sound, kind),
+            Kind::Voice(kind) => kind.packet(own, &mut self.sound),
         }
     }
 
@@ -261,6 +276,7 @@ impl Decoder {
             Kind::Lossless(packets, own) => {
                 (!packets.finish(&mut self.sound, own)?, own.is_partial())
             }
+            Kind::Voice(own) => (!own.finish(&mut self.sound)?, own.is_partial()),
         };
         self.reset();
         Ok(Frame { samples: &self.sound, early: 0, is_damaged, is_partial })
@@ -270,6 +286,7 @@ impl Decoder {
     pub fn reset(&mut self) {
         match &mut self.own {
             Kind::Older(own) => own.reset(),
+            Kind::Voice(own) => own.reset(),
             Kind::Pro(packets, own) => {
                 packets.reset();
                 own.reset();
