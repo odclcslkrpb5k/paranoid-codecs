@@ -538,3 +538,7 @@ wma_voice_what_began_before_is_left_out|tests|FAIL .* paranoid-wma::voice (from_
 wma_short_curves_coarser|tests|FAIL .* by_lot_curves_by_angles
 wma_call_without_end|tests|FAIL .* a_call_makes_some_minutes_at_the_most
 zip_takes_one_too_many|zips that take one too many|crates/pixels/src/lib.rs
+woff_trusts_the_size|tests|FAIL .* limits_hold_to_the_byte
+woff_points_are_free|tests|FAIL .* points_have_their_price
+woff_steps_mirrored|tests|FAIL .* a_step_of_every_kind_is_right
+woff_places_overflow|tests|FAIL .* places_get_four_bytes

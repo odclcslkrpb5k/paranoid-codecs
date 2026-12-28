@@ -72,3 +72,4 @@ paranoid-vector
 paranoid-svg
 paranoid-font
 paranoid-unicode
+paranoid-woff

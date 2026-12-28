@@ -178,6 +178,10 @@
 #
 # Reviewed 2026-12-28, unicode's line_breaks (from Mainsheet): one push for each character, after a try_reserve_exact for all of them in its first
 #   lines. Found and eliminated: the counter of enumerate.
+#
+# Reviewed 2026-12-28, woff (from Mainsheet): `append` and `begin` push after a try_reserve on the line before; `unpack` its entries and `outlines` the
+#   places, one more than there are outlines, after a try_reserve_exact for all of them. Tables are sorted by their four letters, whose order is
+#   total. Found and eliminated: the counter of enumerate, next_multiple_of, and a copy between lines whose lengths only the code before it made equal.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1356,6 +1360,12 @@ paranoid-wma: paranoid_wma::grow::<i16> -> alloc::raw_vec::handle_error (through
 paranoid-wma: paranoid_wma::grow::<i32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-wma: paranoid_wma::older::bands -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-wma: paranoid_wma::older::bands -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-woff: <[paranoid_woff::sfnt::Table]>::sort_unstable_by_key::<[u8; 4], <paranoid_woff::sfnt::Sfnt>::finish::{closure#0}> -> llvm.trap (through core::slice::sort::unstable::sort)
+paranoid-woff: <paranoid_woff::sfnt::Sfnt>::begin -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-woff: <paranoid_woff::sfnt::Table as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<[paranoid_woff::sfnt::Table]>::sort_unstable_by_key<[u8; 4], <paranoid_woff::sfnt::Sfnt>::finish::{closure#0}>::{closure#0}> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
+paranoid-woff: paranoid_woff::append -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-woff: paranoid_woff::glyphs::outlines -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-woff: paranoid_woff::woff2::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xcf features=threads: <alloc::raw_vec::RawVec<(usize, &paranoid_xcf::file::Layer)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-xcf features=threads: <alloc::raw_vec::RawVec<paranoid_xcf::paint::Painter>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-xcf features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_xcf::parallel::run<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind

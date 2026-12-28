@@ -1960,3 +1960,18 @@ plant_wma_call_without_end() {
 plant_zip_takes_one_too_many() {
   printf '\n/// Planted.\npub fn planted(own: &mut std::ops::Range<usize>) -> usize {\n    own.by_ref().zip(0..3).count()\n}\n' >> crates/pixels/src/lib.rs
 }
+plant_woff_trusts_the_size() {
+  # The limit is looked at no more while outlines are written.
+  sed -i 's/^        if bytes\.len() > self\.room() {$/        if bytes.len() > self.max {/' crates/woff/src/sfnt.rs
+}
+plant_woff_points_are_free() {
+  sed -i 's/^        meter\.spend(u64::from(points)\.saturating_mul(POINT_WORK))?;$/        meter.spend(u64::from(points))?;/' crates/woff/src/glyphs.rs
+}
+plant_woff_steps_mirrored() {
+  # One kind of step goes the other way down.
+  sed -i 's/^            let y = (group \& 0x0C)\.wrapping_shl(2) | (byte \& 0x0F);$/            let y = (group \& 0x0C).wrapping_shr(2) | (byte \& 0x0F);/' crates/woff/src/glyphs.rs
+}
+plant_woff_places_overflow() {
+  # Places keep two bytes though the outlines grew.
+  sed -i 's/^        let is_long = self\.was_long || u16::try_from(halves)\.is_err();$/        let is_long = self.was_long || halves == u32::MAX;/' crates/woff/src/glyphs.rs
+}

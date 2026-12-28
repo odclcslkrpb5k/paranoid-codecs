@@ -207,3 +207,5 @@ paranoid-wma::lossless 8
 paranoid-wma::pro 8
 paranoid-wma::sound 11
 paranoid-wma::voice 10
+paranoid-woff 0
+paranoid-woff::woff 12

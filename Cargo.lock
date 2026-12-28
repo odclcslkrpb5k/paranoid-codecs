@@ -589,6 +589,15 @@ name = "paranoid-wma"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-woff"
+version = "0.1.0"
+dependencies = [
+ "paranoid-brotli",
+ "paranoid-inflate",
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-xcf"
 version = "0.1.0"
 dependencies = [

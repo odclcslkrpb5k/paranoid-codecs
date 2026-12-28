@@ -126,6 +126,8 @@ What the others are built on, and Mainsheet's PDF filters.
   partial results kept; differentially tested and fuzzed against `miniz_oxide` (from Mainsheet).
 - **[`paranoid-brotli`](crates/brotli/README.md)**: Brotli (RFC 7932), with bounded output, metered work and partial
   results kept; compared with `google/brotli` (from Mainsheet).
+- **[`paranoid-woff`](crates/woff/README.md)**: WOFF and WOFF2, the packed fonts of the web, back to the fonts they were
+  made of; judged by fontTools (from Mainsheet).
 - **[`paranoid-lzw`](crates/lzw/README.md)**: LZW in PDF's, TIFF's and GIF's variants (bit order, literal width, early
   change), with bounded output and partial results kept (from Mainsheet, generalised).
 - **[`paranoid-ccitt`](crates/ccitt/README.md)**: CCITT fax, Group 3 (one- and two-dimensional) and

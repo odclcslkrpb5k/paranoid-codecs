@@ -35,6 +35,7 @@ paranoid-flac = { path = "../crates/flac" }
 paranoid-alac = { path = "../crates/alac" }
 paranoid-adpcm = { path = "../crates/adpcm" }
 paranoid-wma = { path = "../crates/wma" }
+paranoid-woff = { path = "../crates/woff" }
 paranoid-gsm = { path = "../crates/gsm" }
 paranoid-amr = { path = "../crates/amr" }
 paranoid-mpeg4 = { path = "../crates/mpeg4" }
@@ -452,6 +453,13 @@ bench = false
 [[bin]]
 name = "font"
 path = "fuzz_targets/font.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "woff"
+path = "fuzz_targets/woff.rs"
 test = false
 doc = false
 bench = false
