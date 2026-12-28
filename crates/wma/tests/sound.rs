@@ -179,7 +179,7 @@ fn from_any_packet_on() {
     let all: Vec<Vec<f32>> =
         packets.iter().map(|own| decoder.frame(own).unwrap().samples.to_vec()).collect();
     let lead = usize::try_from(LEAD).unwrap();
-    let mut count = 0;
+    let (mut count, mut early) = (0, 0);
     for from in 0..packets.len() - lead {
         // (Where noise begins is not told: only what has none is the same.)
         decoder.reset();
@@ -188,13 +188,16 @@ fn from_any_packet_on() {
             let own = decoder.frame(own).unwrap();
             assert!(!own.is_damaged);
             assert_eq!(own.samples.len(), wanted.len(), "{from}");
+            // (The frame that ends here, where one does: it is before the packet's time.)
+            assert!(own.early == 0 || own.early == 2048, "{from}");
+            early += own.early / 2048;
         }
         let own = decoder.frame(packets[from + lead]).unwrap();
         assert!(!own.is_damaged);
         assert_eq!(wrong(own.samples, &all[from + lead], OFF), None, "{from}");
         count += 1;
     }
-    assert_eq!(count, 10);
+    assert_eq!((count, early), (10, 19));
 }
 
 #[test]
@@ -256,7 +259,7 @@ fn what_is_not_known_has_no_decoder() {
     };
     assert!(Decoder::new(&known).is_ok());
     for own in [
-        Format { tag: 0x163, ..known },
+        Format { tag: 0x0A, ..known },
         Format { channels: 0, ..known },
         Format { channels: 3, ..known },
         Format { rate: 0, ..known },

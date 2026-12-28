@@ -1,19 +1,17 @@
 //! Version 9 Professional: up to eight channels, each with blocks of its own lengths, and with factors that say how loud its bands are.
 
-use crate::bits::{Bits, Kept};
+use crate::bits::Bits;
 use crate::book::{Book, END, ESCAPE};
+use crate::frames::{BLOCKS, Block, CHANNELS, End, Frames, Parts, Walk, cut, long};
 use crate::pro_codes::{AGAIN, DENSE, FACTOR, FOUR, ONE, SPARSE, TWO};
 use crate::transform::{Cosines, Pair, real, single};
 use crate::{Error, Format, grow};
 use std::f64::consts::PI;
 
-/// Channels at the most.
-const CHANNELS: usize = 8;
 /// Bands of a block at the most: as many as there are edges.
 const BANDS: usize = EDGES.len();
-/// Blocks of a frame at the most, and the power of two that this is.
-const BLOCKS: usize = 1 << HALVED;
-const HALVED: u32 = 5;
+/// Longest blocks can be halved so often: then a frame has [`BLOCKS`] of them.
+const HALVED: u32 = BLOCKS.ilog2();
 /// Lines of a block at least.
 const SHORT: usize = 64;
 /// Lines of a frame at the most.
@@ -76,13 +74,6 @@ struct Channel {
     dense: usize,
 }
 
-/// How a frame is divided: how long the blocks of each channel are, by how often the longest is halved.
-#[derive(Clone, Debug)]
-struct Parts {
-    sizes: [[u8; BLOCKS]; CHANNELS],
-    counts: [usize; CHANNELS],
-}
-
 /// Channels that are joined.
 #[derive(Clone, Copy, Debug)]
 struct Group {
@@ -91,32 +82,6 @@ struct Group {
     /// How much there is of each in each, if they are; and in which bands.
     by: Option<[[f32; CHANNELS]; CHANNELS]>,
     bands: [bool; BANDS],
-}
-
-/// A block: which channels have it, and which size it is of.
-#[derive(Clone, Copy, Debug)]
-struct Block {
-    members: [bool; CHANNELS],
-    size: usize,
-    at: usize,
-}
-
-impl Block {
-    fn members(self) -> impl Iterator<Item = usize> {
-        (0..CHANNELS).zip(self.members).filter_map(|(own, is_in)| is_in.then_some(own))
-    }
-
-    fn count(self) -> usize {
-        self.members().fold(0, |all, _| all.saturating_add(1))
-    }
-}
-
-/// How a frame ended.
-#[derive(Clone, Copy, Debug)]
-struct End {
-    is_good: bool,
-    /// Another one begins in this packet; and it is known where.
-    has_more: bool,
 }
 
 /// What frames of the stream have.
@@ -134,9 +99,6 @@ struct Says {
 pub(crate) struct Pro {
     /// Lines of a frame.
     long: usize,
-    align: usize,
-    /// Bits that say how long a frame is.
-    width: u8,
     says: Says,
     /// Blocks can be halved so often.
     halved: u32,
@@ -147,12 +109,11 @@ pub(crate) struct Pro {
     /// How loud lines are at first, and by what they are measured.
     step: i32,
     full: f64,
-    kept: Option<Kept>,
-    /// The number that the next packet has; none if any may come.
-    number: Option<u32>,
     speakers: u32,
     /// The last frame said that its end is not to be heard: there is no more.
     is_over: bool,
+    /// What the first frame cut off at its beginning since somebody asked.
+    cut: Option<usize>,
     /// Since it was last asked there was some sound of a kind that nobody has published.
     is_partial: bool,
 }
@@ -265,6 +226,59 @@ impl Channel {
     }
 }
 
+impl Frames for Pro {
+    fn silent(&mut self, to: &mut Vec<f32>) -> Result<(), Error> {
+        self.lose();
+        self.hand((0, 0), to)
+    }
+
+    fn frame(&mut self, bits: &mut Bits<'_>, to: &mut Vec<f32>) -> Result<End, Error> {
+        let mut walk = Walk::default();
+        let mut cut = (0, 0);
+        let own = self.head(bits).and_then(|(parts, own)| {
+            cut = own;
+            self.blocks(bits, &parts, &mut walk)
+        });
+        // (At the end there is a bit that nobody knows the meaning of, or as many zeros as are wanted and a one; and then whether there are more.)
+        let mut has_more = false;
+        let mut is_good = own.is_some() && !bits.is_over();
+        if self.says.is_told {
+            is_good &= bits.left() == 2;
+            bits.skip(bits.left().saturating_sub(1));
+            has_more = bits.flag();
+        } else if is_good {
+            while bits.left() > 0 && !bits.flag() {}
+            has_more = bits.left() > 0 && bits.flag();
+        }
+        if !is_good {
+            for (own, done) in self.channels.iter_mut().zip(walk.done) {
+                if done < self.long {
+                    own.fade(done, &self.sizes, &mut self.work);
+                }
+            }
+            cut = (0, 0);
+        }
+        self.is_over = cut.1 > 0;
+        self.hand(cut, to)?;
+        Ok(End { is_good, has_more })
+    }
+
+    fn lag(&mut self) -> usize {
+        let cut = self.cut.take().unwrap_or(0);
+        self.long.saturating_sub(cut).saturating_mul(self.channels.len())
+    }
+
+    fn is_early(&mut self) -> bool {
+        false
+    }
+
+    fn lose(&mut self) {
+        for own in &mut self.channels {
+            own.fade(0, &self.sizes, &mut self.work);
+        }
+    }
+}
+
 impl Pro {
     pub(crate) fn new(format: &Format<'_>) -> Result<Self, Error> {
         let Format { rate, align, extra, .. } = *format;
@@ -285,20 +299,7 @@ impl Pro {
         {
             return Err(Error::Unknown);
         }
-        let power: u32 = match rate {
-            ..=16_000 => 9,
-            16_001..=22_050 => 10,
-            22_051..=48_000 => 11,
-            48_001..=96_000 => 12,
-            _ => 13,
-        };
-        let power = match flags & 6 {
-            2 => power.saturating_add(1),
-            4 => power.saturating_sub(1),
-            6 => power.saturating_sub(2),
-            _ => power,
-        };
-        let long = 1usize.wrapping_shl(power);
+        let long = long(rate, flags);
         let halved = u32::from(flags.wrapping_shr(3) & 7);
         if long > LONG || halved > HALVED || long.wrapping_shr(halved) < SHORT {
             return Err(Error::Unknown);
@@ -315,11 +316,8 @@ impl Pro {
         }
         let mut work = Vec::new();
         grow(&mut work, long, (0.0, 0.0))?;
-        let width = align.checked_ilog2().unwrap_or(0).saturating_add(4);
         Ok(Self {
             long,
-            align,
-            width: u8::try_from(width).unwrap_or(0),
             says: Says {
                 is_told: flags & 0x40 != 0,
                 has_gain: flags & 0x80 != 0,
@@ -331,20 +329,20 @@ impl Pro {
             work,
             step: STEP.saturating_mul(deep.into()) >> 4,
             full: 2f64.powi(i32::from(deep).saturating_sub(1)),
-            kept: None,
-            number: None,
             speakers,
             is_over: false,
+            cut: None,
             is_partial: false,
         })
     }
 
-    pub(crate) fn align(&self) -> usize {
-        self.align
-    }
-
     pub(crate) fn channels(&self) -> usize {
         self.channels.len()
+    }
+
+    /// Each frame says how long it is.
+    pub(crate) fn is_told(&self) -> bool {
+        self.says.is_told
     }
 
     pub(crate) fn speakers(&self) -> u32 {
@@ -357,8 +355,6 @@ impl Pro {
     }
 
     pub(crate) fn reset(&mut self) {
-        self.kept = None;
-        self.number = None;
         self.is_over = false;
         self.is_partial = false;
         for own in &mut self.channels {
@@ -367,24 +363,20 @@ impl Pro {
         }
     }
 
-    /// The sound that is left when all is over: half a frame. False if something of it is damaged.
-    pub(crate) fn finish(&mut self, to: &mut Vec<f32>) -> Result<bool, Error> {
-        let mut is_good = true;
-        if let Some(kept) = self.kept.take().filter(|_| !self.says.is_told) {
-            is_good = self.frames(&mut kept.bits(), to)?;
-        }
+    /// The sound that is left when all is over: half a frame.
+    pub(crate) fn finish(&mut self, to: &mut Vec<f32>) -> Result<(), Error> {
         for own in &mut self.channels {
             own.fade(0, &self.sizes, &mut self.work);
         }
         if self.is_over {
-            return Ok(is_good);
+            return Ok(());
         }
-        self.hand((0, self.long >> 1), to)?;
-        Ok(is_good)
+        self.hand((0, self.long >> 1), to)
     }
 
     /// Hands on the sound of a frame, but for so many samples of its beginning and its end.
     fn hand(&mut self, (before, after): (usize, usize), to: &mut Vec<f32>) -> Result<(), Error> {
+        self.cut.get_or_insert(before);
         let every = self.channels.len().max(1);
         let from = to.len();
         let count = self.long.saturating_sub(before).saturating_sub(after);
@@ -403,144 +395,12 @@ impl Pro {
         Ok(())
     }
 
-    /// A frame of which nothing can be read.
-    fn silent(&mut self, to: &mut Vec<f32>) -> Result<(), Error> {
-        for own in &mut self.channels {
-            own.fade(0, &self.sizes, &mut self.work);
-        }
-        self.hand((0, 0), to)
-    }
-
-    /// Reads a packet. False if it is damaged: what is lost of it is silent.
-    pub(crate) fn packet(&mut self, data: &[u8], to: &mut Vec<f32>) -> Result<bool, Error> {
-        let mut bits = Bits::new(data, 0, data.len().saturating_mul(8));
-        let number = bits.get(4);
-        bits.skip(2);
-        let before = bits.place(self.width);
-        if bits.is_over() {
-            self.kept = None;
-            self.number = None;
-            self.silent(to)?;
-            return Ok(false);
-        }
-        let mut is_good = true;
-        if self.number.is_some_and(|own| own != number) {
-            // Packets are missing, and what is kept does not go on here.
-            self.kept = None;
-            for own in &mut self.channels {
-                own.fade(0, &self.sizes, &mut self.work);
-            }
-            is_good = false;
-        }
-        self.number = Some(number.wrapping_add(1) & 15);
-        let end = bits.at().saturating_add(before);
-        let mut rest = Bits::new(data, bits.at(), end);
-        let most = self.align.saturating_mul(16);
-        match self.kept.take() {
-            Some(mut kept) => {
-                if !kept.add(&mut rest, most)? {
-                    is_good = false;
-                } else if before > bits.left() && !self.is_whole(&kept) {
-                    // All of it belongs to a frame that is longer still.
-                    self.kept = Some(kept);
-                    return Ok(is_good);
-                } else if before > 0 || !self.says.is_told {
-                    let from = to.len();
-                    is_good &= self.frames(&mut kept.bits(), to)?;
-                    if to.len() == from {
-                        // It is not as long as it says.
-                        is_good = false;
-                        self.silent(to)?;
-                    }
-                }
-            }
-            None if before > 0 && before <= bits.left() => self.silent(to)?,
-            None => {}
-        }
-        if before > bits.left() {
-            return Ok(is_good);
-        }
-        let mut bits = Bits::new(data, end, data.len().saturating_mul(8));
-        if self.says.is_told {
-            is_good &= self.frames(&mut bits, to)?;
-        }
-        let mut kept = Kept::new(&bits);
-        if kept.add(&mut bits, most)? {
-            self.kept = Some(kept);
-        }
-        Ok(is_good)
-    }
-
-    /// A frame says that it has no more bits than there are. (The last packet of a file can say that more are to come.)
-    fn is_whole(&self, kept: &Kept) -> bool {
-        let mut bits = kept.bits();
-        let left = bits.left();
-        self.says.is_told && (1..=left).contains(&bits.place(self.width))
-    }
-
-    /// Reads all frames that are whole. What is left of the bits belongs to one that is not.
-    fn frames(&mut self, bits: &mut Bits<'_>, to: &mut Vec<f32>) -> Result<bool, Error> {
-        let mut is_good = true;
-        loop {
-            let from = bits.at();
-            let mut own = bits.clone();
-            if self.says.is_told {
-                let count = own.place(self.width);
-                if count == 0 || count > bits.left() {
-                    return Ok(is_good);
-                }
-                own = Bits::new(bits.data(), own.at(), from.saturating_add(count));
-                bits.skip(count);
-            } else if bits.left() == 0 {
-                return Ok(is_good);
-            }
-            let end = self.frame(&mut own, to)?;
-            is_good &= end.is_good;
-            if !self.says.is_told {
-                *bits = own;
-            }
-            if !end.has_more {
-                return Ok(is_good);
-            }
-        }
-    }
-
-    /// Reads a frame, of which these are all bits if it says how many it has.
-    fn frame(&mut self, bits: &mut Bits<'_>, to: &mut Vec<f32>) -> Result<End, Error> {
-        let mut done = [0; CHANNELS];
-        let mut cut = (0, 0);
-        let own = self.head(bits).and_then(|(parts, own)| {
-            cut = own;
-            self.blocks(bits, &parts, &mut done)
-        });
-        // (At the end there is a bit that nobody knows the meaning of, or as many zeros as are wanted and a one; and then whether there are more.)
-        let mut has_more = false;
-        let mut is_good = own.is_some() && !bits.is_over();
-        if self.says.is_told {
-            is_good &= bits.left() == 2;
-            bits.skip(bits.left().saturating_sub(1));
-            has_more = bits.flag();
-        } else if is_good {
-            while bits.left() > 0 && !bits.flag() {}
-            has_more = bits.left() > 0 && bits.flag();
-        }
-        if !is_good {
-            for (own, done) in self.channels.iter_mut().zip(done) {
-                if done < self.long {
-                    own.fade(done, &self.sizes, &mut self.work);
-                }
-            }
-            cut = (0, 0);
-        }
-        self.is_over = cut.1 > 0;
-        self.hand(cut, to)?;
-        Ok(End { is_good, has_more })
-    }
-
     /// Reads what comes before the blocks: how long they are, and how much of the sound is not to be heard.
     fn head(&self, bits: &mut Bits<'_>) -> Option<(Parts, (usize, usize))> {
-        let parts = self.parts(bits)?;
         let count = self.channels.len();
+        let is_same = self.halved == 0 || bits.flag();
+        let sizes = (self.long, self.long.wrapping_shr(self.halved));
+        let parts = Parts::read(bits, sizes, count, is_same, |bits| self.size(bits))?;
         if count > 1 && bits.flag() && bits.flag() {
             // (What could be made of the channels after all.)
             bits.skip(count.saturating_mul(count).saturating_mul(4));
@@ -549,65 +409,11 @@ impl Pro {
             // (How much louder it should be where there is noise around.)
             bits.skip(8);
         }
-        let mut cut = (0, 0);
-        if bits.flag() {
-            let width = u8::try_from(self.long.checked_ilog2()?.saturating_add(1)).ok()?;
-            for own in [&mut cut.0, &mut cut.1] {
-                if bits.flag() {
-                    *own = bits.place(width);
-                }
-            }
-        }
-        Some((parts, cut))
+        Some((parts, cut(bits, self.long)?))
     }
 
-    /// Reads how a frame is divided: always the next block of those channels that have the least so far.
-    fn parts(&self, bits: &mut Bits<'_>) -> Option<Parts> {
-        let mut parts = Parts { sizes: [[0; BLOCKS]; CHANNELS], counts: [0; CHANNELS] };
-        let count = self.channels.len();
-        let least = self.long.wrapping_shr(self.halved);
-        let is_same = self.halved == 0 || bits.flag();
-        let mut filled = [0usize; CHANNELS];
-        // Channels that the next block could be of.
-        let mut some = count;
-        let mut at = 0usize;
-        while at < self.long {
-            if bits.is_over() {
-                return None;
-            }
-            let is_last = at == self.long.saturating_sub(least);
-            let mut has = [false; CHANNELS];
-            for (to, filled) in has.iter_mut().zip(filled).take(count) {
-                *to = filled == at && (is_same || some == 1 || is_last || bits.flag());
-            }
-            let size = if is_last { self.halved } else { self.size(bits)? };
-            let own = self.long.wrapping_shr(size);
-            at = at.saturating_add(own);
-            let places = parts.sizes.iter_mut().zip(&mut parts.counts);
-            for ((has, filled), (sizes, count)) in
-                has.iter().zip(&mut filled).zip(places).take(count)
-            {
-                if *has {
-                    *sizes.get_mut(*count)? = u8::try_from(size).ok()?;
-                    *count = count.saturating_add(1);
-                    *filled = filled.saturating_add(own);
-                    if *filled > self.long {
-                        return None;
-                    }
-                } else if *filled <= at {
-                    if *filled < at {
-                        some = 0;
-                        at = *filled;
-                    }
-                    some = some.saturating_add(1);
-                }
-            }
-        }
-        Some(parts)
-    }
-
-    /// Reads how often the longest block is halved.
-    fn size(&self, bits: &mut Bits<'_>) -> Option<u32> {
+    /// Reads how long a block is, by how often the longest is halved.
+    fn size(&self, bits: &mut Bits<'_>) -> Option<usize> {
         let width = u8::try_from(self.halved.checked_ilog2()?.saturating_add(1)).ok()?;
         let own = if matches!(self.halved, 2 | 4) {
             // (With as many sizes as these, a bit says that it is not.)
@@ -615,41 +421,19 @@ impl Pro {
         } else {
             bits.get(width)
         };
-        Some(own).filter(|own| *own <= self.halved)
+        (own <= self.halved).then_some(self.long.wrapping_shr(own))
     }
 
-    /// Reads all blocks of a frame, and makes their sound. `done` is how much there is of each channel.
-    fn blocks(
-        &mut self,
-        bits: &mut Bits<'_>,
-        parts: &Parts,
-        done: &mut [usize; CHANNELS],
-    ) -> Option<()> {
-        let count = self.channels.len();
-        let mut numbers = [0usize; CHANNELS];
+    /// Reads all blocks of a frame, and makes their sound.
+    fn blocks(&mut self, bits: &mut Bits<'_>, parts: &Parts, walk: &mut Walk) -> Option<()> {
         for own in &mut self.channels {
             own.of = None;
         }
-        loop {
-            let at = done.iter().take(count).copied().min().filter(|own| *own < self.long);
-            let Some(at) = at else { return Some(()) };
-            let next = |channel: usize| {
-                let number = *numbers.get(channel)?;
-                parts.sizes.get(channel)?.get(number).copied().map(usize::from)
-            };
-            let first = (0..count).find(|own| done.get(*own) == Some(&at)).and_then(next)?;
-            let mut block = Block { members: [false; CHANNELS], size: first, at };
-            for (channel, to) in (0..count).zip(&mut block.members) {
-                *to = done.get(channel) == Some(&at) && next(channel) == Some(first);
-            }
-            self.block(bits, block, &numbers)?;
-            let own = self.long.checked_shr(u32::try_from(first).ok()?)?;
-            for channel in block.members() {
-                let (done, number) = (done.get_mut(channel)?, numbers.get_mut(channel)?);
-                *done = done.saturating_add(own);
-                *number = number.saturating_add(1);
-            }
+        while let Some(block) = walk.next(parts) {
+            self.block(bits, block, &walk.numbers)?;
+            walk.pass(&block);
         }
+        Some(())
     }
 
     /// Reads a block, and makes its sound.
@@ -673,7 +457,8 @@ impl Pro {
         if bits.flag() {
             return None;
         }
-        let groups = self.groups(bits, block)?;
+        let size = usize::try_from(self.long.checked_div(block.count)?.checked_ilog2()?).ok()?;
+        let groups = self.groups(bits, block, size)?;
         for channel in block.members() {
             self.channels.get_mut(channel)?.is_coded = bits.flag();
         }
@@ -686,9 +471,9 @@ impl Pro {
             let is_split = self.loudness(bits, block)?;
             for channel in block.members() {
                 let is_first = numbers.get(channel) == Some(&0);
-                self.factors(bits, (channel, block.size), is_first)?;
+                self.factors(bits, (channel, size), is_first)?;
             }
-            let own = self.sizes.get(block.size)?;
+            let own = self.sizes.get(size)?;
             for channel in block.members() {
                 let channel = self.channels.get_mut(channel)?;
                 let lines = channel.lines.get_mut(..own.count)?;
@@ -700,25 +485,25 @@ impl Pro {
                 channel.is_coded = true;
             }
             for group in groups.iter().flatten() {
-                self.join(group, block.size);
+                self.join(group, size);
             }
             for channel in block.members() {
-                self.scale(channel, block.size);
+                self.scale(channel, size);
             }
         }
         for channel in block.members() {
-            self.channels.get_mut(channel)?.sound(
-                block.at,
-                block.size,
-                &self.sizes,
-                &mut self.work,
-            );
+            self.channels.get_mut(channel)?.sound(block.at, size, &self.sizes, &mut self.work);
         }
         Some(())
     }
 
     /// Reads which channels are joined, and how.
-    fn groups(&self, bits: &mut Bits<'_>, block: Block) -> Option<[Option<Group>; CHANNELS]> {
+    fn groups(
+        &self,
+        bits: &mut Bits<'_>,
+        block: Block,
+        size: usize,
+    ) -> Option<[Option<Group>; CHANNELS]> {
         let mut all = [None; CHANNELS];
         if self.channels.len() == 1 {
             return Some(all);
@@ -726,9 +511,9 @@ impl Pro {
         if bits.flag() {
             return None;
         }
-        let bands = self.sizes.get(block.size)?.bands;
+        let bands = self.sizes.get(size)?.bands;
         let mut free = block.members;
-        let mut left = block.count();
+        let mut left = block.width();
         // (Some can be of none; and then there are channels left that are in none.)
         for to in all.iter_mut().take(left) {
             if left == 0 {
@@ -766,7 +551,7 @@ impl Pro {
 
     /// Reads how loud all is, and how many lines are read by codes of several. True if that is told.
     fn loudness(&mut self, bits: &mut Bits<'_>, block: Block) -> Option<bool> {
-        let lines = self.sizes.get(block.size)?.count;
+        let lines = block.count;
         let is_split = bits.flag();
         let width = u8::try_from((lines >> 2).checked_ilog2()?.saturating_add(1)).ok()?;
         for channel in block.members() {
@@ -788,10 +573,10 @@ impl Pro {
             step = if step < 0 { step.saturating_sub(more) } else { step.saturating_add(more) };
         }
         let step = step.saturating_add(self.step);
-        let width = if block.count() > 1 { u8::try_from(bits.get(3)).ok()? } else { 0 };
+        let width = if block.width() > 1 { u8::try_from(bits.get(3)).ok()? } else { 0 };
         for channel in block.members() {
             let mut own = step;
-            if block.count() > 1 && bits.flag() {
+            if block.width() > 1 && bits.flag() {
                 own = own.saturating_add(i32::try_from(bits.get(width)).ok()?).saturating_add(1);
             }
             self.channels.get_mut(channel)?.gain = own;

@@ -2,7 +2,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_wma::{Decoder, FIRST, Format, PRO, SECOND};
+use paranoid_wma::{Decoder, FIRST, Format, LOSSLESS, PRO, SECOND};
 
 /// Packets for a decoder at the most.
 const PACKETS: usize = 16;
@@ -11,11 +11,14 @@ const PACKETS: usize = 16;
 fn all(decoder: &mut Decoder, packets: &[&[u8]]) -> Vec<(bool, bool, usize)> {
     // (Of versions 1 and 2 whole frames.)
     let whole = decoder.channels() * (decoder.lead() / 2).max(1);
+    let decoder_channels = decoder.channels();
     let mut told = Vec::new();
     for packet in packets {
         let Ok(own) = decoder.frame(packet) else { break };
         assert_eq!(own.samples.len() % whole, 0);
         assert!(own.samples.iter().all(|own| own.abs() < 1e6));
+        // (No sample is before one of the frame before the packet, but for the lag of a frame.)
+        assert!(own.early <= own.samples.len() / decoder_channels + 8192);
         told.push((own.is_damaged, own.is_partial, own.samples.len()));
     }
     told
@@ -32,11 +35,17 @@ fuzz_target!(|data: &[u8]| {
     let (tag, extra, channels) = match kind & 3 {
         0 => (FIRST, vec![0, 0, flags, high], 1 + usize::from(kind >> 2 & 1)),
         1 => (SECOND, vec![0, 0, 0, 0, flags, high], 1 + usize::from(kind >> 2 & 1)),
-        _ => {
+        own => {
             let mut extra = vec![0; 18];
             // (Which speakers there are, how many bits a sample had, and what frames have.)
             (extra[0], extra[2], extra[14], extra[16]) = (less % 34, more, flags, high);
-            (PRO, extra, 1 + usize::from(kind >> 2 & 7))
+            // (Of Lossless those that there are.)
+            let tag = if own == 2 { PRO } else { LOSSLESS };
+            if tag == LOSSLESS {
+                extra[0] = if less & 1 == 0 { 16 } else { 24 };
+                extra[15] = high & 1;
+            }
+            (tag, extra, 1 + usize::from(kind >> 2 & 7))
         }
     };
     let align = usize::from(u16::from_be_bytes([short, long]));

@@ -1801,7 +1801,7 @@ plant_wma_what_began_before_is_left_out() {
   sed -i 's/} else if offset > 0 \&\& is_good {/} else if offset > usize::MAX - 1 \&\& is_good {/' crates/wma/src/older.rs
 }
 plant_wma_pro_what_began_before_is_left_out() {
-  sed -i 's/None if before > 0 \&\& before <= bits\.left() => self\.silent(to)?,/None if before > 0 \&\& before <= bits.left() => self.channels.truncate(CHANNELS),/' crates/wma/src/pro.rs
+  sed -i 's/None if before > 0 \&\& before <= bits\.left() => own\.silent(to)?,/None if before > 0 \&\& before <= bits.left() => own.lose(),/' crates/wma/src/frames.rs
 }
 plant_wma_pro_third_channel_last() {
   # Of three channels that are joined the fixed way, the last is not between the others.
@@ -1817,10 +1817,29 @@ plant_wma_pro_apart_as_loud() {
 }
 plant_wma_pro_last_packet() {
   # A frame whose packet says that more is to come is waited for, though it is whole.
-  sed -i 's/ \&\& !self\.is_whole(\&kept) {/ \&\& !(self.is_whole(\&kept) \&\& before == 0) {/' crates/wma/src/pro.rs
+  sed -i 's/ \&\& !self\.is_whole(\&kept) {/ \&\& !(self.is_whole(\&kept) \&\& before == 0) {/' crates/wma/src/frames.rs
 }
 plant_wma_pro_says_nothing_of_the_unknown() {
   sed -i 's/self\.is_partial |= self\.says\.is_extended \&\& count > 7;/self.is_partial |= self.says.is_extended \&\& count > 70_000;/' crates/wma/src/pro.rs
+}
+plant_wma_early_forgets_who_began_before() {
+  # The time of a packet's sound would be off by what began before it.
+  sed -i 's/let early = early\.saturating_add(lag);/let early = lag;/' crates/wma/src/frames.rs
+}
+plant_wma_lossless_wrong_part_for_first_encoders() {
+  # How the first encoders changed the pace would be done as by later ones.
+  sed -i 's/let from = if is_released { self\.at } else { 0 };/let from = if is_released { self.at } else { self.order };/' crates/wma/src/lossless.rs
+}
+plant_wma_lossless_heard_before_it_begins() {
+  # Samples told as they are would be heard after a jump, at a time that is not theirs.
+  sed -i 's/if own\.is_early() \&\& !self\.is_told {/if own.is_early() \&\& self.is_told {/' crates/wma/src/frames.rs
+}
+plant_wma_lossless_remembers_what_no_sample_can_be() {
+  # Filters would learn from sums beyond what samples can be.
+  sed -i 's/own\.min(range\.saturating_sub(1))\.max(range\.saturating_neg())/own.min(range).max(range.saturating_neg())/' crates/wma/src/lossless.rs
+}
+plant_wma_lossless_says_nothing_of_the_unknown() {
+  sed -i 's/self\.is_partial = true;/self.is_partial = false;/' crates/wma/src/lossless.rs
 }
 plant_wma_short_curves_coarser() {
   # The curve of a short block is all of what its angles mean, only coarser.

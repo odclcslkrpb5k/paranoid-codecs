@@ -155,6 +155,7 @@
 #
 # Reviewed 2026-12-28, paranoid-wma: pushes and resizes, each after a try_reserve for as many in the same function (for bands, 25: there are no more edges).
 # The same day, Pro: pushes of a size of block and of a channel, each after a try_reserve_exact for the most there can be in the same function.
+# The same day, Lossless: pushes, resizes and a copy of a frame of sound, each after a try_reserve for all of it in the same function.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1271,11 +1272,16 @@ paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handl
 paranoid-webp: <paranoid_webp::lossy::Header>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-webp: paranoid_webp::lossless::decode -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-wma: <paranoid_wma::bits::Kept>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-wma: <paranoid_wma::lossless::Channel>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-wma: <paranoid_wma::lossless::Lossless>::hand -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-wma: <paranoid_wma::lossless::Lossless>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-wma: <paranoid_wma::older::Older>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-wma: <paranoid_wma::older::Size>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-wma: <paranoid_wma::pro::Pro>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-wma: paranoid_wma::grow::<(f32, f32)> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-wma: paranoid_wma::grow::<f32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-wma: paranoid_wma::grow::<i16> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-wma: paranoid_wma::grow::<i32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-wma: paranoid_wma::older::bands -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-wma: paranoid_wma::older::bands -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xcf features=threads: <alloc::raw_vec::RawVec<(usize, &paranoid_xcf::file::Layer)>>::grow_one -> alloc::raw_vec::handle_error

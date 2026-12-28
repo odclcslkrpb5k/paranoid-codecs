@@ -8,42 +8,18 @@
 
 use crate::book::{Code, END, ESCAPE};
 use crate::made::{Lot, Stream};
+use crate::packed::{Bits, Plan, packed};
 use crate::pro_codes::{AGAIN, DENSE, FACTOR, FOUR, ONE, SPARSE, TWO};
-
-/// What a stream is to be.
-#[derive(Clone, Debug)]
-pub(crate) struct Plan {
-    pub(crate) channels: usize,
-    pub(crate) speakers: u32,
-    pub(crate) rate: u32,
-    pub(crate) deep: u16,
-    pub(crate) flags: u16,
-    /// Lines of a frame: what follows from the rate and the flags.
-    pub(crate) long: usize,
-    pub(crate) align: usize,
-    pub(crate) frames: usize,
-    /// Frames in the middle can say that some of their sound is not to be heard.
-    pub(crate) has_cuts: bool,
-}
 
 /// Bits that a block of a channel has at the most, about: then it ends as soon as it can.
 const ENOUGH: usize = 2500;
 
-#[derive(Default)]
-struct Bits(Vec<bool>);
-
-impl Bits {
-    fn put(&mut self, own: usize, count: usize) {
-        self.0.extend((0..count).rev().map(|at| own >> at & 1 == 1));
-    }
-
-    /// The code that stands for this.
-    fn code(&mut self, book: &[Code], wanted: [u16; 2]) {
-        let number = book.iter().position(|own| own.1 == wanted).unwrap();
-        let at: u64 = book[..number].iter().map(|own| 1 << (32 - own.0)).sum();
-        let long = book[number].0;
-        self.put(usize::try_from(at >> (32 - long)).unwrap(), long.into());
-    }
+/// The code that stands for this.
+fn code(bits: &mut Bits, book: &[Code], wanted: [u16; 2]) {
+    let number = book.iter().position(|own| own.1 == wanted).unwrap();
+    let at: u64 = book[..number].iter().map(|own| 1 << (32 - own.0)).sum();
+    let long = book[number].0;
+    bits.put(usize::try_from(at >> (32 - long)).unwrap(), long.into());
 }
 
 struct Writer<'a> {
@@ -318,7 +294,7 @@ impl Writer<'_> {
             for _ in 0..bands {
                 // (Mostly near what the last one was.)
                 let own = if self.under(20) == 0 { self.under(121) } else { 50 + self.under(21) };
-                self.bits.code(&FACTOR, [u16::try_from(own).unwrap(), 1]);
+                code(&mut self.bits, &FACTOR, [u16::try_from(own).unwrap(), 1]);
             }
             return;
         }
@@ -326,10 +302,10 @@ impl Writer<'_> {
         while at < bands {
             let own = AGAIN[self.under(AGAIN.len())].1;
             if own == END || (own != ESCAPE && at + usize::from(own[0]) >= bands) {
-                self.bits.code(&AGAIN, END);
+                code(&mut self.bits, &AGAIN, END);
                 return;
             }
-            self.bits.code(&AGAIN, own);
+            code(&mut self.bits, &AGAIN, own);
             if own == ESCAPE {
                 self.any(8);
                 let skip = self.under((bands - at).min(32));
@@ -357,16 +333,16 @@ impl Writer<'_> {
         let nibble = |own: u16, by: u32| usize::from(own >> by & 15);
         let mut all = Vec::new();
         let own = if is_enough { [0, 1] } else { FOUR[self.under(FOUR.len())].1 };
-        self.bits.code(&FOUR, own);
+        code(&mut self.bits, &FOUR, own);
         if own == ESCAPE {
             for _ in 0..2 {
                 let own = if self.under(9) == 0 { ESCAPE } else { TWO[self.under(TWO.len())].1 };
-                self.bits.code(&TWO, own);
+                code(&mut self.bits, &TWO, own);
                 if own == ESCAPE {
                     for _ in 0..2 {
                         let own =
                             if self.under(9) == 0 { ESCAPE } else { ONE[self.under(ONE.len())].1 };
-                        self.bits.code(&ONE, own);
+                        code(&mut self.bits, &ONE, own);
                         all.push(if own == ESCAPE { 100 + self.large() } else { own[0].into() });
                     }
                 } else {
@@ -405,10 +381,10 @@ impl Writer<'_> {
             let is_enough = self.bits.0.len() - from > ENOUGH * 2;
             let own = if is_enough { END } else { book[self.under(book.len())].1 };
             if own == END || (own != ESCAPE && at + usize::from(own[0]) >= lines) {
-                self.bits.code(book, END);
+                code(&mut self.bits, book, END);
                 return;
             }
-            self.bits.code(book, own);
+            code(&mut self.bits, book, own);
             if own == ESCAPE {
                 self.large();
                 let room = lines - at;
@@ -451,69 +427,17 @@ fn bands(lines: usize, rate: u32) -> usize {
 
 /// A stream by lot.
 pub(crate) fn drawn(lot: &mut Lot, plan: &Plan) -> Stream {
-    let (is_told, align) = (plan.flags & 0x40 != 0, plan.align);
-    let width = usize::try_from(align.ilog2()).unwrap() + 4;
-    let head = 6 + width;
-    let room = align * 8 - head;
-    let mut packets: Vec<Vec<bool>> = vec![Vec::new()];
-    // What each packet has of a frame that began before.
-    let mut before = vec![0];
+    let mut frames = Vec::new();
     for number in 0..plan.frames {
         let mut writer = Writer { plan, lot, bits: Bits::default() };
         writer.frame(number);
-        let mut own = writer.bits;
         // (Something that nobody knows; where there is no length, zeros and a one.)
-        if is_told {
-            writer = Writer { plan, lot, bits: own };
+        if plan.flags & 0x40 != 0 {
             writer.any(1);
-            own = writer.bits;
         } else {
-            own.put(1, 1 + number % 5);
+            writer.bits.put(1, 1 + number % 5);
         }
-        let count = own.0.len() + 1 + if is_told { width } else { 0 };
-        assert!(count < room && count < 1 << width, "{count} bits in {room}");
-        let left = room - packets.last().unwrap().len();
-        // Another one begins in this packet.
-        own.put(usize::from(count < left), 1);
-        let mut all = Bits::default();
-        if is_told {
-            all.put(count, width);
-        }
-        all.0.extend(own.0);
-        let (now, later) = all.0.split_at(left.min(count));
-        packets.last_mut().unwrap().extend(now);
-        if count >= left {
-            before.push(later.len());
-            packets.push(later.to_vec());
-        }
+        frames.push((false, writer.bits));
     }
-    let mut data = Vec::new();
-    for (number, (own, before)) in packets.iter().zip(before).enumerate() {
-        let mut bits = Bits::default();
-        bits.put(number % 16, 4);
-        bits.put(0, 2);
-        bits.put(before, width);
-        bits.0.extend(own);
-        bits.0.resize(align * 8, false);
-        data.extend(
-            bits.0
-                .as_chunks::<8>()
-                .0
-                .iter()
-                .map(|own| own.iter().fold(0u8, |all, own| all << 1 | u8::from(*own))),
-        );
-    }
-    let mut extra = vec![0; 18];
-    extra[..2].copy_from_slice(&plan.deep.to_le_bytes());
-    extra[2..6].copy_from_slice(&plan.speakers.to_le_bytes());
-    extra[14..16].copy_from_slice(&plan.flags.to_le_bytes());
-    Stream {
-        tag: paranoid_wma::PRO,
-        channels: plan.channels,
-        rate: plan.rate,
-        bytes: 24_000,
-        align,
-        extra,
-        data,
-    }
+    packed(paranoid_wma::PRO, plan, frames)
 }

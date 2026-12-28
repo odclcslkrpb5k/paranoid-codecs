@@ -5,7 +5,7 @@ use crate::book::{Book, ESCAPE};
 use crate::old_codes::{LOUD, LOUD_SIDE, MIDDLE, MIDDLE_SIDE, QUIET, QUIET_SIDE};
 use crate::old_numbers::{BANDS, CURVE, EDGES, GAIN, SHAPES};
 use crate::transform::{Cosines, Pair, real, single};
-use crate::{Error, Format, grow};
+use crate::{Error, Format, Part, grow};
 
 /// Lines of a block at least, and the power of two that this is.
 const SHORT: u32 = 7;
@@ -416,21 +416,24 @@ impl Older {
     }
 
     /// Reads a packet. False if it is damaged: what is lost of it is silent.
-    pub(crate) fn packet(&mut self, data: &[u8], to: &mut Vec<f32>) -> Result<bool, Error> {
+    pub(crate) fn packet(&mut self, data: &[u8], to: &mut Vec<f32>) -> Result<Part, Error> {
+        let from = to.len();
         if !self.has_kept {
             let mut bits = Bits::new(data, 0, data.len().saturating_mul(8));
-            return self.frame(&mut bits, to);
+            return Ok(Part { is_good: self.frame(&mut bits, to)?, early: 0 });
         }
         let mut bits = Bits::new(data, 4, data.len().saturating_mul(8));
         let count = bits.get(4);
         if count == 0 {
             // All of it belongs to a frame that is longer still.
-            let Some(kept) = &mut self.kept else { return Ok(true) };
+            let Some(kept) = &mut self.kept else {
+                return Ok(Part { is_good: true, early: 0 });
+            };
             let is_good = kept.add(&mut bits, MOST_KEPT)?;
             if !is_good {
                 self.kept = None;
             }
-            return Ok(is_good);
+            return Ok(Part { is_good, early: 0 });
         }
         let offset = usize::try_from(bits.get(self.offset)).unwrap_or(usize::MAX);
         let first = bits.at().saturating_add(offset);
@@ -444,6 +447,7 @@ impl Older {
             // (It ends here, and is as long as it was.)
             self.silent(0, to)?;
         }
+        let early = to.len().saturating_sub(from);
         let mut bits = Bits::new(data, first, data.len().saturating_mul(8));
         self.is_anew = true;
         for _ in 1..count {
@@ -459,7 +463,7 @@ impl Older {
                 self.kept = Some(kept);
             }
         }
-        Ok(is_good)
+        Ok(Part { is_good, early })
     }
 
     /// A frame of which nothing can be read from here on.

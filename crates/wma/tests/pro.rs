@@ -7,6 +7,8 @@
 )]
 
 mod made;
+#[path = "made/packed.rs"]
+mod packed;
 #[path = "made/writer.rs"]
 mod writer;
 
@@ -20,8 +22,9 @@ mod book {
 mod pro_codes;
 
 use made::{Lot, Stream, heard};
+use packed::Plan;
 use paranoid_wma::{Decoder, Error, Format, PRO};
-use writer::{Plan, drawn};
+use writer::drawn;
 
 /// How much a sample may be off, of the loudest near it. (Both round in their own way.)
 const OFF: f32 = 2e-5;
@@ -130,14 +133,23 @@ fn from_any_packet_on() {
     );
     let packets: Vec<&[u8]> = stream.packets().collect();
     let mut decoder = Decoder::new(&stream.format()).unwrap();
-    let all: Vec<Vec<f32>> =
-        packets.iter().map(|own| decoder.frame(own).unwrap().samples.to_vec()).collect();
+    let mut all = Vec::new();
+    for (at, own) in packets.iter().enumerate() {
+        // (Bits of a frame that began before: they come after six others, and are as many as 14.)
+        let before = u32::from_be_bytes(*own.first_chunk().unwrap()) << 6 >> 18;
+        let own = decoder.frame(own).unwrap();
+        // All is a frame later than its time, for frames overlap; and one that began before is before the packet's time. The first cuts that off.
+        let early = if at == 0 { 0 } else { 2048 + if before > 0 { 2048 } else { 0 } };
+        assert_eq!(own.early, early, "{at}");
+        all.push((own.samples.to_vec(), own.early));
+    }
     assert!(packets.len() > 8);
     for from in 1..packets.len() - 2 {
         decoder.reset();
         // What began before is silent, and as long as it was: so the times are right.
-        for (at, (own, wanted)) in packets.iter().zip(&all).skip(from).enumerate() {
+        for (at, (own, (wanted, early))) in packets.iter().zip(&all).skip(from).enumerate() {
             let own = decoder.frame(own).unwrap();
+            assert_eq!(own.early, *early, "{from} {at}");
             assert!(!own.is_damaged);
             assert_eq!(own.samples.len(), wanted.len(), "{from} {at}");
             if at >= 2 {
@@ -251,7 +263,7 @@ fn what_is_not_known_has_no_decoder() {
         Format { channels: 9, ..known },
         Format { rate: 0, ..known },
         Format { align: 0, ..known },
-        Format { tag: 0x163, ..known },
+        Format { tag: 0x0A, ..known },
     ] {
         assert_eq!(Decoder::new(&own).unwrap_err(), Error::Unknown, "{own:?}");
     }
