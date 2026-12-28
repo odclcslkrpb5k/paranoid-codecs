@@ -37,7 +37,7 @@ paranoid-subtitles::films 2
 paranoid-subtitles::read 8
 paranoid-mpeg2 0
 paranoid-h264 5
-paranoid-reel 8
+paranoid-reel 11
 paranoid-pixels 0
 paranoid-png 0
 paranoid-pnm 0
@@ -92,7 +92,7 @@ paranoid-hevc::coded 2
 paranoid-hevc::conformance 2
 paranoid-hevc::decode 9
 paranoid-hevc::meter 1
-paranoid-hevc::run 13
+paranoid-hevc::run 14
 paranoid-hevc::sums 2
 paranoid-dds::conformance 4
 paranoid-dds::decode 8
@@ -150,7 +150,7 @@ paranoid-film::plain 13
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
 paranoid-h264::meter 1
-paranoid-h264::run 17
+paranoid-h264::run 19
 paranoid-mpeg2::conformance 7
 paranoid-mpeg2::meter 1
 paranoid-mpeg2::run 19
@@ -160,7 +160,7 @@ paranoid-png::conformance 4
 paranoid-png::decode 16
 paranoid-png::meter 1
 paranoid-tiff::conformance 4
-paranoid-tiff::decode 19
+paranoid-tiff::decode 21
 paranoid-tiff::meter 1
 paranoid-xml::conformance 2
 paranoid-xml::meter 1
@@ -182,12 +182,17 @@ paranoid-font::truetype 25
 paranoid-unicode::unicode 7
 paranoid-adpcm 0
 paranoid-adpcm::sound 4
-paranoid-dct 0
+paranoid-dct 3
 paranoid-dct::formula 3
-paranoid-film::avi 3
+paranoid-film::avi 5
 paranoid-gsm 0
 paranoid-gsm::sound 3
 paranoid-mpeg4 0
 paranoid-mpeg4::conformance 15
 paranoid-mpeg4::meter 1
 paranoid-mpeg4::run 12
+paranoid-dv 0
+paranoid-dv::conformance 5
+paranoid-prores 0
+paranoid-prores::conformance 6
+paranoid-prores::meter 1

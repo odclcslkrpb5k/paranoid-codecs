@@ -148,6 +148,7 @@ dependencies = [
  "paranoid-ccitt",
  "paranoid-dds",
  "paranoid-dts",
+ "paranoid-dv",
  "paranoid-exr",
  "paranoid-film",
  "paranoid-flac",
@@ -171,6 +172,7 @@ dependencies = [
  "paranoid-pixels",
  "paranoid-png",
  "paranoid-pnm",
+ "paranoid-prores",
  "paranoid-psd",
  "paranoid-qoi",
  "paranoid-raw",
@@ -202,6 +204,13 @@ dependencies = [
 [[package]]
 name = "paranoid-dts"
 version = "0.1.0"
+
+[[package]]
+name = "paranoid-dv"
+version = "0.1.0"
+dependencies = [
+ "paranoid-dct",
+]
 
 [[package]]
 name = "paranoid-exr"
@@ -355,6 +364,13 @@ name = "paranoid-pnm"
 version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-prores"
+version = "0.1.0"
+dependencies = [
+ "paranoid-dct",
 ]
 
 [[package]]

@@ -65,6 +65,8 @@ struct Stream {
     kind: [u8; 4],
     count: Count,
     track: Option<usize>,
+    /// Another of the same samples: DV can have its sound in them.
+    sound: Option<usize>,
     line: Line,
     /// Bytes or chunks up to here.
     all: u64,
@@ -156,28 +158,39 @@ fn is_whole(codec: [u8; 4], own: &[u8]) -> bool {
 }
 
 /// What a stream of pictures is, by the head of a picture as Windows has them.
+/// DV with its sound in the same samples ("type 1"). What describes it is what the tape says, and all of that is in each sample too.
+fn taped(count: &Count) -> Option<Track> {
+    // (It has 25 pictures a second of 576 lines, or a little less than 30 of 480.)
+    let is_25 = count.rate.checked_div(count.scale)? <= 25;
+    let size = (720, if is_25 { 576 } else { 480 });
+    (count.rate > 0).then(|| Track::new(Kind::Picture, *b"dvc ", size, count.second))
+}
+
+/// The codec that Windows gives this name, and the name of what sets it up, which is `more`.
+pub(crate) fn named(name: [u8; 4], more: &[u8]) -> ([u8; 4], [u8; 4]) {
+    let upper = name.map(|own| own.to_ascii_uppercase());
+    let known = NAMES.iter().find(|all| all.0.iter().any(|own| **own == upper));
+    let codec = known.map_or(name, |own| own.1);
+    match &codec {
+        b"mp4v" => (codec, *b"esds"),
+        b"avc3" if more.first() == Some(&1) => (*b"avc1", *b"avcC"),
+        _ => (codec, *b"priv"),
+    }
+}
+
 fn picture(own: &[u8], count: &Count) -> Result<Option<Track>, Error> {
     let read = |at| low_four(own, at).unwrap_or(0);
     let name = own.get(16..).and_then(<[u8]>::first_chunk::<4>).copied().unwrap_or_default();
-    let upper = name.map(|own| own.to_ascii_uppercase());
-    let known = NAMES.iter().find(|all| all.0.iter().any(|own| **own == upper));
     // (Without a name it is plain: 0, and 3 for one whose colours are told by masks.)
     let is_plain = name.iter().skip(1).all(|own| *own == 0);
-    let codec = if is_plain { *b"raw " } else { known.map_or(name, |own| own.1) };
+    let more = own.get(40..).unwrap_or_default();
+    let (codec, setup) = if is_plain { (*b"raw ", *b"priv") } else { named(name, more) };
     let size = (read(4), read(8).cast_signed().unsigned_abs());
     if count.second.0 == 0 || count.second.1 == 0 {
         return Ok(None);
     }
-    let more = own.get(40..).unwrap_or_default();
-    let is_boxed = codec == *b"avc3" && more.first() == Some(&1);
-    let codec = if is_boxed { *b"avc1" } else { codec };
     let mut track = Track::new(Kind::Picture, codec, size, count.second);
     track.is_counted = true;
-    let setup = match &codec {
-        b"mp4v" => *b"esds",
-        b"avc1" => *b"avcC",
-        _ => *b"priv",
-    };
     if is_plain {
         put(&mut track, setup, own)?;
     } else if !more.is_empty() {
@@ -316,6 +329,7 @@ impl Avi {
             b"strf" if stream.track.is_none() => {
                 let track = match &stream.kind {
                     b"vids" => picture(own, &stream.count)?,
+                    b"iavs" => taped(&stream.count),
                     b"auds" => wave(own)?.map(|own| own.0),
                     _ => None,
                 };
@@ -331,8 +345,14 @@ impl Avi {
                 }
                 track.id = u32::try_from(number).unwrap_or(0);
                 stream.track = Some(tracks.len());
-                tracks.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
+                tracks.try_reserve(2).map_err(|_unavailable| Error::OutOfMemory)?;
                 tracks.push(track);
+                if stream.kind == *b"iavs" {
+                    stream.sound = Some(tracks.len());
+                    let mut sound = Track::new(Kind::Sound, *b"dvc ", (0, 0), stream.count.second);
+                    sound.id = u32::try_from(number).unwrap_or(0);
+                    tracks.push(sound);
+                }
             }
             b"strn" => {
                 if let Some(track) = stream.track {
@@ -511,7 +531,7 @@ impl Avi {
     }
 
     fn of(&self, track: usize) -> Option<&Stream> {
-        self.streams.iter().find(|own| own.track == Some(track))
+        self.streams.iter().find(|own| Some(track) == own.track || Some(track) == own.sound)
     }
 
     pub(crate) fn count(&self, track: usize) -> usize {

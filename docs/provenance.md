@@ -33,6 +33,10 @@ tools/check-structure rule 9 checks that each file with a "Copied from" header i
 | crates/mpeg4/src/tables.rs | MPEG's working paper WG11 N2202 (ISO/IEC 14496-2, committee draft, 1998-05-15), annex B; the scans, weights and steps in clauses 6 and 7 | The format's own numbers | Taken from its text by a program |
 | crates/mpeg4/src (the rest) | Written after the same, and ITU-T H.263 (01/2005) for films of phones; what later editions added (quarters of samples, turned pictures) as `FFmpeg` 8.0.1 reads them | Our own code | No text is copied |
 | crates/dct/src/lib.rs | The factors are those of `FFmpeg`'s plain transform, as that of crates/mpeg2 was, whose code this is | Our own code | Moved here, 2026-12-27 |
+| crates/dct/src/fine.rs | Written after the formula of SMPTE RDD 36:2022, §7.4, and its annex A | Our own code | No text is copied |
+| crates/prores/src | Written after SMPTE RDD 36:2022, whose tables it has | Our own code; the tables are the format's own numbers | No text is copied |
+| crates/dv/src/tables.rs | SMPTE 314M-2005, tables 17 to 25; the weights by its formulas | The format's own numbers | Taken from its text by a program; the four codes that are misprinted there are told in crates/dv/README.md |
+| crates/dv/src (the rest) | Written after SMPTE 314M-2005; what camcorders for the home do otherwise (IEC 61834) as `FFmpeg` 8.0.1 reads it | Our own code | No text is copied |
 | crates/gsm/src | Written after ETSI EN 300 961 (GSM 06.10), whose steps and tables it has | Our own code; the tables are the format's own numbers | No text is copied |
 | crates/adpcm/src | Written after the IMA's Recommended Practices (1992) and Microsoft's Multimedia Data Standards Update (1994), whose tables it has | Our own code; the tables are the format's own numbers | No text is copied |
 | crates/truehd/src/noise.rs (`TABLE`) | Measured: read out of the sound that `FFmpeg` 8.0.1 makes of streams that our tests make. No open description has it | The format's own numbers | Made, not copied; how is in crates/truehd/README.md |

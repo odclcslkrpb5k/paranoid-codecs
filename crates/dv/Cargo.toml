@@ -1,0 +1,16 @@
+[package]
+name = "paranoid-dv"
+description = "DV video of camcorders for untrusted files, held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+
+[dependencies]
+paranoid-dct.workspace = true
+
+[lints]
+workspace = true

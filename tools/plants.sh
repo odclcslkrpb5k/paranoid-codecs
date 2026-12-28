@@ -1668,3 +1668,63 @@ plant_film_dts_on_discs_alone() {
   # DTS of a broadcast is taken for no sound, unless it has the rarer number.
   sed -i 's/(0x82 | 0x8A, _) => /(0x8A, _) => /' crates/film/src/packed.rs
 }
+plant_dct_fine_rounds_down() {
+  # Samples of the finer transform are cut off, and not taken to the nearest.
+  sed -i 's/let half = 1i32\.wrapping_shl(shift(bits)\.wrapping_sub(1));/let half = 0i32.wrapping_shl(shift(bits).wrapping_sub(1));/' crates/dct/src/fine.rs
+}
+plant_prores_fields_change_places() {
+  # The lines of the two fields are taken for each other's.
+  sed -i 's/if top_first { \[upper, lower\] } else { \[lower, upper\] }/if top_first { [lower, upper] } else { [upper, lower] }/' crates/prores/src/frame.rs
+}
+plant_prores_alpha_from_nothing() {
+  # What the first difference of a slice's alpha counts from is 0, and not one less.
+  sed -i 's/^    let mut own = mask;$/    let mut own = 0u32;/' crates/prores/src/slice.rs
+}
+plant_prores_damage_unsaid() {
+  # A slice that is cut off is taken for a whole one.
+  sed -i 's/Some(is_whole)$/Some(is_whole || macroblocks > 0)/' crates/prores/src/slice.rs
+}
+plant_dv_last_column_like_the_others() {
+  # The last macroblocks of a line of 4:1:1 are taken to be four blocks wide.
+  sed -i 's/const LAST: usize = 88;/const LAST: usize = 99;/' crates/dv/src/picture.rs
+}
+plant_dv_errors_unsaid() {
+  # A block that says that it is damaged is taken for a good one.
+  sed -i 's/wrapping_shr(4), 7 | 15)/wrapping_shr(4), 7 | 16)/' crates/dv/src/segment.rs
+}
+plant_dv_sound_of_12_bits_off() {
+  # Loud numbers of 12 bits are made a little too large.
+  sed -i 's/part\.wrapping_mul(256)/part.wrapping_mul(255)/' crates/dv/src/sound.rs
+}
+plant_film_dv_too_large() {
+  # Frames of the finer kind of DV are taken to be larger than they are.
+  sed -i 's/^\( *\)4 => 2,$/\14 => 3,/' crates/film/src/dv.rs
+}
+plant_film_dv_rest_unsaid() {
+  # That the last frame is cut off is not told.
+  sed -i 's/if rest > 0 { Err/if rest > length { Err/' crates/film/src/dv.rs
+}
+plant_film_dv_sound_inside_lost() {
+  # The sound that DV has in its samples is a track without any.
+  sed -i 's/stream\.sound = Some(tracks\.len());/stream.sound = Some(usize::MAX);/' crates/film/src/avi.rs
+}
+plant_film_windows_names_in_matroska() {
+  # A codec that Matroska names as Windows does is not looked up.
+  sed -i 's/crate::avi::named(\*own, setup)/(*own, named.setup)/' crates/film/src/entry.rs
+}
+plant_tiff_alpha_of_cmyk_lost() {
+  # What says how opaque ink is, is taken for a spot colour.
+  sed -i 's/photometric == Photometric::Palette {$/matches!(photometric, Photometric::Cmyk | Photometric::Palette) {/' crates/tiff/src/layout.rs
+}
+plant_png_probe_says_nothing() {
+  # What a probe cost is only told if it went well.
+  sed -i '0,/^    \*work = work\.saturating_add(meter\.spent);$/s//    *work = work.saturating_add(if result.is_ok() { meter.spent } else { 0 });/' crates/png/src/lib.rs
+}
+plant_reel_place_told_too_early() {
+  # A place is told while pictures may still come before it, of films that let more than seven be late.
+  sed -i 's/nth(late\.min(LATE))/nth(late.min(7))/' crates/reel/src/places.rs
+}
+plant_reel_new_part_unseen() {
+  # What begins anew is not known to be shown after all before it.
+  sed -i 's/if own\.0 != self\.last\.0 {/if own.0 > self.last.0.saturating_add(9) {/' crates/reel/src/places.rs
+}

@@ -43,6 +43,7 @@ mod coded;
 #[cfg(not(any(feature = "h264", feature = "hevc")))]
 #[path = "uncoded.rs"]
 mod coded;
+mod dv;
 mod ebml;
 mod entry;
 mod facts;
@@ -122,6 +123,8 @@ pub enum Container {
     Ogg,
     /// AVI, with one index or many.
     Avi,
+    /// DV as it comes from a tape: `.dv`, `.dif`.
+    Dv,
     /// WAV, and what was made of it for more than 4 GB: RF64, BW64 and Sony's W64.
     Wav,
     /// AIFF and AIFF-C.
@@ -349,6 +352,7 @@ enum Source {
     Plain(plain::Plain),
     Bare(bare::Bare),
     Avi(avi::Avi),
+    Dv(dv::Dv),
 }
 
 impl Film {
@@ -375,6 +379,7 @@ impl Film {
             Source::Plain(own) => own.container(),
             Source::Bare(own) => return own.container(),
             Source::Avi(_) => Container::Avi,
+            Source::Dv(_) => Container::Dv,
             Source::Packed(own) => own.container(),
         })
     }
@@ -407,7 +412,7 @@ impl Film {
             Source::Plain(own) => Some(&own.notes),
             Source::Bare(own) => Some(&own.notes),
             Source::Avi(own) => Some(&own.notes),
-            Source::None | Source::Ivf(_) | Source::Packed(_) => None,
+            Source::None | Source::Ivf(_) | Source::Packed(_) | Source::Dv(_) => None,
         }
     }
 
@@ -427,9 +432,10 @@ impl Film {
             Source::Mkv(own) => own.count(track),
             Source::Ogg(own) => own.count(track),
             Source::Avi(own) => own.count(track),
+            Source::Dv(own) if track < 2 => own.count(),
             Source::Plain(own) if track == 0 => own.count(),
             Source::Bare(own) if track == 0 => own.count(),
-            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) => 0,
+            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) | Source::Dv(_) => 0,
         }
     }
 
@@ -443,9 +449,12 @@ impl Film {
             Source::Mkv(own) => own.sample(track, number, self.whole),
             Source::Ogg(own) => own.sample(track, number, self.whole),
             Source::Avi(own) => own.sample(track, number, self.whole),
+            Source::Dv(own) if track < 2 => own.sample(number),
             Source::Plain(own) if track == 0 => own.sample(number, self.whole),
             Source::Bare(own) if track == 0 => own.sample(number, self.whole),
-            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) => None,
+            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) | Source::Dv(_) => {
+                None
+            }
         }
     }
 
@@ -460,9 +469,12 @@ impl Film {
             Source::Mkv(own) => own.begin(track, number),
             Source::Ogg(own) => own.begin(track, number),
             Source::Avi(own) => own.begin(track, number),
+            Source::Dv(own) if track < 2 => (number < own.count()).then_some(number),
             Source::Plain(own) if track == 0 => own.begin(number),
             Source::Bare(own) if track == 0 => own.begin(number),
-            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) => None,
+            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) | Source::Dv(_) => {
+                None
+            }
         };
         let begin = last(number)?;
         let shown = |number| self.sample(track, number).map(|own| own.shown);
@@ -480,7 +492,7 @@ impl Film {
             Source::Mkv(own) => own.skipped,
             Source::Ogg(own) => own.skipped,
             Source::Avi(own) => own.skipped,
-            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) => 0,
+            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) | Source::Dv(_) => 0,
         }
     }
 
@@ -495,6 +507,7 @@ impl Film {
             | Source::Ivf(_)
             | Source::Mp4(_)
             | Source::Avi(_)
+            | Source::Dv(_)
             | Source::Plain(_)
             | Source::Bare(_) => false,
         }
@@ -554,9 +567,12 @@ impl Film {
             Source::Mkv(own) => own.at(track, time, self.whole),
             Source::Ogg(own) => own.at(track, time, self.whole),
             Source::Avi(own) => own.at(track, time, self.whole),
+            Source::Dv(own) if track < 2 => own.at(time),
             Source::Plain(own) if track == 0 => own.at(time, self.whole),
             Source::Bare(own) if track == 0 => own.at(time, self.whole),
-            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) => Shown::Nothing,
+            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) | Source::Dv(_) => {
+                Shown::Nothing
+            }
         }
     }
 }
@@ -633,6 +649,7 @@ impl Reader {
             | Source::Ivf(_)
             | Source::Mp4(_)
             | Source::Avi(_)
+            | Source::Dv(_)
             | Source::Plain(_)
             | Source::Bare(_) => {
                 return None;
@@ -705,7 +722,9 @@ impl Reader {
                 // (By so many, whatever was given: or what a file is would depend on that.)
                 let own = bytes.get(..PACKETS).unwrap_or(bytes);
                 self.is_odd = true;
-                if let Some((form, at)) = packets::form(own) {
+                if dv::is_one(own) {
+                    Source::Dv(dv::Dv::default())
+                } else if let Some((form, at)) = packets::form(own) {
                     from = at;
                     bytes = bytes.get(usize::try_from(at).unwrap_or(0)..).unwrap_or_default();
                     Source::Packed(packed::Packed::new((form, at), self.length, self.limits.index))
@@ -732,6 +751,10 @@ impl Reader {
             Source::Plain(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
             Source::Bare(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
             Source::Avi(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
+            Source::Dv(own) => {
+                own.read(bytes, self.length, &mut self.film.tracks)?;
+                None
+            }
             Source::Ivf(own) => {
                 own.read((from, bytes), self.length, self.limits.index, &mut self.film.tracks)?
             }
@@ -756,7 +779,12 @@ impl Reader {
             Source::Ogg(_) => ogg::PAGE,
             Source::Plain(_) | Source::Bare(_) => bare::PIECE,
             Source::Avi(_) => avi::PIECE,
-            Source::None | Source::Ivf(_) | Source::Mp4(_) | Source::Packed(_) | Source::Mkv(_) => {
+            Source::None
+            | Source::Ivf(_)
+            | Source::Mp4(_)
+            | Source::Packed(_)
+            | Source::Dv(_)
+            | Source::Mkv(_) => {
                 if self.is_odd {
                     PACKETS
                 } else {

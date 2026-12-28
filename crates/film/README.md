@@ -2,7 +2,7 @@
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
-program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; Ogg; and IVF. Of files of
+program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; DV; Ogg; and IVF. Of files of
 sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3 and DTS as they are.
 
 ```rust
@@ -58,14 +58,23 @@ let film = reader.film();                      // tracks, samples, and which is 
 
 - **No sample has a time there: pictures are counted.** `Sample::shown` is which picture it is, in the order in which they are stored. *Why:* the
   file says no more. Where a codec stores pictures before others that are shown earlier, only the codec knows the order: `Track::is_counted` says
-  so, and `Run::place` of `paranoid-mpeg4` tells which time each has. An empty chunk is no sample but takes its time, as programs mean it.
+  so, and `Run::place` of `paranoid-mpeg4`, `-h264` and `-hevc` tells which time each has. An empty chunk is no sample but takes its time, as programs mean it.
 - **Sound is counted in samples or bytes,** by the head of its stream, or in chunks where that says so. The three ways are all there are.
 - **The old index, the new one in parts, or none.** With none, or one that breaks off, or of a film larger than a gigabyte that has only the
   old one, the heads of all samples are read, a few KB at a time; the film is the same, which a test holds. *Why:* films that were cut off while they were
   made are common, and mostly whole but for their index.
 - **An index counts from the list or from the file's start.** Programs do either. Which one it is, is told by whether the first entry's place fits.
 - **Codecs have one name here for the many they have there** (`XVID`, `DIVX`, `DX50`, `FMP4` and others are `mp4v`). A name that is not known stays as
-  it is, and so does what a codec is set up with, as `priv`.
+  it is, and so does what a codec is set up with, as `priv`. Matroska has the same names where a film was AVI before (`V_MS/VFW/FOURCC`), and they are looked up
+  in the same list.
+- **DV can have its sound inside** ("type 1"): then there are two tracks of the same samples, the picture's and the sound's, both `dvc `.
+
+### DV
+
+- **A `.dv` has two tracks of the same samples,** as above, for each frame has its sound within. *Why:* a player then finds sound where it always does, and
+  gives what is decoded no other meaning.
+- **There is no index to read.** All frames have the same size, which the first blocks tell, so all is known at once however long the film is. A tape on which the
+  kind of recording changes would need more; none was found that does.
 
 ### MP4 and MOV
 

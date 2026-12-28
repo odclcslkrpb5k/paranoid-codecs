@@ -121,9 +121,10 @@ pub(crate) fn entry(
             picture(&mut track, &said.within(id::PICTURE));
             if id == b"V_MS/VFW/FOURCC" {
                 // (A head of Windows' pictures, 40 bytes, with the codec's name in it.)
-                named.codec =
-                    private.get(16..).and_then(<[u8]>::first_chunk).copied().unwrap_or(named.codec);
                 setup = private.get(40..).unwrap_or_default();
+                if let Some(own) = private.get(16..).and_then(<[u8]>::first_chunk) {
+                    (named.codec, named.setup) = crate::avi::named(*own, setup);
+                }
             } else if id == b"V_QUICKTIME" {
                 // (Its description begins with its length, which some leave out.)
                 let at = if private.first() == Some(&0) { 4 } else { 0 };

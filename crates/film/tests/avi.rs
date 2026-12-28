@@ -214,3 +214,75 @@ fn a_film_that_is_cut_off_or_damaged_goes_on() {
         assert_eq!(ours(reader.film(), 0), wanted);
     }
 }
+
+/// Every sample of a track, one after the other.
+fn all(film: &Film, track: usize, data: &[u8]) -> Vec<Vec<u8>> {
+    let own = (0..film.count(track)).map(|own| film.sample(track, own).unwrap());
+    own.map(|own| data[own.at as usize..][..own.size as usize].to_vec()).collect()
+}
+
+#[test]
+fn dv_as_it_comes_from_a_tape() {
+    for (size, rate, format, second) in [
+        (120_000, "30000/1001", "yuv411p", (30000, 1001)),
+        (240_000, "30000/1001", "yuv422p", (30000, 1001)),
+        (144_000, "25", "yuv420p", (25, 1)),
+        (288_000, "25", "yuv422p", (25, 1)),
+    ] {
+        let high = if second.0 == 25 { 576 } else { 480 };
+        let data = made(&format!(
+            "-frames:v 5 -s 720x{high} -r {rate} -pix_fmt {format} -c:v dvvideo -ar 48000 -ac 2 -f dv"
+        ));
+        let (reader, result) = read(&data, 0);
+        assert_eq!(result, Ok(()));
+        let film = reader.film();
+        assert_eq!(film.container(), Some(Container::Dv));
+        let [one, two] = film.tracks() else { panic!("{:?}", film.tracks()) };
+        assert_eq!((one.kind, two.kind), (Kind::Picture, Kind::Sound));
+        assert_eq!((&one.codec, &two.codec), (b"dvc ", b"dvc "));
+        assert_eq!((one.size, one.second, two.second), ((720, high), second, second));
+        let count = data.len() / size;
+        assert!(count >= 4 && data.len().is_multiple_of(size));
+        for track in 0..2 {
+            assert_eq!(film.count(track), count);
+            assert!(all(film, track, &data).iter().eq(data.chunks_exact(size)));
+            assert_eq!(film.at(track, 2), Shown::Sample(2));
+            assert_eq!(film.at(track, 999), Shown::Sample(count - 1));
+            assert_eq!(film.at(track, -1), Shown::Nothing);
+            assert_eq!((film.begin(track, 3), film.begin(track, count)), (Some(3), None));
+            let own = film.sample(track, 3).unwrap();
+            assert_eq!((own.shown, own.until, own.begins), (3, Some(4), Some(true)));
+        }
+        assert_eq!((film.count(2), film.sample(2, 0)), (0, None));
+        // Cut off within the last frame: all others are there.
+        let (reader, result) = read(&data[..data.len() - 1], 0);
+        assert_eq!((reader.film().count(0), result), (count - 1, Err(Error::Truncated)));
+    }
+}
+
+/// `FFmpeg` writes none with the sound inside, but reads them: so a film is said to be one.
+#[test]
+fn dv_with_its_sound_inside() {
+    let of = |format| {
+        let how = "-an -frames:v 5 -s 720x576 -pix_fmt yuv420p -c:v dvvideo -f";
+        made(&format!("{how} {format}"))
+    };
+    let data = of("avi");
+    let (reader, result) = read(&data, 0);
+    assert_eq!((result, reader.film().tracks().len()), (Ok(()), 1));
+    assert_eq!(&reader.film().tracks()[0].codec, b"dvc ");
+    let wanted = all(reader.film(), 0, &data);
+    assert_eq!((wanted.len(), wanted[0].len()), (5, 144_000));
+    let mut data = data;
+    let at = data.windows(8).position(|own| own == b"vidsdvsd").unwrap();
+    data[at..at + 4].copy_from_slice(b"iavs");
+    let (reader, result) = read(&data, 0);
+    assert_eq!(result, Ok(()));
+    let [one, two] = reader.film().tracks() else { panic!("{:?}", reader.film().tracks()) };
+    assert_eq!((one.kind, one.size, one.second), (Kind::Picture, (720, 576), (25, 1)));
+    assert_eq!((two.kind, two.second, one.codec == two.codec), (Kind::Sound, (25, 1), true));
+    for track in 0..2 {
+        assert_eq!(all(reader.film(), track, &data), wanted);
+        assert_eq!(reader.film().sample(track, 4).unwrap().begins, Some(true));
+    }
+}

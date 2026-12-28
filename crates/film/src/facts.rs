@@ -601,6 +601,23 @@ impl Light {
     }
 }
 
+/// The kinds of `ProRes`, by the names that films have for them; and which of them have all colours, and 12 bits.
+const PRORES: [([u8; 4], &str, bool); 6] = [
+    (*b"apco", "422 Proxy", false),
+    (*b"apcs", "422 LT", false),
+    (*b"apcn", "422", false),
+    (*b"apch", "422 HQ", false),
+    (*b"ap4h", "4444", true),
+    (*b"ap4x", "4444 XQ", true),
+];
+
+/// The codec's name says all. (The bits are what each kind is made for: no more is stored of them.)
+fn prores(codec: [u8; 4]) -> Option<Coding> {
+    let (number, own) = (0..u8::MAX).zip(PRORES).find(|own| own.1.0 == codec)?;
+    let (depth, chroma) = if own.2 { (12, Chroma::Full) } else { (10, Chroma::Half) };
+    Some(Coding { profile: Some(own.1), number, level: None, is_high_tier: false, depth, chroma })
+}
+
 impl Track {
     /// How many bytes tell the length of a unit within a sample, or `None` if units have start codes.
     fn lengths(&self, family: Family) -> Option<usize> {
@@ -632,6 +649,9 @@ impl Track {
             b"mpg1" => return mpeg(first, false),
             b"mpg2" => return mpeg(first, true),
             _ => {}
+        }
+        if let Some(own) = prores(self.codec) {
+            return Some(own);
         }
         let family = Family::of(self.codec)?;
         let mut found = None;

@@ -454,7 +454,7 @@ fn what_is_said_of_tracks_is_told() {
     assert_eq!((&all[4].codec, all[4].setup(*b"pcmC")), (b"ipcm", Some(&[0, 0, 0, 0, 1, 16][..])));
     assert_eq!((all[5].kind, &all[5].codec), (Kind::Text, b"utf8"));
     assert_eq!((&all[6].codec, all[6].setup(*b"dOps")), (b"Opus", Some(&b"OpusHead"[..])));
-    assert_eq!((&all[7].codec, all[7].setup(*b"priv")), (b"XVID", Some(&b"more"[..])));
+    assert_eq!((&all[7].codec, all[7].setup(*b"esds")), (b"mp4v", Some(&b"more"[..])));
     assert_eq!((all[8].kind, &all[8].codec, all[8].id), (Kind::Other, b"????", 300));
     assert_eq!(all[8].setup(*b"name"), Some(&b"X_WHAT"[..]));
     // What was taken off each sample is there again; and what is said to come before the sound is taken off its time.

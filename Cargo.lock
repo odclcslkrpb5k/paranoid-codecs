@@ -257,6 +257,13 @@ name = "paranoid-dts"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-dv"
+version = "0.1.0"
+dependencies = [
+ "paranoid-dct",
+]
+
+[[package]]
 name = "paranoid-exr"
 version = "0.1.0"
 dependencies = [
@@ -434,6 +441,13 @@ version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
  "proptest",
+]
+
+[[package]]
+name = "paranoid-prores"
+version = "0.1.0"
+dependencies = [
+ "paranoid-dct",
 ]
 
 [[package]]

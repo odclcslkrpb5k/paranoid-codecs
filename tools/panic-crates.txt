@@ -25,6 +25,9 @@ paranoid-adpcm
 paranoid-gsm
 paranoid-dct
 paranoid-mpeg4
+paranoid-dv
+paranoid-prores
+paranoid-prores features=threads
 paranoid-truehd
 paranoid-h264
 paranoid-h264 features=threads

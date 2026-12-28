@@ -142,6 +142,11 @@
 # Reviewed 2026-12-27, AVI in film, mpeg4, adpcm and gsm: every push and extend comes right after a try_reserve for at least as much: one more in avi
 #   and in `Run`; 256 pairs in adpcm, of which no more are taken; all samples of a packet in gsm; a whole plane in `shown`. Found and eliminated:
 #   ilog2, and the counters of enumerate.
+#
+# Reviewed 2026-12-28, dv in film, and prores: `Dv::read` pushes two tracks after a try_reserve for two; `make` as many bands as it reserved, since lines cut into
+#   bands are as many as rows are. With threads: only what std has for any scoped thread, as in all other crates with them.
+#
+# Reviewed 2026-12-28, places in reel: `Places::add` pushes one, for which both that call it (`Run::push` of h264 and hevc) reserve before, by `Places::reserve`.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -332,6 +337,7 @@ paranoid-film features=h264: <paranoid_film::Track>::encoder::{closure#0} -> all
 paranoid-film features=h264: <paranoid_film::avi::Avi>::chunk -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::bare::Bare>::block -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::coded::Units>::bytes::<<paranoid_film::packed::Seeker>::read_all<<paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes::{closure#1}>::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::dv::Dv>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::line::Line>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::mkv::Mkv>::collect -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: <paranoid_film::mkv::Mkv>::cue -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -390,6 +396,7 @@ paranoid-film features=hevc: <paranoid_film::Track>::encoder::{closure#0} -> all
 paranoid-film features=hevc: <paranoid_film::avi::Avi>::chunk -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: <paranoid_film::bare::Bare>::block -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: <paranoid_film::coded::Units>::bytes::<<paranoid_film::packed::Seeker>::read_all<<paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes::{closure#1}>::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::dv::Dv>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: <paranoid_film::line::Line>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: <paranoid_film::mkv::Mkv>::collect -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=hevc: <paranoid_film::mkv::Mkv>::cue -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -455,6 +462,7 @@ paranoid-film: <paranoid_film::Track as core::clone::Clone>::clone -> alloc::raw
 paranoid-film: <paranoid_film::Track>::encoder::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
 paranoid-film: <paranoid_film::avi::Avi>::chunk -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <paranoid_film::bare::Bare>::block -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: <paranoid_film::dv::Dv>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <paranoid_film::line::Line>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <paranoid_film::mkv::Mkv>::collect -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: <paranoid_film::mkv::Mkv>::cue -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1033,9 +1041,27 @@ paranoid-png: paranoid_png::pixels::in_place -> alloc::raw_vec::handle_error (th
 paranoid-png: paranoid_png::pixels::strip_in_place -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-png: paranoid_png::push::<core::ops::range::Range<usize>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-png: paranoid_png::push::<paranoid_png::FoundFrame> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-prores features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_prores::parallel::run<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-prores features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_prores::parallel::run<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-prores features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_prores::parallel::run<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-prores features=threads: paranoid_prores::frame::make -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-prores features=threads: paranoid_prores::parallel::run::<paranoid_prores::frame::Band, paranoid_prores::frame::make::{closure#6}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-prores: paranoid_prores::frame::make -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-psd: paranoid_psd::parts::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-psd: paranoid_psd::parts::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-raw: <paranoid_raw::Search>::preview -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-reel: <paranoid_reel::places::Places>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-subtitles: <paranoid_subtitles::Decoder>::sample -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-subtitles: <paranoid_subtitles::ass::Script>::styles -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-subtitles: <paranoid_subtitles::ass::Script>::styles -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

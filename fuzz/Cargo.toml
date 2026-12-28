@@ -36,6 +36,8 @@ paranoid-alac = { path = "../crates/alac" }
 paranoid-adpcm = { path = "../crates/adpcm" }
 paranoid-gsm = { path = "../crates/gsm" }
 paranoid-mpeg4 = { path = "../crates/mpeg4" }
+paranoid-dv = { path = "../crates/dv" }
+paranoid-prores = { path = "../crates/prores", features = ["threads"] }
 paranoid-dts = { path = "../crates/dts" }
 paranoid-truehd = { path = "../crates/truehd" }
 paranoid-subtitles = { path = "../crates/subtitles" }
@@ -220,6 +222,20 @@ bench = false
 [[bin]]
 name = "dts"
 path = "fuzz_targets/dts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dv"
+path = "fuzz_targets/dv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "prores"
+path = "fuzz_targets/prores.rs"
 test = false
 doc = false
 bench = false

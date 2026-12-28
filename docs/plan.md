@@ -320,6 +320,12 @@ Films of the years of DivX and Xvid. MPEG-4 Part 2 of the Simple and Advanced Si
 transform it shares with MPEG-2 is a crate of its own. AVI is read by paranoid-film. ADPCM and GSM are the sounds of such films that were not
 there yet. Not there: Microsoft's own MPEG-4 (DIV3, MP42), which nobody published. Decisions: the READMEs of these crates.
 
+### 4.1y paranoid-prores and paranoid-dv (2026-12-28)
+
+What cameras record and editors work with, and the tapes of camcorders. In both every picture stands for itself, so there is no `Run`. Both use the finer
+transform of paranoid-dct, held to annex A of SMPTE RDD 36. paranoid-film reads `.dv`, and DV that AVI has with its sound inside. Not there: DVCPRO HD,
+and ProRes RAW, which is not published. Decisions: the READMEs of these crates.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its
