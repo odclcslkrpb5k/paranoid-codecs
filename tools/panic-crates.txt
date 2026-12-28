@@ -22,6 +22,7 @@ paranoid-vorbis
 paranoid-subtitles
 paranoid-dts
 paranoid-adpcm
+paranoid-wma
 paranoid-gsm
 paranoid-dct
 paranoid-mpeg4

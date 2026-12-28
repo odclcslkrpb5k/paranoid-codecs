@@ -491,3 +491,9 @@ film_asf_way_too_late|tests|FAIL .* a_time_is_found_without_the_index
 film_asf_small_ones_at_once|tests|FAIL .* what_ffmpeg_never_writes_is_read_too
 film_asf_lead_kept|tests|FAIL .* films_are_as_ffmpeg_reads_them
 film_avi_settings_with_the_slice|tests|FAIL .* what_sets_a_codec_up_comes_from_the_first_sample
+wma_side_the_wrong_way|tests|FAIL .* (all_books_and_noise|all_rates|by_lot_.*)
+wma_first_lines_as_loud_as_their_place|tests|FAIL .* by_lot_blocks_of_one_size
+wma_kept_from_a_byte|tests|FAIL .* by_lot_frames_that_go_on
+wma_short_curves_coarser|tests|FAIL .* by_lot_curves_by_angles
+wma_call_without_end|tests|FAIL .* a_call_makes_some_minutes_at_the_most
+zip_takes_one_too_many|zips that take one too many|crates/pixels/src/lib.rs

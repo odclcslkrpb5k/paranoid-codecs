@@ -1784,3 +1784,26 @@ plant_film_avi_settings_with_the_slice() {
   # What sets up a codec ends one byte late.
   sed -i 's/if is_there { Some((name, own\.get(\.\.last)?)) }/if is_there { Some((name, own.get(..last.saturating_add(1))?)) }/' crates/film/src/avi.rs
 }
+plant_wma_side_the_wrong_way() {
+  # Two channels that are stored as their sum and how they differ change places.
+  sed -i 's/(\*sum + \*off, \*sum - \*off)/(*sum - *off, *sum + *off)/' crates/wma/src/older.rs
+}
+plant_wma_first_lines_as_loud_as_their_place() {
+  # Without noise, version 1's lines are as loud as the curve is where they are, not three lines lower.
+  sed -i 's/let loud = curve\.take(own\.end\.saturating_sub(start));/let _skipped = curve.take(start);\n        let loud = curve.take(own.end.saturating_sub(start));/' crates/wma/src/older.rs
+}
+plant_wma_kept_from_a_byte() {
+  # A frame that goes on in the next packet forgets where in its first byte it began.
+  sed -i 's/let from = bits\.at() & 7;/let from = bits.at().saturating_sub(usize::MAX);/' crates/wma/src/older.rs
+}
+plant_wma_short_curves_coarser() {
+  # The curve of a short block is all of what its angles mean, only coarser.
+  sed -i 's/^    for (to, wave) in to\.iter_mut()\.zip(waves) {/    let every = waves.len().checked_div(to.len()).unwrap_or(1).max(1);\n    for (to, wave) in to.iter_mut().zip(waves.iter().step_by(every)) {/' crates/wma/src/older.rs
+}
+plant_wma_call_without_end() {
+  # One call makes four times as much sound as it may.
+  sed -i 's/^const MOST: usize = 1 << 24;/const MOST: usize = 1 << 26;/' crates/wma/src/lib.rs
+}
+plant_zip_takes_one_too_many() {
+  printf '\n/// Planted.\npub fn planted(own: &mut std::ops::Range<usize>) -> usize {\n    own.by_ref().zip(0..3).count()\n}\n' >> crates/pixels/src/lib.rs
+}

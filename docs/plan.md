@@ -333,6 +333,12 @@ The films of Windows Media Video 9, and of discs and broadcasts of those years: 
 Not there: the "complex" profile, and WMV 7 and 8, which nobody published. Decisions: the README of the crate. paranoid-film reads the files they come
 in, ASF (`.wmv`, `.wma`).
 
+### 4.1y paranoid-wma (2026-12-28)
+
+The sound of the files of 4.1y paranoid-vc1, versions 1 and 2, which most of them have. Nobody published it; its tables were measured by playing streams made for that,
+and three oddities were decided by real files. The same as `FFmpeg` 8.0.1 on what its encoder writes, on streams by lot and on public files. Not there yet: WMA Pro,
+Lossless and Voice, which are other formats. Decisions: the README of the crate.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its

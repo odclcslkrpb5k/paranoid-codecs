@@ -34,6 +34,7 @@ paranoid-pcm = { path = "../crates/pcm" }
 paranoid-flac = { path = "../crates/flac" }
 paranoid-alac = { path = "../crates/alac" }
 paranoid-adpcm = { path = "../crates/adpcm" }
+paranoid-wma = { path = "../crates/wma" }
 paranoid-gsm = { path = "../crates/gsm" }
 paranoid-mpeg4 = { path = "../crates/mpeg4" }
 paranoid-vc1 = { path = "../crates/vc1" }
@@ -237,6 +238,13 @@ bench = false
 [[bin]]
 name = "prores"
 path = "fuzz_targets/prores.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "wma"
+path = "fuzz_targets/wma.rs"
 test = false
 doc = false
 bench = false

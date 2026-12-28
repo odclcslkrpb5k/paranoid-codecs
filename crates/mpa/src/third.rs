@@ -233,7 +233,7 @@ impl Layout {
                 .iter()
                 .take(skip)
                 .fold(0, |all, own| all.saturating_add(own.saturating_mul(3)));
-            for (to, own) in to.by_ref().zip(long) {
+            for (own, to) in long.iter().zip(to.by_ref()) {
                 *to = *own;
                 all.long = all.long.saturating_add(1);
                 left = left.saturating_sub(*own);

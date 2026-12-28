@@ -152,6 +152,8 @@
 #   `made_of` is what `uses` was. Found and eliminated on the way: ranges without end as counters, and next_multiple_of of a size that was read.
 #
 # Reviewed 2026-12-28, film's ASF: pushes, each after a try_reserve in the same function. Found and eliminated on the way: a range without end.
+#
+# Reviewed 2026-12-28, paranoid-wma: pushes and resizes, each after a try_reserve for as many in the same function (for bands, 25: there are no more edges).
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1267,6 +1269,13 @@ paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handl
 paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-webp: <paranoid_webp::lossy::Header>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-webp: paranoid_webp::lossless::decode -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-wma: <paranoid_wma::older::Kept>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-wma: <paranoid_wma::older::Older>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-wma: <paranoid_wma::older::Size>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-wma: paranoid_wma::grow::<(f32, f32)> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-wma: paranoid_wma::grow::<f32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-wma: paranoid_wma::older::bands -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-wma: paranoid_wma::older::bands -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xcf features=threads: <alloc::raw_vec::RawVec<(usize, &paranoid_xcf::file::Layer)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-xcf features=threads: <alloc::raw_vec::RawVec<paranoid_xcf::paint::Painter>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-xcf features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_xcf::parallel::run<paranoid_xcf::paint::Painter, paranoid_xcf::paint::early::{closure#0}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind

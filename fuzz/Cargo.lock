@@ -187,6 +187,7 @@ dependencies = [
  "paranoid-vp8",
  "paranoid-vp9",
  "paranoid-webp",
+ "paranoid-wma",
  "paranoid-xcf",
  "paranoid-xml",
 ]
@@ -484,6 +485,10 @@ version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
 ]
+
+[[package]]
+name = "paranoid-wma"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-xcf"

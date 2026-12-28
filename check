@@ -55,6 +55,23 @@ hidden_characters() {
   rust-checks hidden-chars --binary '*.png' --binary '*.jpg' --binary '*.bin' ':!fuzz/seeds'
 }
 
+# An iterator that goes on to be used stands last in a zip. First, it gives one more than the other has, and that one is lost:
+# `to.by_ref().zip(short)`. It was done twice, and no lint of clippy's sees it.
+zips_that_take_one_too_many() {
+  local found status=0
+  found=$(git ls-files -z -- '*.rs' | xargs -0 -r grep -lPz 'by_ref\(\)\s*\.zip\(') || status=$?
+  # (123 is what xargs makes of grep's 1, which is "nothing found".)
+  if ((status != 0 && status != 123)); then
+    printf 'the search itself failed (status %s)\n' "$status"
+    return 1
+  fi
+  if [[ -n "$found" ]]; then
+    printf '%s\n' "$found"
+    printf 'by_ref().zip( loses one: put what goes on last, as in short.zip(to.by_ref())\n'
+    return 1
+  fi
+}
+
 # SH-12: no shaped secrets in what would be pushed: cloud and GitHub tokens, Slack and OpenAI-style
 # keys, private-key bodies, passwords inside URLs.
 secrets() {
@@ -216,6 +233,7 @@ step "structure" tools/check-structure
 step "scope rules" tools/scope --test
 step "explained constants" rust-checks constants --strict ':!crates/lint-canary'
 step "hidden characters" hidden_characters
+step "zips that take one too many" zips_that_take_one_too_many
 step "secrets" secrets
 step "shell scripts (shellcheck)" shell_scripts
 step "push guard" .claude/hooks/test-guard-push

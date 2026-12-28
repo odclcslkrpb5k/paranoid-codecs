@@ -22,6 +22,7 @@ default-members = [
     "crates/alac",
     "crates/subtitles",
     "crates/vorbis",
+    "crates/wma",
     "crates/dts",
     "crates/truehd",
     "crates/h264",
@@ -89,6 +90,7 @@ paranoid-flac = { path = "crates/flac" }
 paranoid-alac = { path = "crates/alac" }
 paranoid-subtitles = { path = "crates/subtitles" }
 paranoid-vorbis = { path = "crates/vorbis" }
+paranoid-wma = { path = "crates/wma" }
 paranoid-dts = { path = "crates/dts" }
 paranoid-truehd = { path = "crates/truehd" }
 paranoid-mpeg2 = { path = "crates/mpeg2" }
