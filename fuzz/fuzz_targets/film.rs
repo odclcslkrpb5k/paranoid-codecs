@@ -53,6 +53,16 @@ fuzz_target!(|data: &[u8]| {
     // (As text, since a number may be none, which is not equal to itself.)
     assert_eq!(format!("{:?}", film.notes()), format!("{:?}", same.notes()));
     assert!(film.notes().len() <= 4096);
+    for own in film.tracks() {
+        // (Whatever is said to be the first sample.)
+        for first in [data, data.get(1..).unwrap_or_default(), &[]] {
+            assert!(own.coding(first).is_none_or(|own| (1..=16).contains(&own.depth)));
+            let _any = own.light(first);
+            assert!(
+                own.encoder(first).unwrap().is_none_or(|own| own.is_ascii() && own.len() < 1 << 13)
+            );
+        }
+    }
     for track in 0..film.tracks().len() {
         assert_eq!(film.count(track), same.count(track));
         // (A table can say that there are four thousand million.)

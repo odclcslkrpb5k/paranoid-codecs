@@ -1,0 +1,182 @@
+//! What a film's pictures are, as `FFmpeg` was told to make them.
+#![expect(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::disallowed_methods,
+    reason = "a test: small made films, where a failure is a test failure"
+)]
+
+use paranoid_film::{Chroma, Coding, Film, Level, Limits, Reader};
+use std::process::Command;
+
+/// A film that `FFmpeg` writes, of 16 pictures of 64 by 64.
+fn made(name: &str, how: &str) -> Vec<u8> {
+    let path = format!("{}/facts-{}-{name}", env!("CARGO_TARGET_TMPDIR"), std::process::id());
+    let from = "-v error -y -f lavfi -i testsrc2=s=128x128:r=25:d=0.6";
+    let all: Vec<&str> = from.split(' ').chain(how.split(' ')).chain([path.as_str()]).collect();
+    assert!(
+        Command::new("ffmpeg").env("SVT_LOG", "1").args(all).status().unwrap().success(),
+        "{name} {how}"
+    );
+    let data = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    data
+}
+
+/// The film, and the bytes of its first sample.
+fn read(data: &[u8]) -> (Reader, Vec<u8>) {
+    let mut reader = Reader::new(data.len() as u64, Limits::default());
+    while let Some(own) = reader.wants() {
+        reader.give(&data[own.start as usize..own.end as usize]).unwrap();
+    }
+    let film: &Film = reader.film();
+    let mut first = Vec::new();
+    if let Some(own) = film.sample(0, 0) {
+        let bytes = &data[own.at as usize..][..own.size as usize];
+        film.unpack(0, 0, bytes, &mut first).unwrap();
+    }
+    (reader, first)
+}
+
+fn told(own: Coding) -> String {
+    let level = own.level.map_or(String::from("-"), |own| own.to_string());
+    let tier = if own.is_high_tier { " high" } else { "" };
+    format!("{} {level}{tier} {} {}", own.profile.unwrap_or("-"), own.depth, own.chroma)
+}
+
+#[test]
+fn how_pictures_are_coded_is_told() {
+    let x264 = "-c:v libx264 -preset ultrafast";
+    let x265 = "-c:v libx265 -preset ultrafast -x265-params log-level=error";
+    let av1 = "-c:v libsvtav1 -preset 12 -svtav1-params tune=1";
+    let vp9 = "-c:v libvpx-vp9 -deadline realtime -cpu-used 8";
+    for (names, how, wanted) in [
+        (
+            "mp4 mkv",
+            format!("{x264} -profile:v baseline -level 3.0 -pix_fmt yuv420p"),
+            "Constrained Baseline 3 8 4:2:0",
+        ),
+        (
+            "mp4 mkv",
+            format!("{x264} -profile:v baseline -level 1b -pix_fmt yuv420p"),
+            "Constrained Baseline 1b 8 4:2:0",
+        ),
+        (
+            "mp4 mkv",
+            format!("{x264} -preset medium -profile:v high -level 4.1 -pix_fmt yuv420p"),
+            "High 4.1 8 4:2:0",
+        ),
+        ("mp4 mkv", format!("{x264} -level 5.2 -pix_fmt yuv420p10le"), "High 10 5.2 10 4:2:0"),
+        ("mp4 mkv", format!("{x264} -level 4 -pix_fmt yuv422p10le"), "High 4:2:2 4 10 4:2:2"),
+        ("mp4 mkv", format!("{x264} -level 4 -pix_fmt yuv444p"), "High 4:4:4 Predictive 4 8 4:4:4"),
+        (
+            "mp4 mkv",
+            format!("{x265}:level-idc=5.1:high-tier=0 -pix_fmt yuv420p10le"),
+            "Main 10 5.1 10 4:2:0",
+        ),
+        (
+            "mp4 mkv",
+            format!(
+                "{x265}:level-idc=4.0:high-tier=1:vbv-maxrate=20000:vbv-bufsize=20000 -pix_fmt yuv420p"
+            ),
+            "Main 4 high 8 4:2:0",
+        ),
+        (
+            "mp4 mkv",
+            format!("{x265}:level-idc=3.1 -pix_fmt yuv444p12le"),
+            "Range Extensions 3.1 12 4:4:4",
+        ),
+        ("mp4 mkv webm", format!("{av1} -pix_fmt yuv420p10le"), "Main 2 10 4:2:0"),
+        ("mp4", format!("{vp9} -pix_fmt yuv420p"), "Profile 0 1 8 4:2:0"),
+        ("mp4", format!("{vp9} -pix_fmt yuv422p10le"), "Profile 3 1 10 4:2:2"),
+        ("webm mkv", format!("{vp9} -pix_fmt yuv420p"), "Profile 0 - 8 4:2:0"),
+        ("webm mkv", format!("{vp9} -pix_fmt yuv420p12le"), "Profile 2 - 12 4:2:0"),
+        ("webm mkv", format!("{vp9} -pix_fmt yuv440p"), "Profile 1 - 8 4:4:0"),
+        ("webm mkv", format!("{vp9} -pix_fmt gbrp"), "Profile 1 - 8 4:4:4"),
+        ("ts mpg", "-c:v mpeg2video -pix_fmt yuv420p".into(), "Main Main 8 4:2:0"),
+        ("ts mkv", "-c:v mpeg2video -pix_fmt yuv422p".into(), "4:2:2 Main 8 4:2:2"),
+    ] {
+        for name in names.split(' ') {
+            let data = made(&format!("a.{name}"), &how);
+            let (reader, first) = read(&data);
+            let own = reader.film().tracks()[0].coding(&first).unwrap();
+            assert_eq!(told(own), wanted, "{name} {how}");
+            // (Bytes that are cut off anywhere are no harm.)
+            for end in 0..first.len().min(60) {
+                let _own = reader.film().tracks()[0].coding(&first[..end]);
+            }
+        }
+    }
+    let data = made("a.mpg", "-c:v mpeg1video");
+    let (reader, first) = read(&data);
+    let own = reader.film().tracks()[0].coding(&first).unwrap();
+    assert_eq!((own.level, own.depth, own.chroma), (None, 8, Chroma::Quarter));
+    assert_eq!(Level::Number(4, 0).to_string(), "4");
+}
+
+#[cfg(all(feature = "h264", feature = "hevc"))]
+#[test]
+fn a_film_in_packets_says_it_too() {
+    for (how, wanted) in [
+        ("-c:v libx264 -preset ultrafast -level 4.2 -pix_fmt yuv420p10le", "High 10 4.2 10 4:2:0"),
+        (
+            "-c:v libx265 -preset ultrafast -x265-params log-level=error:level-idc=4.1:high-tier=0 -pix_fmt yuv422p10le",
+            "Range Extensions 4.1 10 4:2:2",
+        ),
+    ] {
+        let data = made("b.ts", how);
+        let (reader, first) = read(&data);
+        assert_eq!(told(reader.film().tracks()[0].coding(&first).unwrap()), wanted);
+        let encoder = reader.film().tracks()[0].encoder(&first).unwrap().unwrap();
+        assert!(encoder.starts_with("x26") && encoder.contains("options: "), "{encoder}");
+    }
+}
+
+#[test]
+fn the_encoder_says_how_it_was_set() {
+    for name in ["mp4", "mkv"] {
+        for how in ["-c:v libx264 -crf 27", "-c:v libx265 -x265-params log-level=error:crf=27"] {
+            let data = made(&format!("c.{name}"), how);
+            let (reader, first) = read(&data);
+            let track = &reader.film().tracks()[0];
+            let own = track.encoder(&first).unwrap().unwrap();
+            assert!(own.starts_with("x26") && own.contains("crf=27.0"), "{own}");
+            assert!(own.is_ascii());
+        }
+    }
+    let (reader, first) = read(&made("c.webm", "-c:v libvpx-vp9 -deadline realtime"));
+    assert_eq!(reader.film().tracks()[0].encoder(&first), Ok(None));
+}
+
+/// How light it is: as `FFmpeg` writes it in MP4 and Matroska, and within the pictures' own headers, where nothing else says it.
+#[test]
+fn how_light_a_film_is_is_told() {
+    let said = "master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400";
+    let how = format!(
+        "-c:v libx265 -preset ultrafast -pix_fmt yuv420p10le -x265-params log-level=error:hdr10=1:repeat-headers=1:{said}"
+    );
+    let mut kinds = vec!["mp4", "mkv"];
+    if cfg!(feature = "hevc") {
+        kinds.push("ts");
+    }
+    for name in kinds {
+        let (reader, first) = read(&made(&format!("d.{name}"), &how));
+        let track = &reader.film().tracks()[0];
+        // (Without the sample only what the film says itself.)
+        for first in [&first[..], &[]] {
+            let Some(own) = track.light(first) else {
+                assert!(name == "ts" && first.is_empty(), "{name} {}", first.len());
+                continue;
+            };
+            assert_eq!((own.most, own.mean), (Some(1000), Some(400)), "{name}");
+            let own = own.screen.unwrap();
+            assert_eq!((own.red, own.green), ((34000, 16000), (13250, 34500)), "{name}");
+            assert_eq!((own.blue, own.white), ((7500, 3000), (15635, 16450)), "{name}");
+            assert_eq!((own.most, own.least), (10_000_000, 1), "{name}");
+        }
+    }
+    let (reader, first) = read(&made("e.mp4", "-c:v libx264"));
+    assert_eq!(reader.film().tracks()[0].light(&first), None);
+}

@@ -116,6 +116,9 @@ flac_damage_heard|tests|FAIL .* what_is_damaged_is_silent
 flac_sums_cut_off|tests|FAIL .* paranoid-flac::sound
 alac_zeros_uncounted|tests|FAIL .* paranoid-alac::sound
 alac_channels_mixed_up|tests|FAIL .* all_that_ffmpeg_writes
+film_two_in_one|tests|FAIL .* sounds_of_a_disc_of_high_definition
+film_lamps_in_their_order|tests|FAIL .* how_light_a_film_is_is_told
+film_tier_untold|tests|FAIL .* how_pictures_are_coded_is_told
 vorbis_pairs_in_their_order|tests|FAIL .* streams_by_lot
 vorbis_half_a_part|tests|FAIL .* streams_by_lot
 vorbis_points_cut_too_soon|tests|FAIL .* streams_by_lot

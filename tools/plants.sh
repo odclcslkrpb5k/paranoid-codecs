@@ -319,6 +319,17 @@ plant_alac_channels_mixed_up() {
   # Two of eight channels are where the other should be.
   sed -i 's/^            \&\[2, 6, 7, 0, 1, 4, 5, 3\],$/            \&[2, 7, 6, 0, 1, 4, 5, 3],/' crates/alac/src/lib.rs
 }
+plant_film_two_in_one() {
+  # What lies in one stream with AC-3 has another number than the one it is looked for by.
+  sed -i 's/self\.part = if is_plain { PLAIN } else { EXACT };/self.part = if is_plain { PLAIN } else { PLAIN - 1 };/' crates/film/src/packets.rs
+}
+plant_film_lamps_in_their_order() {
+  # A screen's lamps are taken to be red, green and blue, where the first is green.
+  sed -i 's/let \[gx, gy, bx, by, rx, ry, wx, wy\] = pairs(own)?;/let [rx, ry, gx, gy, bx, by, wx, wy] = pairs(own)?;/' crates/film/src/facts.rs
+}
+plant_film_tier_untold() {
+  sed -i 's/^        is_high_tier: first \& 32 != 0,$/        is_high_tier: first \& 64 != 0,/' crates/film/src/facts.rs
+}
 plant_vorbis_pairs_in_their_order() {
   # Pairs are told apart from the first on, not from the last.
   sed -i 's/in way\.pairs\.iter()\.rev() {/in \&way.pairs {/' crates/vorbis/src/lib.rs

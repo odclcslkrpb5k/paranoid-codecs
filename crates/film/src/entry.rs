@@ -2,6 +2,7 @@
 
 use crate::boxes::Span;
 use crate::ebml::{broken, elements, first, floor, signed, whole};
+use crate::facts::{Light, Screen};
 use crate::id;
 use crate::names::{Named, PRIVATE, of_matroska, of_wave};
 use crate::{Colour, Crop, Error, Kind, Sound, Track};
@@ -201,6 +202,7 @@ fn picture(track: &mut Track, said: &Said<'_>) {
     };
     let is_said = own.is_full.is_some() || [own.primaries, own.transfer, own.matrix] != [2; 3];
     track.colour = is_said.then_some(own);
+    track.light = light(&colour);
     // Degrees against the clock.
     let turned = said.within(id::PROJECTION).find(id::ROLL).and_then(broken).unwrap_or(0.0);
     let turns = floor(turned.abs() / 90.0).unwrap_or(0) & 3;
@@ -258,6 +260,30 @@ fn sound(
 /// How much is cut off a sample's end, in nanoseconds; below 0 it would be at its beginning, which is not done.
 pub(crate) fn cut(own: &[u8]) -> u64 {
     signed(own).and_then(|own| u64::try_from(own).ok()).unwrap_or(0)
+}
+
+/// How light its pictures are.
+fn light(colour: &Said<'_>) -> Option<Light> {
+    let own = colour.within(id::SCREEN);
+    // In units of which so many are 1, to the nearest.
+    let read = |id: u32, units: f64| floor(own.find(id).and_then(broken)?.mul_add(units, 0.5));
+    let point = |id: u32| {
+        let read = |id| read(id, 50_000.0).and_then(|own| u16::try_from(own).ok());
+        Some((read(id)?, read(id.checked_add(1)?)?))
+    };
+    let shade = |id| read(id, 10_000.0).and_then(|own| u32::try_from(own).ok());
+    let screen = || {
+        Some(Screen {
+            red: point(id::RED)?,
+            green: point(id::GREEN)?,
+            blue: point(id::BLUE)?,
+            white: point(id::WHITE)?,
+            most: shade(id::LIGHTEST)?,
+            least: shade(id::DARKEST)?,
+        })
+    };
+    let level = |id| colour.small(id).filter(|own| *own > 0);
+    Light { screen: screen(), most: level(id::MOST), mean: level(id::MEAN) }.told()
 }
 
 #[cfg(test)]

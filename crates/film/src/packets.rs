@@ -19,6 +19,11 @@ const HEAD: usize = 9 + 255;
 pub(crate) const AHEAD: usize = HEAD + 6;
 /// The most streams that are told apart: a broadcast has some tens of them.
 const STREAMS: usize = 256;
+/// On discs of high definition the sound of a Dolby `TrueHD` track lies with the same as AC-3 in one stream. The head of each piece says which
+/// it is by a number: this is that of the first, which any other but AC-3's is taken for, as `FFmpeg` does.
+const EXACT: u8 = 0x72;
+/// And this is that of AC-3.
+const PLAIN: u8 = 0x76;
 /// The most bytes that the list of a programme's streams has (H.222.0, 2.4.4.9: 1021), with 3 before them.
 const LIST: usize = 1024;
 
@@ -43,7 +48,7 @@ impl Form {
     }
 }
 
-/// Which stream a piece is of: the number the packets have, and that of a part of it, on DVDs.
+/// Which stream a piece is of: the number the packets have, and that of a part of it, on DVDs and where two kinds of sound share a stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Stream {
     pub(crate) id: u16,
@@ -131,6 +136,8 @@ struct Sent {
     head: Option<Vec<u8>>,
     /// Whether a piece has begun.
     is_open: bool,
+    /// Which part of the stream the last piece is of, if it has parts, or 0.
+    part: u8,
 }
 
 /// Goes from packet to packet.
@@ -171,7 +178,7 @@ impl Walk {
     pub(crate) fn within(form: Form, at: u64, whose: Stream, left: u64) -> Option<Self> {
         let mut sent = Vec::new();
         sent.try_reserve(1).ok()?;
-        sent.push(Sent { id: whose.id, head: None, is_open: true });
+        sent.push(Sent { id: whose.id, head: None, is_open: true, part: whose.part });
         Some(Self { form, at, first: None, whose, left, sent, lists: Vec::new(), is_adrift: false })
     }
 
@@ -186,7 +193,7 @@ impl Walk {
         let mut sent = Vec::new();
         sent.try_reserve(self.sent.len()).ok()?;
         for own in self.sent.iter().filter(|own| is_one(own.id)) {
-            sent.push(Sent { id: own.id, head: None, is_open: false });
+            sent.push(Sent { id: own.id, head: None, is_open: false, part: own.part });
         }
         let mut lists = Vec::new();
         lists.try_reserve(self.lists.len()).ok()?;
@@ -339,8 +346,9 @@ impl Walk {
                 return Ok(Some(step));
             };
             let rest = body.get(skip..).unwrap_or_default();
-            let stream = Stream { id, part: 0 };
-            if !rest.is_empty() {
+            let stream = Stream { id, part: own.part };
+            // (Where there are two in one, one of them may be wanted alone.)
+            if !rest.is_empty() && (own.part == 0 || to.wants(stream, None)) {
                 let at = at.saturating_add(u64::try_from(skip).unwrap_or(0));
                 let size = distance(rest, &[]);
                 to.piece(stream, Piece { at, size, begins, time })?;
@@ -405,12 +413,20 @@ impl Walk {
             named.describe(table.get(from..at).unwrap_or_default());
             let id = u16::from_be_bytes([high & 0x1F, low]);
             let is_new = self.sent.iter().all(|own| own.id != id);
-            if is_new && self.sent.len() < STREAMS && to.wants(Stream { id, part: 0 }, Some(named))
-            {
+            if !is_new || self.sent.len() >= STREAMS {
+                continue;
+            }
+            let part = if is_disc && kind == 0x83 { EXACT } else { 0 };
+            let mut is_wanted = to.wants(Stream { id, part }, Some(named));
+            if part != 0 {
+                let plain = Named { kind: 0x81, ..named };
+                is_wanted |= to.wants(Stream { id, part: PLAIN }, Some(plain));
+            }
+            if is_wanted {
                 if self.sent.try_reserve(1).is_err() {
                     break;
                 }
-                self.sent.push(Sent { id, head: None, is_open: false });
+                self.sent.push(Sent { id, head: None, is_open: false, part });
             }
         }
         all.clear();
@@ -459,9 +475,41 @@ impl Sent {
             }
             return None;
         };
+        if self.part != 0 {
+            let is_plain = own.get(6..).and_then(extension) == Some(PLAIN);
+            self.part = if is_plain { PLAIN } else { EXACT };
+        }
         (self.head, self.is_open) = (None, true);
         Some((long.saturating_add(6).saturating_sub(before), true, time))
     }
+}
+
+/// The number of a piece's stream that is in the last of what its head can have (H.222.0, 2.4.3.6), from after its length on.
+fn extension(bytes: &[u8]) -> Option<u8> {
+    let &[_, has, long, ..] = bytes else { return None };
+    let mut rest = bytes.get(3..)?.get(..usize::from(long))?;
+    // Times, one or two; the clock, the rate, how to go fast, who may copy it, and a sum.
+    let times = match has.wrapping_shr(6) {
+        2 => 5,
+        3 => 10,
+        _ => 0,
+    };
+    let sizes = [(0x20, 6), (0x10, 3), (0x08, 1), (0x04, 1), (0x02, 2)];
+    let size = |all: usize, own: &(u8, usize)| {
+        all.saturating_add(if has & own.0 != 0 { own.1 } else { 0 })
+    };
+    rest = rest.get(sizes.iter().fold(times, size)..)?;
+    let (own, after) = rest.split_first().filter(|_| has & 1 != 0)?;
+    // The file's own, the head of a pack, which says how long it is, a counter, and the size of a buffer.
+    let mut skip = if own & 0x80 != 0 { 16usize } else { 0 };
+    if own & 0x40 != 0 {
+        skip = skip.saturating_add(usize::from(*after.get(skip)?)).saturating_add(1);
+    }
+    for bit in [0x20, 0x10] {
+        skip = skip.saturating_add(if own & bit != 0 { 2 } else { 0 });
+    }
+    // (Its first bit says that it is something else.)
+    after.get(skip.saturating_add(1)..)?.first().copied().filter(|to| own & 1 != 0 && *to < 0x80)
 }
 
 /// The last byte of a start code of packets.

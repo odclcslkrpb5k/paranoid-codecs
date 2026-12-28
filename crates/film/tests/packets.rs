@@ -430,6 +430,77 @@ fn sounds_of_a_dvd() {
     assert_eq!(defaults, [true, true, false, false, false]);
 }
 
+/// On discs of high definition two kinds of sound can be in one stream; and some kinds of sound have a number that is something else on others.
+#[test]
+fn sounds_of_a_disc_of_high_definition() {
+    let kinds = [(0x101, 0x83), (0x102, 0x82), (0x103, 0x86), (0x104, 0x84), (0x105, 0x81)];
+    let film = |has_mark: bool| {
+        let mut raw = Vec::new();
+        packet(0, true, &table(&[0, 0, 1, 0xC1, 0, 0, 0, 1, 0xE0, 0x20]), &mut raw);
+        let mark: &[u8] = if has_mark { b"\x05\x04HDMV" } else { &[] };
+        let mut list = vec![2, 0, 1, 0xC1, 0, 0, 0xE1, 0xE0, 0xF0, mark.len() as u8];
+        list.extend(mark);
+        for (id, kind) in kinds {
+            list.extend([kind, 0xE1, id as u8, 0xF0, 0]);
+        }
+        packet(0x20, true, &table(&list), &mut raw);
+        for turn in 0..6u64 {
+            for (id, _) in kinds {
+                // (What a head can have before the number, by turns: none of it, or all.)
+                let parts: &[u8] = if id == 0x101 { &[0x72, 0x76] } else { &[0x71] };
+                for part in parts {
+                    let mut more = stamp(FROM + turn * 3000).to_vec();
+                    let has = if turn % 2 == 0 {
+                        more.extend([0x0F, 0x81, *part]);
+                        0x81
+                    } else {
+                        more.extend([0; 13]);
+                        more.push(0xFF);
+                        more.extend([0; 16]);
+                        more.extend([3, 0x76, 0x76, 0x76]);
+                        more.extend([0; 4]);
+                        more.extend([0x81, *part]);
+                        0xBF
+                    };
+                    let bytes = [*part ^ turn as u8; 300];
+                    let mut own = vec![0, 0, 1, 0xFD];
+                    own.extend((3 + more.len() as u16 + 300).to_be_bytes());
+                    own.extend([0x80, has, more.len() as u8]);
+                    own.extend(more);
+                    own.extend(bytes);
+                    let first = packet(id, true, &own, &mut raw);
+                    let next = packet(id, false, &own[first..], &mut raw);
+                    packet(id, false, &own[first + next..], &mut raw);
+                }
+            }
+        }
+        raw
+    };
+    let data = film(true);
+    let (reader, _) = read(&data, 0);
+    let film_of_all = reader.film();
+    let codecs: Vec<_> = film_of_all.tracks().iter().map(|own| own.codec).collect();
+    assert_eq!(codecs, [*b"mlpa", *b"ac-3", *b"dtsc", *b"dtsc", *b"ec-3", *b"ac-3"]);
+    for (track, part) in [(0, 0x72), (1, 0x76), (2, 0x71), (5, 0x71)] {
+        assert_eq!(film_of_all.count(track), 6);
+        for turn in 0..6u8 {
+            assert_eq!(
+                sample(film_of_all, &data, track, turn.into()),
+                [part ^ turn; 300],
+                "{track} {turn}"
+            );
+            assert_eq!(
+                film_of_all.sample(track, turn.into()).unwrap().shown,
+                i64::from(turn) * 3000
+            );
+        }
+    }
+    let data = film(false);
+    let (reader, _) = read(&data, 0);
+    let codecs: Vec<_> = reader.film().tracks().iter().map(|own| own.codec).collect();
+    assert_eq!(codecs, [*b"ac-3"]);
+}
+
 /// While it is read, what is known can be asked, and what is not is told.
 #[test]
 fn it_can_be_asked_before_it_is_whole() {
@@ -859,6 +930,8 @@ fn films_that_ffmpeg_writes() {
     for (name, how) in [
         ("a.ts", "-c:v mpeg2video -bf 2 -c:a mp2 -f mpegts"),
         ("b.m2ts", "-c:v mpeg2video -bf 2 -c:a ac3 -f mpegts -mpegts_m2ts_mode 1"),
+        ("l.m2ts", "-c:v mpeg2video -bf 2 -c:a truehd -strict -2 -f mpegts -mpegts_m2ts_mode 1"),
+        ("m.m2ts", "-c:v mpeg2video -bf 2 -c:a dca -strict -2 -f mpegts -mpegts_m2ts_mode 1"),
         ("c.vob", "-c:v mpeg2video -bf 2 -flags +ildct+ilme -c:a ac3 -f vob"),
         ("d.mpg", "-c:v mpeg1video -bf 2 -c:a mp2 -f mpeg"),
         ("e.dat", "-c:v mpeg1video -bf 1 -c:a mp2 -f vcd -muxrate 1411200"),
@@ -908,6 +981,7 @@ fn films_that_ffmpeg_writes() {
             continue;
         }
         assert_eq!((film.count(0), film.tracks()[0].size), (75, (352, 288)), "{name}");
+        assert_eq!(film.tracks().len() > 1, !how.contains("-an"), "{name}");
         let mut shown: Vec<_> = (0..75).map(|at| film.sample(0, at).unwrap().shown).collect();
         // (Its sound begins at another time than its pictures, as they are cut into parts of another length.)
         if film.tracks().len() > 1 {

@@ -70,6 +70,24 @@ pub(crate) const RANGE: u32 = 0x55B9;
 pub(crate) const TRANSFER: u32 = 0x55BA;
 /// `Primaries`.
 pub(crate) const PRIMARIES: u32 = 0x55BB;
+/// `MaxCLL`: how light the lightest pixel is.
+pub(crate) const MOST: u32 = 0x55BC;
+/// `MaxFALL`: and the lightest picture's mean.
+pub(crate) const MEAN: u32 = 0x55BD;
+/// `MasteringMetadata`: the screen that the film was made on.
+pub(crate) const SCREEN: u32 = 0x55D0;
+/// `PrimaryRChromaticityX`: the colour of its red lamp; y has the next number, here and of the next three.
+pub(crate) const RED: u32 = 0x55D1;
+/// `PrimaryGChromaticityX`.
+pub(crate) const GREEN: u32 = 0x55D3;
+/// `PrimaryBChromaticityX`.
+pub(crate) const BLUE: u32 = 0x55D5;
+/// `WhitePointChromaticityX`.
+pub(crate) const WHITE: u32 = 0x55D7;
+/// `LuminanceMax`.
+pub(crate) const LIGHTEST: u32 = 0x55D9;
+/// `LuminanceMin`.
+pub(crate) const DARKEST: u32 = 0x55DA;
 /// `Projection`: how pictures lie in space.
 pub(crate) const PROJECTION: u32 = 0x7670;
 /// `ProjectionPoseRoll`: how far they are turned, in degrees against the clock.

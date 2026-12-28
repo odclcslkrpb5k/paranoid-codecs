@@ -3,6 +3,7 @@
 
 use crate::boxes::{HEADER, SHORT_HEADER, Span, boxes, eight, first, four, header, two};
 use crate::entry::put;
+use crate::facts::{self, Light};
 use crate::note::{About, Notes};
 use crate::note_mp4::{From, read as notes, times};
 use crate::tables::{Begin, Packet, Tables};
@@ -728,6 +729,13 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
         numbers(track, all)?;
     }
     track.colour = track.setup(*b"colr").and_then(colour);
+    let screen = track.setup(*b"mdcv").and_then(facts::screen);
+    let screen = screen.or_else(|| track.setup(*b"SmDm").and_then(facts::screen_of_web));
+    let mut light = Light { screen, ..Light::default() };
+    // (The second is VP9's, and has a version.)
+    let levels = track.setup(*b"clli").or_else(|| track.setup(*b"CoLL")?.get(4..));
+    light.levels(levels.unwrap_or_default());
+    track.light = light.told();
     if let Some(own) = track.setup(*b"esds").and_then(object).filter(|_| codec == *b"mp4a") {
         track.codec = match own {
             // (AAC of MPEG-4, and of MPEG-2 the three kinds.)

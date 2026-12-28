@@ -54,6 +54,10 @@ let film = reader.film();                      // tracks, samples, and which is 
   nothing here lists codecs. One name is looked into: `mp4a`, which MP4 has for AAC and MP3 and more, by the number in its `esds`. MP3 is
   `mpga`, as in MPEG streams, AC-3 `ac-3`, and so on; a number without a name is `????`. *Why:* a player that goes by the name would give
   MP3 to its decoder of AAC.
+- **How pictures are coded can be asked, and is not looked for:** `Track::coding` (profile, level, bits, how colours are stored), `Track::light` (the
+  screen that a film was made on, and how light it gets) and `Track::encoder` (what `x264` and `x265` write of themselves). They take the bytes of the
+  first sample. *Why:* films in packets and many others say it only there, a player has that sample in hand anyway, and one that shows nothing
+  of it does not pay for it. What the film's own boxes say goes first.
 - **A track that makes no sense is left out and counted** (`Film::skipped`), and the others can be played.
 - **A list of places to begin at that is out of order is not believed:** `Sample::begins` is `None`.
 - **Not in it:** more than one description of a track's samples (`Sample::form` says which one it goes by), several
@@ -64,6 +68,9 @@ let film = reader.film();                      // tracks, samples, and which is 
 
 ### MPEG streams
 
+- **On discs of high definition TrueHD and AC-3 of the same track lie in one stream,** and are two tracks here. *Why:* a player that has no
+  decoder of the first can play the second, as its makers meant. Which of them a piece is of is told in its head, after fields that `FFmpeg`
+  8.0.1 does not pass over; the test has heads with and without them, and `FFmpeg` agreed on those without (by hand, 2026-12-27).
 - **All of the file is read once,** as nothing in it says where its pictures are. The index is made at some 2 GB a second, so
   the disk decides how long it takes; the film can be asked and shown meanwhile. *Why not less:* the player is to come to any
   picture without jitter, and a guess from the size of the file is off by seconds.

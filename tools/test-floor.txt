@@ -15,7 +15,8 @@ paranoid-inflate 0
 paranoid-jpeg 0
 paranoid-lzw 0
 paranoid-brotli 0
-paranoid-film 10
+paranoid-film 13
+paranoid-film::facts 3
 paranoid-aac 14
 paranoid-ac3 5
 paranoid-mpa 8
@@ -138,7 +139,7 @@ paranoid-brotli::meter 1
 paranoid-film::ivf 7
 paranoid-film::mkv 10
 paranoid-film::mp4 23
-paranoid-film::packets 16
+paranoid-film::packets 17
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
 paranoid-h264::meter 1

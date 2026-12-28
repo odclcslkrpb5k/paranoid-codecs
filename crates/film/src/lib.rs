@@ -43,6 +43,7 @@ mod coded;
 mod coded;
 mod ebml;
 mod entry;
+mod facts;
 mod id;
 mod ivf;
 mod line;
@@ -60,6 +61,7 @@ mod tables;
 mod tape;
 mod way;
 
+pub use facts::{Chroma, Coding, Level, Light, Screen};
 pub use note::{About, Key, Note, Value};
 use std::fmt;
 use std::ops::Range;
@@ -186,6 +188,8 @@ pub struct Track {
     /// Whether the file cuts it into parts, of which only where the first one begins was kept to: times past it are not as
     /// the file means them.
     pub is_edited: bool,
+    /// What the film says of [`Track::light`].
+    light: Option<Light>,
     setup: Vec<u8>,
 }
 
@@ -211,6 +215,7 @@ impl Track {
             after: 0,
             long: None,
             is_edited: false,
+            light: None,
             setup: Vec::new(),
         }
     }

@@ -118,6 +118,9 @@
 #   and pcm's list of channels after a try_reserve_exact. Vorbis sorts numbers of codes, places of points and places of channels, all whole numbers
 #   or pairs of them, whose order is total, so that std finds nothing wrong with it. Found and eliminated: open ranges' and next_power_of_two's
 #   overflow checks, and split_at.
+#
+# Reviewed 2026-12-27, film's facts of its pictures: `Track::encoder` pushes letters, of a byte each, after a try_reserve for as many bytes as the note has;
+#   `mp4::describe` extends after a try_reserve_exact (as before; the compiler put it elsewhere).
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -295,6 +298,7 @@ paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::packets::Str
 paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::pictures::Own>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film features=h264: <paranoid_film::Film>::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: <paranoid_film::Track as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
+paranoid-film features=h264: <paranoid_film::Track>::encoder::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
 paranoid-film features=h264: <paranoid_film::coded::Units>::bytes::<<paranoid_film::packed::Seeker>::read_all<<paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes::{closure#1}>::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::line::Line>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::mkv::Mkv>::collect -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
@@ -329,6 +333,7 @@ paranoid-film features=h264: <paranoid_film::tables::Sizes>::new -> alloc::raw_v
 paranoid-film features=h264: <paranoid_film::way::Cue as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<paranoid_film::way::Cue as core::cmp::PartialOrd>::lt> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
 paranoid-film features=h264: paranoid_film::entry::put -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: paranoid_film::mkv::laced -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: paranoid_film::mp4::describe -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: paranoid_film::note::push -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-film features=hevc: <*mut [paranoid_film::packed::Line]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
 paranoid-film features=hevc: <*mut [paranoid_reel::Held<paranoid_hevc::frame::Frame>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
@@ -336,6 +341,7 @@ paranoid-film features=hevc: <[paranoid_film::way::Cue]>::sort_unstable -> llvm.
 paranoid-film features=hevc: <alloc::raw_vec::RawVec<paranoid_film::packets::Stream>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film features=hevc: <paranoid_film::Film>::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=hevc: <paranoid_film::Track as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
+paranoid-film features=hevc: <paranoid_film::Track>::encoder::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
 paranoid-film features=hevc: <paranoid_film::coded::Units>::bytes::<<paranoid_film::packed::Seeker>::read_all<<paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes::{closure#1}>::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: <paranoid_film::line::Line>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: <paranoid_film::mkv::Mkv>::collect -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
@@ -379,12 +385,14 @@ paranoid-film features=hevc: <paranoid_film::tables::Sizes>::new -> alloc::raw_v
 paranoid-film features=hevc: <paranoid_film::way::Cue as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<paranoid_film::way::Cue as core::cmp::PartialOrd>::lt> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
 paranoid-film features=hevc: paranoid_film::entry::put -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=hevc: paranoid_film::mkv::laced -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: paranoid_film::mp4::describe -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=hevc: paranoid_film::note::push -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-film: <[paranoid_film::way::Cue]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::packets::Stream>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film: <alloc::raw_vec::RawVec<paranoid_film::pictures::Own>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film: <paranoid_film::Film>::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: <paranoid_film::Track as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
+paranoid-film: <paranoid_film::Track>::encoder::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
 paranoid-film: <paranoid_film::line::Line>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <paranoid_film::mkv::Mkv>::collect -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: <paranoid_film::mkv::Mkv>::cue -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -418,6 +426,7 @@ paranoid-film: <paranoid_film::tables::Sizes>::new -> alloc::raw_vec::handle_err
 paranoid-film: <paranoid_film::way::Cue as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<paranoid_film::way::Cue as core::cmp::PartialOrd>::lt> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
 paranoid-film: paranoid_film::entry::put -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: paranoid_film::mkv::laced -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: paranoid_film::mp4::describe -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: paranoid_film::note::push -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-font: <alloc::raw_vec::RawVec<([u8; 4], paranoid_font::truetype::Span)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-font: <alloc::raw_vec::RawVec<(paranoid_font::truetype::CmapKind, paranoid_font::truetype::Span)>>::grow_one -> alloc::raw_vec::handle_error
