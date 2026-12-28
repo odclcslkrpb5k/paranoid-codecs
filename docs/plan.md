@@ -1,6 +1,6 @@
 # paranoid-codecs: plan
 
-Image codecs for the family of viewers (Mainsheet, Cartouche), written to the Paranoid standard
+Codecs of pictures, video and sound for the family of viewers (Mainsheet, Cartouche, Capstan), written to the Paranoid standard
 (paranoid-typescript and its Rust appendix). Agreed between the Mainsheet and Cartouche sessions
 and approved by the owner on 2026-12-20.
 
