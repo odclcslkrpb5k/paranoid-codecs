@@ -288,6 +288,78 @@ fn frames_are_found_one_after_the_other() {
     }
 }
 
+/// A file of AMR with frames of every kind, whose bytes have no meaning: what begins it, and each frame.
+fn spoken(is_wide: bool) -> (&'static [u8], Vec<Vec<u8>>) {
+    let narrow = [12usize, 13, 15, 17, 19, 20, 26, 31, 5];
+    let wide = [17usize, 23, 32, 36, 40, 46, 50, 58, 60, 5];
+    let sizes = if is_wide { &wide[..] } else { &narrow };
+    let mut own = 7u32;
+    let mut byte = || {
+        own = own.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (own >> 24) as u8
+    };
+    let frames = (0..90).map(|number| {
+        // (Every eleventh is nothing.)
+        let kind = if number % 11 == 10 { 15 } else { number % sizes.len() };
+        let size = sizes.get(kind).copied().unwrap_or(0);
+        let mut frame = vec![(kind as u8) << 3 | 4];
+        frame.extend((0..size).map(|_| byte()));
+        frame
+    });
+    (if is_wide { b"#!AMR-WB\n" } else { b"#!AMR\n" }, frames.collect())
+}
+
+#[test]
+fn speech_of_phones() {
+    for (is_wide, codec, rate, each) in [(false, b"samr", 8000, 160), (true, b"sawb", 16_000, 320)]
+    {
+        let (mark, frames) = spoken(is_wide);
+        let data = [mark, &frames.concat()].concat();
+        let (reader, result) = read(&data, 0);
+        assert_eq!(result, Ok(()));
+        let film = reader.film();
+        let track = &film.tracks()[0];
+        assert_eq!((&track.codec, track.second), (codec, (rate, 1)));
+        assert_eq!(film.container(), Some(Container::Frames));
+        assert_eq!(track.sound.map(|own| (own.channels, own.rate)), Some((1, rate)));
+        let sizes = |own: &[Vec<u8>]| own.iter().map(|own| own.len() as u32).collect::<Vec<_>>();
+        let ours = |film: &Film| places(film).iter().map(|own| own.1).collect::<Vec<_>>();
+        assert_eq!(ours(film), sizes(&frames));
+        assert_eq!(places(film)[0].0, mark.len() as u64);
+        let times = all(film, &data).1;
+        assert_eq!((times[0].0, times[1].0, times.last().unwrap().1), (0, each, Some(each * 90)));
+        // Something else on the way: all that comes after it is found again, but for the first ones maybe.
+        let half = [mark, &frames[..45].concat(), &[0xFF; 1000], &frames[45..].concat()].concat();
+        let (reader, result) = read(&half, 0);
+        assert_eq!(result, Ok(()));
+        let own = ours(reader.film());
+        assert_eq!((&own[..45], &own[own.len() - 40..]), (&ours(film)[..45], &ours(film)[50..]));
+        // What is cut off.
+        let (reader, result) = read(&data[..data.len() - 2], 0);
+        assert_eq!((result, reader.film().count(0)), (Err(Error::Truncated), 89));
+        // In 3GP and MP4, as `FFmpeg` puts it there.
+        let from = path("y.amr");
+        std::fs::write(&from, &data).unwrap();
+        for form in ["3gp", "mov"] {
+            let to = path(form);
+            ffmpeg(&format!("-i {from} -c copy -f {form} {to}"));
+            let mut data = std::fs::read(&to).unwrap();
+            std::fs::remove_file(&to).unwrap();
+            // (Phones say that there are two channels.)
+            let entry = data.windows(4).rposition(|own| own == codec).unwrap();
+            data[entry + 20..entry + 22].copy_from_slice(&[0, 2]);
+            let (reader, result) = read(&data, 0);
+            assert_eq!(result, Ok(()));
+            let film = reader.film();
+            let track = &film.tracks()[0];
+            assert_eq!((&track.codec, track.second), (codec, (rate, 1)), "{form}");
+            assert_eq!(track.sound.map(|own| (own.channels, own.rate)), Some((1, rate)), "{form}");
+            assert_eq!(all(film, &data).0, frames.concat(), "{form}");
+        }
+        std::fs::remove_file(&from).unwrap();
+    }
+}
+
 /// The same in WAV, which only says what it is.
 #[test]
 fn frames_are_found_in_wav() {

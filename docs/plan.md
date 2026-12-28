@@ -339,6 +339,12 @@ The sound of the files of 4.1y paranoid-vc1, versions 1 and 2, which most of the
 and three oddities were decided by real files. The same as `FFmpeg` 8.0.1 on what its encoder writes, on streams by lot and on public files. Professional came the same day: up to
 eight channels, its seven books measured too, the same as `FFmpeg` on 33 public files and on streams by lot. Then Lossless, bit for bit as `FFmpeg` and, of one song, as the recording it was made from; and `Frame::early`, which says how long before a packet's time its sound is to be heard. And Voice, which is another format: its tables measured as well, the same as `FFmpeg` on streams by lot, and as the sound that `FFmpeg`'s tests are held to on three real files, which `FFmpeg` 8 itself no longer is. Decisions: the README of the crate.
 
+### 4.1y paranoid-amr (C16, 2026-12-28)
+
+The sound of films made with phones before AAC, and of recorded speech: AMR, narrow (4.75 to 12.2 kbit/s) and wide (6.6 to 23.85). Bit for bit as the
+reference programs of 3GPP TS 26.073 and 26.173 on all their test streams and on streams by lot, with frames that are missing or damaged. paranoid-film
+reads it in MP4 and 3GP, and `.amr`. Not there: AMR-WB+, and files of several channels. Decisions: the README of the crate.
+
 ### 4.1y paranoid-heic (C14, 2026-12-25)
 
 HEIC for Cartouche: paranoid-heif with paranoid-hevc for its frames. Held to libheif 1.21.2 (in the image, `libheif-examples`) on files its
@@ -640,4 +646,5 @@ photo: 50 → 47 (50).
 | C13 | Smaller formats: the preview in camera raw files (done 2026-12-24: §4.1n), PSD's merged picture (done: §4.1o), XCF (done: §4.1p), Radiance HDR (done: §4.1q), OpenEXR (done: §4.1r), DDS (done: §4.1s) | done |
 | C14 | AVIF (done 2026-12-24: §4.1u), then JPEG XL (done 2026-12-24: §4.1v), then HEIC, each a crate of its own that an app can leave out | after C13. HEVC, inside HEIC, is patented: a crate apart, and last |
 | C15 | Films for a player (owner, 2026-12-26): AV1, MP4, MPEG-1 and 2, H.264, HEVC (done 2026-12-27), then MKV, WebM (done) and Ogg with VP9 and VP8 (done), AVI with MPEG-4 part 2, ASF with VC-1, and what else files call for. Their sound so far: AAC, layers I to III, AC-3, E-AC-3, Opus, PCM, FLAC, ALAC and Vorbis (done) | under way |
-| C16 | Sound that is not in those yet, and files of sound alone (owner, 2026-12-27), in this order. With MKV: PCM of every kind (discs' and A-law and µ-law too), FLAC, ALAC, Vorbis, DTS and TrueHD (MLP). Then files of sound: WAV (RF64, W64), AIFF, CAF, AU, FLAC, Ogg, and MP3, AAC, AC-3 and DTS by themselves (done). With AVI: ADPCM (Microsoft's, IMA's). With ASF: WMA (1, 2, Pro, Lossless, Voice). Then the rarer ones: AMR (phones), Speex, WavPack, Monkey's Audio, Musepack, TTA, DSD, xHE-AAC, GSM, and RealAudio's | under way; each a crate of its own that an app can leave out |
+| C16 | Sound that is not in those yet, and files of sound alone (owner, 2026-12-27), in this order. With MKV: PCM of every kind (discs' and A-law and µ-law too), FLAC, ALAC, Vorbis, DTS and TrueHD (MLP). Then files of sound: WAV (RF64, W64), AIFF, CAF, AU, FLAC, Ogg, and MP3, AAC, AC-3 and DTS by themselves (done). With AVI: ADPCM (Microsoft's, IMA's). With ASF: WMA (1, 2, Pro, Lossless, Voice). Then the rarer ones: AMR (phones; done), Speex, WavPack, Monkey's Audio, Musepack, TTA, DSD, xHE-AAC, GSM, and RealAudio's | under way; each a crate of its own that an app can leave out |
+| C17 | For Mainsheet's EPUB (asked 2026-12-28): what `Levels` and `order` of paranoid-unicode cost at worst; paranoid-svg for a drawing inside a chapter, with pictures from the caller, and entities off if asked. Offered to Mainsheet to write: where lines break (UAX 14) and names compared without case, for paranoid-unicode; WOFF and WOFF2, for paranoid-font | after C16, but for what Mainsheet needs sooner |

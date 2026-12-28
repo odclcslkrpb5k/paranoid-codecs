@@ -24,6 +24,7 @@ paranoid-dts
 paranoid-adpcm
 paranoid-wma
 paranoid-gsm
+paranoid-amr
 paranoid-dct
 paranoid-mpeg4
 paranoid-vc1

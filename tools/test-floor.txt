@@ -146,7 +146,7 @@ paranoid-film::mkv 12
 paranoid-film::mp4 23
 paranoid-film::packets 17
 paranoid-film::ogg 5
-paranoid-film::plain 13
+paranoid-film::plain 14
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
 paranoid-h264::meter 1
@@ -188,6 +188,8 @@ paranoid-film::avi 6
 paranoid-film::asf 6
 paranoid-gsm 0
 paranoid-gsm::sound 3
+paranoid-amr 0
+paranoid-amr::sound 5
 paranoid-mpeg4 0
 paranoid-mpeg4::conformance 15
 paranoid-mpeg4::meter 1

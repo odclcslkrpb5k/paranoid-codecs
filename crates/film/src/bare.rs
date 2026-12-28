@@ -1,4 +1,4 @@
-//! Sound without a file around it, but for tags: frames of MP3, AAC, AC-3 and DTS one after the other, and FLAC, which has some
+//! Sound without a file around it, but for tags: frames of MP3, AAC, AC-3, DTS and AMR one after the other, and FLAC, which has some
 //! blocks before them.
 //!
 //! Times are those of all samples before, so all is gone through once; the frames of FLAC have numbers besides, by which a place is found.

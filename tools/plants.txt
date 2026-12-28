@@ -460,6 +460,12 @@ mpeg4_direct_from_the_first|tests|FAIL .* (with_pictures_between|drawn_by_lot)
 adpcm_last_forgotten|tests|FAIL .* quicktimes_sounds_as_it_did
 adpcm_steps_end_early|tests|FAIL .* (the_imas_sounds_as_it_did|quicktimes_sounds_as_it_did)
 gsm_goes_round|tests|FAIL .* (frames_of_their_own|as_microsoft_packs_them)
+amr_goes_round|tests|FAIL .* streams_by_lot
+amr_farthest_goes_nearer|tests|FAIL .* streams_by_lot
+amr_short_throat_moves_all|tests|FAIL .* streams_by_lot
+amr_never_at_the_beginning|tests|FAIL .* as_at_the_beginning
+amr_cut_frame_takes_no_time|tests|FAIL .* what_is_not_whole
+film_amr_channels_believed|tests|FAIL .* speech_of_phones
 film_avi_empty_takes_no_time|tests|FAIL .* samples_are_where_the_index_says
 film_avi_walk_begins_late|tests|FAIL .* samples_are_where_the_index_says
 film_dts_on_discs_alone|tests|FAIL .* (films_that_ffmpeg_writes|sounds_of_a_disc_of_high_definition)

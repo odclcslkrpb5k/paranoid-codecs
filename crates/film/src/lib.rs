@@ -138,7 +138,8 @@ pub enum Container {
     Au,
     /// FLAC as it is.
     Flac,
-    /// The frames of a codec for sound, one after the other, with no more than tags around them: `.mp3`, `.aac`, `.ac3`, `.eac3`, `.dts`.
+    /// The frames of a codec for sound, one after the other, with no more than tags around them: `.mp3`, `.aac`, `.ac3`, `.eac3`, `.dts`,
+    /// `.amr`.
     Frames,
 }
 
@@ -736,7 +737,7 @@ impl Reader {
                 Source::Asf(asf::Asf::new(self.limits.index))
             } else if let Some(own) = plain::Plain::new(bytes, self.limits.index) {
                 Source::Plain(own)
-            } else if bytes.starts_with(b"fLaC") || bytes.starts_with(b"ID3") {
+            } else if [&b"fLaC"[..], b"ID3", b"#!AMR"].iter().any(|own| bytes.starts_with(own)) {
                 Source::Bare(bare::Bare::new(0, None, self.limits.index))
             } else if bytes.starts_with(b"DKIF") {
                 Source::Ivf(ivf::Frames::default())

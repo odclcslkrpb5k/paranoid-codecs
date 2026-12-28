@@ -1,5 +1,6 @@
 //! What frames of sound begin with that say themselves how long they are, for files that have nothing else in them: MPEG's of all three
-//! layers, AAC with a head of its own (ADTS), AC-3 and what came after it, and DTS.
+//! layers, AAC with a head of its own (ADTS), AC-3 and what came after it, and DTS. And AMR, whose frames say so little that only the file's first bytes
+//! tell what they are.
 
 use crate::boxes::four;
 
@@ -47,6 +48,15 @@ const DTS_CHANNELS: [u32; 16] = [1, 2, 2, 2, 2, 3, 3, 4, 4, 5, 6, 6, 6, 7, 8, 8]
 /// What the length of a frame of DTS without a core is counted in (table 7-3).
 const DTS_CLOCKS: [u32; 3] = [32_000, 44_100, 48_000];
 
+/// Bytes of a frame of AMR after the first, by its kind (RFC 4867, 5.3; TS 26.101 and 26.201): speech, noise, and nothing. 0xFF for those that nobody has.
+const AMR: [u8; 16] = [12, 13, 15, 17, 19, 20, 26, 31, 5, 6, 5, 5, NONE, NONE, NONE, 0];
+/// The same of the wide one.
+const AMR_WIDE: [u8; 16] = [17, 23, 32, 36, 40, 46, 50, 58, 60, 5, NONE, NONE, NONE, NONE, 0, 0];
+/// No frame is of this kind.
+const NONE: u8 = 0xFF;
+/// What a file of AMR begins with, and of the wide one (RFC 4867, 5.1).
+const AMR_MARKS: [(Form, &[u8]); 2] = [(Form::Amr, b"#!AMR\n"), (Form::AmrWide, b"#!AMR-WB\n")];
+
 /// Whose frames they are.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
@@ -56,6 +66,8 @@ pub(crate) enum Form {
     Dts,
     /// Without a core.
     DtsMore,
+    Amr,
+    AmrWide,
 }
 
 /// What a frame says.
@@ -261,7 +273,24 @@ fn dts_more(own: &[u8], is_alone: bool) -> Option<Head> {
     (size > first).then_some(own)
 }
 
+/// (The first byte has the kind, one bit for whether it is whole, and three that are 0.)
+fn amr(own: &[u8], is_wide: bool) -> Option<Head> {
+    let first = *own.first()?;
+    let kind = usize::from(first.wrapping_shr(3) & 15);
+    let long = if is_wide { &AMR_WIDE } else { &AMR }.get(kind).filter(|own| **own != NONE)?;
+    (first & 0x83 == 0).then_some(Head {
+        codec: if is_wide { *b"sawb" } else { *b"samr" },
+        size: u32::from(*long).wrapping_add(1),
+        moments: if is_wide { 320 } else { 160 },
+        rate: if is_wide { 16_000 } else { 8_000 },
+        channels: 1,
+        is_more: false,
+        kind: 0,
+    })
+}
+
 impl Form {
+    /// Those that can be told by their frames.
     const ALL: [Self; 5] = [Self::Mpeg, Self::Adts, Self::Ac3, Self::Dts, Self::DtsMore];
 
     /// What the frame says that these begin with; `None` if they begin with none.
@@ -273,6 +302,7 @@ impl Form {
             Self::Ac3 => ac3(own),
             Self::Dts => dts(own).or_else(|| dts_more(own, false)),
             Self::DtsMore => dts_more(own, true),
+            Self::Amr | Self::AmrWide => amr(own, self == Self::AmrWide),
         }
     }
 
@@ -296,6 +326,9 @@ impl Form {
 
     /// What frames these are, and where the first begins.
     pub(crate) fn find(own: &[u8], is_all: bool) -> Option<(Self, usize)> {
+        if let Some((form, mark)) = AMR_MARKS.iter().find(|mark| own.starts_with(mark.1)) {
+            return Some((*form, mark.len()));
+        }
         let here = Self::ALL.into_iter().find(|form| form.is_here(own, SEEN, is_all));
         if let Some(form) = here {
             return Some((form, 0));
@@ -312,14 +345,17 @@ impl Form {
     /// The first place, of so many, where frames begin and `is_one` says so.
     fn next(self, own: &[u8], most: usize, is_one: impl Fn(&[u8]) -> bool) -> Option<usize> {
         let first = match self {
-            Self::Mpeg | Self::Adts => 0xFF,
-            Self::Ac3 => 0x0B,
-            Self::Dts => 0x7F,
-            Self::DtsMore => 0x64,
+            Self::Mpeg | Self::Adts => Some(0xFF),
+            Self::Ac3 => Some(0x0B),
+            Self::Dts => Some(0x7F),
+            Self::DtsMore => Some(0x64),
+            Self::Amr | Self::AmrWide => None,
         };
         let mut all = own.iter().take(most).zip(0..usize::MAX);
-        all.find(|(byte, at)| **byte == first && own.get(*at..).is_some_and(&is_one))
-            .map(|own| own.1)
+        all.find(|(byte, at)| {
+            first.is_none_or(|first| **byte == first) && own.get(*at..).is_some_and(&is_one)
+        })
+        .map(|own| own.1)
     }
 
     /// The next place, of so many, where a frame begins like this one, and another after it; or where others begin, as in what was joined

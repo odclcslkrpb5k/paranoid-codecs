@@ -157,6 +157,9 @@
 # The same day, Pro: pushes of a size of block and of a channel, each after a try_reserve_exact for the most there can be in the same function.
 # The same day, Lossless: pushes, resizes and a copy of a frame of sound, each after a try_reserve for all of it in the same function.
 # The same day, Voice: `Voice::three` extends by a frame of sound, after a try_reserve for as many samples in the same function.
+#
+# Reviewed 2026-12-28, amr: Voice::frame extends by the sound of one frame (160 or 320 samples); Decoder::frame, its only caller, tries to
+#   reserve room for as many right before.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -200,6 +203,7 @@ paranoid-ac3: paranoid_ac3::grow::<f32> -> alloc::raw_vec::handle_error (through
 paranoid-ac3: paranoid_ac3::numbers::hybrid -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
 paranoid-ac3: paranoid_ac3::sound::groups -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::sum)
 paranoid-adpcm: <paranoid_adpcm::Decoder>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-amr: <paranoid_amr::Voice>::frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::lines::Strip>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <alloc::raw_vec::RawVec<paranoid_av1::mend::Part>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-av1 features=threads: <paranoid_av1::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

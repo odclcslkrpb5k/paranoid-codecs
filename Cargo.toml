@@ -34,6 +34,7 @@ default-members = [
     "crates/dv",
     "crates/adpcm",
     "crates/gsm",
+    "crates/amr",
     "crates/pixels",
     "crates/png",
     "crates/reel",
@@ -101,6 +102,7 @@ paranoid-prores = { path = "crates/prores" }
 paranoid-dv = { path = "crates/dv" }
 paranoid-adpcm = { path = "crates/adpcm" }
 paranoid-gsm = { path = "crates/gsm" }
+paranoid-amr = { path = "crates/amr" }
 paranoid-h264 = { path = "crates/h264" }
 paranoid-reel = { path = "crates/reel" }
 paranoid-png = { path = "crates/png" }

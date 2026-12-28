@@ -36,6 +36,7 @@ paranoid-alac = { path = "../crates/alac" }
 paranoid-adpcm = { path = "../crates/adpcm" }
 paranoid-wma = { path = "../crates/wma" }
 paranoid-gsm = { path = "../crates/gsm" }
+paranoid-amr = { path = "../crates/amr" }
 paranoid-mpeg4 = { path = "../crates/mpeg4" }
 paranoid-vc1 = { path = "../crates/vc1" }
 paranoid-dv = { path = "../crates/dv" }
@@ -259,6 +260,13 @@ bench = false
 [[bin]]
 name = "gsm"
 path = "fuzz_targets/gsm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "amr"
+path = "fuzz_targets/amr.rs"
 test = false
 doc = false
 bench = false

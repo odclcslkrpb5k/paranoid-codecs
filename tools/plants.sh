@@ -1656,6 +1656,30 @@ plant_gsm_goes_round() {
   # What is too loud goes round to the other sign.
   sed -i 's/self\.last\.saturating_add(self\.last)/self.last.wrapping_add(self.last)/' crates/gsm/src/lib.rs
 }
+plant_amr_goes_round() {
+  # What is too loud goes round to the other sign.
+  sed -i 's/high(own\.saturating_add(1 << 15))/high(own.wrapping_add(1 << 15))/' crates/amr/src/ops.rs
+}
+plant_amr_farthest_goes_nearer() {
+  # Where a frame is missing after sound from the farthest place there is, that is taken from one place nearer.
+  sed -i 's/if self\.back < FARTHEST {/if self.back > FARTHEST {\n                self.back = FARTHEST;\n            } else if self.back < FARTHEST {/' crates/amr/src/narrow.rs
+}
+plant_amr_short_throat_moves_all() {
+  # The filter of sixteen places forgets what only that of twenty needs.
+  sed -i 's/skip(HIGH\.saturating_sub(order))/skip(order.saturating_sub(order))/' crates/amr/src/wide_above.rs
+}
+plant_amr_never_at_the_beginning() {
+  # A frame that says that all is as at the beginning does not set it so.
+  sed -i 's/^        if is_home {/        if is_home \&\& self.was_home {/' crates/amr/src/narrow.rs
+}
+plant_amr_cut_frame_takes_no_time() {
+  # What is lost at the end of a packet is left out.
+  sed -i 's/None => (lost, &\[\]\[\.\.\]),/None if rest.is_empty() => (lost, \&[][..]),\n                None => break,/' crates/amr/src/lib.rs
+}
+plant_film_amr_channels_believed() {
+  # Phones say that their one channel is two.
+  sed -i 's/Sound { channels: 1, rate: \*rate, bits }/Sound { channels, rate: *rate, bits }/' crates/film/src/mp4.rs
+}
 plant_film_avi_empty_takes_no_time() {
   # An empty chunk is passed over, and with it its time.
   sed -i 's/if unit > 0 { size\.into() } else { 1 }/if unit > 0 { size.into() } else { u64::from(size > 0) }/' crates/film/src/avi.rs

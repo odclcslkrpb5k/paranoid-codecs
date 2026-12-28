@@ -3,7 +3,7 @@
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
 program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; ASF (`.wmv`, `.wma`); DV; Ogg; and IVF. Of files of
-sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3 and DTS as they are.
+sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are.
 
 ```rust
 let mut reader = Reader::new(length_of_the_file, Limits::default());
@@ -210,6 +210,8 @@ let film = reader.film();                      // tracks, samples, and which is 
   from the bytes a second has:* the time would be wrong, and nothing in the file could put it right. FLAC's frames are numbered, so there
   `Reader::near` finds a time by halves, beginning with the file's table if it has one.
 - **What a file without any name is, three frames say that follow each other,** or five where something else comes first, as in what was cut out of a broadcast.
+- **AMR is told by what its file begins with,** as its frames say nothing but how long they are. In MP4 it has one channel and its own rate, whatever the file says:
+  *why:* the standard says that both have no meaning there, and phones write two channels.
 - **Where something else lies between frames, the next is one that another follows.** *Why:* the few bits that a frame begins with come up in anything.
   FLAC does not say how long its frames are: the next begins where a head has the number that has to come, or another that the one after it proves.
 - **AC-3 with more channels, and DTS with what came later, are several frames of one time,** and one sample.

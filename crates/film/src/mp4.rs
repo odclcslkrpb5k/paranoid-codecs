@@ -665,6 +665,9 @@ const PACKED: [([u8; 4], u32, u32); 7] = [
     (*b"Qclp", 160, 35),
 ];
 
+/// AMR, narrow and wide, and its samples a second. Files say two channels, or none, or another rate: 3GPP leaves both without a meaning (TS 26.244, 6.5).
+const PHONES: [([u8; 4], u32); 2] = [(*b"samr", 8_000), (*b"sawb", 16_000)];
+
 /// Bytes of the description of a track of 3GPP's text before the first box in it: 8 that all have, flags, how it is set, the colour behind it, its box,
 /// and the first style.
 const TIMED: usize = 8 + 4 + 2 + 4 + 8 + 12;
@@ -690,6 +693,9 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
             let channels = u32::from(two(all, 16).unwrap_or(0));
             let bits = u32::from(two(all, 18).unwrap_or(0));
             track.sound = Some(Sound { channels, rate, bits });
+            if let Some((_, rate)) = PHONES.iter().find(|own| own.0 == codec) {
+                track.sound = Some(Sound { channels: 1, rate: *rate, bits });
+            }
             let both = |moments, bytes| {
                 Some(Packet { moments: four(all, moments)?, bytes: four(all, bytes)? })
             };

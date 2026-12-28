@@ -40,6 +40,9 @@ tools/check-structure rule 9 checks that each file with a "Copied from" header i
 | crates/dv/src/tables.rs | SMPTE 314M-2005, tables 17 to 25; the weights by its formulas | The format's own numbers | Taken from its text by a program; the four codes that are misprinted there are told in crates/dv/README.md |
 | crates/dv/src (the rest) | Written after SMPTE 314M-2005; what camcorders for the home do otherwise (IEC 61834) as `FFmpeg` 8.0.1 reads it | Our own code | No text is copied |
 | crates/gsm/src | Written after ETSI EN 300 961 (GSM 06.10), whose steps and tables it has | Our own code; the tables are the format's own numbers | No text is copied |
+| crates/amr/src/narrow_numbers.rs, crates/amr/src/wide_numbers.rs, and the three curves in crates/amr/src/ops.rs | 3GPP TS 26.073 and 26.173, release 18: the tables of their C | The format's own numbers | Taken by a program |
+| crates/amr/src (the rest) | Written after 3GPP TS 26.090 to 26.093, 26.101, 26.190 to 26.193 and 26.201, and after what the steps are in the C of 26.073 and 26.173 | Our own code | No text is copied. The programs and their streams are not passed on |
+| crates/amr/tests/homes | 3GPP TS 26.073 and 26.173: the frames that say that all is as at the beginning | The format's own numbers | Put into the order of files by a program |
 | crates/wma/src/old_codes.rs; `GAIN`, `SHAPES` and `BANDS` in crates/wma/src/old_numbers.rs | Measured: read out of the sound that `FFmpeg` 8.0.1 makes of streams made for it. Nobody published them | The format's own numbers | Made, not copied |
 | crates/wma/src/pro_codes.rs | Measured, as those | The format's own numbers | Made, not copied |
 | crates/wma/src/voice_numbers.rs | Measured, as those | The format's own numbers | Made, not copied |

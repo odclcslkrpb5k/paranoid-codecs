@@ -180,6 +180,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-amr"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-av1"
 version = "0.1.0"
 dependencies = [
