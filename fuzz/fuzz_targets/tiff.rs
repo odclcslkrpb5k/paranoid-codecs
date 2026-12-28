@@ -13,5 +13,7 @@ fuzz_target!(|data: &[u8]| {
     let info = info.expect("what decodes can be probed");
     let size = image.raster.size();
     assert_eq!((size.width(), size.height()), (info.width, info.height));
-    assert_eq!((image.colour, image.raster.channels().alpha()), (info.colour, info.alpha));
+    let is_clear = image.raster.channels().alpha() || image.alpha.is_some();
+    assert_eq!((image.colour, is_clear), (info.colour, info.alpha));
+    assert!(image.alpha.is_none_or(|own| own.len() as u64 == size.pixels()));
 });

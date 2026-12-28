@@ -32,10 +32,12 @@ other or different depths, inks other than CMYK.
 - **Plain samples, 8 bits each.** Grey counts black as 0 whatever the file does, palettes and YCbCr
   become RGB, associated alpha is divided out. CMYK stays CMYK. *Why:* the first are how the file is
   encoded; turning ink into light is colour management, which is the caller's.
+- **The alpha of CMYK is beside the raster** (`Image::alpha`), not in it. *Why:* a raster has four samples a pixel at the most, and who shows CMYK without alpha need
+  not change anything. Only a page that says so has it: a fifth sample of which nothing is said is more often a spot colour.
 - **16 bits are rounded to 8**, not cut. *Why:* it is nearer, it is what Cartouche had, and what libtiff
   does for colour (for grey it cuts: one step apart at most).
 - **libtiff's pixels.** `tests/conformance.rs` has libtiff 4.7.0 (`tools/reference/tiff.c`) write pages
-  in 21 kinds of pixel, every compression, byte order, cut and option, and decodes them to the samples it
+  in 25 kinds of pixel, every compression, byte order, cut and option, and decodes them to the samples it
   was given; where libtiff can show the page, both show the same. JPEG pages are equal exactly. Two
   mistakes of libtiff's own are named there and in `tests/decode.rs`, and left out.
 - **Rows are copied, not samples placed,** where the samples lie as the image's do, which is nearly

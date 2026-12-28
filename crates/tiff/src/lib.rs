@@ -89,7 +89,7 @@ impl Default for Limits {
 pub enum Colour {
     Grey,
     Rgb,
-    /// Ink: 255 is full cover. Never with alpha.
+    /// Ink: 255 is full cover. Alpha is not among its samples, but in [`Image::alpha`].
     Cmyk,
 }
 
@@ -112,7 +112,7 @@ pub struct Info {
     /// Bits a sample as stored.
     pub bits: u8,
     pub colour: Colour,
-    /// The decoded raster has an alpha channel.
+    /// The decoded raster has an alpha channel; of CMYK, that [`Image::alpha`] is there.
     pub alpha: bool,
     /// The orientation tag, 1 to 8, as EXIF has it; 1 without one.
     pub orientation: u8,
@@ -131,6 +131,8 @@ pub struct Image {
     /// the file counts white as 0).
     pub raster: Raster,
     pub colour: Colour,
+    /// How opaque each pixel is, of CMYK whose page says so (`ExtraSamples` 1 or 2); `None` for all others, whose alpha is in the raster.
+    pub alpha: Option<Vec<u8>>,
     /// False when a strip or tile was missing, ended early or was damaged.
     pub complete: bool,
 }
@@ -183,8 +185,23 @@ const COPY_WORK: u64 = 1;
 /// itself; [`Error::Unsupported`] for what this decoder does not handle; [`Error::TooLarge`] past
 /// `limits`; [`Error::WorkLimit`]; [`Error::OutOfMemory`].
 pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
+    probe_metered(data, limits, &mut 0)
+}
+
+/// [`probe`], adding the work it did to `work` (units of about a nanosecond, see
+/// [`Limits::max_work`]) whether it succeeds or fails.
+///
+/// # Errors
+/// As [`probe`].
+pub fn probe_metered(data: &[u8], limits: Limits, work: &mut u64) -> Result<Info, Error> {
     let mut meter = Meter { spent: 0, max: limits.max_work };
-    let (fields, order) = ifd::page(data, &mut meter)?;
+    let result = info(data, limits, &mut meter);
+    *work = work.saturating_add(meter.spent);
+    result
+}
+
+fn info(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Info, Error> {
+    let (fields, order) = ifd::page(data, meter)?;
     let layout = Layout::new(&fields, order, limits)?;
     let mut metadata = |field: Option<ifd::Field<'_>>| -> Result<Option<Vec<u8>>, Error> {
         let Some(field) = field else { return Ok(None) };

@@ -22,7 +22,7 @@ use paranoid_tiff::{Colour, Image, Limits, decode, probe};
 /// A kind of pixel: bits, samples, photometric, what `ExtraSamples` says.
 type Kind = (usize, usize, u16, Option<u16>);
 
-const KINDS: [Kind; 21] = [
+const KINDS: [Kind; 25] = [
     (1, 1, 0, None),
     (1, 1, 1, None),
     (2, 1, 1, None),
@@ -39,6 +39,10 @@ const KINDS: [Kind; 21] = [
     (16, 4, 2, Some(2)),
     (8, 4, 5, None),
     (16, 4, 5, None),
+    (8, 5, 5, Some(1)),
+    (8, 5, 5, Some(2)),
+    (16, 5, 5, Some(2)),
+    (8, 5, 5, Some(0)),
     (1, 1, 3, None),
     (2, 1, 3, None),
     (4, 1, 3, None),
@@ -71,14 +75,22 @@ fn expected(values: &[u16], (bits, count, photometric, extra): Kind) -> Vec<u8> 
             pixel[0] = !pixel[0];
         }
         if extra == Some(1) {
-            let a = u32::from(pixel[3]);
-            for c in &mut pixel[..3] {
+            let a = u32::from(pixel[colours]);
+            for c in &mut pixel[..colours] {
                 *c = (u32::from(*c) * 255 + a / 2).checked_div(a).unwrap_or(0).min(255) as u8;
             }
         }
         out.extend(pixel);
     }
     out
+}
+
+/// All samples of the image: of CMYK, with the alpha that is kept beside it put back after each pixel.
+fn all_of(image: &Image) -> Vec<u8> {
+    let inks = image.raster.samples();
+    let Some(alpha) = &image.alpha else { return inks.to_vec() };
+    assert_eq!((image.colour, inks.len()), (Colour::Cmyk, alpha.len() * 4));
+    inks.chunks(4).zip(alpha).flat_map(|(inks, own)| [inks, &[*own]].concat()).collect()
 }
 
 /// Our image as libtiff's RGBA would be, when it is opaque and not CMYK.
@@ -103,8 +115,11 @@ fn check(kind: Kind, size: (usize, usize), keys: &[&str], seed: u32) {
     assert!(image.complete, "{spec:?}: incomplete");
     let info = probe(&data, Limits::default()).unwrap();
     assert_eq!((info.width as usize, info.height as usize), size, "{spec:?}");
-    assert_eq!((info.colour, info.alpha), (image.colour, image.raster.channels().alpha()));
-    assert!(image.raster.samples() == expected(&values, kind), "{spec:?}: samples differ");
+    assert_eq!(
+        (info.colour, info.alpha),
+        (image.colour, image.raster.channels().alpha() || image.alpha.is_some())
+    );
+    assert!(all_of(&image) == expected(&values, kind), "{spec:?}: samples differ");
     // libtiff refuses some of these as RGBA (palettes of 16 bits); where it does not, it agrees.
     // (Of 16-bit grey in a tile the page cuts off, libtiff 4.7.0 shows the wrong pixels: it steps over
     // the rest of the tile's row by bytes, not samples.)

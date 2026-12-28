@@ -18,6 +18,7 @@ use common::{
 };
 use paranoid_png::{
     Blend, ColourType, Density, Dispose, Error, Frames, Limits, decode, decode_metered, probe,
+    probe_metered,
 };
 use proptest::prelude::*;
 
@@ -246,6 +247,14 @@ fn work_is_charged_before_the_decode_and_reported_whatever_the_outcome() {
     // 16 MiB at two units a byte, at least.
     assert!(spent >= (16 << 20) * 2, "{spent}");
     assert_eq!(probe(&bomb, Limits::default()).unwrap().icc, None, "past 16 MiB: left out");
+    // The probe says so as well, whether it is allowed to do it or not.
+    let mut work = 5;
+    assert!(probe_metered(&bomb, Limits::default(), &mut work).is_ok());
+    assert!(work >= (16 << 20) * 2 + 5 && work <= spent + 5, "{work} of {spent}");
+    let mut refused = 0;
+    let limits = Limits { max_work: 1 << 20, ..Limits::default() };
+    assert_eq!(probe_metered(&bomb, limits, &mut refused), Err(Error::WorkLimit));
+    assert!(refused > 0 && refused <= 1 << 20, "{refused}");
 }
 
 #[test]

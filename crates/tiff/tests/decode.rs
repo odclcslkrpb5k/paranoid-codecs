@@ -12,7 +12,9 @@
 mod common;
 
 use common::{Entry, Form, Spec, Values, file, pack, plain, read, samples, with, write};
-use paranoid_tiff::{Colour, Error, Limits, Resolution, decode, decode_metered, probe};
+use paranoid_tiff::{
+    Colour, Error, Limits, Resolution, decode, decode_metered, probe, probe_metered,
+};
 use proptest::prelude::*;
 
 const LITTLE: Form = Form { little: true, big: false };
@@ -219,6 +221,49 @@ fn samples_that_are_not_said_to_be_alpha_are_not_unless_nothing_is_said() {
     let fields = with(plain(1, 1, &[8; 5], 2), 338, Values::Short(vec![2, 0]));
     let fields = with(fields, 284, short(2));
     assert_eq!(pixels(&one(fields, &[&[1], &[2], &[3], &[4], &[]])).unwrap(), [1, 2, 3, 4]);
+}
+
+#[test]
+fn the_alpha_of_cmyk_is_kept_beside_it() {
+    let inks = [10u8, 20, 30, 40, 80, 50, 60, 70, 80, 255];
+    let page = |extra: Option<u16>, planes: &[&[u8]]| {
+        let fields = plain(2, 1, &[8; 5], 5);
+        let fields = extra.map_or(fields.clone(), |e| with(fields, 338, short(e)));
+        let fields = with(fields, 284, short(if planes.len() > 1 { 2 } else { 1 }));
+        let data = one(fields, planes);
+        let image = decode(&data, Limits::default()).unwrap();
+        let info = probe(&data, Limits::default()).unwrap();
+        assert_eq!((image.colour, info.colour), (Colour::Cmyk, Colour::Cmyk));
+        assert_eq!((info.alpha, image.raster.channels().alpha()), (image.alpha.is_some(), false));
+        assert_eq!(image.raster.channels().count(), 4);
+        (image.raster.into_samples(), image.alpha)
+    };
+    let plain = vec![10, 20, 30, 40, 50, 60, 70, 80];
+    assert_eq!(page(Some(2), &[&inks]), (plain.clone(), Some(vec![80, 255])));
+    let planes: [&[u8]; 5] = [&[10, 50], &[20, 60], &[30, 70], &[40, 80], &[80, 255]];
+    assert_eq!(page(Some(2), &planes), (plain.clone(), Some(vec![80, 255])));
+    // Multiplied by alpha: 10 / 80 of 255, and so on; what is opaque is as it was.
+    let divided = vec![32, 64, 96, 128, 50, 60, 70, 80];
+    assert_eq!(page(Some(1), &[&inks]), (divided, Some(vec![80, 255])));
+    // A spot colour, or what nothing is said of, is no alpha.
+    assert_eq!(page(Some(0), &[&inks]), (plain.clone(), None));
+    assert_eq!(page(None, &[&inks]), (plain, None));
+}
+
+#[test]
+fn a_probe_tells_what_it_cost() {
+    let profile = Values::Bytes(vec![7; 5000]);
+    let data = one(with(plain(1, 1, &[8], 1), 34675, profile), &[&[1]]);
+    let mut work = 3;
+    let info = probe_metered(&data, Limits::default(), &mut work).unwrap();
+    assert_eq!(info.icc.map(|own| own.len()), Some(5000));
+    assert!(work > 5003, "{work}");
+    // Exactly the allowance is enough, and one unit less is not, which is told as well.
+    let limits = |max_work| Limits { max_work, ..Limits::default() };
+    assert!(probe(&data, limits(work - 3)).is_ok());
+    let mut spent = 0;
+    assert_eq!(probe_metered(&data, limits(work - 4), &mut spent), Err(Error::WorkLimit));
+    assert!(spent > 0);
 }
 
 #[test]

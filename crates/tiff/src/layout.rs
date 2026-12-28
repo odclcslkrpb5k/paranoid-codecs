@@ -229,16 +229,17 @@ impl Layout {
 
     /// The alpha sample, if the first extra one is. `ExtraSamples` 1 and 2 say so; 0 says it is
     /// something else (a mask, a spot colour); and without the tag, a fourth sample beside RGB, or
-    /// a second beside grey, is taken for alpha.
+    /// a second beside grey, is taken for alpha. (A fifth beside CMYK is more often a spot colour.)
     fn alpha(fields: &Fields<'_>, photometric: Photometric, samples: u16) -> Option<Alpha> {
         let one_more = samples > photometric.colours();
-        if !one_more || matches!(photometric, Photometric::Cmyk | Photometric::Palette) {
+        if !one_more || photometric == Photometric::Palette {
             return None;
         }
         match fields.extra_samples.and_then(|f| f.get(0)) {
             Some(1) => Some(Alpha { associated: true }),
-            Some(2) | None => Some(Alpha { associated: false }),
-            Some(_) => None,
+            Some(2) => Some(Alpha { associated: false }),
+            None if photometric != Photometric::Cmyk => Some(Alpha { associated: false }),
+            Some(_) | None => None,
         }
     }
 

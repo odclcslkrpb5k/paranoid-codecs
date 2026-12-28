@@ -859,8 +859,18 @@ fn parse(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Parsed, Error
 /// [`Error::Unsupported`] for an unknown critical chunk; [`Error::WorkLimit`] when walking the
 /// chunks (or inflating ICC or XMP) costs more than `limits.max_work`.
 pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
+    probe_metered(data, limits, &mut 0)
+}
+
+/// [`probe`], adding the work it was charged to `work` as [`decode_metered`] does.
+///
+/// # Errors
+/// As [`probe`].
+pub fn probe_metered(data: &[u8], limits: Limits, work: &mut u64) -> Result<Info, Error> {
     let mut meter = Meter { spent: 0, max: limits.max_work };
-    parse(data, limits, &mut meter).map(|p| p.info)
+    let result = parse(data, limits, &mut meter).map(|p| p.info);
+    *work = work.saturating_add(meter.spent);
+    result
 }
 
 /// Decodes the image: for an APNG, the default image.

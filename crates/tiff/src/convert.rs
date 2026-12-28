@@ -387,6 +387,23 @@ fn divided(colour: u8, alpha: u8) -> u8 {
     u8::try_from(scaled.checked_div(alpha).unwrap_or(0).min(255)).unwrap_or(u8::MAX)
 }
 
+/// Takes the fifth sample of each pixel out: what is left are the four of its inks.
+fn taken_out(all: &mut Vec<u8>, pixels: usize) -> Result<Vec<u8>, Error> {
+    let mut alpha = zeroed(pixels)?;
+    let mut inks = 0usize;
+    for (to, from) in alpha.iter_mut().zip((0..usize::MAX).step_by(5)) {
+        let own = all.get(from..).and_then(<[u8]>::first_chunk::<5>).copied();
+        let [own @ .., opaque] = own.unwrap_or_default();
+        *to = opaque;
+        if let Some(ink) = all.get_mut(inks..).and_then(<[u8]>::first_chunk_mut::<4>) {
+            *ink = own;
+        }
+        inks = inks.saturating_add(4);
+    }
+    all.truncate(inks);
+    Ok(alpha)
+}
+
 /// Decodes the page `fields` and `layout` describe.
 pub(crate) fn image(
     data: &[u8],
@@ -404,9 +421,13 @@ pub(crate) fn image(
         crate::Colour::Cmyk => 4,
     };
     let count = colours.saturating_add(u8::from(layout.alpha.is_some()));
-    let channels = Channels::new(count, layout.alpha.is_some())
+    // (A raster has four samples a pixel at the most: the alpha of CMYK is taken out at the end.)
+    let is_apart = count > 4;
+    let channels = Channels::new(count.min(4), layout.alpha.is_some() && !is_apart)
         .ok_or(Error::Unsupported("a layout of samples"))?;
     let len = paranoid_pixels::sample_len(size, channels).map_err(|_e| too_large)?;
+    let pixels = if is_apart { len / 4 } else { 0 };
+    let len = len.checked_add(pixels).ok_or(too_large)?;
     meter.spend(u64::try_from(len).unwrap_or(u64::MAX).saturating_mul(SAMPLE_WORK))?;
     // Some writers of tiles use the strips' tags for where they are.
     let (offsets, counts) = if layout.chunks == Chunks::Tiles && fields.tile_offsets.is_some() {
@@ -428,7 +449,7 @@ pub(crate) fn image(
         out: zeroed(len)?,
         width: usize::try_from(layout.width).map_err(|_e| too_large)?,
         height: usize::try_from(layout.height).map_err(|_e| too_large)?,
-        channels: channels.count(),
+        channels: usize::from(count),
         palette,
         ycbcr: stored_ycbcr.then(|| YCbCr::new(fields)),
     };
@@ -462,6 +483,7 @@ pub(crate) fn image(
         return Err(Error::Corrupt("no strip or tile gives any pixels"));
     }
     canvas.finish();
+    let alpha = if is_apart { Some(taken_out(&mut canvas.out, pixels)?) } else { None };
     let raster = Raster::new(size, channels, canvas.out).map_err(|_e| too_large)?;
-    Ok(Image { raster, colour, complete: whole })
+    Ok(Image { raster, colour, alpha, complete: whole })
 }
