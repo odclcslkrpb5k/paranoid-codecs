@@ -186,6 +186,7 @@ dependencies = [
  "paranoid-psd",
  "paranoid-qoi",
  "paranoid-raw",
+ "paranoid-speex",
  "paranoid-subtitles",
  "paranoid-svg",
  "paranoid-tga",
@@ -413,6 +414,10 @@ dependencies = [
 
 [[package]]
 name = "paranoid-reel"
+version = "0.1.0"
+
+[[package]]
+name = "paranoid-speex"
 version = "0.1.0"
 
 [[package]]

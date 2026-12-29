@@ -185,7 +185,10 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Codecs are named as in MP4 where they are there:** `mpg1`, `mpg2`, `mpga` (layers 1 to 3), `ac-3`, `ec-3`, `dtsc`, `dvdp`
   and `blup` (plain numbers, as DVDs and as Blu-rays have them), `adts` and `latm` (AAC). Pictures of H.264 are `avc3` and those of HEVC `hev1`, which have their parameters among them, and
   start codes: there is no `avcC` or `hvcC`. Those of other codecs are counted by `Film::skipped`.
-- **Not in it:** subtitles, encrypted packets, and choosing between angles of a DVD.
+- **Subtitles that are pictures are tracks of text:** `pgs ` of discs of high definition, and `mp4s` of DVDs. Each sample is all that is shown at one time, put
+  together from its pieces, as in Matroska; `begins` says whether it needs others before it. They are told of before there are any, and with those of other
+  streams it is known early that nothing new came. *Why:* minutes can go by between two. For the same reason `near` does not look for them: go by the pictures.
+- **Not in it:** subtitles of broadcasts, encrypted packets, and choosing between angles of a DVD.
 
 ### Matroska and WebM
 
@@ -203,7 +206,7 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Several samples in a block are samples of their own.** Their times are as the film says how long each is, and else at equal distances up to the
   next block. FFmpeg gives those no time.
 - **What all samples begin with, and the film has once, is put back** by `Film::unpack`. Tracks that are compressed in another way, or encrypted, are
-  left out and counted. (Subtitles on discs are compressed with zlib: to come with subtitles.)
+  left out and counted.
 - **How much sound is cut off at both ends** is `Track::before` and `Track::after`, in nanoseconds as the film has it. *Why:* its times are mostly in milliseconds,
   and 48 samples too many can be heard where one piece of music goes over into the next.
 - **What is damaged is passed over up to the next cluster.** An element that is not known is no damage, if it ends within what it lies in.

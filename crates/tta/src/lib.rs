@@ -256,13 +256,18 @@ fn make<const N: usize>(
     let mut count = 0usize;
     for to in to.as_chunks_mut::<N>().0 {
         // (What is left of the last byte is less than a sample of each channel, or nothing.)
-        if !is_told && bits.left() < 8 && bits.left() < i64::try_from(N).unwrap_or(0) {
+        let is_last = !is_told && bits.left() < 8;
+        if is_last && bits.left() < i64::try_from(N).unwrap_or(0) {
             break;
         }
         for (to, own) in to.iter_mut().zip(&mut channels) {
             *to = own.next(bits, shifts);
         }
         if bits.left() < 0 {
+            // (Or it is less than the next ones would have, where it is loud.)
+            if is_last {
+                break;
+            }
             return None;
         }
         // Each is told by how far the next one is above it, and the last by the mean of both.

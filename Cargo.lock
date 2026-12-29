@@ -491,6 +491,13 @@ name = "paranoid-reel"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-speex"
+version = "0.1.0"
+dependencies = [
+ "paranoid-film",
+]
+
+[[package]]
 name = "paranoid-subtitles"
 version = "0.1.0"
 dependencies = [

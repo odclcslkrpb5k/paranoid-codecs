@@ -640,3 +640,27 @@ fn frames_need_not_begin_with_the_first_number() {
         }
     }
 }
+
+/// Monkey's Audio says how long its head is, after which there is a table of places: here far past the file's end.
+#[test]
+fn a_file_that_points_past_its_end() {
+    let mut data = b"MAC \x96\x0F\0\0".to_vec();
+    // (Of the first head, of the second, and of the table.)
+    for size in [52u32, 0x0800_0018, 12] {
+        data.extend(size.to_le_bytes());
+    }
+    data.resize(52, 0);
+    data.extend([0xD0, 7, 0x20, 0]);
+    for number in [250u32, 100, 3] {
+        data.extend(number.to_le_bytes());
+    }
+    data.extend([16, 0, 2, 0, 0x44, 0xAC, 0, 0]);
+    data.resize(1500, 1);
+    let mut reader = Reader::new(1500, Limits::default());
+    while let Some(own) = reader.wants() {
+        assert!(own.start < own.end && own.end <= 1500, "{own:?}");
+        let own = usize::try_from(own.start).unwrap()..usize::try_from(own.end).unwrap();
+        let _any = reader.give(&data[own]);
+    }
+    assert_eq!(reader.film().container(), Some(Container::Ape));
+}

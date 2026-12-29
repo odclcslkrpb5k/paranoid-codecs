@@ -545,13 +545,15 @@ fn track(data: &[u8], own: Span, film: u32) -> Result<Option<(Track, Own)>, Erro
     if second == 0 {
         return Ok(None);
     }
-    let kind =
-        match find(media, b"hdlr").and_then(|own| four(own.of(data), 8)).map(u32::to_be_bytes) {
-            Some(own) if &own == b"vide" => Kind::Picture,
-            Some(own) if &own == b"soun" => Kind::Sound,
-            Some(own) if matches!(&own, b"text" | b"sbtl" | b"subt" | b"clcp") => Kind::Text,
-            _ => Kind::Other,
-        };
+    let kind = match find(media, b"hdlr")
+        .and_then(|own| four(own.of(data), 8))
+        .map(u32::to_be_bytes)
+    {
+        Some(own) if &own == b"vide" => Kind::Picture,
+        Some(own) if &own == b"soun" => Kind::Sound,
+        Some(own) if matches!(&own, b"text" | b"sbtl" | b"subt" | b"subp" | b"clcp") => Kind::Text,
+        _ => Kind::Other,
+    };
     let mut track = Track::new(kind, *b"\0\0\0\0", (0, 0), (second, 1));
     track.id = id;
     track.is_default = four(head, 0).unwrap_or(0) & 1 != 0;

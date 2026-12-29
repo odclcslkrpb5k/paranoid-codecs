@@ -423,11 +423,11 @@ fn sounds_of_a_dvd() {
     let (reader, _) = read(&data, 0);
     let film = reader.film();
     let codecs: Vec<_> = film.tracks().iter().map(|own| own.codec).collect();
-    assert_eq!(codecs, [*b"mpg2", *b"ac-3", *b"ac-3", *b"dtsc", *b"dvdp"]);
+    assert_eq!(codecs, [*b"mpg2", *b"ac-3", *b"ac-3", *b"dtsc", *b"dvdp", *b"mp4s"]);
     assert_eq!(sample(film, &data, 2, 0), [0x81; 50]);
     assert_eq!(film.sample(2, 0).unwrap().shown, 9000);
     let defaults: Vec<_> = film.tracks().iter().map(|own| own.is_default).collect();
-    assert_eq!(defaults, [true, true, false, false, false]);
+    assert_eq!(defaults, [true, true, false, false, false, false]);
 }
 
 /// On discs of high definition two kinds of sound can be in one stream; and some kinds of sound have a number that is something else on others.

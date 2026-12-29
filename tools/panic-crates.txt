@@ -34,6 +34,7 @@ paranoid-prores features=threads
 paranoid-truehd
 paranoid-ape
 paranoid-tta
+paranoid-speex
 paranoid-wavpack
 paranoid-h264
 paranoid-h264 features=threads

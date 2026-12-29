@@ -123,6 +123,8 @@ pub enum Container {
     TransportStream,
     /// None: pictures alone.
     Bare,
+    /// Subtitles of discs of high definition alone, which are pictures: `.sup`. Their times are those of the film that they are for.
+    Pgs,
     /// Ogg: `.ogg`, `.oga`, `.ogv`, `.opus` and `.spx`.
     Ogg,
     /// AVI, with one index or many.

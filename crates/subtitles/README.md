@@ -1,12 +1,21 @@
 # paranoid-subtitles
 
-Subtitles as text, held to the Paranoid standard: no dependencies, no `unsafe` code, no panics. It reads files of their own (SRT, `WebVTT`, ASS and SSA), and
-the samples of films' tracks (those, and 3GPP's timed text of MP4 and MOV).
+Subtitles, held to the Paranoid standard: no dependencies, no `unsafe` code, no panics. As text: files of their own (SRT, `WebVTT`, ASS and SSA), and the
+samples of films' tracks (those, and 3GPP's timed text of MP4 and MOV). And as pictures: those of high definition discs (PGS) and of DVDs (`VobSub`).
 
 ```rust
 let file = File::read(&bytes, None, Limits::default())?;       // cues in the order in which they begin, times in milliseconds
 let decoder = Decoder::new(track.codec, setup)?;               // or, of a film that paranoid-film reads: `priv` for ASS, `tx3g` for that
 decoder.sample(&sample, &mut texts)?;                          // when it is shown is known by the film
+```
+
+Those that are pictures, of any film that `paranoid-film` reads, or of a `.sup` or `.sub` file:
+
+```rust
+let mut decoder = pictures::Decoder::new(track.codec, setup, pictures::Limits::default())?;    // `priv`; or the text of an `.idx`
+// To begin anywhere: back from the last packet until then to one that `begins`, and on from there.
+let event = decoder.packet(&packet)?;                          // instead of all that was shown before
+for object in event.objects() { /* object.x, .y, .row(y) of numbers, whose colours are in event.palette */ }
 ```
 
 ## Decisions
@@ -24,9 +33,24 @@ decoder.sample(&sample, &mut texts)?;                          // when it is sho
 - **Cues that end before they begin, or are too many, are left out and counted.** A text is cut at 16 KiB, which is more than any screen shows.
 - **There is no meter.** Each byte is read a few times at the most, whatever is in it. Memory is bounded by `Limits`, and reserved fallibly.
 
+### Of pictures
+
+- **Numbers and their colours come out, not colours for each pixel.** *Why:* that is a quarter of the memory, and a fade needs nothing but other colours:
+  `is_same` says so. Colours are red, green and blue already, and not multiplied by how much they hide.
+- **PGS does not say how its colours were made,** so that the size of its picture tells: up to 576 lines BT.601, and BT.709 above. `matrix` says which.
+- **All that is shown lies within the whole picture.** What reaches past its edge is cut there, so that nobody has to look at that again.
+- **What is damaged is left out, not half shown,** and `is_damaged` says so. That is also so where one begins in the midst.
+- **Colours that no packet told since a set began anew are transparent.** `FFmpeg` keeps older ones there; a decoder that began at that set could not know them.
+- **A DVD's subtitle that comes or goes little by little is shown as it is when it can be seen best,** from its first moment to its last.
+- **Without an `.idx`, a DVD's colours are guessed:** a black border, and white letters. They are in the disc's `.IFO` files, which are not read; nor are the
+  colours of its own that an `.idx` can set (`custom colors`), and those of some lines, which only menus have.
+- **Pixels are made only of what is shown,** two at the most, however many a packet has, and their size is looked at before there is memory for them.
+
 ## How it was tested
 
 - **Against `FFmpeg`,** as the tests run: a file that it turns into ASS, `WebVTT` and SRT, and puts into Matroska (as SRT, ASS and `WebVTT`), MP4 and MOV, says
   the same as before, at the same times.
+- **Pictures against `FFmpeg`:** sets of PGS made by lot, in a `.sup` file, and subtitles of DVDs made by lot, in `.idx` and `.sub`, are the same but for 1 of 255 in
+  PGS's colours, by rounding. Of the files that `FFmpeg` is tested with, all 46 pictures of a DVD's are the same.
 - By hand: files as people write them, wrong ones, all kinds of letters, and texts made to be looked through again and again.
-- **Fuzzed:** marks lie in order between letters, cues are in order, and no limit is passed.
+- **Fuzzed:** pictures lie within the whole, and a decoder that is reset is as new; marks lie in order between letters, cues are in order, and no limit is passed.

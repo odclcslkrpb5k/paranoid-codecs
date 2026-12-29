@@ -304,7 +304,7 @@ in the IETF's test suite (by hand; it is large); ALAC after Apple's own program;
 
 Subtitles as plain lines, of files (SRT, WebVTT, ASS and SSA) and of films' tracks (those and 3GPP's text). What helps to read is kept (bold, italic,
 colour, above or below), all else dropped. Held to `FFmpeg`, which turns a file into each of the others and puts it into films. Decisions:
-crates/subtitles/README.md. Those that are pictures (PGS, VobSub, DVB) are not read yet.
+crates/subtitles/README.md. Those that are pictures came two days later: see below.
 ### 4.1y paranoid-dts (2026-12-27)
 
 The sound of discs and of films made of them: the core, all that can be added to it (more channels, more bits, twice as many samples a second), and
@@ -355,6 +355,18 @@ without going through all of the file. Decisions: crates/wavpack/README.md.
 
 Monkey's Audio, for a player: `.ape` files of versions 3.93 (2001) up to today's, of 8 to 32 bits, with fractions too, and up to 32 channels. Compared with the
 format's own program and with `FFmpeg`. A frame is as long as 27 seconds, and is decoded in pieces. Decisions: crates/ape/README.md.
+
+### 4.1aa Subtitles that are pictures (2026-12-29)
+
+For a player: PGS of discs of high definition, and `VobSub` of DVDs. `paranoid-film` lists them as tracks of text in Matroska, transport streams of discs, program
+streams and `.sup` files, each packet with all that is shown at one time; `paranoid_subtitles::pictures` makes numbers and colours of them. Not there: DVB's,
+which broadcasts have, and `.idx` files as a film (a program gives their text to the decoder). Decisions: crates/subtitles/README.md.
+
+### 4.1y paranoid-speex (C16, 2026-12-29)
+
+Speex, for a player: narrow, wide and ultra-wide, for one ear or two, with what is made up for missing packets. Follows libspeex with its rounding, and is
+the same to the last bit on nearly all streams that were tried, those of its encoder and others by lot. `paranoid-film` reads it in Ogg. Decisions:
+crates/speex/README.md.
 
 ### 4.1y paranoid-tta (C16, 2026-12-29)
 

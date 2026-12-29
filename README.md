@@ -12,7 +12,7 @@ enforced before allocating, fuzzed, and checked against an independent reference
 | **Video** | H.264, HEVC, AV1, VP9, VP8, Theora, VC-1 (WMV 9), MPEG-4 Part 2 (DivX, Xvid), H.263 of phones, MPEG-2, MPEG-1, ProRes, DV |
 | **Sound** | AAC and HE-AAC, Opus, Vorbis, MP3 and MP2, FLAC, ALAC, Dolby Digital and Digital Plus, Dolby TrueHD and MLP, DTS, DTS-HD and DTS Express, Windows Media Audio 1 and 2, PCM, ADPCM, GSM, AMR |
 | **Files of films and sound** | MP4 and MOV, Matroska and WebM, MPEG transport and program streams, AVI, ASF (`.wmv`, `.wma`), DV, Ogg, WAV and other files of sound alone, bare streams |
-| **Subtitles** | SRT, WebVTT, ASS, and text inside films |
+| **Subtitles** | SRT, WebVTT, ASS, and text inside films; pictures of Blu-ray (PGS) and DVD (VobSub) |
 | **Pictures** | JPEG, PNG and APNG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, TGA, PNM, QOI, DDS, OpenEXR, Radiance HDR, PSD, XCF, previews of camera raw files |
 | **Drawings** | SVG with its fonts and text |
 
@@ -57,6 +57,7 @@ Packets, frames or bytes in any pieces go in, samples come out.
 - **[`paranoid-wavpack`](crates/wavpack/README.md)**: WavPack sound, without loss or with it, of numbers with a point, and of one bit a sample (DSD).
 - **[`paranoid-ape`](crates/ape/README.md)**: Monkey's Audio, every sample as it was.
 - **[`paranoid-tta`](crates/tta/README.md)**: TTA sound (True Audio), every sample as it was.
+- **[`paranoid-speex`](crates/speex/README.md)**: Speex, speech of calls and of Ogg files, narrow to ultra-wide, for one ear or two.
 - **[`paranoid-ac3`](crates/ac3/README.md)**: Dolby Digital sound, AC-3 and Enhanced AC-3, of all channels: bytes in any pieces, frames of
   samples out.
 - **[`paranoid-truehd`](crates/truehd/README.md)**: Dolby TrueHD sound of Blu-rays, and MLP of DVDs with sound alone, both without loss.
@@ -74,7 +75,7 @@ What lies around the pictures and the sound.
 - **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (MP4 and MOV, Matroska and WebM, MPEG
   streams, AVI, ASF, DV, Ogg, WAV, IVF, bare streams), when they are shown, and what the file says of itself. It asks for the bytes it wants and
   reads nothing itself, and can be asked before it is done.
-- **[`paranoid-subtitles`](crates/subtitles/README.md)**: subtitles as text, of files (SRT, WebVTT, ASS) and of films: plain lines, and when they are shown.
+- **[`paranoid-subtitles`](crates/subtitles/README.md)**: subtitles as text, of files (SRT, WebVTT, ASS) and of films: plain lines, and when they are shown; and as pictures, of Blu-ray and DVD.
 
 ### Pictures
 

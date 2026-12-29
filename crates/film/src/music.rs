@@ -286,6 +286,8 @@ impl Music {
             let wants = usize::try_from(left).unwrap_or(usize::MAX).min(wants);
             let skip = self.at.checked_sub(from).and_then(|own| usize::try_from(own).ok());
             let own = skip.and_then(|own| bytes.get(own..)).and_then(|own| own.get(..wants));
+            // (What a file says of itself can lie past its end: there is nothing there.)
+            let own = own.or((wants == 0).then_some(&[]));
             let Some(own) = own else { return Ok(Some((self.at, wants))) };
             let is_last = wide(wants) == left;
             match self.stage {

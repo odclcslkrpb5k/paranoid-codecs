@@ -181,5 +181,11 @@ while IFS= read -r -d '' f; do
   bad "$f: a log is committed"
 done < <(git ls-files -z '*.log')
 
+# 11. No two plants have one name: the later one would take the place of the other, whose check nobody would try any more (nearly so,
+#     2026-12-29).
+while IFS= read -r name; do
+  [[ -z "$name" ]] || bad "$name is twice in tools/plants.sh"
+done <<<"$(sed -nE 's/^(plant_[a-z0-9_]+)\(\).*/\1/p' tools/plants.sh | sort | uniq -d)"
+
 if ((fail)); then exit 1; fi
 printf 'structure: ok (%s codec crates, no dependencies, no unsafe)\n' "${#product_crates[@]}"

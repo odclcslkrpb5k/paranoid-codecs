@@ -204,6 +204,11 @@
 # Reviewed 2026-12-29, wavpack, tta and ape: what is pushed or resized comes after a try_reserve_exact for all of it in the same function. And film's
 #   monkey::unpack: as many bytes as it was given and at most three more, after a try_reserve for four more. Found and eliminated on the way: a
 #   counter without end beside a list of speakers, and `position` in what `take` leaves, which counts with a check where a slice's own does not.
+#
+# Reviewed 2026-12-29, speex: a frame's samples are pushed, or put in by twos, after a try_reserve for two of each in the same function.
+#
+# Reviewed 2026-12-29, subtitles that are pictures: one thing more, after a try_reserve(1) just before it; and bytes of its pixels, after a try_reserve for as
+# many.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1262,6 +1267,8 @@ paranoid-psd: paranoid_psd::parts::add -> alloc::raw_vec::handle_error (through 
 paranoid-psd: paranoid_psd::parts::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-raw: <paranoid_raw::Search>::preview -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-reel: <paranoid_reel::places::Places>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-speex: <paranoid_speex::Voice>::hand -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-speex: <paranoid_speex::Voice>::hand -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-subtitles: <paranoid_subtitles::Decoder>::sample -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-subtitles: <paranoid_subtitles::ass::Script>::styles -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-subtitles: <paranoid_subtitles::ass::Script>::styles -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1270,6 +1277,8 @@ paranoid-subtitles: <paranoid_subtitles::file::File>::sort -> alloc::raw_vec::ha
 paranoid-subtitles: <paranoid_subtitles::file::File>::sort -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-subtitles: <paranoid_subtitles::pen::Pen>::push -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
 paranoid-subtitles: <paranoid_subtitles::pen::Pen>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-subtitles: <paranoid_subtitles::pictures::sets::Sets>::pixels -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-subtitles: <paranoid_subtitles::pictures::sets::Sets>::pixels -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-subtitles: paranoid_subtitles::letters::read -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
 paranoid-subtitles: paranoid_subtitles::letters::read -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-svg: <alloc::raw_vec::RawVec<(f64, paranoid_vector::geometry::Point)>>::grow_one -> alloc::raw_vec::handle_error

@@ -38,6 +38,7 @@ unsafe_exception|structure|an unsafe_code exception
 constant_unexplained|explained constants|PLANTED_SEED has no comment
 no_panic_block_weakened|structure|crates/jpeg/src/lib.rs: does not start with the no-panic block
 crate_without_workspace_lints|workspace lints|crates/planted/Cargo.toml: has no "\[lints\] workspace = true"
+plant_named_twice|structure|plant_plant_named_twice is twice in tools/plants.sh
 crate_without_readme|structure|crates/lzw has no README.md
 readme_without_decisions|structure|crates/png/README.md: no "## Decisions" section
 crate_not_in_default_members|structure|crates/pixels is not in default-members
@@ -579,6 +580,22 @@ theora_edges_beside|tests|FAIL .* films_by_lot
 theora_damage_unsaid|tests|FAIL .* damage_is_handed_on
 dts_express_noise_goes_on|tests|FAIL .* a_decoder_that_is_reset_is_as_new
 wma_noise_goes_on|tests|FAIL .* a_decoder_that_is_reset_is_as_new
+tta_loud_end|tests|FAIL .* a_last_frame_that_ends_loudly
+film_first_bytes|tests|FAIL .* (a_file_of_sets|subtitles_of_a_dvd)
+music_past_the_end|tests|FAIL .* a_file_that_points_past_its_end
+pgs_old_colours|tests|FAIL .* sets_that_make_no_sense
+pgs_past_the_edge|tests|FAIL .* a_part_of_a_picture
+pgs_one_matrix|tests|FAIL .* sets_of_discs_of_high_definition
+dvd_long_line|tests|FAIL .* what_is_done_with_subtitles_of_dvds
+dvd_first_seen|tests|FAIL .* what_is_done_with_subtitles_of_dvds
+dvd_held_for_ever|tests|FAIL .* what_is_done_with_subtitles_of_dvds
+film_dvd_two_times|tests|FAIL .* subtitles_of_a_dvd
+film_sets_from_sound|tests|FAIL .* (a_file_of_sets|subtitles_of_a_dvd)
+speex_exact_cosine|tests|FAIL .* (what_libspeex_writes|all_there_is_by_lot|what_is_missing)
+speex_lost_as_wide|tests|FAIL .* what_is_missing
+speex_folded_not_turned|tests|FAIL .* (what_libspeex_writes|all_there_is_by_lot)
+speex_ears_swapped|tests|FAIL .* (what_libspeex_writes|all_there_is_by_lot)
+speex_short_unsaid|tests|FAIL .* what_is_cut_off
 ape_guess|tests|FAIL .* a_frame_that_is_cut_off
 ape_between|tests|FAIL .* a_sum_at_its_limit
 ape_sum_unsaid|tests|FAIL .* damage_is_told

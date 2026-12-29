@@ -24,6 +24,10 @@ const STREAMS: usize = 256;
 const EXACT: u8 = 0x72;
 /// And this is that of AC-3.
 const PLAIN: u8 = 0x76;
+/// Before each piece of a file of subtitles that are pictures: `PG`, when it is shown and when it is read, its kind, and its length.
+const PICTURE_HEAD: usize = 13;
+/// The kind of piece that says how subtitles are put together, which is the first of them.
+pub(crate) const PUT_TOGETHER: u8 = 0x16;
 /// The most bytes that the list of a programme's streams has (H.222.0, 2.4.4.9: 1021), with 3 before them.
 const LIST: usize = 1024;
 
@@ -37,6 +41,8 @@ pub(crate) enum Form {
     Hevc,
     /// A "program stream", as on discs: packets of any length, each with a start code.
     Disc,
+    /// Subtitles of a disc of high definition alone, as programs that copy them write them: each piece after `PG` and two times.
+    Pictures,
     /// A "transport stream", as it is sent: packets of 188 bytes, so far from each other.
     Sent(usize),
 }
@@ -55,8 +61,21 @@ pub(crate) struct Stream {
     pub(crate) part: u8,
 }
 
+/// Whether a file of subtitles that are pictures begins here: with what says how some are put together, and after it another piece.
+fn is_pictures(bytes: &[u8]) -> bool {
+    let Some(&[b'P', b'G', _, _, _, _, _, _, _, _, PUT_TOGETHER, high, low]) = bytes.first_chunk()
+    else {
+        return false;
+    };
+    let next = usize::from(u16::from_be_bytes([high, low])).saturating_add(PICTURE_HEAD);
+    bytes.get(next..).is_some_and(|own| own.starts_with(b"PG"))
+}
+
 /// What a file is that begins with these bytes, and where its first packet lies.
 pub(crate) fn form(bytes: &[u8]) -> Option<(Form, u64)> {
+    if is_pictures(bytes) {
+        return Some((Form::Pictures, 0));
+    }
     let zeros = bytes.iter().take_while(|own| **own == 0).count();
     let first = bytes.get(zeros..).unwrap_or_default();
     if zeros >= 2 && first.first() == Some(&1) {
@@ -237,6 +256,7 @@ impl Walk {
             let least = match self.form {
                 Form::Alone | Form::Hevc => return Ok(Next::Done),
                 Form::Disc => AHEAD,
+                Form::Pictures => PICTURE_HEAD,
                 Form::Sent(step) => step.saturating_add(PACKET),
             };
             let is_last = self.at.saturating_add(distance(rest, &[])) >= length;
@@ -246,6 +266,7 @@ impl Walk {
             let skip = match self.form {
                 Form::Alone | Form::Hevc => 0,
                 Form::Disc => self.on_disc(rest, to)?,
+                Form::Pictures => self.picture(rest, to)?,
                 Form::Sent(step) => match self.sent(rest, step, to)? {
                     Some(skip) => skip,
                     None => return Ok(Next::Done),
@@ -264,6 +285,30 @@ impl Walk {
 
     fn after(&self, length: u64, least: usize) -> Next {
         if self.at >= length { Next::Done } else { Next::At(self.at, least) }
+    }
+
+    /// Looks at a piece of subtitles in a file of their own: how many bytes to go on, to those that a disc has too, from its kind on.
+    fn picture<T: Taker>(&mut self, bytes: &[u8], to: &mut T) -> Result<usize, T::Error> {
+        let Some(&[b'P', b'G', a, b, c, d, _, _, _, _, _, high, low]) = bytes.first_chunk() else {
+            // (On to where another may begin; and at the file's end past all.)
+            let next = bytes.windows(2).skip(1).position(|own| own == b"PG");
+            let few = if bytes.len() < PICTURE_HEAD {
+                bytes.len()
+            } else {
+                bytes.len().saturating_sub(1)
+            };
+            return Ok(next.map_or(few, |own| own.saturating_add(1)));
+        };
+        let stream = Stream::default();
+        let size = u64::from(u16::from_be_bytes([high, low])).saturating_add(3);
+        let at = self.at.saturating_add(10);
+        let time = Some(u32::from_be_bytes([a, b, c, d]).into());
+        if to.wants(stream, None) {
+            to.piece(stream, Piece { at, size, begins: true, time })?;
+            (self.whose, self.left) = (stream, size);
+            return Ok(10);
+        }
+        Ok(usize::from(u16::from_be_bytes([high, low])).saturating_add(PICTURE_HEAD))
     }
 
     /// Looks at what lies here on a disc: how many bytes to go on, to the bytes of a stream or to what may be the next packet.
@@ -300,6 +345,7 @@ impl Walk {
             stream.part = body.get(skip).copied().unwrap_or(0);
             skip = skip.saturating_add(match stream.part {
                 0x80..=0x8F | 0xA0..=0xA7 => 4,
+                0x20..=0x3F => 1,
                 _ => return Ok(all),
             });
         }

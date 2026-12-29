@@ -1,0 +1,17 @@
+[package]
+name = "paranoid-speex"
+description = "Speex speech, narrow, wide and ultra-wide, for untrusted files, held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+paranoid-film.workspace = true
+
+[lints]
+workspace = true

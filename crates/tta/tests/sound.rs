@@ -152,6 +152,30 @@ fn other_files_have_the_same() {
     assert_eq!(heard(decoder, &frames(&reader, &data), true), own);
 }
 
+/// Without its length, the last frame ends where what is left is less than a sample: which is more bits than fill a byte, where it is loud.
+#[test]
+fn a_last_frame_that_ends_loudly() {
+    let mut lengths = [0; 8];
+    for (channels, depth) in [(1, 16), (2, 16), (6, 16), (2, 24)] {
+        for count in 300..310 {
+            let mut own = sound(channels, depth, count);
+            for (at, own) in (0..).zip(own.iter_mut().rev()).take(100 * channels) {
+                *own = if at % 7 < 3 { 1 } else { -1 } * ((9000 + at * 37 % 5000) << (depth - 16));
+            }
+            let data = file(&own, channels, depth, "tta");
+            let reader = opened(&data);
+            let head = reader.film().tracks()[0].setup(*b"priv").unwrap();
+            let decoder = Decoder::new(head).unwrap();
+            let frames = frames(&reader, &data);
+            for is_told in [true, false] {
+                assert_eq!(heard(decoder.clone(), &frames, is_told), own, "{channels} {count}");
+            }
+            lengths[frames[0].0.len() % 8] += 1;
+        }
+    }
+    assert!(lengths.iter().all(|own| *own > 0), "{lengths:?}");
+}
+
 /// Every bit of a short frame, and every length.
 #[test]
 fn damage_is_told() {

@@ -80,6 +80,10 @@ plant_script_not_executable() {
   chmod -x tools/mutants
 }
 
+plant_plant_named_twice() {
+  # A plant takes the name of another.
+  printf '%s() {\n  true\n}\n' plant_plant_named_twice >>tools/plants.sh
+}
 plant_push_guard_allows_no_verify() {
   sed -i "s/^no_verify=.*/no_verify='^planted-never-matches\$'/" .claude/hooks/guard-push
 }
@@ -2122,6 +2126,70 @@ plant_dts_express_noise_goes_on() {
 plant_wma_noise_goes_on() {
   # The same.
   sed -i '/^        self\.next_number = 0;$/d' crates/wma/src/older.rs
+}
+plant_tta_loud_end() {
+  # A last frame whose length nobody tells is damaged, if it is loud and does not end with a byte.
+  sed -i 's/^            if is_last {$/            if is_last \&\& to.is_empty() {/' crates/tta/src/lib.rs
+}
+plant_film_first_bytes() {
+  # What a piece of subtitles is, is told by as many of its bytes as come at once.
+  sed -i 's/^        self\.count >= needed$/        self.count >= needed.min(1)/' crates/film/src/packed.rs
+}
+plant_music_past_the_end() {
+  # What a file of sound says of itself is looked for past its end.
+  sed -i '/^            let own = own\.or((wants == 0)/d' crates/film/src/music.rs
+}
+plant_pgs_old_colours() {
+  # Colours stay when a disc's subtitles begin anew.
+  sed -i '/matches!(state & 0xC0, STARTS | AGAIN)/{n;d}' crates/subtitles/src/pictures/sets.rs
+}
+plant_pgs_past_the_edge() {
+  # What reaches past the edge of the whole picture is said to be shown.
+  sed -i 's/own\.min(size\.saturating_sub(skip))\.min(canvas\.saturating_sub(at))/own.min(size.saturating_sub(skip)).min(canvas.max(at))/' crates/subtitles/src/pictures.rs
+}
+plant_pgs_one_matrix() {
+  # Colours of high definition are taken for those of standard definition.
+  sed -i 's/const STANDARD: u32 = 576;/const STANDARD: u32 = 5760;/' crates/subtitles/src/pictures/sets.rs
+}
+plant_dvd_long_line() {
+  # A line of a DVD's subtitle that is too long is cut, and nobody is told.
+  sed -i 's/^            own => own,$/            own => own.min(to.len()),/' crates/subtitles/src/pictures/dvd.rs
+}
+plant_dvd_first_seen() {
+  # Of a subtitle that comes little by little, it is shown as it is at first.
+  sed -i 's/if state\.seen() > all\.best\.seen() {/if all.best.seen() == 0 {/' crates/subtitles/src/pictures/dvd.rs
+}
+plant_dvd_held_for_ever() {
+  # What was held of a subtitle of a DVD is put before another, also if that makes no sense.
+  sed -i 's/if is_joined && is_damaged {/if is_joined \&\& is_damaged \&\& own.is_empty() {/' crates/subtitles/src/pictures/dvd.rs
+}
+plant_film_dvd_two_times() {
+  # A piece of a DVD's subtitle that has a time is always a new one.
+  sed -i 's/^const SAME: i64 = 45_000;/const SAME: i64 = 450;/' crates/film/src/packed.rs
+}
+plant_film_sets_from_sound() {
+  # Subtitles alone are counted from the first of them.
+  sed -i 's/for line in self\.lines\.iter()\.filter(|own| own\.gather\.is_none())/for line in \&self.lines/' crates/film/src/packed.rs
+}
+plant_speex_exact_cosine() {
+  # A number of a cosine as mathematics has it, and not libspeex.
+  sed -i 's/own \* (0\.041_487_747 + /own * (0.041_666_667 + /' crates/speex/src/filter.rs
+}
+plant_speex_lost_as_wide() {
+  # The lowest sounds of what is made up are taken away as in a wide stream.
+  sed -i 's/lift(to\.as_flattened_mut(), false, /lift(to.as_flattened_mut(), self.is_wide, /' crates/speex/src/narrow.rs
+}
+plant_speex_folded_not_turned() {
+  # What is taken over from below is not turned around.
+  sed -i 's/-(Self::FOLDED \* b \* loud))/Self::FOLDED * b * loud)/' crates/speex/src/upper.rs
+}
+plant_speex_ears_swapped() {
+  # Each ear hears what the other should.
+  sed -i 's/(\*one \* self\.ears\.0, \*two \* self\.ears\.1)/(*one * self.ears.1, *two * self.ears.0)/' crates/speex/src/lib.rs
+}
+plant_speex_short_unsaid() {
+  # What is cut off is taken for what fills the last byte.
+  sed -i 's/ || !rest\.flag();/ || rest.flag();/' crates/speex/src/bits.rs
 }
 plant_ape_guess() {
   # Where the end of a frame does not tell which way it is counted, always the first is taken.

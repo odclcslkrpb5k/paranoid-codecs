@@ -9,7 +9,7 @@
     clippy::todo,
     clippy::unimplemented
 )]
-//! Subtitles as text: those of a film's track, sample by sample, and those in files of their own. What comes out is plain lines, with what is italic,
+//! Subtitles: as text, and as pictures in [`pictures`]. Of text those of a film's track, sample by sample, and those in files of their own. What comes out is plain lines, with what is italic,
 //! bold or of a colour, and whether they are shown above or below. Held to the Paranoid standard (docs/plan.md): no `unsafe`, no panics.
 
 mod ass;
@@ -18,6 +18,7 @@ mod cut;
 mod file;
 mod letters;
 mod pen;
+pub mod pictures;
 mod tables;
 mod tags;
 
