@@ -66,6 +66,7 @@ Packets, frames or bytes in any pieces go in, samples come out.
 - **[`paranoid-adpcm`](crates/adpcm/README.md)**: sound of which differences are stored (ADPCM), Microsoft's and the IMA's, of WAV, AVI and QuickTime.
 - **[`paranoid-wma`](crates/wma/README.md)**: Windows Media Audio, versions 1 and 2, Professional, Lossless and Voice, of `.wma` and `.wmv` files.
 - **[`paranoid-nellymoser`](crates/nellymoser/README.md)**: the sound that Flash recorded from microphones, and many of its early films have.
+- **[`paranoid-dsd`](crates/dsd/README.md)**: sound of one bit a sample, as of SACDs (`.dsf`, `.dff`), also packed (DST).
 - **[`paranoid-musepack`](crates/musepack/README.md)**: Musepack sound, versions 7 and 8.
 - **[`paranoid-gsm`](crates/gsm/README.md)**: sound of the first digital telephones (GSM 06.10), of WAV, AVI and QuickTime.
 - **[`paranoid-amr`](crates/amr/README.md)**: sound of mobile telephones (AMR, narrow and wide), of `.amr` and 3GP files and of films made with phones.

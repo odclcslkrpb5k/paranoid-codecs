@@ -24,6 +24,7 @@ paranoid-dts
 paranoid-adpcm
 paranoid-wma
 paranoid-gsm
+paranoid-dsd
 paranoid-musepack
 paranoid-nellymoser
 paranoid-amr

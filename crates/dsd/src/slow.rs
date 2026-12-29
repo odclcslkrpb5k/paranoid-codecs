@@ -1,10 +1,13 @@
-//! Sound of one bit a sample, and very many of them (DSD, as of SACDs), made such as others have it: eight times as slow, with as many bits as are
-//! needed. How it is stored is of `WavPack`; how it is made slower is nowhere told, and is our own.
+//! Bits made into samples such as others have them: eight times as slow, with as many bits as are needed. How that is done is nowhere told, and is our
+//! own.
 
 /// Bytes of the past that a sample is made of, with its own.
 const PAST: usize = 8;
 /// Eight bits that are as good as nothing: half of them are ones.
-const NOTHING: u8 = 0x55;
+pub(crate) const NOTHING: u8 = 0x55;
+
+/// The most that 24 bits can be, above 0 and below.
+const LOUDEST: i32 = (1 << 23) - 1;
 
 /// The first half of a filter that lets through what can be heard and nothing that would be heard by mistake; the other is the same the other way round.
 ///
@@ -43,7 +46,7 @@ const fn adds() -> [[i32; 256]; PAST] {
 
 /// What was heard last of a channel.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Past(u64);
+pub struct Past(u64);
 
 impl Default for Past {
     fn default() -> Self {
@@ -54,14 +57,15 @@ impl Default for Past {
 impl Past {
     /// Eight bits more, the first of them highest: a sample of 24 bits.
     #[inline]
-    pub(crate) fn sample(&mut self, own: u8) -> i32 {
+    pub fn sample(&mut self, own: u8) -> i32 {
         // (The longest ago is highest.)
         self.0 = self.0.wrapping_shl(8) | u64::from(own);
         let mut sum = 0i32;
         for (adds, own) in ADDS.iter().zip(self.0.to_be_bytes()) {
             sum = sum.wrapping_add(adds.get(usize::from(own)).copied().unwrap_or(0));
         }
-        sum.wrapping_add(8).wrapping_shr(4)
+        // (Bits that lie just as the filter does come to half as much again.)
+        sum.wrapping_add(8).wrapping_shr(4).clamp(-LOUDEST, LOUDEST)
     }
 }
 
@@ -94,6 +98,21 @@ mod tests {
             let last = [0; 8].map(|_: u8| past.sample(own))[7];
             assert!((last - wanted).abs() <= 1, "{own}: {last}");
         }
+    }
+
+    /// Bits that lie as the filter does would come to more than 24 bits have.
+    #[test]
+    fn no_louder_than_there_is_room_for() {
+        let like = HALF.map(|own| own > 0);
+        let all: Vec<bool> = like.iter().chain(like.iter().rev()).copied().collect();
+        let bytes = all
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|own| own.iter().fold(0u8, |sum, own| sum << 1 | u8::from(*own)));
+        let (mut one, mut other) = (Past::default(), Past::default());
+        let last = bytes.map(|own| [one.sample(own), other.sample(!own)]).last();
+        assert_eq!(last, Some([0x7F_FFFF, -0x7F_FFFF]));
     }
 
     /// The first of eight bits is the highest: half a filter later, those count most that came last before the middle, which it is.

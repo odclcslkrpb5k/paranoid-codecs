@@ -157,6 +157,7 @@ dependencies = [
  "paranoid-brotli",
  "paranoid-ccitt",
  "paranoid-dds",
+ "paranoid-dsd",
  "paranoid-dts",
  "paranoid-dv",
  "paranoid-exr",
@@ -219,6 +220,10 @@ version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
 ]
+
+[[package]]
+name = "paranoid-dsd"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-dts"
@@ -525,6 +530,9 @@ dependencies = [
 [[package]]
 name = "paranoid-wavpack"
 version = "0.1.0"
+dependencies = [
+ "paranoid-dsd",
+]
 
 [[package]]
 name = "paranoid-webp"

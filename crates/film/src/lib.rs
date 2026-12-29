@@ -46,6 +46,7 @@ mod coded;
 #[cfg(not(any(feature = "h264", feature = "hevc")))]
 #[path = "uncoded.rs"]
 mod coded;
+mod disc;
 mod dv;
 mod ebml;
 mod entry;
@@ -156,6 +157,10 @@ pub enum Container {
     Ape,
     /// Musepack: `.mpc`.
     Musepack,
+    /// Sound of one bit a sample, as DSDIFF: `.dff`.
+    Dsdiff,
+    /// The same, as Sony has it: `.dsf`.
+    Dsf,
     /// The frames of a codec for sound, one after the other, with no more than tags around them: `.mp3`, `.aac`, `.ac3`, `.eac3`, `.dts`,
     /// `.amr`.
     Frames,
@@ -565,13 +570,13 @@ impl Film {
             Source::Packed(_) | Source::Ogg(_) | Source::Asf(_) => true,
             Source::Mkv(own) => own.is_packed(),
             Source::Music(own) => own.is_packed(),
+            Source::Plain(own) => own.is_packed(),
             Source::None
             | Source::Ivf(_)
             | Source::Mp4(_)
             | Source::Avi(_)
             | Source::Flv(_)
             | Source::Dv(_)
-            | Source::Plain(_)
             | Source::Bare(_) => false,
         }
     }
@@ -607,6 +612,12 @@ impl Film {
         let own = self.sample(track, number).ok_or(Error::Invalid("no such sample"))?;
         let size = usize::try_from(own.size).unwrap_or(usize::MAX);
         let own = bytes.get(..size).unwrap_or(bytes);
+        if let Source::Plain(film) = &self.source
+            && film.is_packed()
+        {
+            film.unpack(own, to)?;
+            return if own.len() < size { Err(Error::Truncated) } else { Ok(()) };
+        }
         if let Source::Mkv(film) = &self.source
             && film.is_zlib(track)
         {

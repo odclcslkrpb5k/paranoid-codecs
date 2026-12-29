@@ -1,0 +1,15 @@
+[package]
+name = "paranoid-dsd"
+description = "Sound of one bit a sample (DSD), as of SACDs, packed (DST) or not, held to the Paranoid standard: no panics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+paranoid-film.workspace = true
+
+[lints]
+workspace = true

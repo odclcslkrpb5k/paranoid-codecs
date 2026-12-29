@@ -3,7 +3,7 @@
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
 program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; ASF (`.wmv`, `.wma`); Flash (`.flv`); DV; Ogg; and IVF. Of files of
-sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA, Monkey's Audio and Musepack.
+sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA, Monkey's Audio, Musepack, DSDIFF and DSF.
 
 ```rust
 let mut reader = Reader::new(length_of_the_file, Limits::default());
@@ -118,6 +118,15 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **The setup is `priv`:** of version 7 the first 28 bytes, of version 8 what the block `SH` has after the sum of it.
 - **How much louder or quieter to play it** is told in decibels by the names that tags have for it (`replaygain_track_gain`), whichever way the file tells it.
 - **Chapters of version 8 are not read,** and its table for jumps is not needed.
+
+### DSDIFF and DSF
+
+- **Both have `DSD `, bytes of eight bits whose first is the highest, one of each channel after the other;** `Film::unpack` puts those of DSF in that order, which has them in
+  blocks and mostly the other way round. Packed frames are `DST `. *Why:* a decoder then has two kinds, and not five.
+- **A time is that of eight bits,** as `Sound::rate` is an eighth of what the file says. *Why:* that is how many samples come out.
+- **Packed frames are found by the table that may come after them,** which says where 337,000 of them are at once in 4 MB; else by their heads, one read each. A table
+  that does not begin where the first frame is, is not believed.
+- **Marks of tracks within a disc are not read,** nor which loudspeakers channels are for.
 
 ### DV
 

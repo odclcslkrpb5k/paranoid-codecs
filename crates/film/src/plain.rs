@@ -1,9 +1,12 @@
-//! Files of sound alone that say in chunks what it is, and have all of it in one: WAV (RIFF, RF64, W64), AIFF, CAF, and Sun's AU.
+//! Files of sound alone that say in chunks what it is, and have all of it in one: WAV (RIFF, RF64, W64), AIFF, CAF, Sun's AU, and
+//! DSDIFF and DSF.
 //!
-//! Where a sample lies is reckoned, as all of them are as long as each other; only CAF has a table for sound where they are not.
+//! Where a sample lies is reckoned, as all of them are as long as each other; only CAF has a table for sound where they are not. DSDIFF
+//! may have one for frames that are packed, or else those are gone through by their heads.
 
 use crate::bare::Bare;
 use crate::boxes::{eight, four, two};
+use crate::disc::{self, Disc};
 use crate::entry::put;
 use crate::id3::Tag;
 use crate::line::{Line, One};
@@ -33,6 +36,8 @@ enum Form {
     Aiff(bool),
     Caf,
     Au,
+    Dsdiff,
+    Dsf,
 }
 
 /// How samples lie in it.
@@ -68,6 +73,17 @@ struct Table {
     shown: i64,
 }
 
+/// How far packed frames of DSDIFF were found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Frames {
+    /// All, or there are none. (Then there is no sound that is packed, or it was not come to.)
+    Known,
+    /// Where they are, but a table may come after them.
+    Later,
+    /// They are gone through, up to here.
+    Walk(u64),
+}
+
 /// A file of this kind, as far as it is known.
 #[derive(Debug)]
 pub(crate) struct Plain {
@@ -92,6 +108,9 @@ pub(crate) struct Plain {
     /// A tag of another kind that some put into a chunk.
     tag: Option<(Tag, u64)>,
     is_cut: bool,
+    /// Sound of one bit a sample.
+    disc: Disc,
+    frames: Frames,
     pub(crate) notes: Notes,
 }
 
@@ -117,6 +136,8 @@ fn form(own: &[u8]) -> Option<Form> {
         b"FORM" if kind == Some(b"AIFC") => Some(Form::Aiff(true)),
         b"caff" if own.get(4..6) == Some(&[0, 1]) => Some(Form::Caf),
         b".snd" => Some(Form::Au),
+        b"FRM8" if own.get(12..16) == Some(b"DSD ") => Some(Form::Dsdiff),
+        b"DSD " if low_eight(own, 4) == Some(28) => Some(Form::Dsf),
         _ => None,
     }
 }
@@ -198,6 +219,8 @@ impl Plain {
             Form::Aiff(_) => (12, false),
             Form::Caf => (8, false),
             Form::Au => (0, false),
+            Form::Dsdiff => (16, false),
+            Form::Dsf => (28, false),
         };
         Some(Self {
             form,
@@ -214,6 +237,8 @@ impl Plain {
             bare: None,
             tag: None,
             is_cut: false,
+            disc: Disc::default(),
+            frames: Frames::Known,
             notes: Notes::default(),
         })
     }
@@ -224,6 +249,8 @@ impl Plain {
             Form::Aiff(_) => Container::Aiff,
             Form::Caf => Container::Caf,
             Form::Au => Container::Au,
+            Form::Dsdiff => Container::Dsdiff,
+            Form::Dsf => Container::Dsf,
         }
     }
 
@@ -246,6 +273,14 @@ impl Plain {
             // (-1 for the sound: up to the end.)
             Form::Caf => (name, 12, eight(own, 4)?, 0),
             Form::Au => (name, 0, four(own, 4)?.into(), 0),
+            Form::Dsdiff => {
+                let size = eight(own, 4)?;
+                (name, wide(disc::HEAD), size, size & 1)
+            }
+            // (Its size is that of the head too.)
+            Form::Dsf => {
+                (name, wide(disc::HEAD), low_eight(own, 4)?.saturating_sub(wide(disc::HEAD)), 0)
+            }
         })
     }
 
@@ -266,6 +301,7 @@ impl Plain {
                     self.is_cut |= table.end > length;
                     self.table = None;
                     self.at = table.end;
+                    self.told(tracks)?;
                 } else if !is_all && own.len() < PIECE {
                     return Ok(Some((self.at, PIECE)));
                 } else if is_all {
@@ -280,11 +316,25 @@ impl Plain {
                 Step::Wants(at, size) => return Ok(Some((at, size))),
                 Step::Over => {}
             }
-            if left < 8 || self.form == Form::Au && self.data.is_some() {
+            if let Some(own) = self.of_bits((own, left), length) {
+                match own {
+                    Step::Again => continue,
+                    Step::Wants(at, size) => return Ok(Some((at, size))),
+                    Step::Over => return self.done(tracks),
+                }
+            }
+            let is_last = left < 8 || self.form == Form::Au && self.data.is_some();
+            if is_last && self.none_told() {
+                continue;
+            }
+            if is_last {
                 return self.done(tracks);
             }
             let Some((name, head, size, gap)) = self.head(own) else {
                 // (Too few for a head at the end are nothing.)
+                if left < 24 && self.none_told() {
+                    continue;
+                }
                 let most = if left < 24 { return self.done(tracks) } else { PIECE };
                 return Ok(Some((self.at, most)));
             };
@@ -363,6 +413,9 @@ impl Plain {
             }
             return Ok(Step::Again);
         }
+        if let Frames::Walk(end) = self.frames {
+            return self.walk((from, bytes), end, tracks);
+        }
         let Some((mut tag, end)) = self.tag else { return Ok(Step::Over) };
         let own = usize::try_from(self.at.saturating_sub(from)).ok();
         let own = own.and_then(|own| bytes.get(own..)).unwrap_or_default();
@@ -373,6 +426,143 @@ impl Plain {
         }
         (self.tag, self.at) = (None, end);
         Ok(Step::Again)
+    }
+
+    /// What only DSDIFF and DSF have, if that is here.
+    fn of_bits(&mut self, (own, left): (&[u8], u64), length: u64) -> Option<Step> {
+        if !matches!(self.form, Form::Dsdiff | Form::Dsf) {
+            return None;
+        }
+        let (name, _, size, gap) = self.head(own)?;
+        // (More is needed of these than their heads.)
+        let is_short = own.len() < 40 && left > wide(own.len());
+        let inside = self.at.saturating_add(wide(disc::HEAD));
+        let end = inside.saturating_add(size);
+        if self.form == Form::Dsf {
+            // (It has a tag as it is, at the end.)
+            if !name.starts_with(b"ID3") {
+                return None;
+            }
+            if is_short {
+                return Some(Step::Wants(self.at, PIECE));
+            }
+            let Some((tag, at)) = Tag::new(own, self.at) else { return Some(Step::Over) };
+            (self.tag, self.at) = (Some((tag, length)), at);
+            return Some(Step::Again);
+        }
+        match &name {
+            // (Others are within. The first has its kind before them, which is always the same.)
+            b"PROP" => self.at = inside.saturating_add(4),
+            b"DIIN" => self.at = inside,
+            b"DSTI" if self.frames == Frames::Later && end <= length => {
+                if is_short {
+                    return Some(Step::Wants(self.at, PIECE));
+                }
+                self.at = self.index(own, (inside, end)).unwrap_or(end.saturating_add(gap));
+            }
+            _ => return None,
+        }
+        Some(Step::Again)
+    }
+
+    /// If there are packed frames and no table of them, goes back to them.
+    fn none_told(&mut self) -> bool {
+        let (Frames::Later, Some((from, end))) = (self.frames, self.data) else { return false };
+        (self.frames, self.at) = (Frames::Walk(end), from);
+        self.rows = Rows::Told(Line::new(0));
+        true
+    }
+
+    /// DSDIFF's table of frames begins: returns from where on it is read, or nothing if it is not believed.
+    fn index(&mut self, own: &[u8], (inside, end): (u64, u64)) -> Option<u64> {
+        let from = self.data.map_or(0, |own| own.0);
+        // (How many frames there are is told in 18 bytes before the first, which has a head. Where one is could be taken for that, or for what comes after it.)
+        let first = eight(own, disc::HEAD).and_then(|own| own.checked_sub(from));
+        let at = match first {
+            Some(18) => wide(disc::HEAD),
+            Some(30) => 0,
+            _ => return None,
+        };
+        let left = end.saturating_sub(inside).checked_div(wide(disc::ENTRY)).unwrap_or(0);
+        self.table = Some(Table { end, left, at, shown: 0 });
+        self.rows = Rows::Told(Line::new(0));
+        Some(inside)
+    }
+
+    /// Reads entries of that table: whether all were.
+    fn places(&mut self, mut table: Table, own: &[u8], is_all: bool) -> Result<bool, Error> {
+        let (Rows::Told(line), Some((from, end))) = (&mut self.rows, self.data) else {
+            return Ok(true);
+        };
+        let mut rest = own;
+        while table.left > 0
+            && let Some((own, after)) = rest.split_first_chunk::<{ disc::ENTRY }>()
+        {
+            let at = eight(own, 0).unwrap_or(0).saturating_add(table.at);
+            let size = four(own, 8).unwrap_or(0);
+            if at < from || at.saturating_add(size.into()) > end {
+                // (It makes no sense, or the file is cut off: they are looked for.)
+                return Ok(true);
+            }
+            let one = One {
+                at: at.saturating_sub(from),
+                size,
+                shown: table.shown,
+                long: self.each.1,
+                begins: true,
+            };
+            line.push(one, &mut self.room)?;
+            table.shown = table.shown.saturating_add(self.each.1.into());
+            table.left = table.left.saturating_sub(1);
+            rest = after;
+        }
+        self.at = self.at.saturating_add(wide(own.len().saturating_sub(rest.len())));
+        self.table = Some(table);
+        if table.left == 0 && table.shown > 0 {
+            self.frames = Frames::Known;
+        }
+        Ok(table.left == 0 || is_all)
+    }
+
+    /// Goes through packed frames by their heads.
+    fn walk(
+        &mut self,
+        (from, bytes): (u64, &[u8]),
+        end: u64,
+        tracks: &mut Vec<Track>,
+    ) -> Result<Step, Error> {
+        let start = self.data.map_or(0, |own| own.0);
+        let mut shown = self.shown();
+        while end.saturating_sub(self.at) >= wide(disc::HEAD) {
+            // (They may lie before these bytes, as this goes back.)
+            let own = self.at.checked_sub(from).and_then(|own| usize::try_from(own).ok());
+            let own = own.and_then(|own| bytes.get(own..)).unwrap_or_default();
+            let Some((name, size)) = disc::head(own) else {
+                return Ok(Step::Wants(self.at, disc::HEAD));
+            };
+            let at = self.at.saturating_add(wide(disc::HEAD));
+            let small = u32::try_from(size).ok().filter(|_| at.saturating_add(size) <= end);
+            let Some(size) = small else {
+                self.is_cut = true;
+                break;
+            };
+            if let (b"DSTF", Rows::Told(line)) = (&name, &mut self.rows) {
+                let at = at.saturating_sub(start);
+                let one = One { at, size, shown, long: self.each.1, begins: true };
+                line.push(one, &mut self.room)?;
+                shown = shown.saturating_add(self.each.1.into());
+            }
+            self.at = at.saturating_add(size.into()).saturating_add(u64::from(size & 1));
+        }
+        (self.frames, self.at) = (Frames::Known, u64::MAX);
+        self.told(tracks)?;
+        Ok(Step::Again)
+    }
+
+    /// How long all packed frames are that were found.
+    fn shown(&self) -> i64 {
+        let Rows::Told(line) = &self.rows else { return 0 };
+        i64::try_from(line.count()).unwrap_or(i64::MAX).saturating_mul(self.each.1.into())
     }
 
     fn done(&self, tracks: &[Track]) -> Result<Option<(u64, usize)>, Error> {
@@ -389,9 +579,10 @@ impl Plain {
     fn is_sound(&self, name: [u8; 4]) -> bool {
         self.data.is_none()
             && match self.form {
-                Form::Wav | Form::W64 | Form::Caf => name == *b"data",
+                Form::Wav | Form::W64 | Form::Caf | Form::Dsf => name == *b"data",
                 Form::Aiff(_) => name == *b"SSND",
                 Form::Au => true,
+                Form::Dsdiff => matches!(&name, b"DSD " | b"DST "),
             }
     }
 
@@ -402,6 +593,10 @@ impl Plain {
             Form::Aiff(_) => matches!(&name, b"COMM" | b"NAME" | b"AUTH" | b"ANNO" | b"(c) "),
             Form::Caf => matches!(&name, b"desc" | b"kuki" | b"info" | b"chan"),
             Form::Au => false,
+            Form::Dsdiff => {
+                matches!(&name, b"FS  " | b"CHNL" | b"CMPR" | b"DIAR" | b"DITI" | b"COMT")
+            }
+            Form::Dsf => name == *b"fmt ",
         }
     }
 
@@ -414,6 +609,10 @@ impl Plain {
                 (inside, long.unwrap_or(size), is_open && long.is_none())
             }
             Form::W64 => (inside, size, self.is_open),
+            Form::Dsdiff | Form::Dsf => {
+                self.of_disc(own.starts_with(b"DST "));
+                (inside, size, false)
+            }
             // (How much comes before it, for those that wanted it to begin at a round number.)
             Form::Aiff(_) => {
                 let skip = u64::from(four(own, 8).unwrap_or(0)).saturating_add(8);
@@ -436,9 +635,44 @@ impl Plain {
         end
     }
 
+    /// What is known of sound of one bit a sample, once that begins.
+    fn of_disc(&mut self, is_frames: bool) {
+        let Disc { rate, channels, is_packed, block, count, .. } = self.disc;
+        let codec = if is_packed { *b"DST " } else { *b"DSD " };
+        self.track = track(codec, (rate, channels, 1)).filter(|_| is_packed == is_frames);
+        if is_packed {
+            self.each.1 = rate.wrapping_div(disc::FRAMES);
+            self.frames = Frames::Later;
+        } else if self.form == Form::Dsf {
+            let bytes = block.checked_mul(channels).unwrap_or(0);
+            self.rows = if bytes == 0 {
+                Rows::Unknown
+            } else {
+                Rows::Same { blocks: 1, bytes, moments: block }
+            };
+            if let Some(track) = &mut self.track {
+                track.ends = Some(count).filter(|own| *own > 0);
+            }
+        } else {
+            self.rows = same(channels, 1);
+        }
+    }
+
+    /// Whether the bytes of samples have to be put in order.
+    pub(crate) fn is_packed(&self) -> bool {
+        self.form == Form::Dsf
+    }
+
+    pub(crate) fn unpack(&self, own: &[u8], to: &mut Vec<u8>) -> Result<(), Error> {
+        disc::unpack(own, self.disc, to)
+    }
+
     /// One of the other chunks.
     fn chunk(&mut self, name: [u8; 4], own: &[u8]) -> Result<(), Error> {
         match (&name, self.form) {
+            (b"fmt ", Form::Dsf) => self.disc = Disc::sony(own).unwrap_or_default(),
+            (b"FS  " | b"CHNL" | b"CMPR", _) => self.disc.told(name, own),
+            (b"DIAR" | b"DITI" | b"COMT", _) => disc::text(&mut self.notes, name, own)?,
             (b"ds64", _) => self.long = low_eight(own, 8),
             (b"fmt ", _) if self.track.is_none() => {
                 if let Some((track, rows)) = wave(own)? {
@@ -540,6 +774,9 @@ impl Plain {
 
     /// Reads entries of the table: whether all were.
     fn entries(&mut self, mut table: Table, own: &[u8], is_all: bool) -> Result<bool, Error> {
+        if self.form == Form::Dsdiff {
+            return self.places(table, own, is_all);
+        }
         let Rows::Told(line) = &mut self.rows else { return Ok(true) };
         let mut rest = own;
         // (Seven bits a byte, the highest first; all but the last have the upper bit.)
@@ -575,6 +812,9 @@ impl Plain {
         if matches!(self.rows, Rows::Unknown) && self.form == Form::Caf && self.table.is_none() {
             return Ok(());
         }
+        if self.frames != Frames::Known {
+            return Ok(());
+        }
         let is_told =
             |own: &Track| matches!(&own.codec, b"mpga" | b"ac-3" | b"dtsc" | b"mp4a" | b"adts");
         let is_wave = matches!(self.form, Form::Wav | Form::W64);
@@ -593,6 +833,9 @@ impl Plain {
                 let all = blocks.saturating_mul(moments.into());
                 let all = i64::try_from(all).unwrap_or(i64::MAX);
                 track.ends = Some(track.ends.map_or(all, |own| own.min(all)));
+            }
+            if track.codec == *b"DST " {
+                track.ends = Some(self.shown());
             }
             track.long = track.ends;
             tracks.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;

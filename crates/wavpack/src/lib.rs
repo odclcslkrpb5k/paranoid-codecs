@@ -19,11 +19,10 @@ mod block;
 mod dsd;
 mod finish;
 mod passes;
-mod slow;
 mod words;
 
 use block::{Block, Head, LONGEST};
-use slow::Past;
+use paranoid_dsd::Past;
 use std::fmt;
 
 /// Channels at the most. (The format has room for 4,096. No film or music has so many, and a few bytes can ask for all of them.)

@@ -37,6 +37,7 @@ paranoid-adpcm = { path = "../crates/adpcm" }
 paranoid-wma = { path = "../crates/wma" }
 paranoid-woff = { path = "../crates/woff" }
 paranoid-gsm = { path = "../crates/gsm" }
+paranoid-dsd = { path = "../crates/dsd" }
 paranoid-musepack = { path = "../crates/musepack" }
 paranoid-nellymoser = { path = "../crates/nellymoser" }
 paranoid-amr = { path = "../crates/amr" }
@@ -303,6 +304,13 @@ bench = false
 [[bin]]
 name = "adpcm"
 path = "fuzz_targets/adpcm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dsd"
+path = "fuzz_targets/dsd.rs"
 test = false
 doc = false
 bench = false

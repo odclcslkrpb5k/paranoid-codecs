@@ -16,6 +16,7 @@ default-members = [
     "crates/aac",
     "crates/ac3",
     "crates/mpa",
+    "crates/dsd",
     "crates/musepack",
     "crates/nellymoser",
     "crates/opus",
@@ -111,6 +112,7 @@ paranoid-prores = { path = "crates/prores" }
 paranoid-dv = { path = "crates/dv" }
 paranoid-adpcm = { path = "crates/adpcm" }
 paranoid-gsm = { path = "crates/gsm" }
+paranoid-dsd = { path = "crates/dsd" }
 paranoid-musepack = { path = "crates/musepack" }
 paranoid-nellymoser = { path = "crates/nellymoser" }
 paranoid-amr = { path = "crates/amr" }

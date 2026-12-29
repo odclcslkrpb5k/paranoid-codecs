@@ -1,6 +1,6 @@
 # paranoid-wavpack
 
-WavPack sound, as of music files (`.wv`) and films, for bytes that nobody vouches for, held to the Paranoid standard: no dependencies, no `unsafe` code,
+WavPack sound, as of music files (`.wv`) and films, for bytes that nobody vouches for, held to the Paranoid standard: nothing to depend on but `paranoid-dsd`, no `unsafe` code,
 no panics, and every sample as it was.
 
 ```rust
@@ -22,7 +22,7 @@ one bit a sample (DSD), stored in each of its three ways.
   the samples have a sum, so that a wrong one is always known, and it can be as loud as there is. Newer files have another for each block, which finds what is
   wrong in what the samples do not hang on.
 - **DSD is made into samples of 24 bits, eight times as slow:** 352,800 a second for that of SACDs. *Why:* a player needs that anyway, and the file's
-  own rate is counted so. The filter is ours, as nobody says what it has to be: 0.1 dB is lost at 20 kHz, and what would be heard by mistake is less by 104 dB.
+  own rate is counted so. The filter is that of `paranoid-dsd`, and ours, as nobody says what it has to be: 0.1 dB is lost at 20 kHz, and what would be heard by mistake is less by 104 dB.
   Its first seven samples are made with what was before, if the frame before was read; else there was silence.
 - **Files beside it (`.wvc`), with what a file with losses lost, are not read.** `Frame::has_losses` says that there is less than there was. *Why:* a player
   opens one file. The blocks of both would have to be handed in together.

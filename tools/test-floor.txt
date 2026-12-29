@@ -149,6 +149,7 @@ paranoid-film::mp4 23
 paranoid-film::packets 17
 paranoid-film::subs 4
 paranoid-film::ogg 5
+paranoid-film::disc 3
 paranoid-film::pack 3
 paranoid-film::plain 16
 paranoid-ac3::conformance 13
@@ -217,12 +218,14 @@ paranoid-woff::woff 12
 paranoid-ape 1
 paranoid-ape::sound 8
 paranoid-film::flv 9
+paranoid-dsd 4
+paranoid-dsd::sound 7
 paranoid-musepack 7
 paranoid-nellymoser 1
 paranoid-nellymoser::sound 3
 paranoid-tta 0
 paranoid-tta::sound 4
-paranoid-wavpack 6
+paranoid-wavpack 3
 paranoid-wavpack::files 3
 paranoid-wavpack::sound 8
 paranoid-theora 11

@@ -622,6 +622,12 @@ flv_seconds|tests|FAIL .* (what_is_said_of_a_film_is_read|films_are_as_ffmpeg_re
 mpeg4_flash_spare|tests|FAIL .* of_the_first_flash
 mpeg4_flash_long|tests|FAIL .* of_flash
 adpcm_flash_turns|tests|FAIL .* flashs_sounds_as_it_did
+dsd_first_alone|tests|FAIL .* what_is_packed_comes_out_as_it_went_in
+dsd_one_told|tests|FAIL .* what_is_packed_comes_out_as_it_went_in
+dsd_end_unseen|tests|FAIL .* what_is_cut_off_or_goes_on_is_silent_and_as_long
+dsd_too_loud|tests|FAIL .* no_louder_than_there_is_room_for
+disc_low_first|tests|FAIL .* blocks_of_dsf_are_put_in_order
+disc_table_believed|tests|FAIL .* packed_frames_with_a_table_and_without
 musepack_sides_turned|tests|FAIL .* (version_seven_is_heard_as_it_is|all_that_can_be_said_is_heard_as_it_was)
 musepack_table_mended|tests|FAIL .* (all_that_can_be_said_is_heard_as_it_was|a_reset_is_as_new_and_who_lands_hears_the_same_soon)
 musepack_noise_goes_on|tests|FAIL .* a_reset_is_as_new_and_who_lands_hears_the_same_soon

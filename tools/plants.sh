@@ -360,7 +360,7 @@ plant_film_more_channels_apart() {
 }
 plant_film_table_begins_again() {
   # A table of CAF that is read in parts begins anew with each.
-  sed -i 's/^        self\.table = Some(table);/        self.table = self.table.map(|own| Table { left: table.left, ..own });/' crates/film/src/plain.rs
+  sed -i '/fn entries(/,/^    }$/s/^        self\.table = Some(table);/        self.table = self.table.map(|own| Table { left: table.left, ..own });/' crates/film/src/plain.rs
 }
 plant_tiff_resolution_turned() {
   # How densely pixels lie across is told as how densely they lie down.
@@ -2207,6 +2207,30 @@ plant_adpcm_flash_turns() {
   # The steps of Flash's differences of 5 bits grow too slowly.
   sed -i 's/8, 10, 13, 16\]/8, 10, 12, 16]/' crates/adpcm/src/lib.rs
 }
+plant_dsd_first_alone() {
+  # The first part of a frame has its filter to the end.
+  sed -i 's/find(|own| at < own\.0)/find(|own| at <= own.0)/' crates/dsd/src/packed.rs
+}
+plant_dsd_one_told() {
+  # A table of one number has a bit that says how it is told, as FFmpeg reads it.
+  sed -i 's/^            if long > 1 {/            if long > 1 || bits.flag() {/' crates/dsd/src/packed.rs
+}
+plant_dsd_end_unseen() {
+  # A frame that has bytes left at its end is taken.
+  sed -i 's/(-ZEROS\.\.8)/(-ZEROS..800)/' crates/dsd/src/packed.rs
+}
+plant_dsd_too_loud() {
+  # A sample can be more than 24 bits have room for.
+  sed -i 's/\.clamp(-LOUDEST, LOUDEST)/.clamp(-2 * LOUDEST, 2 * LOUDEST)/' crates/dsd/src/slow.rs
+}
+plant_disc_low_first() {
+  # Of DSF bits are not turned.
+  sed -i 's/            1 => true,/            1 | 8 => false,/; s/            8 => false,/            0 => true,/' crates/film/src/disc.rs
+}
+plant_disc_table_believed() {
+  # A table of frames is taken though its first one is elsewhere.
+  sed -i 's/^            Some(18) => /            Some(18 | 25) => /' crates/film/src/plain.rs
+}
 plant_musepack_sides_turned() {
   # Of a sum and a difference the wrong one goes to each ear.
   sed -i 's/(\*one + \*other, \*one - \*other)/(*one - *other, *one + *other)/' crates/musepack/src/lib.rs
@@ -2317,7 +2341,7 @@ plant_wavpack_dsd_slope() {
 }
 plant_wavpack_bits_turned() {
   # Of eight bits at once the lowest is taken for the first.
-  sed -i 's/if own & (0x80 >> (at % 8)) > 0/if own \& (0x01 << (at % 8)) > 0/' crates/wavpack/src/slow.rs
+  sed -i 's/if own & (0x80 >> (at % 8)) > 0/if own \& (0x01 << (at % 8)) > 0/' crates/dsd/src/slow.rs
 }
 plant_film_wavpack_near() {
   # A place that is too late is taken for the time that is looked for.

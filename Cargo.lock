@@ -264,6 +264,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-dsd"
+version = "0.1.0"
+dependencies = [
+ "paranoid-film",
+]
+
+[[package]]
 name = "paranoid-dts"
 version = "0.1.0"
 
@@ -622,6 +629,7 @@ dependencies = [
 name = "paranoid-wavpack"
 version = "0.1.0"
 dependencies = [
+ "paranoid-dsd",
  "paranoid-film",
 ]
 

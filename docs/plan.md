@@ -374,6 +374,11 @@ crates/speex/README.md.
 `paranoid-adpcm` Flash's differences. Nellymoser's sound has a crate of its own; nobody published it, and its bits are given out as in the program that first
 took it apart. On2's VP6 is found in files but not decoded: its only description is marked confidential, which is the owner's to judge. Decisions: the four READMEs.
 
+### 4.1y paranoid-dsd (C16, 2026-12-29)
+
+Sound of one bit a sample, as of SACDs, for a player: `paranoid-film` reads `.dff` and `.dsf`, and `paranoid-dsd` unpacks DST and makes samples of 24 bits,
+with the filter that `paranoid-wavpack` had. Compared with `FFmpeg` and with MPEG's own program. Decisions: crates/dsd/README.md.
+
 ### 4.1y paranoid-musepack (C16, 2026-12-29)
 
 Musepack, versions 7 and 8, for a player. The same as its own program to 129 dB on all that was tried, of its encoder and by lot. `paranoid-film` reads
