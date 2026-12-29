@@ -324,7 +324,7 @@ impl Tile<'_> {
             GLOBAL
         } else if two {
             let row = at_row(&COMPOUND_MODE_CTX_MAP, likely.ref_code / 2);
-            let which: u8 = at(&row, likely.new_code.min(4));
+            let which: u8 = at(row, likely.new_code.min(4));
             let code = self.codes.two_mode.get_mut(usize::from(which));
             NEAREST_NEAREST.wrapping_add(code.map_or(0, |code| self.symbols.read(code)))
         } else if !self.yes_of(|codes| codes.new_mv.get_mut(likely.new_code)) {

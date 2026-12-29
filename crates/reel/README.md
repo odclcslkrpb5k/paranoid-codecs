@@ -34,4 +34,7 @@ let frame = reel.get(wanted);
   later, by any thread: so to stop, to jump and to work ahead are the same thing. Rows are begun in their order: what a row waits for is always
   being done by some thread. *Why here:* it was written for HEVC, and H.264 needed the same; the hard part, who waits for whom, is there once
   (Eliminate). It makes no thread itself: the codec hands it those that its caller allows.
+- **Reading a frame can be shared too, if its codec says so** (`Went::Apart`): in pieces that do not need each other, as AV1's tiles, each of which a thread takes
+  out, reads on in, and puts back. *Why:* frames are read one after the other, as each begins with what one before it left; so where reading is much of the
+  work, more threads had nothing to do. In five parts of three films of AV1 the slowest twentieth of the pictures took up to a third less time with it, on four threads.
 - **At most 512 frames are held,** as each is looked for among all of them; that search is paid for in the work.

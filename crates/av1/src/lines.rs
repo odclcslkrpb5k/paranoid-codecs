@@ -1,42 +1,38 @@
 //! The filter that goes along lines there are, and takes away what is around them (§7.15).
 
-use crate::apart::{add, next, rooms, worth};
 use crate::frame::Frame;
 use crate::predict::Plane;
 use crate::tables::{CDEF_DIRECTIONS, CDEF_UV_DIR};
 use crate::tile::{Map, at, size};
 use crate::{Error, many, part};
-use std::sync::Mutex;
 
 /// What is outside of the frame: far more than any sample, and so far from all that it counts nothing.
 const NOTHING: i16 = 30_000;
 /// How many samples there are around those that are filtered.
 const AROUND: usize = 2;
 
-/// So many fours of rows are one thread's turn: as many as one strength is said for.
-const ROWS: u32 = 16;
-
 /// Some rows of a plane, after each other.
-struct Band<'b> {
-    samples: &'b mut [u16],
-    stride: usize,
-    wide: usize,
+pub(crate) struct Band<'b> {
+    pub(crate) samples: &'b mut [u16],
+    pub(crate) stride: usize,
+    pub(crate) wide: usize,
     /// How many rows of the plane there are from its first on; there may be more of them than are in the band.
-    high: usize,
-    /// Two rows of the plane before it and two after it, as they were before the filter; none where there are none.
-    before: &'b [u16],
-    after: &'b [u16],
+    pub(crate) high: usize,
+    /// Two rows of the plane before it and two after it, as they were before the filter, so far from each other; none where there are none.
+    pub(crate) apart: usize,
+    pub(crate) before: &'b [u16],
+    pub(crate) after: &'b [u16],
 }
 
 /// Eight rows of a plane (or four), with two above and below and at each side, as they were before the filter.
-struct Strip {
+pub(crate) struct Strip {
     all: Vec<i16>,
     stride: usize,
     rows: usize,
 }
 
 impl Strip {
-    fn new(plane: &Plane, rows: usize) -> Result<Self, Error> {
+    pub(crate) fn new(plane: &Plane, rows: usize) -> Result<Self, Error> {
         let stride = plane.wide.saturating_add(AROUND * 2);
         let count = stride.saturating_mul(rows.saturating_add(AROUND * 2));
         Ok(Self { all: many(count, NOTHING)?, stride, rows })
@@ -56,7 +52,7 @@ impl Strip {
     fn begin(&mut self, band: &Band<'_>) {
         let rows = self.all.chunks_exact_mut(self.stride.max(1)).skip(self.rows).take(AROUND);
         for (row, i) in rows.zip(0..AROUND) {
-            let from = band.before.get(i.wrapping_mul(band.wide)..).unwrap_or_default();
+            let from = band.before.get(i.wrapping_mul(band.apart)..).unwrap_or_default();
             Self::put(row, band.wide, from);
         }
     }
@@ -76,7 +72,7 @@ impl Strip {
             } else if y < own {
                 band.samples.get(y.wrapping_mul(band.stride)..).unwrap_or_default()
             } else {
-                let from = y.wrapping_sub(own).wrapping_mul(band.wide);
+                let from = y.wrapping_sub(own).wrapping_mul(band.apart);
                 band.after.get(from..).unwrap_or_default()
             };
             Self::put(row, band.wide, from);
@@ -156,89 +152,40 @@ fn direction(plane: &Band<'_>, (x, y): (usize, usize), depth: u8) -> (usize, i32
     (best, most.wrapping_sub(across).wrapping_shr(10))
 }
 
-/// Filters a frame, on up to so many threads: some rows need of others only what those were before.
+/// Whether there is anything to filter along lines.
+pub(crate) fn is_any_filtered(map: &Map) -> bool {
+    map.lines.iter().any(|&which| which >= 0)
+}
+
+/// Filters all of a frame.
 pub(crate) fn filter(
     frame: &Frame,
     map: &Map,
     planes: &mut [Plane; 3],
-    (halved, depth): ((bool, bool), u8),
-    threads: usize,
+    how: ((bool, bool), u8),
 ) -> Result<(), Error> {
-    if map.lines.iter().all(|&which| which < 0) {
+    if !is_any_filtered(map) {
         return Ok(());
     }
-    let threads = worth(frame, threads);
-    let down = |number: usize, fours: u32| part(fours, number > 0 && halved.1);
-    let count = planes.iter().take_while(|own| !own.samples.is_empty()).count();
-    let mut rooms = rooms(threads, || {
-        let mut strips = Vec::new();
-        for (number, plane) in (0..3).zip(planes.iter()).take(count) {
-            add(&mut strips, Strip::new(plane, down(number, 2))?)?;
-        }
-        Ok(strips)
-    })?;
-    // One thread takes all rows at once, and so do more where there is no room for what is between.
-    let mut each = ROWS;
-    let mut kept = [const { Vec::new() }; 3];
-    for (number, (slot, plane)) in (0..3).zip(kept.iter_mut().zip(planes.iter())).take(count) {
-        match between(plane, down(number, ROWS)) {
-            Ok(own) if rooms.len() > 1 => *slot = own,
-            _ => each = map.down.max(1),
+    let mut strips = Vec::new();
+    strips.try_reserve_exact(planes.len()).map_err(|_e| Error::OutOfMemory)?;
+    for (number, plane) in (0..3).zip(planes.iter()) {
+        if !plane.samples.is_empty() {
+            strips.push(Strip::new(plane, part(2, number > 0 && how.0.1))?);
         }
     }
-    let mut bands = planes.iter_mut().zip(&kept).zip(0..count).map(|((plane, kept), number)| {
-        let (rows, stride, wide, high) = (down(number, each), plane.stride, plane.wide, plane.high);
-        let two = wide.wrapping_mul(AROUND);
-        let all = plane.samples.chunks_mut(stride.wrapping_mul(rows).max(1));
-        all.zip(0..usize::MAX).map(move |(samples, i)| {
-            // (Of each four that are kept two are before where a band ends, and two after it.)
-            let at = |four: usize, last: usize| {
-                let from = four.wrapping_mul(2).wrapping_add(last).wrapping_mul(two);
-                kept.get(from..from.wrapping_add(two)).unwrap_or_default()
-            };
-            Band {
-                samples,
-                stride,
-                wide,
-                high: high.saturating_sub(i.wrapping_mul(rows)),
-                before: i.checked_sub(1).map_or(&[][..], |i| at(i, 0)),
-                after: at(i, 1),
-            }
-        })
+    let mut bands = planes.each_mut().map(|plane| {
+        let Plane { samples, stride, wide, high, .. } = plane;
+        let (stride, wide, high) = (*stride, *wide, *high);
+        let is_there = !samples.is_empty();
+        is_there.then(|| Band { samples, stride, wide, high, apart: 0, before: &[], after: &[] })
     });
-    let mut bands = [bands.next(), bands.next(), bands.next()];
-    let bands = (0..map.down).step_by(size(each).max(1)).map(|first| {
-        let own = bands.each_mut().map(|own| own.as_mut().and_then(Iterator::next));
-        (first, own)
-    });
-    let left = Mutex::new(bands);
-    let work = |strips: &mut Vec<Strip>| {
-        while let Some((first, mut bands)) = next(&left) {
-            let rows = (first, first.saturating_add(each).min(map.down));
-            band((frame, map), &mut bands, strips, rows, (halved, depth));
-        }
-    };
-    crate::parallel::run(&mut rooms, work);
-    // (All of it, if there was no room for threads.)
-    rooms.first_mut().into_iter().for_each(work);
+    band((frame, map), &mut bands, &mut strips, (0, map.down), how);
     Ok(())
 }
 
-/// Two rows before each place where so many of a plane end, and two after it.
-fn between(plane: &Plane, rows: usize) -> Result<Vec<u16>, Error> {
-    let count = plane.high.div_ceil(rows.max(1));
-    let mut all = many(count.saturating_mul(AROUND * 2).saturating_mul(plane.wide), 0)?;
-    for (row, i) in all.chunks_exact_mut(plane.wide.max(1)).zip(0..usize::MAX) {
-        let end = (i / (AROUND * 2)).wrapping_add(1).wrapping_mul(rows);
-        let y = end.wrapping_add(i % (AROUND * 2)).wrapping_sub(AROUND);
-        let own = plane.samples.get(y.wrapping_mul(plane.stride)..).unwrap_or_default();
-        row.iter_mut().zip(own).for_each(|(slot, v)| *slot = *v);
-    }
-    Ok(all)
-}
-
 /// Some rows of all planes, which are counted in fours.
-fn band(
+pub(crate) fn band(
     (frame, map): (&Frame, &Map),
     bands: &mut [Option<Band<'_>>; 3],
     strips: &mut [Strip],
@@ -425,7 +372,7 @@ mod tests {
         let text = "0 2:0 1 0 0 0 0 1 8:50 0 0 0 0 0 0 6:0 6:0 3:0 0 2:0 2:1 4:0 2:0 4:0 2:0 4:9 2:3 4:9 2:3 0 0";
         let (frame, _) = read(text, &sequence, &mut Known8::default()).unwrap();
         for (which, changes) in [(-1, false), (0, false), (1, true)] {
-            let mut map = Map::new(&frame, &sequence).unwrap();
+            let mut map = Map::new(&frame, &sequence, None).unwrap();
             map.lines.fill(which);
             let mut planes = crate::blank(sequence.format, &map).unwrap();
             // Flat, but for a sample here and there.
@@ -433,7 +380,7 @@ mod tests {
                 plane.samples.iter_mut().step_by(37).for_each(|v| *v = 131);
             }
             let before = planes.each_ref().map(|own| own.samples.clone());
-            super::filter(&frame, &map, &mut planes, (sequence.format.halved, 8), 1).unwrap();
+            super::filter(&frame, &map, &mut planes, (sequence.format.halved, 8)).unwrap();
             let after = planes.each_ref().map(|own| own.samples.clone());
             for (before, after) in before.iter().zip(&after) {
                 assert_eq!(before != after, changes, "{which}");

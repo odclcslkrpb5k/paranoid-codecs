@@ -88,6 +88,12 @@ pub(crate) struct Sequence {
 }
 
 impl Sequence {
+    /// Whether a plane has half the columns, and half the rows, as numbers to shift by.
+    pub(crate) fn halved(&self, plane: usize) -> (u32, u32) {
+        let (x, y) = self.format.halved;
+        if plane == 0 { (0, 0) } else { (x.into(), y.into()) }
+    }
+
     #[expect(clippy::too_many_lines, reason = "a header, one thing after the other")]
     pub(crate) fn read(data: &[u8]) -> Result<Self, Error> {
         let bits = &mut Bits::new(data);

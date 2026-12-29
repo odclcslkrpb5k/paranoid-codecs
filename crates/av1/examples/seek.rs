@@ -1,7 +1,7 @@
 //! How long it takes until a picture of a film is there, for `tools/seek`. `seek clip PPM WIDTH HEIGHT COUNT` writes a film
 //! to encode (Y4M): a photo under a hand-held camera that turns to the side. `seek FILM.obu THREADS` measures.
-//! `seek forward FILM COUNT [FROM THREADS]` only decodes so many pictures from one on that needs none before it, and says how
-//! long that took: of a file of units, or IVF, which may be cut off anywhere.
+//! `seek forward FILM COUNT [FROM THREADS [AHEAD]]` only decodes so many pictures from one on that needs none before it (with so many frames begun
+//! ahead, by a `Run`), and says how long that took: of a file of units, or IVF, which may be cut off anywhere.
 #![expect(
     clippy::unwrap_used,
     clippy::indexing_slicing,
@@ -29,6 +29,11 @@ fn main() {
     } else if args[0] == "forward" {
         let film = std::fs::read(&args[1]).unwrap();
         let of = |i: usize, or: usize| args.get(i).map_or(or, |own| own.parse().unwrap());
+        if let Some(ahead) = args.get(5) {
+            let all = samples(&film);
+            let film = &all[of(3, 0)..];
+            return ahead_of(film, of(2, 0), of(4, 1), ahead.parse().unwrap());
+        }
         let decoder = Decoder::new(Limits { max_work: u64::MAX, ..Limits::default() });
         #[cfg(feature = "threads")]
         let decoder = decoder.on_threads(std::num::NonZeroUsize::new(of(4, 1)).unwrap());
@@ -41,6 +46,38 @@ fn main() {
     } else {
         measure(&std::fs::read(&args[0]).unwrap(), args[1].parse().unwrap());
     }
+}
+
+/// The same with a [`Run`], which decodes some frames ahead.
+fn ahead_of(film: &[&[u8]], count: usize, threads: usize, ahead: usize) {
+    let run = Run::new(Limits { max_work: u64::MAX, ..Limits::default() });
+    #[cfg(feature = "threads")]
+    let run = run.on_threads(std::num::NonZeroUsize::new(threads).unwrap());
+    #[cfg(not(feature = "threads"))]
+    assert_eq!(threads, 1, "without the feature there is one");
+    let mut run = run;
+    run.read_ahead(ahead);
+    let count = count.min(film.len());
+    for own in film.iter().take(count + ahead) {
+        run.push(own).unwrap();
+    }
+    let (begun, stop) = (Instant::now(), AtomicBool::new(false));
+    let mut times = Vec::new();
+    for which in 0..count {
+        let from = Instant::now();
+        assert!(run.picture(which, |own| film[own], &stop).unwrap().is_some());
+        times.push(from.elapsed().as_secs_f64() * 1000.0);
+    }
+    let all = begun.elapsed().as_secs_f64();
+    times.sort_by(f64::total_cmp);
+    let of = |part: usize| times[(count - 1) * part / 100];
+    println!(
+        "{:.1} a second; ms: {:.1} half, {:.1} of 95, {:.1} most",
+        count as f64 / all,
+        of(50),
+        of(95),
+        of(100)
+    );
 }
 
 fn clip(ppm: &[u8], (w, h): (usize, usize), count: usize) {

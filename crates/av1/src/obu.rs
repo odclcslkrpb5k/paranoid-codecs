@@ -3,17 +3,19 @@
 use crate::apart;
 use crate::bits::Bits;
 use crate::codes::Codes;
-use crate::field::{Field, Left, left};
+use crate::field::{self, Field, Left};
 use crate::frame::{Frame, Header};
 use crate::inter::{SCALE_BITS, Used};
 use crate::predict::Plane;
 use crate::refs::{KEPT, Kind, Known, Known8, later};
+use crate::seen::Seen;
 use crate::sequence::Sequence;
 use crate::tile::{Map, Past, Tile, size};
 use crate::{
     Choice, Error, Layer, Limits, Picture, SAMPLE_WORK, TILE_WORK, blank, bytes, finish, many,
     show, shown, spend,
 };
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The frames there may be at once: those for others, one to be shown, and the one that is being made.
@@ -39,13 +41,31 @@ pub(crate) struct Trail {
     sequence: Sequence,
     /// What its header says that is of use to others, or to show it.
     known: Known,
-    planes: [Plane; 3],
+    pub(crate) planes: Seen,
+    /// Once all of it is read.
+    left: OnceLock<Leaves>,
+    /// Once it is made: all of it was there, and all that it is made of.
+    pub(crate) is_whole: OnceLock<bool>,
+}
+
+/// What the reading of a frame leaves for others.
+#[derive(Default)]
+pub(crate) struct Leaves {
     /// Those it begins with that is made of it: one, or none if none is to come.
     codes: Vec<Codes>,
     vectors: Vec<Left>,
     /// Of which part each four samples are.
     segments: Vec<u8>,
-    complete: bool,
+}
+
+/// What a frame takes from those before it, but for their samples.
+pub(crate) struct Before {
+    pub(crate) codes: Codes,
+    field: Field,
+    /// As in [`Past`].
+    frames: [i32; KEPT],
+    scaled: [bool; KEPT],
+    scales: [(i64, i64); KEPT],
 }
 
 /// `leb128()`: seven bits a byte, the lowest first; and what is after it.
@@ -281,7 +301,7 @@ impl Decoder {
         };
         if picture.is_err() || more.is_some() || data.is_empty() {
             // (What was to take the place of a frame did not: those made of it from now on are not as they should be.)
-            self.held.iter_mut().flatten().for_each(|own| own.complete = false);
+            self.held.iter_mut().flatten().for_each(|own| own.is_whole = OnceLock::from(false));
         }
         picture
     }
@@ -435,7 +455,7 @@ impl Decoder {
     ) -> Option<usize> {
         let whole = |which: Option<usize>| {
             let own = which.and_then(|own| self.held.get(own)).and_then(Option::as_ref);
-            own.is_some_and(|own| own.complete)
+            own.is_some_and(Trail::is_whole)
         };
         if own.is_some() && whole(found) && !whole(own) {
             *more = Some(Error::Corrupt("a sharper picture that is not whole"));
@@ -479,7 +499,10 @@ impl Decoder {
         if !self.places.contains(&Some(at)) {
             // (One that is not kept for others is taken as it is.)
             let own = slot.take().ok_or(NOT_THERE)?;
-            return picture(&own.known, &own.sequence, own.planes, (own.complete, more));
+            let is_whole = own.is_whole();
+            let (known, sequence) = (own.known, own.sequence);
+            let planes = own.planes.into_planes().ok_or(NOT_THERE)?;
+            return picture(&known, &sequence, planes, (is_whole, more));
         }
         let own = slot.as_ref().ok_or(NOT_THERE)?;
         own.picture((&mut self.work, self.limits), more)
@@ -487,6 +510,32 @@ impl Decoder {
 }
 
 impl Trail {
+    /// One that is still to be read and made.
+    pub(crate) fn new((frame, sequence): (&Frame, &Sequence), planes: Seen) -> Self {
+        Self {
+            sequence: *sequence,
+            known: frame.known(sequence),
+            planes,
+            left: OnceLock::new(),
+            is_whole: OnceLock::new(),
+        }
+    }
+
+    /// It is read: this is left for others.
+    pub(crate) fn leave(&self, left: Leaves) {
+        // (Once for each.)
+        let _it_is_empty = self.left.set(left);
+    }
+
+    pub(crate) fn is_read(&self) -> bool {
+        self.left.get().is_some()
+    }
+
+    /// Its planes, if they are whole, and what it left.
+    pub(crate) fn parts(self) -> Option<([Plane; 3], Leaves)> {
+        Some((self.planes.into_planes()?, self.left.into_inner()?))
+    }
+
     pub(crate) fn pixels(&self) -> u64 {
         u64::from(self.known.full_width).saturating_mul(self.known.size.1.into())
     }
@@ -497,13 +546,39 @@ impl Trail {
         (work, limits): (&mut u64, Limits),
         more: Option<Error>,
     ) -> Result<Picture, Error> {
-        let samples = self.pixels().saturating_mul(halves(&self.sequence)) / 2;
-        let grain = if self.known.grain.is_some() { GRAIN_WORK } else { 0 };
-        spend(work, limits, samples.saturating_mul(SHOWN_WORK.wrapping_add(grain)))?;
-        let [a, b, c] = &self.planes;
-        let planes = [a.copy()?, b.copy()?, c.copy()?];
-        picture(&self.known, &self.sequence, planes, (self.complete, more))
+        spend(work, limits, self.shown_cost())?;
+        self.shown(more)
     }
+
+    /// How much work it is to show it.
+    fn shown_cost(&self) -> u64 {
+        shown_cost(self.pixels(), &self.sequence, self.known.grain.is_some())
+    }
+
+    pub(crate) fn shown(&self, more: Option<Error>) -> Result<Picture, Error> {
+        let format = self.sequence.format;
+        let one = |number: usize| {
+            let size = shown((self.known.full_width, self.known.size.1), format, number);
+            if number > 0 && format.grey { Ok(Plane::NONE) } else { self.planes.copy(number, size) }
+        };
+        let planes = [one(0)?, one(1)?, one(2)?];
+        picture(&self.known, &self.sequence, planes, (self.is_whole(), more))
+    }
+
+    pub(crate) fn is_whole(&self) -> bool {
+        self.is_whole.get() == Some(&true)
+    }
+
+    fn left(&self) -> Result<&Leaves, Error> {
+        self.left.get().ok_or(NOT_THERE)
+    }
+}
+
+/// How much work it is to show so many pixels, with grain or without.
+pub(crate) fn shown_cost(pixels: u64, sequence: &Sequence, has_grain: bool) -> u64 {
+    let samples = pixels.saturating_mul(halves(sequence)) / 2;
+    let grain = if has_grain { GRAIN_WORK } else { 0 };
+    samples.saturating_mul(SHOWN_WORK.wrapping_add(grain))
 }
 
 /// What is in each of the eight places that others may use.
@@ -541,25 +616,15 @@ pub(crate) fn make(
     kept: bool,
     (threads, stop): (usize, Stop<'_>),
 ) -> Result<Trail, Error> {
-    let mut map = Map::new(frame, sequence)?;
+    let mut map = Map::new(frame, sequence, None)?;
     let mut planes = blank(sequence.format, &map)?;
-    let fours = (map.across, map.down);
-    let before = frame.codes_of.map(|which| of(refs, which)).transpose()?;
-    let mut codes = match before {
-        Some(own) => own.codes.first().ok_or(NOT_THERE)?.clone(),
-        None => Codes::new(frame.step),
-    };
-    codes.restart();
-    // (Parts are as before only in a frame that is as large.)
-    let segments = match (before, frame.codes_of) {
-        (Some(own), Some(_)) if own.known.fours() == fours => &own.segments[..],
-        _ => &[],
-    };
     let used = used(refs, frame)?;
-    let past = past((frame, sequence), &used, (codes, segments, fours), stop)?;
+    let before = before((frame, sequence), refs)?;
+    let segments = segments(frame, sequence, refs)?;
+    let past = past(&before, &used, segments, stop);
     let mut whole = tiles.len() == count_of(frame);
     let read = (frame, sequence);
-    let read = apart::tiles(read, (&mut map, &mut planes), tiles, &past, threads);
+    let read = apart::tiles(read, (&mut map, &mut planes), tiles, &past, threads)?;
     let mut last_codes = read.codes;
     let mut early = read.whole.into_iter();
     for (number, data) in (0..usize::MAX).zip(tiles) {
@@ -575,6 +640,9 @@ pub(crate) fn make(
         let mut tile =
             Tile::new((frame, sequence), (&mut map, &mut planes), (data, number), &past)?;
         whole &= tile.decode();
+        if tile.is_short {
+            return Err(Error::OutOfMemory);
+        }
         if frame.codes_last.is_some_and(|own| size(own) == number) {
             last_codes = Some(tile.codes);
         }
@@ -582,36 +650,62 @@ pub(crate) fn make(
     if stopped(stop) {
         return Err(Error::Stopped);
     }
-    finish(frame, sequence.format, &map, &mut planes, threads)?;
-    let whole = whole && used.iter().flatten().all(|own| own.complete);
-    let (mut vectors, mut parts) = (Vec::new(), Vec::new());
-    let mut codes = Vec::new();
-    if kept {
-        codes = many(1, last_codes.unwrap_or(past.codes))?;
-        if let Some(uses) = &frame.uses {
-            vectors = left(&map, uses, sequence, frame.order)?;
-        }
-        parts = many(map.cells.len(), 0)?;
-        if frame.segments.is_some() && !frame.segments_said {
-            parts.iter_mut().zip(segments).for_each(|(slot, own)| *slot = *own);
-        } else {
-            parts.iter_mut().zip(&map.cells).for_each(|(slot, own)| *slot = own.segment);
-        }
+    if !read.is_made {
+        finish(frame, sequence.format, &map, &mut planes)?;
     }
-    let known = frame.known(sequence);
+    // (Of one that is still being made nothing is known yet: whoever began both says it then.)
+    let is_damaged = |own: &&Trail| own.is_whole.get() == Some(&false);
+    let whole = whole && !used.iter().flatten().any(is_damaged);
+    let mut left = Leaves::default();
+    if kept {
+        left = leaves((frame, sequence), &map, (last_codes, &before), segments)?;
+    }
     Ok(Trail {
         sequence: *sequence,
-        known,
-        planes,
-        codes,
-        vectors,
-        segments: parts,
-        complete: whole,
+        known: frame.known(sequence),
+        planes: Seen::whole(planes)?,
+        left: OnceLock::from(left),
+        is_whole: OnceLock::from(whole),
     })
 }
 
+/// What a frame leaves once it is read: `codes` are those after the tile that it says, if that was read.
+pub(crate) fn leaves(
+    (frame, sequence): (&Frame, &Sequence),
+    map: &Map,
+    (codes, before): (Option<Codes>, &Before),
+    segments: &[u8],
+) -> Result<Leaves, Error> {
+    let mut left = Leaves::default();
+    left.codes.try_reserve_exact(1).map_err(|_e| Error::OutOfMemory)?;
+    left.codes.push(codes.unwrap_or_else(|| before.codes.clone()));
+    if let Some(uses) = &frame.uses {
+        left.vectors = field::left(map, uses, sequence, frame.order)?;
+    }
+    left.segments = many(map.cells.len(), 0)?;
+    let slots = left.segments.iter_mut();
+    if frame.segments.is_some() && !frame.segments_said {
+        slots.zip(segments).for_each(|(slot, own)| *slot = *own);
+    } else {
+        slots.zip(&map.cells).for_each(|(slot, own)| *slot = own.segment);
+    }
+    Ok(left)
+}
+
+/// Of which part each four samples were in the frame that one goes by. (Parts are as before only in a frame that is as large.)
+pub(crate) fn segments<'t>(
+    frame: &Frame,
+    sequence: &Sequence,
+    refs: &Refs<'t>,
+) -> Result<&'t [u8], Error> {
+    let Some(which) = frame.codes_of else { return Ok(&[]) };
+    let own = of(refs, which)?;
+    let is_as_large = own.known.fours() == frame.known(sequence).fours();
+    Ok(if is_as_large { &own.left()?.segments } else { &[] })
+}
+
 /// The frames that one uses, each by its name. (Its header is refused where one is of a size or a format it cannot use.)
-fn used<'t>(refs: &Refs<'t>, frame: &Frame) -> Result<Refs<'t>, Error> {
+pub(crate) fn used<'t>(refs: &Refs<'t>, frame: &Frame) -> Result<Refs<'t>, Error> {
     let mut used = [None; KEPT];
     let Some(asked) = &frame.uses else { return Ok(used) };
     for (slot, &which) in used.iter_mut().skip(1).zip(&asked.which) {
@@ -620,44 +714,70 @@ fn used<'t>(refs: &Refs<'t>, frame: &Frame) -> Result<Refs<'t>, Error> {
     Ok(used)
 }
 
-/// What a frame has of those before it.
-fn past<'t>(
+/// What a frame takes from those before it, which all have to be read.
+pub(crate) fn before(
     (frame, sequence): (&Frame, &Sequence),
-    used: &Refs<'t>,
-    (codes, segments, fours): (Codes, &'t [u8], (u32, u32)),
-    stop: Stop<'t>,
-) -> Result<Past<'t>, Error> {
-    let mut past = Past {
+    refs: &Refs<'_>,
+) -> Result<Before, Error> {
+    let used = used(refs, frame)?;
+    let mut codes = match frame.codes_of {
+        Some(which) => of(refs, which)?.left()?.codes.first().ok_or(NOT_THERE)?.clone(),
+        None => Codes::new(frame.step),
+    };
+    codes.restart();
+    let mut before = Before {
         codes,
         field: Field::default(),
         frames: [0; KEPT],
         scaled: [false; KEPT],
-        segments,
-        used: [const { None }; KEPT],
-        stop,
+        scales: [(0, 0); KEPT],
     };
-    let Some(asked) = &frame.uses else { return Ok(past) };
-    past.frames = asked.orders.map(|own| later(sequence, frame.order, own));
-    let slots = past.used.iter_mut().zip(&mut past.scaled);
-    for ((slot, scaled), own) in slots.zip(used) {
+    let Some(asked) = &frame.uses else { return Ok(before) };
+    before.frames = asked.orders.map(|own| later(sequence, frame.order, own));
+    let slots = before.scales.iter_mut().zip(&mut before.scaled);
+    for ((slot, scaled), own) in slots.zip(&used) {
         let Some(own) = own else { continue };
-        let size = (own.known.full_width, own.known.size.1);
         let scale = |other: u32, own: u32| {
             let all = i64::from(other).wrapping_shl(SCALE_BITS).wrapping_add(i64::from(own / 2));
             all.checked_div(own.into()).unwrap_or(0)
         };
-        let scale = (scale(size.0, frame.size.0), scale(size.1, frame.size.1));
-        *scaled = scale != (1 << SCALE_BITS, 1 << SCALE_BITS);
-        *slot = Some(Used { planes: &own.planes, size, scale });
+        *slot = (scale(own.known.full_width, frame.size.0), scale(own.known.size.1, frame.size.1));
+        *scaled = *slot != (1 << SCALE_BITS, 1 << SCALE_BITS);
     }
     if asked.old_vectors {
         let mut known = [None; KEPT];
-        for (slot, own) in known.iter_mut().zip(used).skip(1) {
-            *slot = own.map(|own| (&own.known, &own.vectors[..]));
+        for (slot, own) in known.iter_mut().zip(&used).skip(1) {
+            if let Some(own) = own {
+                *slot = Some((&own.known, &own.left()?.vectors[..]));
+            }
         }
-        past.field = Field::new(fours, sequence, (frame.order, asked.orders), &known)?;
+        let fours = frame.known(sequence).fours();
+        before.field = Field::new(fours, sequence, (frame.order, asked.orders), &known)?;
     }
-    Ok(past)
+    Ok(before)
+}
+
+/// The same, and the frames themselves.
+pub(crate) fn past<'t>(
+    before: &'t Before,
+    used: &Refs<'t>,
+    segments: &'t [u8],
+    stop: Stop<'t>,
+) -> Past<'t> {
+    let mut past = Past {
+        codes: &before.codes,
+        field: &before.field,
+        frames: before.frames,
+        scaled: before.scaled,
+        segments,
+        used: [const { None }; KEPT],
+        stop,
+    };
+    for ((slot, own), scale) in past.used.iter_mut().zip(used).zip(before.scales) {
+        let own = own.map(|own| (&own.planes, (own.known.full_width, own.known.size.1)));
+        *slot = own.map(|(planes, size)| Used { planes, size, scale });
+    }
+    past
 }
 
 /// A picture of a frame's planes: with its grain, and cut to its size.
@@ -923,11 +1043,12 @@ mod tests {
             let data = [unit(SEQUENCE, &written(PLAIN)), first.clone()].concat();
             assert!(decoder.picture(&data).unwrap().is_some());
             let before = decoder.held.iter_mut().flatten();
-            before.for_each(|own| own.segments.fill(3));
+            before.for_each(|own| own.left.get_mut().unwrap().segments.fill(3));
             let found = decoder.picture(&second).unwrap().unwrap();
             assert_eq!((found.width, found.height), (width, height));
             let own = super::of(&decoder.refs(), 0).unwrap();
-            assert!(!own.segments.is_empty() && own.segments.iter().all(|&own| own == part));
+            let own = &own.left().unwrap().segments;
+            assert!(!own.is_empty() && own.iter().all(|&own| own == part));
         }
     }
 }

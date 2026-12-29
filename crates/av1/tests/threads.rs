@@ -9,8 +9,11 @@
 mod aom;
 
 use aom::{Asked, Drawn, film, frame};
-use paranoid_av1::{Choice, Decoder, Error, Limits, Picture, decode_choice, decode_choice_threads};
+use paranoid_av1::{
+    Choice, Decoder, Error, Limits, Picture, Run, decode_choice, decode_choice_threads,
+};
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const PLAIN: Asked =
     Asked { drawn: Drawn::Waves, size: (420, 260), layout: 0, depth: 8, coarse: 40, more: "" };
@@ -119,6 +122,76 @@ fn films_are_the_same() {
         let half = film[1].len() / 2;
         film[1].truncate(half);
         assert!(pictures(&film, 3) == pictures(&film, 1), "{more}, damaged");
+    }
+}
+
+/// A run with the headers of all samples; those that cannot be read count all the same.
+fn run(film: &[Vec<u8>], threads: usize, ahead: usize) -> Run {
+    let mut run = Run::new(Limits::default()).on_threads(NonZeroUsize::new(threads).unwrap());
+    run.read_ahead(ahead);
+    for own in film {
+        let _said = run.push(own);
+    }
+    run
+}
+
+/// All pictures in some order, the same as `wanted`; and each is asked for a first time by one who wants it no more some time later, on a thread of
+/// its own: whatever is left then must not be missing after.
+fn in_order(
+    run: &mut Run,
+    film: &[Vec<u8>],
+    order: &[usize],
+    wanted: &[Option<Picture>],
+    name: &str,
+) {
+    let of = |which: usize| film.get(which).map_or(&[][..], |own| &own[..]);
+    for (turn, &which) in order.iter().enumerate() {
+        let stop = AtomicBool::new(false);
+        #[expect(clippy::disallowed_methods, reason = "a test: someone who wants it no more")]
+        std::thread::scope(|scope| {
+            #[expect(clippy::disallowed_methods, reason = "a test: someone who wants it no more")]
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_micros(
+                    u64::try_from(turn).unwrap() % 7 * 300,
+                ));
+                stop.store(true, Ordering::Relaxed);
+            });
+            match run.picture(which, of, &stop) {
+                Ok(own) => assert!(own == wanted[which], "{name}: {which}, in time"),
+                Err(why) => assert_eq!(why, Error::Stopped, "{name}: {which}"),
+            }
+        });
+        let own = run.picture(which, of, &AtomicBool::new(false));
+        assert!(own == Ok(wanted[which].clone()), "{name}: {which}");
+    }
+}
+
+#[test]
+fn frames_begun_ahead_are_the_same() {
+    for (drawn, layout, depth, more) in [
+        (Drawn::Waves, 0, 8, "--cpu-used=4 --tile-columns=1 --tile-rows=1 --sb-size=64"),
+        (Drawn::Waves, 3, 10, "--cpu-used=4 --sb-size=128 --enable-restoration=1"),
+        (Drawn::Camera, 0, 8, "--cpu-used=4 --lag-in-frames=9 --film-grain-test=5"),
+        // (Copies within a frame, and frames that are stretched, are made in one go.)
+        (Drawn::Screen, 0, 8, "--cpu-used=4 --tune-content=screen --sb-size=64"),
+        (Drawn::Camera, 0, 8, "--cpu-used=4 --superres-mode=1 --superres-denominator=13"),
+    ] {
+        let mut film = film(Asked { drawn, layout, depth, more, ..PLAIN }, 9);
+        let forward: Vec<usize> = (0..film.len()).collect();
+        let around = [8, 3, 7, 0, 5, 4, 8, 1];
+        for is_damaged in [false, true] {
+            if is_damaged {
+                let half = film[2].len() / 2;
+                film[2].truncate(half);
+            }
+            let alone = pictures(&film, 1).0;
+            let alone: Vec<_> = alone.into_iter().map(Result::unwrap).collect();
+            for (threads, ahead) in [(1, 0), (1, 3), (2, 0), (3, 2), (5, 4)] {
+                let name = format!("{more}, {threads} threads, {ahead} ahead, {is_damaged}");
+                in_order(&mut run(&film, threads, ahead), &film, &forward, &alone, &name);
+                in_order(&mut run(&film, threads, ahead), &film, &around, &alone, &name);
+            }
+        }
     }
 }
 

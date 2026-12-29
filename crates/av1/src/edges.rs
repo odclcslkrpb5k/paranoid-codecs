@@ -1,13 +1,10 @@
 //! The filter along the edges of transforms (§7.14).
 
-use crate::apart::{add, next, worth};
 use crate::frame::{Edges, Frame};
 use crate::predict::Plane;
 use crate::refs::Deltas;
 use crate::tile::{Cell, Map, at, block_fours, size, tx_log2};
 use crate::vectors::{GLOBAL, GLOBAL_GLOBAL};
-use crate::{Error, many, part};
-use std::sync::Mutex;
 
 /// How far samples may be from each other to be filtered.
 #[derive(Clone, Copy)]
@@ -55,13 +52,6 @@ fn level<const OTHERS: bool>(frame: &Frame, (cell, from): (Cell, i8), which: usi
     level.wrapping_add(more).clamp(0, 63)
 }
 
-/// So many fours of rows are one thread's turn at the edges up and down: enough turns for all threads to end at about the
-/// same time. A multiple of 2, as two rows of light are one of colours.
-const ROWS: u32 = 32;
-/// So many fours of columns are one thread's turn at the edges from side to side, which are 256 samples of light: a strip
-/// is copied to be filtered, and narrower ones share lines of the processor's memory. A multiple of 2, as above.
-const COLS: u32 = 64;
-
 /// What of a plane is filtered: the edges up and down, or (`down`) those from side to side, in some rows and columns, which
 /// are counted in fours of samples of light.
 #[derive(Clone, Copy)]
@@ -84,133 +74,42 @@ struct Whole<'w> {
     depth: u8,
 }
 
-pub(crate) fn filter(
-    frame: &Frame,
-    map: &Map,
+/// Filters all edges of a frame.
+pub(crate) fn filter(frame: &Frame, map: &Map, planes: &mut [Plane; 3], how: ((bool, bool), u8)) {
+    let all = (0, map.down);
+    rows((frame, map), planes, how, (all, false));
+    rows((frame, map), planes, how, (all, true));
+}
+
+/// Whether there is anything to filter along edges.
+pub(crate) fn is_any_filtered(frame: &Frame) -> bool {
+    frame.edges.levels[0] != 0 || frame.edges.levels[1] != 0
+}
+
+/// Filters edges of some rows, in fours of samples of light: those up and down, or (`down`) those from side to side, for which seven lines
+/// more have to be there above.
+pub(crate) fn rows(
+    (frame, map): (&Frame, &Map),
     planes: &mut [Plane; 3],
     (halved, depth): ((bool, bool), u8),
-    threads: usize,
+    (rows, down): ((u32, u32), bool),
 ) {
-    if frame.edges.levels[0] == 0 && frame.edges.levels[1] == 0 {
+    if !is_any_filtered(frame) {
         return;
     }
     let whole = Whole { frame, map, halved, depth };
-    let threads = worth(frame, threads);
-    if threads > 1 {
-        across(whole, planes, threads);
-        let done = downwards(whole, planes, threads).unwrap_or_default();
-        // What there was no room for is done where it is.
-        let mut done = done.into_iter();
-        for number in 0..3 {
-            for cols in whole.parts(false) {
-                if !done.next().unwrap_or(false) {
-                    whole.plane(planes, Part { number, down: true, rows: whole.all().0, cols });
-                }
-            }
-        }
-        return;
+    let ((_, last), cols) = whole.all();
+    let rows = (rows.0, rows.1.min(last));
+    for (number, plane) in (0..3).zip(planes) {
+        let samples = Samples(&mut plane.samples, plane.stride, plane.before);
+        whole.one(samples, Part { number, down, rows, cols });
     }
-    for number in 0..3 {
-        for down in [false, true] {
-            let (rows, cols) = whole.all();
-            whole.plane(planes, Part { number, down, rows, cols });
-        }
-    }
-}
-
-/// Edges up and down: no row has to do with another.
-fn across(whole: Whole<'_>, planes: &mut [Plane; 3], threads: usize) {
-    let all = (0..3).zip(planes.iter_mut()).flat_map(|(number, plane)| {
-        let high = part(ROWS, number > 0 && whole.halved.1);
-        let len = plane.stride.saturating_mul(high).max(1);
-        let (stride, all) = (plane.stride, plane.samples.chunks_mut(len));
-        let strips = whole.parts(true).zip((0..usize::MAX).step_by(len));
-        strips
-            .zip(all)
-            .map(move |((rows, before), own)| (number, rows, Samples(own, stride, before)))
-    });
-    let left = Mutex::new(all);
-    let work = |(): &mut ()| {
-        while let Some((number, rows, samples)) = next(&left) {
-            whole.one(samples, Part { number, down: false, rows, cols: whole.all().1 });
-        }
-    };
-    if let Ok(mut jobs) = many(threads, ()) {
-        crate::parallel::run(&mut jobs, work);
-    }
-    // (All of it, if there was no room for threads.)
-    work(&mut ());
-}
-
-/// Edges from side to side: no column has to do with another. Some at once are filtered in a place of their own. Of those of
-/// each plane, which were.
-fn downwards(
-    whole: Whole<'_>,
-    planes: &mut [Plane; 3],
-    threads: usize,
-) -> Result<Vec<bool>, Error> {
-    let each = whole.parts(false).count();
-    let mut done = many(each.saturating_mul(3), false)?;
-    let mut jobs = many(threads, ())?;
-    let planes_high = planes.iter().map(|own| own.high).max().unwrap_or(0);
-    let mut all = Vec::new();
-    all.try_reserve_exact(done.len()).map_err(|_e| Error::OutOfMemory)?;
-    for number in 0..3 {
-        for cols in whole.parts(false) {
-            add(&mut all, (number, cols, Vec::new()))?;
-        }
-    }
-    for (plane, all) in planes.iter_mut().zip(all.chunks_exact_mut(each.max(1))) {
-        for (_, _, rows) in all.iter_mut() {
-            rows.try_reserve_exact(plane.high).map_err(|_e| Error::OutOfMemory)?;
-        }
-        let wide = part(COLS, all.first().is_some_and(|own| own.0 > 0) && whole.halved.0);
-        for row in plane.samples.chunks_mut(plane.stride.max(1)).take(plane.high) {
-            for ((_, _, rows), own) in all.iter_mut().zip(row.chunks_mut(wide.max(1))) {
-                add(rows, own)?;
-            }
-        }
-    }
-    let most = part(COLS, false).saturating_mul(planes_high);
-    let left = Mutex::new(all.iter_mut().zip(&mut done));
-    crate::parallel::run(&mut jobs, |()| {
-        let Ok(mut room) = many(most, 0) else { return };
-        while let Some(((number, cols, rows), done)) = next(&left) {
-            let stride = rows.first().map_or(0, |own| own.len()).max(1);
-            let len = stride.saturating_mul(rows.len());
-            let Some(room) = room.get_mut(..len) else { break };
-            for (to, from) in room.chunks_exact_mut(stride).zip(rows.iter()) {
-                to.iter_mut().zip(from.iter()).for_each(|(slot, v)| *slot = *v);
-            }
-            let before = part(cols.0, *number > 0 && whole.halved.0);
-            let own = Part { number: *number, down: true, rows: whole.all().0, cols: *cols };
-            whole.one(Samples(room, stride, before), own);
-            for (to, from) in rows.iter_mut().zip(room.chunks_exact(stride)) {
-                to.iter_mut().zip(from).for_each(|(slot, v)| *slot = *v);
-            }
-            *done = true;
-        }
-    });
-    Ok(done)
 }
 
 impl Whole<'_> {
     /// All rows and columns of the picture.
     fn all(&self) -> ((u32, u32), (u32, u32)) {
         ((0, self.frame.size.1.div_ceil(4)), (0, self.frame.size.0.div_ceil(4)))
-    }
-
-    /// Some rows after the other, or columns.
-    fn parts(&self, rows: bool) -> impl Iterator<Item = (u32, u32)> + use<> {
-        let (all, each) = if rows { (self.all().0.1, ROWS) } else { (self.all().1.1, COLS) };
-        (0..all).step_by(size(each)).map(move |first| (first, first.saturating_add(each).min(all)))
-    }
-
-    /// A part of a plane, where it is.
-    fn plane(&self, planes: &mut [Plane; 3], part: Part) {
-        if let Some(plane) = planes.get_mut(part.number) {
-            self.one(Samples(&mut plane.samples, plane.stride, 0), part);
-        }
     }
 
     fn one(&self, samples: Samples<'_>, part: Part) {

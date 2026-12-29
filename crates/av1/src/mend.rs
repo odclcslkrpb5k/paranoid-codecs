@@ -1,12 +1,10 @@
 //! Frames stretched to their full width (§7.16), and mended (§7.17).
 
-use crate::apart::{next, rooms, worth};
 use crate::frame::Frame;
 use crate::predict::Plane;
 use crate::tables::{SGR_PARAMS, UPSCALE_FILTER};
 use crate::tile::{Map, Mend, at, size};
 use crate::{Error, many};
-use std::sync::Mutex;
 
 /// Rows of a plane as they were before the filter along lines: two before and two after each place where one strip
 /// of 64 ends and the next begins.
@@ -16,9 +14,9 @@ pub(crate) struct Kept {
 }
 
 /// How far strips begin before every 64th row.
-const EARLY: usize = 8;
+pub(crate) const EARLY: usize = 8;
 /// The most rows and columns that are mended at once, and those around them that are looked at.
-const HIGH: usize = 64;
+pub(crate) const HIGH: usize = 64;
 const WIDE: usize = 64;
 const AROUND: usize = 3;
 
@@ -101,7 +99,7 @@ pub(crate) fn stretched(
 const AVERAGED: usize = WIDE + 2;
 
 /// A part of a strip with three samples around it, and what is needed on the way.
-struct Part {
+pub(crate) struct Part {
     /// (Samples have 12 bits at most.)
     all: [[i16; WIDE + AROUND * 2]; HIGH + AROUND * 2],
     wide: usize,
@@ -120,7 +118,7 @@ struct Part {
 }
 
 impl Part {
-    fn new() -> Result<Self, Error> {
+    pub(crate) fn new() -> Result<Self, Error> {
         // A share of that and one, but for the first and the last.
         let mut flat_of = [1u16; 256];
         for (much, slot) in (0u32..256).zip(&mut flat_of).skip(1) {
@@ -153,10 +151,20 @@ pub(crate) struct Whole<'w> {
     pub(crate) halved: u32,
 }
 
+/// Which strip of a plane it is.
+#[derive(Clone, Copy)]
+pub(crate) struct Strip {
+    pub(crate) number: usize,
+    pub(crate) which: usize,
+    /// How much of the plane is in the picture, and whether its rows are half of those of light.
+    pub(crate) size: (usize, usize),
+    pub(crate) halved: u32,
+}
+
 /// The rows of a strip, so far from each other.
-struct Rows<'r> {
-    samples: &'r mut [u16],
-    stride: usize,
+pub(crate) struct Rows<'r> {
+    pub(crate) samples: &'r mut [u16],
+    pub(crate) stride: usize,
 }
 
 impl Rows<'_> {
@@ -167,56 +175,64 @@ impl Rows<'_> {
     }
 }
 
-/// Mends planes, on up to so many threads: no strip of rows has to do with another, but for the rows that were kept.
-pub(crate) fn mend<'a>(
-    frame: &Frame,
-    map: &Map,
-    planes: impl Iterator<Item = (&'a mut Plane, Whole<'a>)> + Send,
-    depth: u8,
-    threads: usize,
-) -> Result<(), Error> {
-    let strips = planes.flat_map(|(plane, whole)| {
-        let step = HIGH.wrapping_shr(whole.halved);
-        let early = EARLY.wrapping_shr(whole.halved);
-        let stride = plane.stride;
-        let first = stride.wrapping_mul(step.wrapping_sub(early)).min(plane.samples.len());
-        let (first, rest) = plane.samples.split_at_mut_checked(first).unwrap_or_default();
-        let all = std::iter::once(first).chain(rest.chunks_mut(stride.wrapping_mul(step).max(1)));
-        let count = whole.size.1.wrapping_add(early).div_ceil(step.max(1));
-        all.zip(0..count).map(move |(samples, strip)| (Rows { samples, stride }, strip, whole))
-    });
-    let mut rooms = rooms(worth(frame, threads), Part::new)?;
-    let left = Mutex::new(strips);
-    let work = |part: &mut Part| {
-        while let Some((mut rows, strip, whole)) = next(&left) {
-            part.strip((frame, map), &mut rows, strip, &whole, depth);
-        }
-    };
-    crate::parallel::run(&mut rooms, work);
-    // (All of it, if there was no room for threads.)
-    rooms.first_mut().into_iter().for_each(work);
-    Ok(())
-}
-
-/// Adds a line, so many times. (By itself, so that it is done to many at once.)
-#[inline(never)]
-fn add_line(sums: &mut [i32; WIDE], line: &[i16; WIDE], much: i16) {
-    for (sum, &v) in sums.iter_mut().zip(line) {
-        *sum = sum.wrapping_add(i32::from(v).wrapping_mul(much.into()));
+/// Mends a plane.
+pub(crate) fn mend(
+    what: (&Frame, &Map),
+    plane: &mut Plane,
+    whole: &Whole<'_>,
+    (part, depth): (&mut Part, u8),
+) {
+    let Whole { number, kept, size, halved } = *whole;
+    let (step, early) = (HIGH.wrapping_shr(halved), EARLY.wrapping_shr(halved));
+    for strip in 0..size.1.wrapping_add(early).div_ceil(step.max(1)) {
+        let top = strip.wrapping_mul(step).saturating_sub(early);
+        let samples = plane.samples.get_mut(top.wrapping_mul(plane.stride)..).unwrap_or_default();
+        let mut rows = Rows { samples, stride: plane.stride };
+        // (Of each four that are kept two are before where a strip ends, and two after it.)
+        let before = strip.wrapping_sub(1).wrapping_mul(4);
+        let after = strip.wrapping_mul(4).wrapping_add(2);
+        let around = [before, before.wrapping_add(1), after, after.wrapping_add(1)];
+        let own = Strip { number, which: strip, size, halved };
+        part.strip(what, &mut rows, (own, around.map(|which| kept.row(which))), depth);
     }
 }
 
+/// Seven lines, each times its tap: the first and the last have the same one, and so on, and are added before that; so four
+/// multiplications are enough. From each sample `less` is taken first, which is what keeps two of them within 16 bits. (By itself, so
+/// that it is done to many at once; and each tap is there as often as there are samples, for the compiler to see in each place that it
+/// has 16 bits: of one number that it has made longer before it no longer knows that, and multiplies 32 bits, which takes far more.)
+#[inline(never)]
+fn seven(sums: &mut [i32; WIDE], lines: [&[i16; WIDE]; 7], taps: &[[i16; WIDE]; 4], less: i16) {
+    let both = |v: i16, w: i16| v.wrapping_sub(less).wrapping_add(w.wrapping_sub(less));
+    let times = |v: i16, much: i16| i32::from(v).wrapping_mul(much.into());
+    let pair = |k: usize| {
+        let (first, last) = (at_line(&lines, k), at_line(&lines, 6usize.wrapping_sub(k)));
+        first.iter().zip(last).zip(at_line(&taps.each_ref(), k))
+    };
+    let middle = at_line(&lines, 3).iter().zip(at_line(&taps.each_ref(), 3));
+    let all = pair(0).zip(pair(1)).zip(pair(2).zip(middle));
+    for (sum, ((one, two), (three, (v, much)))) in sums.iter_mut().zip(all) {
+        let [one, two, three] = [one, two, three].map(|((v, w), much)| times(both(*v, *w), *much));
+        let own = times(v.wrapping_sub(less), *much);
+        *sum = one.wrapping_add(two).wrapping_add(three).wrapping_add(own);
+    }
+}
+
+/// One of some lines.
+fn at_line<'l>(lines: &[&'l [i16; WIDE]], which: usize) -> &'l [i16; WIDE] {
+    lines.get(which).copied().unwrap_or(&[0; WIDE])
+}
+
 impl Part {
-    /// One strip of a plane; the first is less high.
-    fn strip(
+    /// One strip of a plane; the first is less high. `around`: the two rows before it, and the two after it.
+    pub(crate) fn strip(
         &mut self,
         (frame, map): (&Frame, &Map),
         rows: &mut Rows<'_>,
-        strip: usize,
-        whole: &Whole<'_>,
+        (own, around): (Strip, [&[u16]; 4]),
         depth: u8,
     ) {
-        let Whole { number, kept, size: (wide, high), halved } = *whole;
+        let Strip { number, which: strip, size: (wide, high), halved } = own;
         let mends = map.mends.get(number).map_or(&[][..], |own| &own[..]);
         let across = size(at(&map.mends_across, number)).max(1);
         let down = mends.len().checked_div(across).unwrap_or(0);
@@ -235,7 +251,7 @@ impl Part {
                 continue;
             }
             self.high = end.wrapping_sub(top);
-            self.take((rows, kept), (left, wide, wide_step), (strip, end < high));
+            self.take((rows, around), (left, wide, wide_step), (strip, end < high));
             match own {
                 Mend::Wiener(taps) => self.wiener(rows, left, taps, depth),
                 Mend::Guided(set, much) => self.guided(rows, left, (set, much), depth),
@@ -247,7 +263,7 @@ impl Part {
     /// §7.17.6: samples as they are to be seen by the filters. `more`: there is another strip after this one.
     fn take(
         &mut self,
-        (rows, kept): (&Rows<'_>, &Kept),
+        (rows, around): (&Rows<'_>, [&[u16]; 4]),
         (left, wide, step): (usize, usize, usize),
         (strip, more): (usize, bool),
     ) {
@@ -258,19 +274,15 @@ impl Part {
         for (i, row) in self.all.iter_mut().enumerate().take(self.high.wrapping_add(AROUND * 2)) {
             // Which row it is, no more than two before the strip or after it, and in the picture.
             let own = if i < AROUND {
-                if strip == 0 {
-                    None
-                } else {
-                    Some(strip.wrapping_sub(1).wrapping_mul(4).wrapping_add(i.saturating_sub(1)))
-                }
+                if strip == 0 { None } else { Some(i.saturating_sub(1)) }
             } else if i >= self.high.wrapping_add(AROUND) && more {
                 let far = i.wrapping_sub(self.high).wrapping_sub(AROUND).min(1);
-                Some(strip.wrapping_mul(4).wrapping_add(2).wrapping_add(far))
+                Some(far.wrapping_add(2))
             } else {
                 None
             };
             let from = if let Some(which) = own {
-                kept.row(which)
+                at::<&[u16]>(&around, which)
             } else {
                 let y = i.saturating_sub(AROUND).min(self.high.wrapping_sub(1));
                 rows.samples.get(y.wrapping_mul(rows.stride)..).unwrap_or_default()
@@ -284,12 +296,12 @@ impl Part {
             for (j, slot) in (0..AROUND).zip(row.iter_mut()).skip(first) {
                 *slot = at::<u16>(from, left.wrapping_add(j).saturating_sub(AROUND)).cast_signed();
             }
+            // (What there is of the picture, and after its last sample that one again.)
             let own = from.get(left..=last).unwrap_or_default();
-            let edge = own.last().copied().unwrap_or(0);
-            let own = own.iter().copied().chain(std::iter::repeat_n(edge, AROUND));
-            for (slot, v) in row.iter_mut().take(all).skip(AROUND).zip(own) {
-                *slot = v.cast_signed();
-            }
+            let edge = own.last().copied().unwrap_or(0).cast_signed();
+            let to = row.get_mut(AROUND..all).unwrap_or_default();
+            to.iter_mut().zip(own).for_each(|(slot, v)| *slot = v.cast_signed());
+            to.iter_mut().skip(own.len()).for_each(|slot| *slot = edge);
         }
     }
 
@@ -298,7 +310,7 @@ impl Part {
         let taps = |own: [i8; 3]| {
             let [a, b, c] = own.map(i16::from);
             let middle = 128i16.wrapping_sub(a.wrapping_add(b).wrapping_add(c).wrapping_mul(2));
-            [a, b, c, middle, c, b, a]
+            [a, b, c, middle].map(|much| [much; WIDE])
         };
         let (down, across) = (taps(down), taps(across));
         let depth = u32::from(depth);
@@ -313,23 +325,25 @@ impl Part {
         let white = 1i32.wrapping_shl(depth).wrapping_sub(1);
         let high = self.high.wrapping_add(AROUND * 2);
         for (line, row) in self.rows.iter_mut().zip(&self.all).take(high) {
-            let mut sums = [1i32.wrapping_shl(first) / 2; WIDE];
-            for (j, much) in (0..7usize).zip(across) {
-                if let Some(own) = row.get(j..).and_then(<[i16]>::first_chunk) {
-                    add_line(&mut sums, own, much);
-                }
-            }
+            let mut sums = [0i32; WIDE];
+            let from = |j: usize| row.get(j..).and_then(<[i16]>::first_chunk).unwrap_or(&[0; WIDE]);
+            seven(&mut sums, [0, 1, 2, 3, 4, 5, 6].map(from), &across, 0);
             for (slot, sum) in line.iter_mut().zip(sums) {
+                let sum = sum.wrapping_add(1i32.wrapping_shl(first) / 2);
                 let v = sum.wrapping_shr(first).max(offset.wrapping_neg()).min(most);
                 *slot = i16::try_from(v).unwrap_or(0);
             }
         }
+        // (Numbers are from less one offset to three of them: less one, two of them are within 16 bits, as an offset is 2^13 at most. All
+        // taps together are 128, and so many offsets are added again.)
+        let less = i16::try_from(offset).unwrap_or(0);
+        let again = offset.wrapping_mul(128).wrapping_add(1i32.wrapping_shl(second) / 2);
         for (row, own) in rows.from(x, self.wide).zip(self.rows.windows(7)).take(self.high) {
-            let mut sums = [1i32.wrapping_shl(second) / 2; WIDE];
-            for (line, much) in own.iter().zip(down) {
-                add_line(&mut sums, line, much);
-            }
+            let Some(own) = own.first_chunk::<7>() else { continue };
+            let mut sums = [0i32; WIDE];
+            seven(&mut sums, own.each_ref(), &down, less);
             for (slot, sum) in row.iter_mut().zip(sums) {
+                let sum = sum.wrapping_add(again);
                 *slot = u16::try_from(sum.wrapping_shr(second).max(0).min(white)).unwrap_or(0);
             }
         }

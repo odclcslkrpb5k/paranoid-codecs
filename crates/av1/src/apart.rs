@@ -1,12 +1,13 @@
 //! A frame's tiles read at once, on as many threads as are asked for. Each is made in a place of its own, as nothing in it is
 //! from another tile of the same frame, and then put in the frame.
 
+use crate::bands::{self, Layout, Tiled};
 use crate::codes::Codes;
 use crate::frame::Frame;
 use crate::obu::count_of;
 use crate::predict::Plane;
 use crate::sequence::Sequence;
-use crate::tile::{Map, Past, Tile, place_of, size};
+use crate::tile::{Map, Own, Past, Tile, place_of, size};
 use crate::{Error, blank, many, part};
 use std::sync::{Mutex, PoisonError};
 
@@ -19,9 +20,11 @@ const WORTH: u32 = if cfg!(fuzzing) { 1 << 6 } else { 1 << 14 };
 /// What was read: of each tile whether all of it was there, if it was read; and what the next frame begins with, if it was
 /// in one of these.
 #[derive(Default)]
-pub(crate) struct Read {
+pub(crate) struct Reads {
     pub(crate) whole: Vec<Option<bool>>,
     pub(crate) codes: Option<Codes>,
+    /// All is made of them, filters and all.
+    pub(crate) is_made: bool,
 }
 
 /// How many threads a frame is worth, of those there may be.
@@ -61,57 +64,100 @@ pub(crate) fn rooms<T>(
     Ok(all)
 }
 
-/// Reads what tiles it can. One that is not read is to be read in its turn, which also says why it cannot be.
+/// Reads what tiles it can, and makes them. One that is not read is to be read in its turn, which also says why it cannot be.
+///
+/// Tiles are read at once, and if all were, rows of squares are made and filtered. But some frames cannot be made so: then each tile is made while
+/// it is read.
 pub(crate) fn tiles(
     (frame, sequence): (&Frame, &Sequence),
     (map, planes): (&mut Map, &mut [Plane; 3]),
     tiles: &[&[u8]],
     past: &Past<'_>,
     threads: usize,
-) -> Read {
-    let mut read = Read::default();
-    let threads = worth(frame, threads).min(tiles.len());
-    if threads < 2 || count_of(frame) > MOST {
-        return read;
+) -> Result<Reads, Error> {
+    let mut read = Reads::default();
+    let threads = worth(frame, threads);
+    let in_rows = Layout::of(frame, sequence).is_in_rows() && tiles.len() == count_of(frame);
+    if threads < 2 || !in_rows && tiles.len() < 2 || count_of(frame) > MOST {
+        return Ok(read);
     }
-    let (Ok(mut jobs), Ok(whole)) = (many(threads, ()), many(tiles.len(), None)) else {
-        return read;
+    let (Ok(mut jobs), Ok(whole)) = (many(threads.min(tiles.len()), ()), many(tiles.len(), None))
+    else {
+        return Ok(read);
     };
     read.whole = whole;
+    // What was read of each, by its number.
+    let mut told = Vec::new();
+    if told.try_reserve_exact(tiles.len()).is_err() {
+        return Ok(read);
+    }
+    told.resize_with(tiles.len(), || None);
     let left = Mutex::new((0..usize::MAX).zip(tiles).zip(&mut read.whole));
-    let to = Mutex::new((map, planes, &mut read.codes));
+    let to = Mutex::new((&mut *map, &mut *planes, &mut read.codes, &mut told));
     crate::parallel::run(&mut jobs, |()| {
         while let Some(((number, data), slot)) = next(&left) {
+            let (rows, cols) = place_of(frame, number);
             if data.is_empty() {
+                let mut to = to.lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some(slot) = to.3.get_mut(number) {
+                    *slot = Some(Tiled { rows, cols, records: Vec::new(), is_whole: false });
+                }
                 continue;
             }
-            let (rows, cols) = place_of(frame, number);
-            let Ok(mut map) = Map::of(frame, sequence, rows, cols) else { break };
-            let Ok(mut planes) = blank(sequence.format, &map) else { break };
-            let own = Tile::new((frame, sequence), (&mut map, &mut planes), (data, number), past);
+            let Ok(mut map) = Map::of(frame, sequence, rows, cols, None) else { break };
+            let mut planes = [Plane::NONE; 3];
+            if !in_rows {
+                let Ok(own) = blank(sequence.format, &map) else { break };
+                planes = own;
+            }
+            let (what, to_be) = ((frame, sequence), (&mut map, &mut planes));
+            let own = if in_rows {
+                let own = Own::new(frame, (data, number), past.codes.clone(), Vec::new());
+                own.map(|own| Tile::on(what, to_be, data, past, own))
+            } else {
+                Tile::new(what, to_be, (data, number), past)
+            };
             let Ok(mut tile) = own else { break };
-            let whole = tile.decode();
+            let is_whole = tile.decode();
+            if tile.is_short {
+                continue;
+            }
             let last = frame.codes_last.is_some_and(|own| size(own) == number);
             let codes = last.then_some(tile.codes);
+            let records = tile.records;
             let mut to = to.lock().unwrap_or_else(PoisonError::into_inner);
-            let (all_map, all_planes, all_codes) = &mut *to;
+            let (all_map, all_planes, all_codes, told) = &mut *to;
             all_map.take(&map);
-            let (top, left, wide) = map.part;
-            for (number, (to, from)) in (0..3).zip(all_planes.iter_mut().zip(&planes)) {
-                let halved = if number > 0 { sequence.format.halved } else { (false, false) };
-                let across = |fours: u32| part(fours, halved.0);
-                let down = |fours: u32| part(fours, halved.1);
-                to.take(from, (across(left), down(top)), (across(wide), down(map.high())));
+            if !in_rows {
+                let (top, left, wide) = map.part;
+                for (number, (to, from)) in (0..3).zip(all_planes.iter_mut().zip(&planes)) {
+                    let halved = if number > 0 { sequence.format.halved } else { (false, false) };
+                    let across = |fours: u32| part(fours, halved.0);
+                    let down = |fours: u32| part(fours, halved.1);
+                    to.take(from, (across(left), down(top)), (across(wide), down(map.high())));
+                }
+            } else if let Some(slot) = told.get_mut(number) {
+                *slot = Some(Tiled { rows, cols, records, is_whole });
             }
             if codes.is_some() {
                 **all_codes = codes;
             }
-            *slot = Some(whole);
+            *slot = Some(is_whole);
             #[cfg(test)]
             tests::READ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     });
-    read
+    if in_rows {
+        read.is_made = told.iter().all(Option::is_some);
+        if read.is_made {
+            bands::make((frame, sequence), past, (map, planes), &told, threads)?;
+        } else {
+            // (All of them in their turn, or nothing would be made of these.)
+            read.whole = Vec::new();
+            read.codes = None;
+        }
+    }
+    Ok(read)
 }
 
 #[cfg(test)]
@@ -148,11 +194,10 @@ mod tests {
             assert!(found.is_ok_and(|own| own.complete));
             assert_eq!(READ.load(Ordering::Relaxed).wrapping_sub(before), read);
         }
-        // Of a frame in one tile, grey too, all filters: edges in 2 strips of 128 rows, and in 1 of 256 columns for each
-        // plane (those of colours have nothing in them); lines in 4 of 64 rows; and it is mended in 5, as the first is 8 rows
-        // less high. On one thread edges take no turn, and lines one.
+        // Of a frame in one tile, grey too, with all filters: the tile is read, and four rows of squares are made and filtered, with room for one
+        // thread more. On one thread nothing is read apart.
         let data = include_bytes!("../tests/filtered.bin");
-        for (threads, turns, more) in [(1, 6, 0), (2, 14, 2)] {
+        for (threads, turns, more) in [(1, 0, 0), (2, 5, 1)] {
             let threads = std::num::NonZeroUsize::new(threads).unwrap();
             let before = (TURNS.load(Ordering::Relaxed), MORE.load(Ordering::Relaxed));
             let found = crate::decode_choice_threads(data, choice, limits, &mut 0, threads);

@@ -23,6 +23,15 @@ impl<'a> Symbols<'a> {
         own
     }
 
+    /// The same place in the same data, without holding it: [`Self::on`] goes on with that.
+    pub(crate) fn left(self) -> Symbols<'static> {
+        Symbols { data: &[], ..self }
+    }
+
+    pub(crate) fn on(self, data: &[u8]) -> Symbols<'_> {
+        Symbols { data, ..self }
+    }
+
     fn fill(&mut self) {
         let rest = self.data.get(self.at..).unwrap_or_default();
         if let Some(&next) = rest.first_chunk::<8>() {

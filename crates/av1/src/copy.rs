@@ -2,6 +2,7 @@
 //!
 //! Everything here is in whole samples of light, as no such block is from between them.
 
+use crate::make::Maker;
 use crate::predict::Plane;
 use crate::symbols::Symbols;
 use crate::tile::{Block, Tile, at, block_fours, size, sort};
@@ -214,9 +215,11 @@ impl Tile<'_> {
             self.sequence.large,
         )
     }
+}
 
+impl Maker<'_> {
     /// All of a block that is copied (§7.11.3.4).
-    pub(crate) fn copy(&mut self, own: &Block) {
+    pub(crate) fn copy(&self, planes: &mut [Plane; 3], own: &Block) {
         for plane in 0..if own.coloured { 3 } else { 1 } {
             let halved = self.halved(plane);
             // (A lone four of samples has the colours of the one before it, too.)
@@ -228,7 +231,7 @@ impl Tile<'_> {
             };
             let (x, wide) = fours(own.col, own.wide, halved.0);
             let (y, high) = fours(own.row, own.high, halved.1);
-            if let Some(plane) = self.planes.get_mut(plane) {
+            if let Some(plane) = planes.get_mut(plane) {
                 copy(plane, (x, y), (wide, high), own.vector, halved);
             }
         }

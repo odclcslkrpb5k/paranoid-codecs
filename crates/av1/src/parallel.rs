@@ -1,5 +1,5 @@
 //! Threads, only with the `threads` feature (docs/plan.md §3): a codec creates none unless its caller asks. Each job on a
-//! scoped thread of its own: safe Rust, so none can touch another's, and all are joined before `run` returns.
+//! scoped thread of its own: safe Rust, so none can touch another's, and all are joined before `beside` returns.
 
 /// Address space wanted free for each thread before any is started: its stack (std's default is 2 MiB), and 1 MiB for the
 /// small records std and the C library make for it. Those cannot fail gracefully: without room for them the process aborts.
@@ -17,17 +17,16 @@ fn room(threads: usize) -> bool {
     had
 }
 
-/// Does all jobs at once, the last on this thread. Where there is no room for threads, or the system gives none, a job is
-/// left as it was.
+/// Does `own` on this thread, and each of the other jobs on one of its own, if there is room: so all of it has to be done by `own` where no
+/// other takes its share.
 #[cfg(feature = "threads")]
-pub(crate) fn run<T: Send>(jobs: &mut [T], one: impl Fn(&mut T) + Sync) {
-    let Some((own, others)) = jobs.split_last_mut() else { return };
-    if others.is_empty() {
-        one(own);
-        return;
-    }
-    if !room(others.len()) {
-        return;
+pub(crate) fn beside<T: Send, R>(
+    others: &mut [T],
+    one: impl Fn(&mut T) + Sync,
+    own: impl FnOnce() -> R,
+) -> R {
+    if others.is_empty() || !room(others.len()) {
+        return own();
     }
     let one = &one;
     #[expect(clippy::disallowed_methods, reason = "the one place a codec may run threads")]
@@ -36,14 +35,22 @@ pub(crate) fn run<T: Send>(jobs: &mut [T], one: impl Fn(&mut T) + Sync) {
             #[expect(clippy::disallowed_methods, reason = "the one place a codec may run threads")]
             let _refused = std::thread::Builder::new().spawn_scoped(scope, move || one(job));
         }
-        one(own);
-    });
+        own()
+    })
 }
 
-/// Does all jobs, one after the other.
+/// Does `own`, and no other.
 #[cfg(not(feature = "threads"))]
-pub(crate) fn run<T>(jobs: &mut [T], one: impl Fn(&mut T)) {
-    jobs.iter_mut().for_each(one);
+pub(crate) fn beside<T, R>(_: &mut [T], _: impl Fn(&mut T), own: impl FnOnce() -> R) -> R {
+    own()
+}
+
+/// Does all jobs at once, the last on this thread. Where there is no room for threads, or the system gives none, a job is
+/// left as it was.
+pub(crate) fn run<T: Send>(jobs: &mut [T], one: impl Fn(&mut T) + Sync) {
+    if let Some((own, others)) = jobs.split_last_mut() {
+        beside(others, &one, || one(own));
+    }
 }
 
 #[cfg(all(test, feature = "threads"))]

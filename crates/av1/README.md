@@ -1,7 +1,7 @@
 # paranoid-av1
 
 AV1 frames, those of AVIF's pictures and films, for untrusted files, held to the Paranoid standard. The crate has no `unsafe`
-code and no panic sites of its own. It charges all work before doing it. Its only dependency is `paranoid-pixels` from this workspace.
+code and no panic sites of its own. It charges all work before doing it. Its only dependencies are `paranoid-pixels` and `paranoid-reel` from this workspace.
 
 ```rust
 use paranoid_av1::{Decoder, Limits, decode, decode_metered, probe};
@@ -14,7 +14,7 @@ let mut run = Run::new(Limits::default());             // or in any order: run.p
 let picture = run.picture(which, |i| &samples[i], &stop)?;   // any of them; `stop` may be set by another thread
 ```
 
-With the `threads` feature, `decode_choice_threads` and `Decoder::on_threads` do the same on as many threads as are asked for.
+With the `threads` feature, `decode_choice_threads`, `Decoder::on_threads` and `Run::on_threads` do the same on as many threads as are asked for.
 
 It takes the units of a frame ("OBUs"), as they are in AVIF and in `.obu` files. It has all that AV1 has: 8, 10 and
 12 bits; colours at all places, half of them or a quarter, or none; frames without loss; palettes, copied blocks, light that
@@ -44,15 +44,31 @@ frames that are stretched, and grain. Planes are given as they are stored: what 
 - **A frame that needs one that is not there is refused;** one made of damaged frames is shown, and `complete` is false.
 - **A tile that is damaged is shown as far as it goes,** and so are all others: each is read by itself. What is not there is
   grey, and `complete` is false. A tile that does not end as it has to is damaged somewhere, though nothing else tells.
-- **Threads only when the caller asks:** the `threads` feature is off by default, and only `src/parallel.rs` can make any. No tile needs
-  another of its frame, so each is read into a place of its own and then put in the frame; the filter along edges goes by strips of
-  rows and then of columns, which do not need each other either; that along lines and the mending of frames go by strips of 64 rows, which need
-  of others only a few rows as they were, and those are kept. Vectors of frames before, stretching and grain are on one thread. The picture, the error and the
-  work are those of one thread (`tests/threads.rs`, and fuzzing); what there is no room for is done in its turn. There is one thread for
-  each 16,384 pixels at most, and over 1024 tiles are read in their turn. Up to twice the memory is needed.
+- **A frame is made in rows of squares,** each in a small buffer of the thread that makes it, and filtered there: a row's last lines wait for the row
+  below, and what others need of it as it was before a filter is kept for them. *Why:* going over a whole frame once for each filter fetches all of it
+  from memory each time. Frames with copied blocks (which may be far away) and stretched ones are made whole, and then filtered.
+- **Threads work at several frames at once** (`crew` in `paranoid-reel`): a `Run` reads one while others are made, and makes one of another that is not
+  done yet, row by row behind it. *Why:* the tiles of a frame can be read at once, but most films have few, and they take unlike times. A `Decoder`,
+  which gets one frame after the other, shares its tiles and its rows among threads.
+- **`Run::read_ahead`** lets the frames after the wanted one be begun by threads that would have nothing to do. They cost what they cost when they are
+  asked for, not before; and what is wrong with them is said then.
+- **Threads only when the caller asks:** the `threads` feature is off by default, and only `src/parallel.rs` can make any. The picture, the error and the
+  work are those of one thread (`tests/threads.rs`, and fuzzing); what there is no room for is done in its turn. Vectors of frames before, stretching
+  and grain are on one thread. There is one thread for each 16,384 pixels at most.
 - **Checked against** dav1d 1.5.3 to the last bit: on frames of `aomenc` and `avifenc` with each tool they have
   (`tests/conformance.rs`); and on 2026-12-24 on 392 sample files of libavif, Netflix, Microsoft and others, 414 made ones, with
   the filters and without. One differs, which has a tile missing on purpose. On the same day 89 films and layered pictures
   (23 of libavif's, Netflix's and Link-U's samples, 41 made with `aomenc`'s tools one by one, 25 of layers): every frame shown is the
   same. No file has intra-only frames in the middle, switch frames, vectors of whole samples only, or references said the short way:
   those are by the specification's text alone. How far a warp may slant no encoder shows, and a test of its own has it.
+- **Speed,** in pictures a second, copied out, by a `Run` with four frames begun ahead (2026-12-28, i7-6700T with 4 cores, five parts of three films with 4 or 8 columns
+  of tiles, the best of three turns; `examples/seek.rs`, `forward`). In brackets: how long the slowest twentieth takes at least, in ms; those are pictures for which several frames have to
+  be decoded.
+
+  | Film | 1 thread | 4 threads | 8 threads |
+  |---|---|---|---|
+  | 1080p, from 780 | 31.8 (140) | 82.8 (48) | 85.2 (43) |
+  | 1080p, from 120 | 14.5 (338) | 41.8 (90) | 38.1 (102) |
+  | 1080p, another, from 1201 | 18.1 (276) | 50.0 (75) | 52.0 (76) |
+  | 1080p, the same, from 2240 | 14.0 (391) | 41.3 (111) | 33.5 (110) |
+  | 2160p | 3.7 (681) | 11.5 (244) | 12.7 (261) |

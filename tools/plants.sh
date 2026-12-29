@@ -873,7 +873,7 @@ plant_avif_threads_for_frames_without_end() {
 }
 plant_av1_tiles_in_turn_only() {
   # Tiles are never read at once: all is as it was, and takes as long as with one thread.
-  sed -i 's/^    if threads < 2 || count_of(frame) > MOST {$/    if threads < 99 || count_of(frame) > MOST {/' crates/av1/src/apart.rs
+  sed -i 's/^    if threads < 2 || !in_rows /    if threads < 99 || !in_rows /' crates/av1/src/apart.rs
 }
 plant_av1_apart_mends_lost() {
   # How a tile's squares are mended stays with the tile.
@@ -883,21 +883,41 @@ plant_av1_apart_codes_lost() {
   # The next frame begins as if the last tile had left nothing.
   sed -i 's/^            let last = frame\.codes_last\.is_some_and(|own| size(own) == number);$/            let last = frame.codes_last.is_some_and(|own| size(own) == number.wrapping_add(1));/' crates/av1/src/apart.rs
 }
-plant_av1_filter_strips_shifted() {
-  # Columns filtered in a place of their own begin with the sample after their first.
-  sed -i 's/^            let before = part(cols\.0, \*number > 0 \&\& whole\.halved\.0);$/            let before = part(cols.0, *number > 0 \&\& whole.halved.0).saturating_sub(1);/' crates/av1/src/edges.rs
+plant_av1_rows_on_one() {
+  # There is never room to make rows of squares on more than one thread.
+  sed -i 's/^    let mut rooms = rooms(threads, || Room::new(layout, own\.0)\.map(Some))?;$/    let mut rooms = rooms(threads.min(1), || Room::new(layout, own.0).map(Some))?;/' crates/av1/src/bands.rs
 }
-plant_av1_lines_all_at_once() {
-  # The filter along lines is one turn for all rows, whatever threads there are.
-  sed -i 's/^            Ok(own) if rooms\.len() > 1 => \*slot = own,$/            Ok(own) if rooms.len() > 99 => *slot = own,/' crates/av1/src/lines.rs
+plant_av1_square_above_right_unseen() {
+  # Of the row above only the square right above one is there when it is made.
+  sed -i 's/^const AHEAD: usize = 2;$/const AHEAD: usize = 1;/' crates/av1/src/bands.rs
 }
-plant_av1_lines_next_to_nothing() {
-  # What comes after a band of rows is taken for the end of the frame.
-  sed -i 's/^                after: at(i, 1),$/                after: \&[],/' crates/av1/src/lines.rs
+plant_av1_tail_not_taken() {
+  # The last lines of the row above are not taken over for the filters.
+  sed -i 's/^                plane\.samples\.iter_mut()\.zip(tail)\.for_each(|(slot, v)| \*slot = \*v);$/                plane.samples.iter_mut().zip(tail).take(0).for_each(|(slot, v)| *slot = *v);/' crates/av1/src/bands.rs
 }
-plant_av1_mended_on_one() {
-  # There is never room to mend on more than one thread.
-  sed -i 's/^    let mut rooms = rooms(worth(frame, threads), Part::new)?;$/    let mut rooms = rooms(worth(frame, threads).min(1), Part::new)?;/' crates/av1/src/mend.rs
+plant_av1_strips_seen_a_line_off() {
+  # The line right before a strip that is mended is taken for both lines before it.
+  sed -i 's/^                for y in \[top\.wrapping_sub(2), top\.wrapping_sub(1), end, last\] {$/                for y in [top.wrapping_sub(1), top.wrapping_sub(1), end, last] {/' crates/av1/src/bands.rs
+}
+plant_av1_in_one_go_too_early() {
+  # A frame that is made in one go does not wait until those it is made of are read.
+  sed -i 's/^        if job\.before\.is_none() \&\& !slot/        if !job.in_one \&\& !slot/' crates/av1/src/craft.rs
+}
+plant_av1_unfinished_is_damaged() {
+  # A frame of which nothing is known yet, as it is still being made, counts as damaged.
+  sed -i 's/own\.is_whole\.get() == Some(\&false);$/own.is_whole.get() != Some(\&true);/' crates/av1/src/obu.rs
+}
+plant_reel_left_piece_is_read() {
+  # A piece that was left before its end counts as read.
+  sed -i 's/map_or_else(Came::Failed, |is_all| Came::Piece(which, is_all))$/map_or_else(Came::Failed, |is_all| Came::Piece(which, is_all || which < 9))/' crates/reel/src/crew.rs
+}
+plant_av1_codes_of_pieces_lost() {
+  # What the next frame begins with is lost, if tiles are read at once.
+  sed -i 's/^            self\.codes = self\.codes\.take()\.or(own\.codes);$/            self.codes = self.codes.take().or(own.codes.filter(|_| self.in_one));/' crates/av1/src/craft.rs
+}
+plant_av1_left_tile_begins_anew() {
+  # A tile that was left is gone on with as if its first row came next.
+  sed -i 's/^            row: self\.row,$/            row: self.rows.0,/' crates/av1/src/tile.rs
 }
 plant_avif_film_threads_forgotten() {
   # A film asked for on threads is read on one, and only its colours are made on more.
@@ -1145,15 +1165,15 @@ plant_av1_two_formats() {
 }
 plant_av1_lost_frame_unsaid() {
   # Frames made of an old one, for the one that took its place could not be read, are called whole.
-  sed -i 's/for_each(|own| own\.complete = false);/for_each(|own| own.complete \&= true);/' crates/av1/src/obu.rs
+  sed -i 's/own\.is_whole = OnceLock::from(false));$/own.is_whole = OnceLock::from(true));/' crates/av1/src/obu.rs
 }
 plant_av1_made_of_damage_unsaid() {
   # A frame made of damaged ones is called whole.
-  sed -i 's/let whole = whole \&\& used.iter().flatten().all(|own| own.complete);/let whole = whole \&\& used.len() == KEPT;/' crates/av1/src/obu.rs
+  sed -i 's/!used\.iter()\.flatten()\.any(is_damaged);$/!used.iter().flatten().take(0).any(is_damaged);/' crates/av1/src/obu.rs
 }
 plant_av1_end_not_seen() {
   # Blocks go on after the end of what there is, out of nothing.
-  sed -i 's/^                if self\.broken || self\.symbols\.is_over() {$/                if self.broken || self.symbols.is_over() \&\& row == u32::MAX {/' crates/av1/src/tile.rs
+  sed -i 's/^            if self\.broken || self\.symbols\.is_over() {$/            if self.broken || self.symbols.is_over() \&\& self.row == u32::MAX {/' crates/av1/src/tile.rs
 }
 plant_av1_next_picture_instead() {
   # A picture that comes after the first takes its place.

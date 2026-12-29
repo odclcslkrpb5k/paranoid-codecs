@@ -6,7 +6,6 @@ use crate::tables::{
     SM_WEIGHTS_TX_8X8, SM_WEIGHTS_TX_16X16, SM_WEIGHTS_TX_32X32, SM_WEIGHTS_TX_64X64,
 };
 use crate::tile::{D67_PRED, DC_PRED, V_PRED, at};
-use crate::{Error, many};
 
 /// A plane's samples: rows of `stride`, as many as whole squares of 128 have, so that what goes past the frame's edge
 /// has room. Or as much of them as a tile has; places are those of the frame all the same.
@@ -21,6 +20,10 @@ pub(crate) struct Plane {
 }
 
 impl Plane {
+    /// One without samples.
+    pub(crate) const NONE: Self =
+        Self { samples: Vec::new(), stride: 0, before: 0, wide: 0, high: 0 };
+
     /// Where a sample is.
     fn place(&self, x: usize, y: usize) -> usize {
         y.wrapping_mul(self.stride).wrapping_add(x).wrapping_sub(self.before)
@@ -30,10 +33,9 @@ impl Plane {
         at(&self.samples, self.place(x, y))
     }
 
-    pub(crate) fn copy(&self) -> Result<Self, Error> {
-        let mut samples = many(self.samples.len(), 0)?;
-        samples.iter_mut().zip(&self.samples).for_each(|(slot, v)| *slot = *v);
-        Ok(Self { samples, ..*self })
+    /// What there is of a row, from a sample on; and then what comes after it.
+    fn line(&self, (x, y): (usize, usize)) -> &[u16] {
+        self.samples.get(self.place(x, y)..).unwrap_or_default()
     }
 
     /// Takes so many samples of a tile, from a place on. (Those past its end may be others' places.)
@@ -541,41 +543,60 @@ fn directed(
     }
 }
 
+/// How much room there is for the light that a transform of colours follows, which has 32 by 32 samples at most.
+pub(crate) const LIGHT: usize = 32 * 32;
+
 /// §7.11.5: colours changed by how far light is from its average here.
 pub(crate) fn from_light(
     (light, plane): (&Plane, &mut Plane),
     (x, y): (usize, usize),
     (wide_log2, high_log2): (u32, u32),
     ((halved_x, halved_y), ends): ((u32, u32), (usize, usize)),
-    (much, depth): (i8, u8),
+    (much, depth, room): (i8, u8, &mut [u16]),
 ) {
     let (wide, high) = (1usize.wrapping_shl(wide_log2), 1usize.wrapping_shl(high_log2));
     let white = 1i32.wrapping_shl(depth.into()).wrapping_sub(1);
-    let mut all = [[0i32; 32]; 32];
+    // (Of 12 bits, eight times: they have 15.)
+    let Some(all) = room.get_mut(..wide.wrapping_mul(high)) else { return };
     let mut sum = 0i32;
     let shift = 3u32.wrapping_sub(halved_x).wrapping_sub(halved_y);
     let (step_x, step_y) = (1usize.wrapping_shl(halved_x), 1usize.wrapping_shl(halved_y));
-    for (i, row) in all.iter_mut().enumerate().take(high) {
-        let own_y = y.wrapping_add(i).wrapping_shl(halved_y).min(ends.1.wrapping_sub(step_y));
-        for (j, slot) in row.iter_mut().enumerate().take(wide) {
-            let own_x = x.wrapping_add(j).wrapping_shl(halved_x).min(ends.0.wrapping_sub(step_x));
-            let mut v = 0i32;
-            for down in 0..step_y {
-                for across in 0..step_x {
-                    v = v.wrapping_add(
-                        light.sample(own_x.wrapping_add(across), own_y.wrapping_add(down)).into(),
-                    );
+    // After the last that is there each is as that one: of columns, and of rows.
+    let last = (ends.0.wrapping_sub(step_x), ends.1.wrapping_sub(step_y));
+    let from = x.wrapping_shl(halved_x).min(last.0);
+    let there = last.0.wrapping_sub(from).wrapping_shr(halved_x).wrapping_add(1).min(wide);
+    for (i, row) in (0..high).zip(all.chunks_exact_mut(wide.max(1))) {
+        let own_y = y.wrapping_add(i).wrapping_shl(halved_y).min(last.1);
+        let line = |down: usize| light.line((from, own_y.wrapping_add(down)));
+        let (row, rest) = row.split_at_mut_checked(there).unwrap_or_default();
+        let (top, below) = (line(0), line(1));
+        match (halved_x, halved_y) {
+            (0, _) => {
+                row.iter_mut().zip(top).for_each(|(slot, v)| *slot = v.wrapping_shl(shift));
+            }
+            (_, 0) => {
+                for (slot, [a, b]) in row.iter_mut().zip(top.as_chunks().0) {
+                    *slot = a.wrapping_add(*b).wrapping_shl(shift);
                 }
             }
-            *slot = v.wrapping_shl(shift);
-            sum = sum.wrapping_add(*slot);
+            _ => {
+                let pairs = top.as_chunks().0.iter().zip(below.as_chunks().0);
+                for (slot, ([a, b], [c, d])) in row.iter_mut().zip(pairs) {
+                    let v = a.wrapping_add(*b).wrapping_add(*c).wrapping_add(*d);
+                    *slot = v.wrapping_shl(shift);
+                }
+            }
         }
+        let last = row.last().copied().unwrap_or(0);
+        rest.fill(last);
+        let own = row.iter().chain(rest.iter());
+        sum = own.fold(sum, |sum, v| sum.wrapping_add((*v).into()));
     }
     let bits = wide_log2.wrapping_add(high_log2);
     let average = sum.wrapping_add(1i32.wrapping_shl(bits) / 2).wrapping_shr(bits);
-    for (row, own) in plane.rows(x, y, wide).zip(&all).take(high) {
+    for (row, own) in plane.rows(x, y, wide).zip(all.chunks_exact(wide.max(1))) {
         for (slot, &v) in row.iter_mut().zip(own) {
-            let far = v.wrapping_sub(average).wrapping_mul(much.into());
+            let far = i32::from(v).wrapping_sub(average).wrapping_mul(much.into());
             let size = far.wrapping_abs().wrapping_add(32).wrapping_shr(6);
             let far = if far < 0 { size.wrapping_neg() } else { size };
             *slot = sample(i32::from(*slot).wrapping_add(far).max(0).min(white));

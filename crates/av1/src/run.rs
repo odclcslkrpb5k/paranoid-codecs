@@ -1,32 +1,35 @@
 //! Pictures of a film in any order: which frames each is made of is known from their headers, before any is decoded.
 
+use crate::bands::Layout;
 use crate::bits::Bits;
 use crate::frame::{Frame, Header};
 use crate::obu::{
-    FRAME, HEADER, NOT_THERE, NOTHING_SAID, SEQUENCE, TILES, TIME, Trail, Units, cost, count_of,
-    follow, group, make, stopped,
+    FRAME, HEADER, NOT_THERE, NOTHING_SAID, SEQUENCE, TILES, TIME, Trail, Units, count_of, follow,
+    group, shown_cost,
 };
 use crate::refs::{KEPT, Kind, Known8};
 use crate::sequence::Sequence;
-use crate::{Choice, Error, Limits, Picture, bytes, spend};
-use paranoid_reel::{Film, Plan, Reel, Worth};
+use crate::{Choice, Error, Limits, Picture, apart, bytes, parallel, spend};
+use paranoid_reel::crew::{self, Room, Wanted};
+use paranoid_reel::{Film, Reel, Worth};
+use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 /// The most frames whose headers are held, each of some 2 KiB: 18 minutes at 60 a second.
 const FRAMES: usize = 1 << 16;
 
 /// A frame, by its header.
-struct Entry {
-    sequence: Sequence,
-    frame: Frame,
+pub(crate) struct Entry {
+    pub(crate) sequence: Sequence,
+    pub(crate) frame: Frame,
     /// Which sample it is in, which unit of that says so, and how long its header is.
-    sample: usize,
-    unit: usize,
-    long: usize,
+    pub(crate) sample: usize,
+    pub(crate) unit: usize,
+    pub(crate) long: usize,
     /// The first sample that shows it.
     shown: Option<usize>,
     /// What was in each of the eight places when it came.
-    places: [Option<usize>; KEPT],
+    pub(crate) places: [Option<usize>; KEPT],
     /// Whether something was lost before it, so that it may be made of what it should not.
     doubt: bool,
 }
@@ -45,8 +48,12 @@ impl Entry {
 
 /// All frames whose headers were read.
 #[derive(Default)]
-struct Known {
-    frames: Vec<Entry>,
+pub(crate) struct Known {
+    pub(crate) frames: Vec<Entry>,
+    /// Which layers are read.
+    pub(crate) choice: Choice,
+    /// How many threads there may be.
+    pub(crate) threads: usize,
 }
 
 impl Film for Known {
@@ -113,8 +120,8 @@ struct Sample {
 /// several layers of a picture the last is shown.
 pub struct Run {
     limits: Limits,
-    choice: Choice,
-    threads: usize,
+    /// How many frames after the one that is wanted may be decoded with it.
+    ahead: usize,
     work: u64,
     sequence: Option<Sequence>,
     known: Known8,
@@ -123,7 +130,9 @@ pub struct Run {
     doubt: [bool; KEPT],
     film: Known,
     samples: Vec<Sample>,
-    reel: Reel<Trail>,
+    reel: Reel<Arc<Trail>>,
+    /// Those that are not done yet, or were not asked for; and memory for frames to come.
+    room: Room<Known>,
 }
 
 impl std::fmt::Debug for Run {
@@ -140,8 +149,7 @@ impl Run {
     pub fn new(limits: Limits) -> Self {
         Self {
             limits,
-            choice: Choice::default(),
-            threads: 1,
+            ahead: 0,
             work: 0,
             sequence: None,
             known: Known8::default(),
@@ -150,20 +158,32 @@ impl Run {
             film: Known::default(),
             samples: Vec::new(),
             reel: Reel::default(),
+            room: Room::default(),
         }
     }
 
     /// With only some layers of each picture.
     #[must_use]
-    pub fn choose(self, choice: Choice) -> Self {
-        Self { choice, ..self }
+    pub fn choose(mut self, choice: Choice) -> Self {
+        self.film.choice = choice;
+        self
     }
 
     /// On up to `threads` threads (the `threads` feature): they change nothing but time.
     #[cfg(feature = "threads")]
     #[must_use]
-    pub fn on_threads(self, threads: std::num::NonZeroUsize) -> Self {
-        Self { threads: threads.get(), ..self }
+    pub fn on_threads(mut self, threads: std::num::NonZeroUsize) -> Self {
+        self.film.threads = threads.get();
+        self
+    }
+
+    /// When a picture is asked for, up to so many frames after it (as they are stored) may be decoded with it, by threads that would have
+    /// nothing to do; what is not done of them when that picture is there is left as it is, and gone on with at the next call. That is for one who
+    /// wants the next pictures soon: a frame can only be read by one thread. The data of samples up to so many frames later is asked for
+    /// then; for one that is not there it may be empty, if that sample is never asked for with other data. They count for
+    /// [`Limits::max_pixels`], but no frame that is needed has to go for them.
+    pub fn read_ahead(&mut self, frames: usize) {
+        self.ahead = frames;
     }
 
     /// How much work the last sample or picture was.
@@ -214,7 +234,7 @@ impl Run {
         // The frame whose tiles are not all there yet, and those that are.
         let mut now: Option<(usize, Vec<&[u8]>)> = None;
         for (unit, at) in (Units { rest: data }).zip(0..usize::MAX) {
-            if unit.is_left_out(self.sequence.as_ref(), self.choice) {
+            if unit.is_left_out(self.sequence.as_ref(), self.film.choice) {
                 continue;
             }
             match unit.kind {
@@ -393,20 +413,23 @@ impl Run {
             let own = |own| worth(self.film.sample(own));
             ranks = self.reel.worth(&self.film, (self.film.frames.len(), own), paid)?;
         }
-        match self.decode(wanted, data, stop, (&ranks, each)) {
-            // With frames of earlier pictures there may be more that are needed than there is room for; without, there are
-            // never more than eight, and the one that is made.
-            Err(Error::TooLarge { .. }) if !self.reel.is_empty() => {
-                self.reel.clear();
-                self.decode(wanted, data, stop, (&ranks, each))?;
-            }
-            own => own?,
+        // (Showing it is paid for before, as others may still work ahead while it is made ready.)
+        let entry = self.film.frames.get(wanted).ok_or(NOT_THERE)?;
+        let cost = shown_cost(entry.pixels(), &entry.sequence, entry.frame.grain.is_some());
+        spend(&mut self.work, self.limits, cost)?;
+        let mut own = self.decode(wanted, data, stop, (&ranks, each));
+        // With those begun ahead of their time, or frames of earlier pictures, there may be more that are needed than there is room for; without,
+        // there are never more than eight, and the one that is made.
+        if matches!(own, Err(Error::TooLarge { .. })) && !self.room.board.is_empty() {
+            self.room.board.clear();
+            own = self.decode(wanted, data, stop, (&ranks, each));
         }
-        let doubt = self.film.frames.get(wanted).is_none_or(|own| own.doubt);
-        let own = self.reel.get(wanted).ok_or(NOT_THERE)?;
-        let mut picture = own.picture((&mut self.work, self.limits), None)?;
-        picture.complete &= !doubt;
-        Ok(Some(picture))
+        if matches!(own, Err(Error::TooLarge { .. })) && !self.reel.is_empty() {
+            self.room.board.clear();
+            self.reel.clear();
+            own = self.decode(wanted, data, stop, (&ranks, each));
+        }
+        own.map(Some)
     }
 
     /// What is still to be decoded for the picture of a sample, if it shows any, as long as nothing that is held is let go of.
@@ -425,13 +448,14 @@ impl Run {
     /// How many pixels the frames have together that are held.
     #[must_use]
     pub fn held(&self) -> u64 {
-        self.reel.pixels()
+        self.reel.pixels().saturating_add(self.room.board.pixels())
     }
 
     /// Lets go of what was of no use for longest, until no more than so many pixels are held: for one who has several runs, and
     /// room for all of them together. What is let go of is decoded again when it is needed.
     pub fn let_go(&mut self, pixels: u64) {
-        self.reel.let_go(pixels, &Worth::default());
+        self.drop_spare(pixels);
+        self.reel.let_go(pixels.saturating_sub(self.room.board.pixels()), &Worth::default());
     }
 
     /// The same, but what is worth least goes first, as [`Self::picture_by`] has it.
@@ -440,7 +464,17 @@ impl Run {
         let paid = (&mut 0, self.limits.max_work);
         // (Without memory for that, by their last use.)
         let ranks = self.reel.worth(&self.film, (self.film.frames.len(), own), paid);
+        self.drop_spare(pixels);
+        let pixels = pixels.saturating_sub(self.room.board.pixels());
         self.reel.let_go(pixels, &ranks.unwrap_or_default());
+    }
+
+    /// Memory that is there for frames to come; and what was begun ahead of its time, if more is held than so many pixels.
+    fn drop_spare(&mut self, pixels: u64) {
+        if self.held() > pixels {
+            self.room.board.clear();
+        }
+        self.room.clear();
     }
 
     /// Changes [`Limits::max_pixels`] for all that comes. Nothing is let go of until a picture is made: see [`Self::let_go`].
@@ -448,74 +482,33 @@ impl Run {
         self.limits.max_pixels = pixels;
     }
 
-    /// Decodes a frame, and before it all that is needed for it and is not held.
+    /// Decodes a frame, and before it all that is needed for it and is not held; its picture is made ready while others may still work ahead.
     fn decode<'d>(
         &mut self,
         wanted: usize,
         data: &impl Fn(usize) -> &'d [u8],
         stop: &AtomicBool,
         (worth, each): (&Worth, &impl Fn(usize)),
-    ) -> Result<(), Error> {
-        let plan = self.reel.plan(&self.film, wanted, (&mut self.work, self.limits.max_work))?;
-        self.reel.begin(&plan);
-        for (at, &number) in plan.todo.iter().enumerate() {
-            each(plan.todo.len().saturating_sub(at));
-            if stopped(Some(stop)) {
-                return Err(Error::Stopped);
-            }
-            self.room(number, &plan, worth)?;
-            let own = self.frame(number, data, stop)?;
-            self.reel.put(&self.film, number, own);
-        }
-        Ok(())
-    }
-
-    fn room(&mut self, number: usize, plan: &Plan, worth: &Worth) -> Result<(), Error> {
-        let most = self.limits.max_pixels;
-        let own = self.reel.make_room(&self.film, (number, plan), most, worth);
-        // (The memory of the one that goes is not used again here.)
-        own.map(|_gone| ()).map_err(|own| match own {
-            paranoid_reel::Error::Full => {
-                let own = self.film.frames.get(number).map(|own| &own.frame);
-                let (width, height) = own.map_or((0, 0), |own| (own.full_width, own.size.1));
-                Error::TooLarge { width, height }
-            }
-            paranoid_reel::Error::WorkLimit
-            | paranoid_reel::Error::OutOfMemory
-            | paranoid_reel::Error::Missing => own.into(),
+    ) -> Result<Picture, Error> {
+        let entry = self.film.frames.get(wanted).ok_or(NOT_THERE)?;
+        let asked = Wanted {
+            number: wanted,
+            ahead: self.ahead,
+            threads: apart::worth(&entry.frame, self.film.threads).max(1),
+            rows: Layout::of(&entry.frame, &entry.sequence).count(),
+            max_work: self.limits.max_work,
+            max_pixels: self.limits.max_pixels,
+            worth,
+            stop,
+        };
+        let held = (&mut self.reel, &mut self.room, &mut self.work);
+        let then = |own: &Arc<Trail>| {
+            let mut picture = own.shown(None)?;
+            picture.complete &= !entry.doubt;
+            Ok(picture)
+        };
+        crew::decode(&self.film, held, asked, (data, each), then, |others, one, own| {
+            parallel::beside(others, one, own);
         })
-    }
-
-    /// Decodes a frame of which all it is made of is held.
-    fn frame<'d>(
-        &mut self,
-        number: usize,
-        data: &impl Fn(usize) -> &'d [u8],
-        stop: &AtomicBool,
-    ) -> Result<Trail, Error> {
-        let entry = self.film.frames.get(number).ok_or(NOT_THERE)?;
-        let (frame, sequence) = (&entry.frame, &entry.sequence);
-        let mut tiles = Vec::new();
-        let units = Units { rest: data(entry.sample) }.skip(entry.unit);
-        for (unit, is_first) in units.zip(std::iter::once(true).chain(std::iter::repeat(false))) {
-            if !is_first && unit.is_left_out(Some(sequence), self.choice) {
-                continue;
-            }
-            let own = match unit.kind {
-                FRAME if is_first => {
-                    group(frame, &mut tiles, unit.data.get(entry.long..).unwrap_or_default())
-                }
-                TILES => group(frame, &mut tiles, unit.data),
-                TIME => break,
-                _ => Ok(()),
-            };
-            // (Tiles before those that are wrong are not lost for them.)
-            if own.is_err() || tiles.len() == count_of(frame) {
-                break;
-            }
-        }
-        spend(&mut self.work, self.limits, cost(frame, sequence, tiles.len()))?;
-        let refs = entry.places.map(|own| self.reel.get(own?));
-        make((sequence, frame, &tiles), &refs, frame.takes != 0, (self.threads, Some(stop)))
     }
 }

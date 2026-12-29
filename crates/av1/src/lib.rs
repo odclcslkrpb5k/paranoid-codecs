@@ -18,22 +18,27 @@
 //! Names are those of the AV1 specification where it has any that say something; sections (§) are its own.
 
 mod apart;
+mod bands;
 mod between;
 mod bits;
 mod codes;
 mod copy;
+mod craft;
 mod edges;
 mod field;
 mod frame;
 mod grain;
 mod inter;
 mod lines;
+mod make;
 mod mend;
 mod obu;
 mod parallel;
 mod predict;
+mod record;
 mod refs;
 mod run;
+mod seen;
 mod sequence;
 mod symbols;
 mod tables;
@@ -288,15 +293,9 @@ fn blank(format: Format, map: &Map) -> Result<[Plane; 3], Error> {
 }
 
 /// All that is done to a frame once its blocks are there (§7.4); it is then as others use it.
-fn finish(
-    frame: &Frame,
-    format: Format,
-    map: &Map,
-    planes: &mut [Plane; 3],
-    threads: usize,
-) -> Result<(), Error> {
+fn finish(frame: &Frame, format: Format, map: &Map, planes: &mut [Plane; 3]) -> Result<(), Error> {
     let (halved, depth) = (format.halved, format.depth);
-    edges::filter(frame, map, planes, (halved, depth), threads);
+    edges::filter(frame, map, planes, (halved, depth));
     let mut kept = [None, None, None];
     for (number, (slot, plane)) in (0..3).zip(kept.iter_mut().zip(planes.iter())) {
         if frame.mending.get(number).is_some_and(|own| *own != Mending::None) {
@@ -304,7 +303,7 @@ fn finish(
             *slot = Some(Kept::new(plane, (plane.wide, high), u32::from(number > 0 && halved.1))?);
         }
     }
-    lines::filter(frame, map, planes, (halved, depth), threads)?;
+    lines::filter(frame, map, planes, (halved, depth))?;
     for (number, (plane, kept)) in (0..3).zip(planes.iter_mut().zip(&mut kept)) {
         if plane.samples.is_empty() {
             continue;
@@ -321,12 +320,17 @@ fn finish(
             *plane = Plane { samples, stride: wide, before: 0, wide, high };
         }
     }
-    let all = (0..3).zip(planes.iter_mut().zip(&kept)).filter_map(|(number, (plane, kept))| {
+    if kept.iter().all(Option::is_none) {
+        return Ok(());
+    }
+    let mut part = mend::Part::new()?;
+    for (number, (plane, kept)) in (0..3).zip(planes.iter_mut().zip(&kept)) {
+        let Some(kept) = kept else { continue };
         let size = shown((frame.full_width, frame.size.1), format, number);
-        let halved = u32::from(number > 0 && halved.1);
-        Some((plane, mend::Whole { number, kept: kept.as_ref()?, size, halved }))
-    });
-    mend::mend(frame, map, all, depth, threads)
+        let whole = mend::Whole { number, kept, size, halved: u32::from(number > 0 && halved.1) };
+        mend::mend((frame, map), plane, &whole, (&mut part, depth));
+    }
+    Ok(())
 }
 
 /// What is done to a frame only where it is shown (§7.18.3).

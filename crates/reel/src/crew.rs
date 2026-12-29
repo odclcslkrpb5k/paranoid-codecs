@@ -1,6 +1,7 @@
 //! Pictures that are being decoded, and threads that share the work: the same for every codec that reads a picture first and then makes it.
 //!
-//! Pictures lie in the order in which they are stored. Each is read first, by one thread at a time, and then made, a row by each thread. Both can be
+//! Pictures lie in the order in which they are stored. Each is read first, by one thread at a time (or in pieces that do not need each other, one by
+//! each thread), and then made, a row by each thread. Both can be
 //! left after a row, and be gone on with later: so there is always something to do, and little to wait for when all have to stop. Rows are begun in
 //! their order, those of a picture after all of the ones before it: so whatever a row waits for is done, or some thread is at it.
 //!
@@ -20,6 +21,8 @@ pub enum Went {
     On,
     /// There is more, once the pictures that this one is made of are read as far as this row.
     Waits(u32),
+    /// What comes next is in so many pieces, which do not need each other: there is more once all of them are read. See [`Craft::take`].
+    Apart(u32),
 }
 
 /// How a codec does its work.
@@ -29,6 +32,8 @@ pub trait Craft: Film + Sync + Sized {
     /// A picture that is being read, and what it is read from; and what was read of it.
     type Job: Send;
     type Told: Send + Sync;
+    /// A piece of what is being read, with all that it takes to read it; `()` if there never are any.
+    type Piece: Send;
     /// Memory that can be used again for reading a picture; and that a thread has for making rows.
     type Spare: Send + Default;
     type Makers: Send + Default;
@@ -70,6 +75,25 @@ pub trait Craft: Film + Sync + Sized {
         job: &mut Self::Job,
         is_over: &dyn Fn() -> bool,
     ) -> Result<Went, Self::Error>;
+    /// Takes a piece out, after [`Went::Apart`], to read it apart from the others.
+    #[must_use]
+    fn take(_: &mut Self::Job, _: u32) -> Option<Self::Piece> {
+        None
+    }
+    /// Reads on in a piece, about a row, or until `is_over`: whether that is all of it.
+    ///
+    /// # Errors
+    /// As [`Self::read`].
+    fn piece(
+        &self,
+        _: &Slot<Self>,
+        _: &mut Self::Piece,
+        _: &dyn Fn() -> bool,
+    ) -> Result<bool, Self::Error> {
+        Ok(true)
+    }
+    /// Puts a piece back, whether all of it is read or not.
+    fn give(_: &mut Self::Job, _: u32, _: Self::Piece) {}
     /// Whether a picture is read as far as a row, for others that wait for that.
     fn is_read(frame: &Self::Frame, row: u32) -> bool;
     /// What came of it, once all is read.
@@ -147,6 +171,9 @@ struct Place<C: Craft> {
     is_free: bool,
     /// It can only be read on once the picture that vectors are taken from is, as far as this row.
     waits: Option<u32>,
+    /// The pieces that are still to be read and no thread is at; and how many threads are at others.
+    apart: VecDeque<u32>,
+    readers: u32,
     /// How many rows it has, once it is read; how many were begun, and how many are done.
     rows: Option<u32>,
     begun: u32,
@@ -172,6 +199,8 @@ impl<C: Craft> Place<C> {
             pixels,
             is_free: true,
             waits: None,
+            apart: VecDeque::new(),
+            readers: 0,
             rows: None,
             begun: 0,
             done: 0,
@@ -193,6 +222,9 @@ impl<C: Craft> Place<C> {
 
     /// Whether it can be read on now.
     fn can_read(&self) -> bool {
+        if !self.apart.is_empty() {
+            return true;
+        }
         // (Which of them it waits for is not kept: each is before it, and will be read as far.)
         let mut uses = self.slot.uses.iter();
         self.is_free && self.waits.is_none_or(|row| uses.all(|own| C::is_read(&own.1, row)))
@@ -202,12 +234,17 @@ impl<C: Craft> Place<C> {
 /// What a thread does next.
 enum Task<C: Craft> {
     Read(Arc<Slot<C>>),
+    Piece(Arc<Slot<C>>, u32),
     Row(Arc<Slot<C>>, u32),
 }
 
 /// What came of it.
 enum Came<E> {
     Read(Option<u32>),
+    /// It is in so many pieces.
+    Apart(u32),
+    /// One of them, and whether that is all of it.
+    Piece(u32, bool),
     Told(u32),
     Row,
     Failed(E),
@@ -267,6 +304,10 @@ impl<C: Craft> Board<C> {
         let slot = Arc::clone(&own.slot);
         self.busy = self.busy.saturating_add(1);
         if read.is_some() {
+            if let Some(which) = own.apart.pop_front() {
+                own.readers = own.readers.saturating_add(1);
+                return Some(Task::Piece(slot, which));
+            }
             (own.waits, own.is_free) = (None, false);
             return Some(Task::Read(slot));
         }
@@ -350,6 +391,23 @@ impl<C: Craft> Board<C> {
                 own.waits = row;
                 own.is_free = true;
             }
+            Came::Apart(count) => {
+                if own.apart.try_reserve(usize::try_from(count).unwrap_or(usize::MAX)).is_ok() {
+                    // (One by one: std's `extend` would add up how many there are to come, and check that.)
+                    (0..count).for_each(|which| own.apart.push_back(which));
+                    own.is_free = count == 0;
+                } else {
+                    own.failed = Some(C::OUT_OF_MEMORY);
+                }
+            }
+            Came::Piece(which, is_all) => {
+                own.readers = own.readers.saturating_sub(1);
+                if !is_all {
+                    // (There is room, as it was among them.)
+                    own.apart.push_back(which);
+                }
+                own.is_free = own.apart.is_empty() && own.readers == 0;
+            }
             Came::Told(rows) => own.rows = Some(rows),
             Came::Row => own.done = own.done.saturating_add(1),
             Came::Failed(why) => own.failed = own.failed.or(Some(why)),
@@ -422,6 +480,7 @@ impl<C: Craft> Crew<'_, C> {
         self.call(board);
         let (number, came) = match task {
             Task::Read(slot) => (slot.number, self.read(&slot)),
+            Task::Piece(slot, which) => (slot.number, self.piece(&slot, which)),
             Task::Row(slot, row) => (slot.number, self.row(&slot, row, makers)),
         };
         let mut board = self.lock();
@@ -437,6 +496,7 @@ impl<C: Craft> Crew<'_, C> {
             Ok(Went::Ended) => {}
             Ok(Went::On) => return Came::Read(None),
             Ok(Went::Waits(row)) => return Came::Read(Some(row)),
+            Ok(Went::Apart(count)) => return Came::Apart(count),
             Err(why) => return Came::Failed(why),
         }
         let Some(job) = place.take() else { return Came::Failed(C::MISSING) };
@@ -448,6 +508,18 @@ impl<C: Craft> Crew<'_, C> {
             }
             Err(why) => Came::Failed(why),
         }
+    }
+
+    fn piece(&self, slot: &Slot<C>, which: u32) -> Came<C::Error> {
+        // (The picture is only held to take the piece and to put it back: others are at theirs.)
+        let lock = || slot.job.lock().unwrap_or_else(PoisonError::into_inner);
+        let own = lock().as_mut().and_then(|job| C::take(job, which));
+        let Some(mut own) = own else { return Came::Failed(C::MISSING) };
+        let came = self.craft.piece(slot, &mut own, &|| self.is_over());
+        if let Some(job) = &mut *lock() {
+            C::give(job, which, own);
+        }
+        came.map_or_else(Came::Failed, |is_all| Came::Piece(which, is_all))
     }
 
     fn row(&self, slot: &Slot<C>, row: u32, makers: &mut C::Makers) -> Came<C::Error> {

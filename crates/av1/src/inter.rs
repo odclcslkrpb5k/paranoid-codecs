@@ -2,14 +2,16 @@
 
 use crate::between::{Mix, Way as Moving};
 use crate::field::Vector;
+use crate::make::Maker;
 use crate::predict::{Around, Plane, Way, intra};
 use crate::refs::{Motion, Moved};
+use crate::seen::Seen;
 use crate::tables::{
     DIV_LUT, II_WEIGHTS_1D, OBMC_MASK_2, OBMC_MASK_4, OBMC_MASK_8, OBMC_MASK_16, OBMC_MASK_32,
     QUANT_DIST_LOOKUP, QUANT_DIST_WEIGHT, SUBPEL_FILTERS, WARPED_FILTERS, WEDGE_CODEBOOK,
     WEDGE_MASTER_OBLIQUE_EVEN, WEDGE_MASTER_OBLIQUE_ODD, WEDGE_MASTER_VERTICAL,
 };
-use crate::tile::{BLOCK_8X8, Block, Tile, at, at_row, block_fours, size};
+use crate::tile::{BLOCK_8X8, Block, Map, at, at_row, block_fours, size, whole_row};
 use crate::vectors::{GLOBAL, GLOBAL_GLOBAL, Moves, Samples};
 use crate::{Error, many};
 
@@ -33,7 +35,7 @@ const FURTHEST: i32 = 31;
 
 /// A frame that is used.
 pub(crate) struct Used<'t> {
-    pub(crate) planes: &'t [Plane; 3],
+    pub(crate) planes: &'t Seen,
     /// How large it is, and how much larger than the frame itself.
     pub(crate) size: (u32, u32),
     pub(crate) scale: (i64, i64),
@@ -133,7 +135,8 @@ impl Sample for i32 {
 /// A plane of a frame that is used, and its last column and row.
 #[derive(Clone, Copy)]
 struct From<'p> {
-    plane: &'p Plane,
+    planes: &'p Seen,
+    plane: usize,
     last: (i32, i32),
 }
 
@@ -141,10 +144,9 @@ impl From<'_> {
     /// Samples of a row from a column on, `across` of them; those outside are as the nearest inside.
     fn row<T: Sample>(self, (x, y): (i32, i32), out: &mut [T]) {
         let (last_x, last_y) = self.last;
-        let row =
-            usize::try_from(y.min(last_y).max(0)).unwrap_or(0).wrapping_mul(self.plane.stride);
+        let row = usize::try_from(y.min(last_y).max(0)).unwrap_or(0);
         let end = usize::try_from(last_x).unwrap_or(0).wrapping_add(1);
-        let row = self.plane.samples.get(row..row.wrapping_add(end)).unwrap_or_default();
+        let row = self.planes.row(self.plane, row).get(..end).unwrap_or_default();
         let inside = usize::try_from(x).ok().and_then(|x| row.get(x..x.wrapping_add(out.len())));
         if let Some(own) = inside {
             out.iter_mut().zip(own).for_each(|(slot, &v)| *slot = T::of(v));
@@ -164,7 +166,7 @@ fn taps(filter: u8, side: usize, place: i32) -> [i32; 8] {
         own => own,
     };
     let place = usize::try_from(place.wrapping_shr(6) & 15).unwrap_or(0);
-    at_row(&at_row(&SUBPEL_FILTERS, which), place).map(i32::from)
+    whole_row(at_row(&SUBPEL_FILTERS, which), place).map(i32::from)
 }
 
 fn sum(taps: &[i32; 8], v: &[i32; 8]) -> i32 {
@@ -505,7 +507,7 @@ impl Warp {
                 let part = |v: i64| short(v & 0xFFFF);
                 let taps = |v: i32| {
                     let which = usize::try_from(cut(v, 10).wrapping_add(64)).unwrap_or(0);
-                    at_row(&WARPED_FILTERS, which).map(i32::from)
+                    whole_row(&WARPED_FILTERS, which).map(i32::from)
                 };
                 let mut rows = [[0i32; 8]; 15];
                 for (row, i) in rows.iter_mut().zip(-7i32..) {
@@ -542,7 +544,7 @@ fn wedge(block: u8, (which, other): (u8, bool), (wide, high): (usize, usize), ou
         std::cmp::Ordering::Equal => 2,
     };
     debug_assert!(block >= BLOCK_8X8, "smaller ones have none");
-    let [way, x, y] = at_row(&at_row(&WEDGE_CODEBOOK, shape), which);
+    let [way, x, y] = whole_row(at_row(&WEDGE_CODEBOOK, shape), which);
     let from = |eighths: u8, side: usize| {
         32usize.wrapping_sub(usize::from(eighths).wrapping_mul(side) / 8)
     };
@@ -638,16 +640,16 @@ fn by_time(first: i32, second: i32) -> (i32, i32) {
     let which = (0..3usize)
         .find(|&i| {
             let row = at_row(&QUANT_DIST_WEIGHT, i);
-            let a = d0.wrapping_mul(at::<u8>(&row, own).into());
-            let b = d1.wrapping_mul(at::<u8>(&row, other).into());
+            let a = d0.wrapping_mul(at::<u8>(row, own).into());
+            let b = d1.wrapping_mul(at::<u8>(row, other).into());
             if order { a > b } else { a < b }
         })
         .unwrap_or(3);
     let row = at_row(&QUANT_DIST_LOOKUP, which);
-    (at::<u8>(&row, own).into(), at::<u8>(&row, other).into())
+    (at::<u8>(row, own).into(), at::<u8>(row, other).into())
 }
 
-impl<'t> Tile<'t> {
+impl<'t> Maker<'t> {
     /// Which frame a name is of.
     fn used(&self, from: i8) -> Option<&'t Used<'t>> {
         self.past.used.get(usize::try_from(from).ok()?)?.as_ref()
@@ -677,17 +679,17 @@ impl<'t> Tile<'t> {
         ((start_x, start_y), (step_x, step_y))
     }
 
-    fn plane_of(&self, used: &'t Used<'t>, plane: usize) -> Option<From<'t>> {
+    fn plane_of(&self, used: &'t Used<'t>, plane: usize) -> From<'t> {
         let halved = self.halved(plane);
         let last = |side: u32, halved: u32| {
             side.wrapping_add(halved).wrapping_shr(halved).wrapping_sub(1).cast_signed()
         };
         let last = (last(used.size.0, halved.0), last(used.size.1, halved.1));
-        Some(From { plane: used.planes.get(plane)?, last })
+        From { planes: used.planes, plane, last }
     }
 
     /// `compute_prediction` (§5.11.33) of a block from other frames.
-    pub(crate) fn predict_between(&mut self, own: &Block) {
+    pub(crate) fn predict_between(&mut self, (map, planes): (&Map, &mut [Plane; 3]), own: &Block) {
         let local = match &own.way {
             Moving::Warped(samples) => Warp::of(samples, own),
             Moving::Along | Moving::WithNeighbours => None,
@@ -709,22 +711,22 @@ impl<'t> Tile<'t> {
                     Way { mode: at(&[0, 1, 2, 9], mode), angle: 0, filter: None, edges: None };
                 let log2 = |v: usize| v.checked_ilog2().unwrap_or(0);
                 let depth = self.sequence.format.depth;
-                if let Some(plane) = self.planes.get_mut(plane) {
+                if let Some(plane) = planes.get_mut(plane) {
                     intra(plane, place, (log2(sides.0), log2(sides.1)), around, way, depth);
                 }
             }
-            let moves = self.map.moves(own.row, own.col);
+            let moves = map.moves(own.row, own.col);
             // The colours of blocks of four samples are of two or four of them, if none is from the frame itself.
             let (x, y) = (u32::from(small.0 < 4), u32::from(small.1 < 4));
             let near = |down: u32, over: u32| {
-                self.map.moves(
+                map.moves(
                     own.row.wrapping_sub(y).wrapping_add(down),
                     own.col.wrapping_sub(x).wrapping_add(over),
                 )
             };
             let each = [near(0, 0), near(0, x), near(y, 0), near(y, x)];
             if (x, y) == (0, 0) || each.iter().any(|own| own.from[0] <= 0) {
-                self.region(own, plane, (place, sides), moves, local.as_ref());
+                self.region(planes, own, plane, (place, sides), moves, local.as_ref());
             } else {
                 for down in 0..=y {
                     for over in 0..=x {
@@ -733,12 +735,12 @@ impl<'t> Tile<'t> {
                             place.0.wrapping_add(size(over).wrapping_mul(small.0)),
                             place.1.wrapping_add(size(down).wrapping_mul(small.1)),
                         );
-                        self.region(own, plane, (place, small), at(&each, which), None);
+                        self.region(planes, own, plane, (place, small), at(&each, which), None);
                     }
                 }
             }
             if matches!(own.way, Moving::WithNeighbours) {
-                self.overlap(own, plane, sides);
+                self.overlap((map, &mut *planes), own, plane, sides);
             }
         }
     }
@@ -746,6 +748,7 @@ impl<'t> Tile<'t> {
     /// §7.11.3.1: a part of a plane, by the vectors of one block.
     fn region(
         &mut self,
+        planes: &mut [Plane; 3],
         own: &Block,
         plane: usize,
         (to_place, sides): ((usize, usize), (usize, usize)),
@@ -760,7 +763,7 @@ impl<'t> Tile<'t> {
         for list in 0..if two { 2usize } else { 1 } {
             let name = at(&moves.from, list);
             let Some(used) = self.used(name) else { return };
-            let Some(from) = self.plane_of(used, plane) else { return };
+            let from = self.plane_of(used, plane);
             let motion: Motion = at(&self.frame.motions, usize::try_from(name).unwrap_or(0));
             let global = matches!(own.mode, GLOBAL | GLOBAL_GLOBAL)
                 && motion.kind > Moved::Along
@@ -794,12 +797,13 @@ impl<'t> Tile<'t> {
                 );
             }
         }
-        self.blend(own, plane, (to_place, sides), two);
+        self.blend(planes, own, plane, (to_place, sides), two);
     }
 
     /// Makes one of two, or of what is there, and puts it into the frame.
     fn blend(
         &mut self,
+        planes: &mut [Plane; 3],
         own: &Block,
         plane: usize,
         ((x, y), (wide, high)): ((usize, usize), (usize, usize)),
@@ -813,7 +817,7 @@ impl<'t> Tile<'t> {
             at(&self.past.frames, name)
         });
         let Some(room) = &mut self.room else { return };
-        let Some(to) = self.planes.get_mut(plane) else { return };
+        let Some(to) = planes.get_mut(plane) else { return };
         let [first, second] = &room.two;
         let own_wide = size(own.wide).wrapping_mul(4);
         let rows = to.rows(x, y, wide).take(high);
@@ -890,7 +894,13 @@ impl<'t> Tile<'t> {
     }
 
     /// `Overlapped motion compensation` (§7.11.3.9): near its edges a block is also as its neighbours moved.
-    fn overlap(&mut self, own: &Block, plane: usize, (wide, high): (usize, usize)) {
+    fn overlap(
+        &mut self,
+        (map, planes): (&Map, &mut [Plane; 3]),
+        own: &Block,
+        plane: usize,
+        (wide, high): (usize, usize),
+    ) {
         let (halved_x, halved_y) = self.halved(plane);
         for across in [true, false] {
             if !(if across { own.up } else { own.left }) {
@@ -901,9 +911,9 @@ impl<'t> Tile<'t> {
                 continue;
             }
             let (first, side, end) = if across {
-                (own.col, own.wide, self.map.across)
+                (own.col, own.wide, map.across)
             } else {
-                (own.row, own.high, self.map.down)
+                (own.row, own.high, map.down)
             };
             let most = side.checked_ilog2().unwrap_or(0).min(4);
             let (mut four, mut count) = (first, 0);
@@ -913,9 +923,9 @@ impl<'t> Tile<'t> {
                 } else {
                     (four | 1, own.col.wrapping_sub(1))
                 };
-                let (fours_wide, fours_high) = block_fours(self.map.cell(row, col).block);
+                let (fours_wide, fours_high) = block_fours(map.cell(row, col).block);
                 let step = if across { fours_wide } else { fours_high }.clamp(2, 16);
-                let moves = self.map.moves(row, col);
+                let moves = map.moves(row, col);
                 if moves.from[0] > 0 {
                     count = count.wrapping_add(1);
                     let samples = size(step).wrapping_mul(4);
@@ -935,7 +945,7 @@ impl<'t> Tile<'t> {
                         size(col).wrapping_mul(4).wrapping_shr(halved_x),
                         size(row).wrapping_mul(4).wrapping_shr(halved_y),
                     );
-                    self.overlap_one(plane, (to, sides), moves, across);
+                    self.overlap_one(planes, plane, (to, sides), moves, across);
                 }
                 four = four.wrapping_add(step);
             }
@@ -944,13 +954,14 @@ impl<'t> Tile<'t> {
 
     fn overlap_one(
         &mut self,
+        planes: &mut [Plane; 3],
         plane: usize,
         (to_place, sides): ((usize, usize), (usize, usize)),
         moves: Moves,
         across: bool,
     ) {
         let Some(used) = self.used(moves.from[0]) else { return };
-        let Some(from) = self.plane_of(used, plane) else { return };
+        let from = self.plane_of(used, plane);
         let depth = self.sequence.format.depth;
         let (down, over) = moves.vectors[0];
         let at_place = self.place_in(used, plane, to_place, (down.into(), over.into()));
@@ -972,7 +983,7 @@ impl<'t> Tile<'t> {
             _ => &OBMC_MASK_32,
         };
         let white = 1i32.wrapping_shl(depth.into()).wrapping_sub(1);
-        let Some(to) = self.planes.get_mut(plane) else { return };
+        let Some(to) = planes.get_mut(plane) else { return };
         let rows = to.rows(to_place.0, to_place.1, sides.0).take(sides.1);
         for ((row, own), y) in rows.zip(out.chunks_exact(sides.0.max(1))).zip(0..usize::MAX) {
             for ((slot, v), x) in row.iter_mut().zip(own).zip(0..usize::MAX) {

@@ -19,6 +19,7 @@ impl Craft for Known {
     type Frame = Frame;
     type Job = Job;
     type Told = Told;
+    type Piece = ();
     type Spare = Spare;
     type Makers = Makers;
     type Error = Error;

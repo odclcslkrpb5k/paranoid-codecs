@@ -330,10 +330,15 @@ av1_vectors_of_ten_bits_low|tests|FAIL .* paranoid-av1::conformance [a-z]
 av1_refused_uncounted|tests|a_sample_too_dear_to_read_counts_all_the_same
 av1_worth_not_heard|tests|FAIL .* what_is_worth_most_is_kept
 av1_samples_past_16_bits|tests|FAIL .*::there_is_room_for_filtered_samples
-av1_filter_strips_shifted|tests|FAIL .* paranoid-av1::threads threads_change_nothing_but_time
-av1_lines_all_at_once|tests|FAIL .*::threads_have_all_there_is_to_do
-av1_lines_next_to_nothing|tests|FAIL .* paranoid-av1::threads [a-z]
-av1_mended_on_one|tests|FAIL .*::threads_have_all_there_is_to_do
+av1_rows_on_one|tests|FAIL .*::threads_have_all_there_is_to_do
+av1_square_above_right_unseen|tests|FAIL .* paranoid-av1::threads [a-z]
+av1_tail_not_taken|tests|FAIL .* paranoid-av1::threads [a-z]
+av1_strips_seen_a_line_off|tests|FAIL .* paranoid-av1::threads [a-z]
+av1_in_one_go_too_early|tests|FAIL .* paranoid-av1::threads frames_begun_ahead_are_the_same
+av1_unfinished_is_damaged|tests|FAIL .* paranoid-av1::threads frames_begun_ahead_are_the_same
+reel_left_piece_is_read|tests|FAIL .* paranoid-av1::threads frames_begun_ahead_are_the_same
+av1_codes_of_pieces_lost|tests|FAIL .* paranoid-av1::threads frames_begun_ahead_are_the_same
+av1_left_tile_begins_anew|tests|FAIL .* paranoid-av1::threads frames_begun_ahead_are_the_same
 avif_film_threads_forgotten|tests|FAIL .* threads_reach_what_reads_a_film
 dds_solid_squares_clear|tests|FAIL .* paranoid-dds::
 dds_ends_share_no_bit|tests|FAIL .* squares_to_be_seen

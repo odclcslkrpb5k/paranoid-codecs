@@ -1,5 +1,5 @@
 //! AV1 frames on arbitrary bytes, under small limits: as one picture, and as a film, whose times end where a unit that
-//! begins one is, forwards and in another order, which changes no whole picture. Never a panic; on threads the first is the same (tried with one input in 8, as beginning them takes long); the planes are as large as the picture says, and no sample has more bits than there are.
+//! begins one is, forwards and in another order, on threads and read ahead, which changes no whole picture. Never a panic; on threads the first is the same (tried with one input in 8, as beginning them takes long); the planes are as large as the picture says, and no sample has more bits than there are.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -44,7 +44,10 @@ fuzz_target!(|data: &[u8]| {
     }
     let limits = Limits { max_pixels: 1 << 15, max_work: 1 << 23, ..limits };
     let mut decoder = Decoder::new(limits);
-    let mut run = Run::new(limits);
+    // (As beginning threads takes long, one input in 4 has them.)
+    let threads = NonZeroUsize::new(if data.len() % 4 == 1 { 3 } else { 1 }).unwrap();
+    let mut run = Run::new(limits).on_threads(threads);
+    run.read_ahead(data.len() % 3);
     let (mut all, mut pictures) = (Vec::new(), Vec::new());
     let mut rest = data;
     for _ in 0..40 {

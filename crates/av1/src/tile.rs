@@ -5,9 +5,11 @@ use crate::between::{Mix, Way as Moving};
 use crate::codes::Codes;
 use crate::field::{Field, Vector};
 use crate::frame::{Frame, Mending, SEGMENTS};
-use crate::inter::{Room, Used};
+use crate::inter::Used;
+use crate::make::{Hands, Maker, Piece};
 use crate::obu::{Stop, stopped};
-use crate::predict::{Around, Plane, Way, from_light, intra};
+use crate::predict::Plane;
+use crate::record::{Part, Record, Rest, placed};
 use crate::sequence::Sequence;
 use crate::symbols::Symbols;
 use crate::tables::{
@@ -25,7 +27,7 @@ use crate::tables::{
     TX_TYPE_INTRA_INV_SET1, TX_TYPE_INTRA_INV_SET2, WIENER_TAPS_K, WIENER_TAPS_MAX,
     WIENER_TAPS_MIN,
 };
-use crate::transform::{COLUMN, Numbers};
+use crate::transform::COLUMN;
 use crate::vectors::Moves;
 use crate::{Error, many};
 
@@ -158,6 +160,7 @@ pub(crate) enum Mend {
 }
 
 /// All that is said of a frame block by block.
+#[derive(Default)]
 pub(crate) struct Map {
     /// How many fours of samples there are across and down in the frame.
     pub(crate) across: u32,
@@ -181,10 +184,22 @@ pub(crate) fn units(square: u32, side: u32) -> u32 {
     side.saturating_add(square / 2).checked_div(square).unwrap_or(0).max(1)
 }
 
+/// So many of one value, in the memory of others.
+pub(crate) fn again<T: Clone>(mut own: Vec<T>, len: usize, one: T) -> Result<Vec<T>, Error> {
+    own.clear();
+    own.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
+    own.resize(len, one);
+    Ok(own)
+}
+
 impl Map {
-    pub(crate) fn new(frame: &Frame, sequence: &Sequence) -> Result<Self, Error> {
+    pub(crate) fn new(
+        frame: &Frame,
+        sequence: &Sequence,
+        gone: Option<Self>,
+    ) -> Result<Self, Error> {
         let last = |all: &[u32]| all.last().copied().unwrap_or(0);
-        Self::of(frame, sequence, (0, last(&frame.rows)), (0, last(&frame.columns)))
+        Self::of(frame, sequence, (0, last(&frame.rows)), (0, last(&frame.columns)), gone)
     }
 
     /// Of a part of the frame: from a row and a column, which are where a tile begins, up to others.
@@ -193,6 +208,7 @@ impl Map {
         sequence: &Sequence,
         (top, bottom): (u32, u32),
         (left, right): (u32, u32),
+        gone: Option<Self>,
     ) -> Result<Self, Error> {
         let across = frame.columns.last().copied().unwrap_or(0);
         let down = frame.rows.last().copied().unwrap_or(0);
@@ -200,10 +216,11 @@ impl Map {
         let high = bottom.saturating_sub(top);
         let count = size(wide.saturating_mul(high));
         let lines_across = wide.div_ceil(16);
-        let mut mends = [const { Vec::new() }; 3];
-        let mut mends_across = [0; 3];
+        let gone = gone.unwrap_or_default();
+        let (mut mends, mut mends_across) = (gone.mends, [0; 3]);
         for (plane, (own, count)) in (0..3).zip(mends.iter_mut().zip(&mut mends_across)) {
             if at_mending(frame, plane) == Mending::None {
+                own.clear();
                 continue;
             }
             let square = 1u32.wrapping_shl(at(&frame.mending_size, plane));
@@ -212,16 +229,20 @@ impl Map {
                 |v: u32, halved: bool| v.wrapping_add(halved.into()).wrapping_shr(halved.into());
             *count = units(square, half(frame.full_width, x));
             let rows = units(square, half(frame.size.1, y));
-            *own = many(size(count.saturating_mul(rows)), Mend::None)?;
+            *own = again(std::mem::take(own), size(count.saturating_mul(rows)), Mend::None)?;
         }
         Ok(Self {
             across,
             down,
             part: (top, left, wide),
-            cells: many(count, Cell::default())?,
-            vectors: many(if frame.copies { count } else { 0 }, (0, 0))?,
-            moves: many(if frame.uses.is_some() { count } else { 0 }, Moves::default())?,
-            lines: many(size(lines_across.saturating_mul(high.div_ceil(16))), -1)?,
+            cells: again(gone.cells, count, Cell::default())?,
+            vectors: again(gone.vectors, if frame.copies { count } else { 0 }, (0, 0))?,
+            moves: again(
+                gone.moves,
+                if frame.uses.is_some() { count } else { 0 },
+                Moves::default(),
+            )?,
+            lines: again(gone.lines, size(lines_across.saturating_mul(high.div_ceil(16))), -1)?,
             lines_across,
             mends,
             mends_across,
@@ -358,8 +379,8 @@ pub(crate) struct Block {
 
 /// What a frame has of those before it.
 pub(crate) struct Past<'t> {
-    pub(crate) codes: Codes,
-    pub(crate) field: Field,
+    pub(crate) codes: &'t Codes,
+    pub(crate) field: &'t Field,
     /// How many frames each it uses is before it, or less than 0 if it is after.
     pub(crate) frames: [i32; 8],
     /// Those that are of another size.
@@ -378,6 +399,9 @@ struct Trace {
     much: u8,
     sign: u8,
 }
+
+/// Of a transform that breaks off: nothing is made of it.
+const NO_NUMBERS: (Trace, (u8, u8), u16) = (Trace { much: 0, sign: 0 }, (0, 0), 0);
 
 pub(crate) struct Tile<'t> {
     pub(crate) frame: &'t Frame,
@@ -401,19 +425,28 @@ pub(crate) struct Tile<'t> {
     guided: [[i8; 2]; 3],
     /// For each pixel of a block which colour of its palette it has: of light, and of colours.
     pub(crate) indices: [Vec<u8>; 2],
-    /// A transform's numbers; and how large each is, without its sign, as others are told by it, with some room.
-    pub(crate) numbers: Numbers,
+    /// How large each of a transform's numbers is, without its sign, as others are told by it, with some room.
     sizes: Vec<u8>,
     /// Those that are not 0, the last first: where each is, and how large, as far as that is told at first.
     some: Vec<(u16, u8)>,
     /// Which fours of samples of a square of 128 and around it are there, a bit for each, the row and the column before
     /// the first being there too.
     done: [[u64; 34]; 3],
-    /// Where light that is there ends, in a block whose colours are from it.
-    ends: (usize, usize),
     pub(crate) broken: bool,
     pub(crate) past: &'t Past<'t>,
-    pub(crate) room: Option<Room>,
+    /// Makes the samples of what is read.
+    maker: Option<Maker<'t>>,
+    /// The next row that is read.
+    row: u32,
+    /// What was read and is still to be made: a block, which is made at once. Or else, if there is a number of bytes that this may still
+    /// have, nothing is made here: then it is a row of squares, and those before it are in `records`.
+    record: Record,
+    pub(crate) records: Vec<Record>,
+    /// Memory for more of them.
+    pub(crate) spare: Vec<Record>,
+    most: Option<usize>,
+    /// There was no memory for that, or it would be more than it may.
+    pub(crate) is_short: bool,
     /// Whether parts were as before, above and before.
     pub(crate) kept: AsBefore,
 }
@@ -488,50 +521,155 @@ impl Steps {
     }
 }
 
+/// What a tile has of its own while it is read: so that it can be left, and gone on with later. (As the fields of [`Tile`].)
+pub(crate) struct Own {
+    symbols: Symbols<'static>,
+    codes: Codes,
+    rows: (u32, u32),
+    cols: (u32, u32),
+    above: [Vec<Trace>; 3],
+    before: [[Trace; 32]; 3],
+    palettes_above: Vec<[[u16; 8]; 2]>,
+    palettes_before: [[[u16; 8]; 2]; 32],
+    step: u8,
+    levels: [i8; 4],
+    wiener: [[[i8; 3]; 2]; 3],
+    guided: [[i8; 2]; 3],
+    indices: [Vec<u8>; 2],
+    sizes: Vec<u8>,
+    some: Vec<(u16, u8)>,
+    row: u32,
+    records: Vec<Record>,
+    spare: Vec<Record>,
+    most: Option<usize>,
+    kept: AsBefore,
+}
+
+impl Own {
+    pub(crate) fn new(
+        frame: &Frame,
+        (data, number): (&[u8], usize),
+        codes: Codes,
+        spare: Vec<Record>,
+    ) -> Result<Self, Error> {
+        /// The most bytes of records for each four by four samples: four times as many as a frame of 4:2:0 has. Films have far less.
+        const MOST: usize = 192;
+        let (rows, cols) = place_of(frame, number);
+        let (across, down) =
+            (size(cols.1.saturating_sub(cols.0)), size(rows.1.saturating_sub(rows.0)));
+        let wide = across.saturating_add(32);
+        let above = [
+            many(wide, Trace::default())?,
+            many(wide, Trace::default())?,
+            many(wide, Trace::default())?,
+        ];
+        Ok(Self {
+            symbols: Symbols::new(data, frame.still_codes).left(),
+            codes,
+            rows,
+            cols,
+            above,
+            before: [[Trace::default(); 32]; 3],
+            palettes_above: many(if frame.screen { wide } else { 0 }, [[0; 8]; 2])?,
+            palettes_before: [[[0; 8]; 2]; 32],
+            step: frame.step,
+            levels: [0; 4],
+            wiener: [[[3, -7, 15]; 2]; 3],
+            guided: [[-32, 31]; 3],
+            indices: [many(64 * 64, 0)?, many(64 * 64, 0)?],
+            sizes: many(SIZES, 0)?,
+            some: many(COLUMN * COLUMN + 1, (0, 0))?,
+            row: rows.0,
+            records: Vec::new(),
+            spare,
+            most: Some(across.saturating_mul(down).saturating_mul(MOST)),
+            kept: AsBefore::new(if frame.segments_as_before { wide } else { 0 })?,
+        })
+    }
+}
+
 impl<'t> Tile<'t> {
+    /// Each block is made as it is read.
     pub(crate) fn new(
         (frame, sequence): (&'t Frame, &'t Sequence),
         (map, planes): (&'t mut Map, &'t mut [Plane; 3]),
         (data, number): (&'t [u8], usize),
         past: &'t Past<'t>,
     ) -> Result<Self, Error> {
-        let (rows, cols) = place_of(frame, number);
-        let wide = size(cols.1.saturating_sub(cols.0)).saturating_add(32);
-        let above = [
-            many(wide, Trace::default())?,
-            many(wide, Trace::default())?,
-            many(wide, Trace::default())?,
-        ];
-        let palettes_above = many(if frame.screen { wide } else { 0 }, [[0; 8]; 2])?;
-        Ok(Self {
+        let own = Own::new(frame, (data, number), past.codes.clone(), Vec::new())?;
+        let mut tile = Self::on((frame, sequence), (map, planes), data, past, own);
+        tile.maker = Some(Maker::new((frame, sequence), past, Hands::default())?);
+        tile.most = None;
+        Ok(tile)
+    }
+
+    /// Only reads, and makes nothing: what was read is then in `records`. It goes on where it was left.
+    pub(crate) fn on(
+        (frame, sequence): (&'t Frame, &'t Sequence),
+        (map, planes): (&'t mut Map, &'t mut [Plane; 3]),
+        data: &'t [u8],
+        past: &'t Past<'t>,
+        own: Own,
+    ) -> Self {
+        Self {
             frame,
             sequence,
             map,
             planes,
-            symbols: Symbols::new(data, frame.still_codes),
-            codes: past.codes.clone(),
-            rows,
-            cols,
-            above,
-            before: [[Trace::default(); 32]; 3],
-            palettes_above,
-            palettes_before: [[[0; 8]; 2]; 32],
-            step: frame.step,
+            symbols: own.symbols.on(data),
+            codes: own.codes,
+            rows: own.rows,
+            cols: own.cols,
+            above: own.above,
+            before: own.before,
+            palettes_above: own.palettes_above,
+            palettes_before: own.palettes_before,
+            step: own.step,
             changes: false,
-            levels: [0; 4],
-            wiener: [[[3, -7, 15]; 2]; 3],
-            guided: [[-32, 31]; 3],
-            indices: [many(64 * 64, 0)?, many(64 * 64, 0)?],
-            numbers: Numbers::new()?,
-            sizes: many(SIZES, 0)?,
-            some: many(COLUMN * COLUMN + 1, (0, 0))?,
+            levels: own.levels,
+            wiener: own.wiener,
+            guided: own.guided,
+            indices: own.indices,
+            sizes: own.sizes,
+            some: own.some,
             done: [[0; 34]; 3],
-            ends: (0, 0),
             broken: false,
             past,
-            room: frame.uses.is_some().then(Room::new).transpose()?,
-            kept: AsBefore::new(if frame.segments_as_before { wide } else { 0 })?,
-        })
+            maker: None,
+            row: own.row,
+            record: Record::default(),
+            records: own.records,
+            spare: own.spare,
+            most: own.most,
+            is_short: false,
+            kept: own.kept,
+        }
+    }
+
+    /// Leaves it after a row of squares.
+    pub(crate) fn left(self) -> Own {
+        Own {
+            symbols: self.symbols.left(),
+            codes: self.codes,
+            rows: self.rows,
+            cols: self.cols,
+            above: self.above,
+            before: self.before,
+            palettes_above: self.palettes_above,
+            palettes_before: self.palettes_before,
+            step: self.step,
+            levels: self.levels,
+            wiener: self.wiener,
+            guided: self.guided,
+            indices: self.indices,
+            sizes: self.sizes,
+            some: self.some,
+            row: self.row,
+            records: self.records,
+            spare: self.spare,
+            most: self.most,
+            kept: self.kept,
+        }
     }
 
     fn count(&self) -> usize {
@@ -540,31 +678,68 @@ impl<'t> Tile<'t> {
 
     /// Whether a plane has half the columns, and half the rows, as numbers to shift by.
     pub(crate) fn halved(&self, plane: usize) -> (u32, u32) {
-        let (x, y) = self.sequence.format.halved;
-        if plane == 0 { (0, 0) } else { (x.into(), y.into()) }
+        self.sequence.halved(plane)
     }
 
     /// `decode_tile` (§5.11.2); whether all of it was there. What was not is as it was before.
     pub(crate) fn decode(&mut self) -> bool {
+        let stop = self.past.stop;
+        self.read(&|| stopped(stop)).unwrap_or(false)
+    }
+
+    /// The same, a row of squares after the other until `is_over`: then there is nothing said yet.
+    pub(crate) fn read(&mut self, is_over: &dyn Fn() -> bool) -> Option<bool> {
         let block = if self.sequence.large { BLOCK_128X128 } else { BLOCK_64X64 };
+        let side = block_fours(block).0;
+        while self.row < self.rows.1 {
+            if is_over() {
+                return None;
+            }
+            if !self.read_row(self.row, block) {
+                return Some(false);
+            }
+            self.row = self.row.saturating_add(side);
+        }
+        Some(self.symbols.ended())
+    }
+
+    /// Whether there may be more.
+    fn read_row(&mut self, row: u32, block: u8) -> bool {
         let side = size(block_fours(block).0);
-        for row in (self.rows.0..self.rows.1).step_by(side) {
-            if stopped(self.past.stop) {
+        self.before = [[Trace::default(); 32]; 3];
+        self.kept.before = [false; 32];
+        if self.most.is_some() {
+            self.record = self.spare.pop().unwrap_or_default();
+            self.record.clear();
+        }
+        for col in (self.cols.0..self.cols.1).step_by(side) {
+            self.changes = self.frame.step_changes.is_some();
+            self.begin(row, col, side);
+            self.mends(row, col, block);
+            self.split(row, col, block);
+            if self.most.is_some() {
+                self.record.end_square();
+            }
+            if self.broken || self.symbols.is_over() {
+                self.end_row();
                 return false;
             }
-            self.before = [[Trace::default(); 32]; 3];
-            self.kept.before = [false; 32];
-            for col in (self.cols.0..self.cols.1).step_by(side) {
-                self.changes = self.frame.step_changes.is_some();
-                self.begin(row, col, side);
-                self.mends(row, col, block);
-                self.split(row, col, block);
-                if self.broken || self.symbols.is_over() {
-                    return false;
-                }
+        }
+        self.end_row()
+    }
+
+    /// Keeps what was read of a row of squares, if there is room.
+    fn end_row(&mut self) -> bool {
+        let own = std::mem::take(&mut self.record);
+        self.is_short |= own.is_short;
+        if let Some(most) = &mut self.most {
+            self.is_short |= own.bytes() > *most || self.records.try_reserve(1).is_err();
+            *most = most.saturating_sub(own.bytes());
+            if !self.is_short {
+                self.records.push(own);
             }
         }
-        self.symbols.ended()
+        !self.is_short
     }
 
     /// `clear_block_decoded_flags` (§5.11.3).
@@ -605,8 +780,8 @@ impl<'t> Tile<'t> {
         let (rows, cols) =
             (row.wrapping_add(half) < self.map.down, col.wrapping_add(half) < self.map.across);
         let way = if block < BLOCK_8X8 { 0 } else { self.split_way(row, col, block, (rows, cols)) };
-        let own = at(&at_row(&PARTITION_SUBSIZE, way), block);
-        let small = at(&at_row(&PARTITION_SUBSIZE, 3u8), block);
+        let own = at(at_row(&PARTITION_SUBSIZE, way), block);
+        let small = at(at_row(&PARTITION_SUBSIZE, 3u8), block);
         let (below, after) = (row.wrapping_add(half), col.wrapping_add(half));
         match way {
             0 => self.block(row, col, own),
@@ -770,12 +945,8 @@ impl<'t> Tile<'t> {
                 self.map.moves.get_mut(from..to).unwrap_or_default().fill(moves);
             }
         }
-        if own.copied && !self.broken {
-            if self.frame.uses.is_none() {
-                self.copy(&own);
-            } else {
-                self.predict_between(&own);
-            }
+        if self.broken {
+            return;
         }
         self.residual(&own);
         let levels = self.levels;
@@ -789,6 +960,12 @@ impl<'t> Tile<'t> {
             cell.palettes = last.palettes;
             cell.levels = levels;
         });
+        self.record.block(own);
+        if let Some(maker) = &mut self.maker {
+            maker.make((self.map, self.planes), self.record.whole());
+            self.record.clear();
+        }
+        self.broken |= self.record.is_short;
     }
 
     pub(crate) fn cell_above(&self, own: &Block) -> Option<Cell> {
@@ -896,7 +1073,7 @@ impl<'t> Tile<'t> {
 
     fn colour_mode(&mut self, own: &mut Block) {
         let (x, y) = self.sequence.format.halved;
-        let small = at(&at_row(&at_row(&SUBSAMPLED_SIZE, own.block), u8::from(x)), u8::from(y));
+        let small = at(at_row(at_row(&SUBSAMPLED_SIZE, own.block), u8::from(x)), u8::from(y));
         let allowed = if own.exact { small == 0 } else { own.wide.max(own.high) <= 8 };
         let mode = usize::from(own.mode);
         own.mode_colour = if allowed {
@@ -1245,6 +1422,7 @@ impl<'t> Tile<'t> {
             for row in rest.chunks_exact_mut(wide.max(1)).take(high.saturating_sub(seen_high)) {
                 row.iter_mut().zip(last).for_each(|(slot, &v)| *slot = v);
             }
+            self.record.colours(which, map.get(..wide.wrapping_mul(high)).unwrap_or_default());
             if let Some(slot) = self.indices.get_mut(which) {
                 *slot = map;
             }
@@ -1402,7 +1580,7 @@ impl<'t> Tile<'t> {
                     let smaller = |block: u8| match plane {
                         0 => block,
                         _ => at(
-                            &at_row(&at_row(&SUBSAMPLED_SIZE, block), u8::from(halved_x)),
+                            at_row(at_row(&SUBSAMPLED_SIZE, block), u8::from(halved_x)),
                             u8::from(halved_y),
                         ),
                     };
@@ -1455,17 +1633,18 @@ impl<'t> Tile<'t> {
             (place.wrapping_shl(shift) & mask).wrapping_shr(shift).wrapping_add(1)
         };
         let (own_row, own_col) = (within(row, y), within(col, x));
-        if !own.copied {
-            self.predict(own, plane, (col, row), tx, (own_row, own_col));
-        }
-        if !own.skip {
-            let found = self.coefficients(own, plane, (col, row), tx);
-            let depth = self.sequence.format.depth;
-            if let (Some(kind), Some(plane)) = (found, self.planes.get_mut(plane)) {
-                let stride = plane.stride;
-                let out = plane.from(size(col).wrapping_mul(4), size(row).wrapping_mul(4));
-                self.numbers.add((tx, kind, own.exact), out, stride, depth);
-            }
+        let is_predicted = !own.copied;
+        let is_there = |row, col| is_predicted && self.is_done(plane, row, col);
+        let piece = Piece {
+            plane,
+            place: (col, row),
+            tx,
+            above_right: is_there(own_row.wrapping_sub(1), own_col.wrapping_add(wide)),
+            below_left: is_there(own_row.wrapping_add(high), own_col.wrapping_sub(1)),
+        };
+        let rest = if own.skip { None } else { self.coefficients(own, plane, (col, row), tx) };
+        if is_predicted || rest.is_some() {
+            self.record.part(Part { piece, is_predicted, rest });
         }
         let bits = 1u64.wrapping_shl(wide).wrapping_sub(1).wrapping_shl(own_col);
         let done = self.done.get_mut(plane).and_then(|own| own.get_mut(size(own_row)..));
@@ -1476,104 +1655,6 @@ impl<'t> Tile<'t> {
                 cell.tx_colour = tx;
             });
         }
-    }
-
-    fn predict(
-        &mut self,
-        own: &Block,
-        plane: usize,
-        (col, row): (u32, u32),
-        tx: u8,
-        (own_row, own_col): (u32, u32),
-    ) {
-        let (wide, high) = tx_fours(tx);
-        let halved = self.halved(plane);
-        let first = (own.col.wrapping_shr(halved.0), own.row.wrapping_shr(halved.1));
-        let place = (size(col).wrapping_mul(4), size(row).wrapping_mul(4));
-        let (wide_log2, high_log2) = tx_log2(tx);
-        let sides = (wide_log2.wrapping_add(2), high_log2.wrapping_add(2));
-        let depth = self.sequence.format.depth;
-        let colour = plane > 0;
-        if at(&own.palettes, usize::from(colour)) > 0 {
-            let colours = own.colours.get(plane).copied().unwrap_or_default();
-            let map = self.indices.get(usize::from(colour)).map_or(&[][..], |own| &own[..]);
-            let stride = size(own.wide.wrapping_mul(4).wrapping_shr(halved.0)).max(4);
-            let from = |place: u32, first: u32| size(place.wrapping_sub(first)).wrapping_mul(4);
-            let (x, y) = (from(col, first.0), from(row, first.1));
-            let rows = map.chunks_exact(stride).skip(y);
-            let Some(plane) = self.planes.get_mut(plane) else { return };
-            let out = plane
-                .rows(place.0, place.1, size(wide).wrapping_mul(4))
-                .take(size(high).wrapping_mul(4));
-            for (row, own) in out.zip(rows) {
-                for (slot, &which) in row.iter_mut().zip(own.get(x..).unwrap_or_default()) {
-                    *slot = at(&colours, which);
-                }
-            }
-        } else {
-            let lit = colour && own.mode_colour == FROM_LIGHT;
-            let (mode, angle) = match (colour, lit) {
-                (false, _) => (own.mode, own.angle),
-                (_, true) => (DC_PRED, 0),
-                _ => (own.mode_colour, own.angle_colour),
-            };
-            let (left, up) =
-                if colour { (own.left_colour, own.up_colour) } else { (own.left, own.up) };
-            let around = Around {
-                left: left || col > first.0,
-                above: up || row > first.1,
-                above_right: self.is_done(
-                    plane,
-                    own_row.wrapping_sub(1),
-                    own_col.wrapping_add(wide),
-                ),
-                below_left: self.is_done(
-                    plane,
-                    own_row.wrapping_add(high),
-                    own_col.wrapping_sub(1),
-                ),
-            };
-            let edges = self.sequence.edge_filter.then(|| self.is_smooth(own, colour));
-            let way = Way { mode, angle, filter: own.filter.filter(|_| !colour), edges };
-            if let Some(plane) = self.planes.get_mut(plane) {
-                intra(plane, place, sides, around, way, depth);
-            }
-            if lit {
-                let much = at(&own.from_light, plane.wrapping_sub(1));
-                let [light, first, second] = &mut *self.planes;
-                let plane = if plane == 1 { first } else { second };
-                from_light((light, plane), place, sides, (halved, self.ends), (much, depth));
-            }
-        }
-        if !colour {
-            let end = |place: usize, fours: u32| place.wrapping_add(size(fours).wrapping_mul(4));
-            self.ends = (end(place.0, wide), end(place.1, high));
-        }
-    }
-
-    /// Whether a block next to this one is predicted smoothly (§7.11.2.8).
-    fn is_smooth(&self, own: &Block, colour: bool) -> bool {
-        let smooth = |row: u32, col: u32| {
-            let cell = self.map.cell(row, col);
-            (9..=11).contains(if colour { &cell.mode_colour } else { &cell.mode })
-        };
-        let (x, y) = self.halved(usize::from(colour));
-        let (row, col) = (own.row, own.col);
-        // (Of colours that have half the columns or rows: the block that has them.)
-        let odd = |place: u32, halved: u32| halved == 1 && place & 1 == 1;
-        let even = |place: u32, halved: u32| halved == 1 && place & 1 == 0;
-        let (up, left) = if colour { (own.up_colour, own.left_colour) } else { (own.up, own.left) };
-        let above = up
-            && smooth(
-                row.wrapping_sub(1).wrapping_sub(odd(row, y).into()),
-                col.wrapping_add(even(col, x).into()),
-            );
-        above
-            || left
-                && smooth(
-                    row.wrapping_add(even(row, y).into()),
-                    col.wrapping_sub(1).wrapping_sub(odd(col, x).into()),
-                )
     }
 
     /// §7.12.3: how fine the steps of a transform are.
@@ -1587,7 +1668,7 @@ impl<'t> Tile<'t> {
         let steps = frame.steps.get(plane).copied().unwrap_or_default();
         let look = |all: &[[u16; 256]; 3], more: i32| {
             let which = usize::try_from(step.wrapping_add(more).clamp(0, 255)).unwrap_or(0);
-            u32::from(at(&at_row(all, usize::from(depth.wrapping_sub(8) / 2)), which))
+            u32::from(at(at_row(all, usize::from(depth.wrapping_sub(8) / 2)), which))
         };
         let level = frame.matrices.map_or(15, |own| at(&own, plane));
         let matrix = (level < 15 && kind < IDENTITY && !own.exact).then(|| {
@@ -1630,7 +1711,7 @@ impl<'t> Tile<'t> {
                 let (row, col) =
                     (row.wrapping_shl(y).max(own.row), col.wrapping_shl(x).max(own.col));
                 let kind = self.map.cell(row, col).kind;
-                return if at(&at_row(&TX_TYPE_IN_SET_INTER, set), kind) == 1 { kind } else { 0 };
+                return if at(at_row(&TX_TYPE_IN_SET_INTER, set), kind) == 1 { kind } else { 0 };
             }
             if self.step_of(own) <= 0 {
                 return 0;
@@ -1659,7 +1740,7 @@ impl<'t> Tile<'t> {
         };
         if plane > 0 {
             let kind: u8 = at(&MODE_TO_TXFM, own.mode_colour);
-            return if at(&at_row(&TX_TYPE_IN_SET_INTRA, set), kind) == 1 { kind } else { 0 };
+            return if at(at_row(&TX_TYPE_IN_SET_INTRA, set), kind) == 1 { kind } else { 0 };
         }
         if set == 0 || self.step_of(own) <= 0 {
             return 0;
@@ -1689,7 +1770,7 @@ impl<'t> Tile<'t> {
         plane: usize,
         (col, row): (u32, u32),
         tx: u8,
-    ) -> Option<u8> {
+    ) -> Option<Rest> {
         let (wide, high) = tx_fours(tx);
         let (x, y) = self.halved(plane);
         let across = size(self.map.across.wrapping_shr(x).saturating_sub(col).min(wide));
@@ -1721,11 +1802,14 @@ impl<'t> Tile<'t> {
         if !code.is_some_and(|code| self.symbols.yes(code)) {
             let kind = self.kind(own, plane, place, tx);
             let steps = self.steps(own, plane, (tx, kind));
-            trace = self.numbers((tx, kind), (group, colour), sign, steps);
-            found = Some(kind);
+            let (reach, count);
+            (trace, reach, count) = self.numbers((tx, kind), (group, colour), sign, steps);
+            found = (!self.broken).then_some(Rest { kind, reach, count });
         }
         if own.copied && plane == 0 {
-            self.map.each((place.1, place.0), (wide, high), |cell| cell.kind = found.unwrap_or(0));
+            self.map.each((place.1, place.0), (wide, high), |cell| {
+                cell.kind = found.map_or(0, |own| own.kind);
+            });
         }
         let fill = |all: Option<&mut [Trace]>, count: u32| {
             all.unwrap_or_default().iter_mut().take(size(count)).for_each(|slot| *slot = trace);
@@ -1767,7 +1851,7 @@ impl<'t> Tile<'t> {
         }
         let some = |all: &[Trace]| usize::from(all.iter().any(|own| own.much > 0 || own.sign > 0));
         let (x, y) = self.sequence.format.halved;
-        let block = at(&at_row(&at_row(&SUBSAMPLED_SIZE, own.block), u8::from(x)), u8::from(y));
+        let block = at(at_row(at_row(&SUBSAMPLED_SIZE, own.block), u8::from(x)), u8::from(y));
         let (block_wide, block_high) = block_fours(block);
         let parts = block_wide.wrapping_mul(block_high) > wide.wrapping_mul(high);
         some(above).wrapping_add(some(before)).wrapping_add(if parts { 10 } else { 7 })
@@ -1780,7 +1864,7 @@ impl<'t> Tile<'t> {
         (group, colour): (usize, usize),
         sign: usize,
         steps: Steps,
-    ) -> Trace {
+    ) -> (Trace, (u8, u8), u16) {
         // Which way numbers follow each other: both, across, or down.
         let class = match kind {
             10 | 12 | 14 => 2usize,
@@ -1829,7 +1913,7 @@ impl<'t> Tile<'t> {
             codes.base.get_mut(group).and_then(|own| own.get_mut(colour)),
             codes.more.get_mut(group.min(3)).and_then(|own| own.get_mut(colour)),
         ) else {
-            return Trace::default();
+            return NO_NUMBERS;
         };
         let order = scan.get(..end).unwrap_or_default();
         let mut count = 0usize;
@@ -1861,7 +1945,7 @@ impl<'t> Tile<'t> {
                 } else if pos == 0 {
                     0
                 } else {
-                    own.wrapping_add(usize::from(at(&at_row(&places, row.min(4)), col.min(4))))
+                    own.wrapping_add(usize::from(at(at_row(&places, row.min(4)), col.min(4))))
                 };
                 level = base.get_mut(which).map_or(0, |code| symbols.read(code));
             }
@@ -1896,7 +1980,9 @@ impl<'t> Tile<'t> {
         }
         let mut trace = Trace::default();
         let (mut much, mut reach) = (0u32, (0usize, 0usize));
-        for &(pos, level) in self.some.get(..count).unwrap_or_default().iter().rev() {
+        let some = self.some.get(..count).unwrap_or_default();
+        let to = self.record.numbers(some.len()).iter_mut();
+        for (&(pos, level), slot) in some.iter().rev().zip(to) {
             let pos = usize::from(pos);
             let (row, col) = (pos.wrapping_shr(shift), pos & wide.wrapping_sub(1));
             // (All ways through the numbers begin with the first.)
@@ -1911,7 +1997,8 @@ impl<'t> Tile<'t> {
                 // As many bits as there are zeros before them, and one.
                 let Some(bits) = zeros(|| symbols.bit()) else {
                     self.broken = true;
-                    return trace;
+                    self.record.no_numbers(some.len());
+                    return NO_NUMBERS;
                 };
                 v = 1u32.wrapping_shl(bits).wrapping_add(symbols.bits(bits)).wrapping_add(14);
             }
@@ -1922,15 +2009,13 @@ impl<'t> Tile<'t> {
             much = much.saturating_add(v);
             reach = (reach.0.max(row), reach.1.max(col));
             let which = col.wrapping_mul(COLUMN).wrapping_add(row);
-            if let Some(slot) = self.numbers.all.get_mut(which) {
-                *slot = steps.number(v, less, pos);
-            }
+            *slot = placed(which, steps.number(v, less, pos));
         }
-        self.numbers.reach = (reach.0.wrapping_add(1), reach.1.wrapping_add(1));
-        let used = self.numbers.reach.0.wrapping_mul(SIZE_ROW);
+        let used = reach.0.wrapping_add(1).wrapping_mul(SIZE_ROW);
         self.sizes.get_mut(..used).unwrap_or_default().fill(0);
         trace.much = u8::try_from(much.min(63)).unwrap_or(63);
-        trace
+        let lines = |last: usize| u8::try_from(last.wrapping_add(1)).unwrap_or(0);
+        (trace, (lines(reach.0), lines(reach.1)), u16::try_from(count).unwrap_or(0))
     }
 
     /// `read_lr` (§5.11.57): the squares whose beginning is in this one.
@@ -2022,7 +2107,13 @@ impl<'t> Tile<'t> {
     }
 }
 
-pub(crate) fn at_row<T: Copy + Default, const N: usize>(
+/// A row of a table, or nothing after its end. (Where it is, as some are long and one number of them is wanted.)
+pub(crate) fn at_row<T, const N: usize>(all: &[[T; N]], which: impl Into<usize>) -> &[T] {
+    all.get(which.into()).map(|own| &own[..]).unwrap_or_default()
+}
+
+/// The same, a row that is wanted whole.
+pub(crate) fn whole_row<T: Copy + Default, const N: usize>(
     all: &[[T; N]],
     which: impl Into<usize>,
 ) -> [T; N] {

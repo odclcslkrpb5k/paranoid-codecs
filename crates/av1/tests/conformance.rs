@@ -179,14 +179,14 @@ fn a_picture_that_is_not_wanted_is_left() {
     stop.store(false, Ordering::Relaxed);
     let whole = run.picture(last, |which| &film[which], &stop).unwrap();
     let all = run.spent();
-    // It is told so when the data of the third frame is asked for, which is then not decoded to its end.
+    // It is told so when data is asked for the third time (how often that is for a frame is not said), and so before most frames are decoded.
     let (mut run, asked) = (read(), AtomicUsize::new(0));
     let data = |which: usize| {
-        stop.store(asked.fetch_add(1, Ordering::Relaxed) == 2, Ordering::Relaxed);
+        stop.store(asked.fetch_add(1, Ordering::Relaxed) >= 2, Ordering::Relaxed);
         &film[which][..]
     };
     assert_eq!(run.picture(last, data, &stop), Err(Error::Stopped));
-    assert_eq!(asked.load(Ordering::Relaxed), 3);
+    assert!(asked.load(Ordering::Relaxed) >= 3);
     stop.store(false, Ordering::Relaxed);
     assert_eq!(run.picture(last, |which| &film[which], &stop).unwrap(), whole);
     assert!(run.spent() < all, "{} of {all}", run.spent());
