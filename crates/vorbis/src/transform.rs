@@ -13,13 +13,14 @@ const PAIRS: usize = LONG / 2;
 /// Steps of the largest one: 2,048 pairs are 4 * 4 * 4 * 4 * 4 * 2.
 const STEPS: usize = 6;
 
-pub(crate) fn real(own: usize) -> f64 {
+pub fn real(own: usize) -> f64 {
     u32::try_from(own).map_or(0.0, f64::from)
 }
 
 /// To 32 bits.
 #[expect(clippy::cast_possible_truncation, clippy::as_conversions, reason = "rounded, as is meant")]
-pub(crate) fn single(own: f64) -> f32 {
+#[must_use]
+pub fn single(own: f64) -> f32 {
     own as f32
 }
 
@@ -48,7 +49,7 @@ fn less(one: Pair, other: Pair) -> Pair {
 ///
 /// `y[n] = sum of x[k] * cos(pi / N * (n + 1/2) * (k + 1/2))`. Done twice, it gives `N / 2` times what there was.
 #[derive(Clone, Debug)]
-pub(crate) struct Cosines {
+pub struct Cosines {
     count: usize,
     /// By how much the pairs are turned before and after.
     around: Vec<Pair>,
@@ -57,7 +58,9 @@ pub(crate) struct Cosines {
 }
 
 impl Cosines {
-    pub(crate) fn new(count: usize) -> Result<Self, Error> {
+    /// # Errors
+    /// If there is no memory for its tables.
+    pub fn new(count: usize) -> Result<Self, Error> {
         let half = count.wrapping_shr(1);
         let (mut around, mut turns) = (Vec::new(), Vec::new());
         grow(&mut around, half, (0.0, 0.0))?;
@@ -81,7 +84,7 @@ impl Cosines {
     }
 
     /// Makes `values` their transform.
-    pub(crate) fn turn(&self, values: &mut [f32]) {
+    pub fn turn(&self, values: &mut [f32]) {
         let Some(values) = values.get_mut(..self.count) else { return };
         let half = self.count.wrapping_shr(1);
         let mut one = [(0.0, 0.0); PAIRS];

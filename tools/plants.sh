@@ -2227,6 +2227,70 @@ plant_disc_low_first() {
   # Of DSF bits are not turned.
   sed -i 's/            1 => true,/            1 | 8 => false,/; s/            8 => false,/            0 => true,/' crates/film/src/disc.rs
 }
+plant_backward_too_soon() {
+  # The filters are made anew a shape too early.
+  sed -i 's/if number % CYCLE == CYCLE \/ 2 - 1 {/if number % CYCLE == CYCLE \/ 2 - 2 {/' crates/realaudio/src/backward.rs
+}
+plant_backward_never_older() {
+  # What is older than the window has is forgotten.
+  sed -i 's/\*older = \*older \* LEFT + like/*older = *older * LEFT * 0.5 + like/' crates/realaudio/src/backward.rs
+}
+plant_backward_short_heard() {
+  # A frame that is too short is decoded as far as it goes.
+  sed -i 's/let Some(frame) = frame\.first_chunk::<SIZE>() else {/let Some(frame) = frame.first_chunk::<{ SIZE - 1 }>() else {/' crates/realaudio/src/backward.rs
+}
+plant_cook_noise_goes_on() {
+  # After a jump the noise is another one.
+  sed -i 's/^        self\.noise = SEED;/        self.noise |= SEED;/' crates/realaudio/src/cook.rs
+}
+plant_cook_last_way() {
+  # Of bands that matter as little, the last one is given more bits.
+  sed -i 's/(best, \.\.)| worth < \*best)/(best, ..)| worth <= *best)/' crates/realaudio/src/cook.rs
+}
+plant_cook_shares_turned() {
+  # Left has what is told of right.
+  sed -i 's/(\*left, \*right) = (own \* one, own \* two)/(*left, *right) = (own * two, own * one)/' crates/realaudio/src/cook.rs
+}
+plant_cook_loud_at_once() {
+  # What a frame says of loudness counts for its own first half.
+  sed -i 's/in self\.gains\.iter()\.zip(self\.gains\.iter()\.skip(1))/in gains.iter().zip(gains.iter().skip(1))/' crates/realaudio/src/cook.rs
+}
+plant_cook_speakers_as_told() {
+  # Channels stay in the order of the file.
+  sed -i 's/^            own\.place = usize::try_from(before\.count_ones())\.unwrap_or(0);/            own.place = own.place.max(usize::try_from(before.leading_zeros()).unwrap_or(0) \/ 32);/' crates/realaudio/src/cook.rs
+}
+plant_cook_half_a_byte() {
+  # The second of two channels begins after its first byte.
+  sed -i 's/own\.get(own\.len()\.wrapping_shr(1)\.\.)?/own.get(own.len().div_ceil(2)..)?/' crates/realaudio/src/cook.rs
+}
+plant_cook_codes_by_eight() {
+  # Codes of nine bits are looked for as if they had eight.
+  sed -i 's/if u32::from(own\.0) > QUICK {/if u32::from(own.0) > QUICK + 1 {/' crates/realaudio/src/book.rs
+}
+plant_real_time_turned() {
+  # A picture that is shown earlier than its packet's time is shown later.
+  sed -i 's/time\.saturating_sub(i64::from(last\.wrapping_sub(own) & TURN))/time.saturating_add(i64::from(last.wrapping_sub(own) \& TURN))/' crates/film/src/real.rs
+}
+plant_real_rest_forgotten() {
+  # Of a picture that begins within a packet it is not kept how much is left of that.
+  sed -i 's/let rest = if within\.whole\.is_none() && !is_whole/let rest = if within.whole.is_some() \&\& !is_whole/' crates/film/src/real.rs
+}
+plant_real_odd_first() {
+  # Of woven sound the odd packets come first.
+  sed -i 's/if number % 2 == 1 { rows\.div_ceil(2) }/if number.is_multiple_of(2) { rows.div_ceil(2) }/' crates/film/src/real_heads.rs
+}
+plant_real_swaps_left() {
+  # Sipro's parts stay where they are.
+  sed -i 's/^                set(to, other, first);/                set(to, other, first.max(second));/' crates/film/src/real_heads.rs
+}
+plant_real_next_seen() {
+  # A packet is believed though none follows it.
+  sed -i 's/new(next)\.is_some() || next\.starts_with/!next.is_empty() || next.starts_with/' crates/film/src/real.rs
+}
+plant_real_list_unread() {
+  # Where decoding can begin is not looked up.
+  sed -i 's/if (self\.at\.\.length)\.contains(&self\.lists) {/if (length..self.at).contains(\&self.lists) {/' crates/film/src/real.rs
+}
 plant_disc_table_believed() {
   # A table of frames is taken though its first one is elsewhere.
   sed -i 's/^            Some(18) => /            Some(18 | 25) => /' crates/film/src/plain.rs

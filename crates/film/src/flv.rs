@@ -5,6 +5,7 @@ use crate::amf::{self, Said};
 use crate::avi::PIECE;
 use crate::entry::put;
 use crate::frames::aac;
+use crate::halves::Way;
 use crate::line::{DEEP, Line, One};
 use crate::note::Notes;
 use crate::{Error, Kind, Sample, Shown, Sound, Track, wide};
@@ -23,8 +24,6 @@ const SAID: u32 = 1 << 22;
 const BACK: i64 = 1000;
 /// A film whose first sample has a later time than this, in milliseconds, was cut out of what was sent: its times are counted from there.
 const LATE: i64 = 1000;
-/// A part of the file so small is read, and not cut into smaller ones: half a megabyte.
-const SMALL: u64 = 1 << 19;
 /// So many places that look like a tag, and end outside of what is known, are gone after, before it is said that there is none.
 const CHECKS: u32 = 16;
 
@@ -346,22 +345,6 @@ struct Stream {
     passed: Option<i64>,
 }
 
-/// The way to a time of a track: between these places it begins, and one was tried.
-#[derive(Debug, Clone, Copy)]
-struct Way {
-    track: usize,
-    time: i64,
-    low: u64,
-    high: u64,
-    tried: u64,
-    /// The index is made, from this place on.
-    is_reading: bool,
-    from: u64,
-    /// How far to go back if that was too late; or to where, if the film says that decoding can begin there.
-    back: u64,
-    before: Option<u64>,
-}
-
 /// The film.
 #[derive(Debug, Default)]
 pub(crate) struct Flv {
@@ -432,7 +415,7 @@ impl Flv {
                 self.stage = Stage::Done;
                 if let Some(way) = self.way.filter(|own| !own.is_reading) {
                     // (Nothing has a time from there on.)
-                    self.halve(Way { high: way.tried, ..way });
+                    self.go(way.tried(false));
                     continue;
                 }
                 // (Too late, if nothing was found: from an earlier place on.)
@@ -768,7 +751,7 @@ impl Flv {
     fn nothing(&mut self) {
         self.checks = 0;
         if let Some(way) = self.way.filter(|own| !own.is_reading) {
-            self.halve(Way { high: way.tried, ..way });
+            self.go(way.tried(false));
         } else {
             self.at = u64::MAX;
         }
@@ -780,17 +763,13 @@ impl Flv {
         (self.at, self.stage) = (at, Stage::Tag);
     }
 
-    /// Tries the place in the middle, or begins where it is not later, if that is close.
-    fn halve(&mut self, way: Way) {
-        let span = way.high.saturating_sub(way.low);
-        let half = span.wrapping_shr(1);
-        let is_reading = span <= SMALL;
-        let from = if is_reading { way.low } else { way.low.saturating_add(half) };
-        self.at = from;
+    /// Goes there, to try it or to read.
+    fn go(&mut self, way: Way) {
+        self.at = way.from;
         self.several = None;
-        self.stage = if from == self.first { Stage::Tag } else { Stage::Lost };
+        self.stage = if way.from == self.first { Stage::Tag } else { Stage::Lost };
         self.raw = Some(way.time.saturating_add(self.base.unwrap_or(0)));
-        self.way = Some(Way { is_reading, from, tried: from, ..way });
+        self.way = Some(way);
     }
 
     /// After each sample: whether what is looked for is there, or was missed.
@@ -801,11 +780,7 @@ impl Flv {
             let last = self.streams.iter().filter_map(|own| own.last).max();
             let is_early = last.is_some_and(|own| own <= way.time);
             self.clear();
-            self.halve(if is_early {
-                Way { low: way.tried, ..way }
-            } else {
-                Way { high: way.tried, ..way }
-            });
+            self.go(way.tried(is_early));
         } else if self.is_late(false) {
             self.back();
         } else if matches!(self.at(way.track, way.time, false), Shown::Sample(_)) {
@@ -822,7 +797,7 @@ impl Flv {
 
     /// Whether what is looked for lies before the place that was begun at, as far as is known.
     fn is_late(&self, is_whole: bool) -> bool {
-        let Some(way) = self.way.filter(|own| own.is_reading && own.from > self.first) else {
+        let Some(way) = self.way.filter(|own| own.is_reading && !own.is_at_first()) else {
             return false;
         };
         self.at(way.track, way.time, is_whole) == Shown::Nothing
@@ -833,15 +808,9 @@ impl Flv {
 
     /// Reads from an earlier place on, if there is one.
     fn back(&mut self) -> bool {
-        let Some(way) = self.way else { return false };
+        let Some(way) = self.way.and_then(Way::earlier) else { return false };
         self.clear();
-        let before = way.before.filter(|own| *own < way.from);
-        let from = before.unwrap_or(way.from.saturating_sub(way.back)).max(self.first);
-        self.at = from;
-        self.several = None;
-        self.stage = if from == self.first { Stage::Tag } else { Stage::Lost };
-        self.raw = Some(way.time.saturating_add(self.base.unwrap_or(0)));
-        self.way = Some(Way { from, before: None, back: way.back.saturating_mul(2), ..way });
+        self.go(way);
         true
     }
 
@@ -867,18 +836,6 @@ impl Flv {
         }
         let mut own =
             Self { streams, first: self.first, base: Some(base), is_near: true, ..Self::new(room) };
-        let low = self.first;
-        let way = Way {
-            track,
-            time,
-            low,
-            high: length,
-            tried: low,
-            is_reading: false,
-            from: low,
-            back: SMALL,
-            before: None,
-        };
         // The film may say where. (Of times it says when they are decoded, or when they are shown: before that is right for both.)
         let raw = time.saturating_add(base);
         let end = self.said.keys.partition_point(|own| own.0 <= raw);
@@ -886,11 +843,7 @@ impl Flv {
             let own = self.said.keys.get(end.checked_sub(back)?)?.1;
             (own >= self.first && own < length).then_some(own)
         };
-        if let Some(last) = key(1) {
-            own.halve(Way { low: last, high: last, before: key(2), ..way });
-        } else {
-            own.halve(way);
-        }
+        own.go(Way::new((track, time), (self.first, length), (key(1), key(2))));
         let least = if own.stage == Stage::Lost { PIECE } else { TASTE };
         let next = (own.at, least);
         Some((own, next))

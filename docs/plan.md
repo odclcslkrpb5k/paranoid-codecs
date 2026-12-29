@@ -356,6 +356,12 @@ without going through all of the file. Decisions: crates/wavpack/README.md.
 Monkey's Audio, for a player: `.ape` files of versions 3.93 (2001) up to today's, of 8 to 32 bits, with fractions too, and up to 32 channels. Compared with the
 format's own program and with `FFmpeg`. A frame is as long as 27 seconds, and is decoded in pieces. Decisions: crates/ape/README.md.
 
+### 4.1y RealMedia: paranoid-realaudio (C15 and C16, 2026-12-29)
+
+`paranoid-film` reads `.rm`, `.rmvb` and `.ra`: pictures that lie in pieces, sound that is woven over many packets, several forms of a track, and the list of where
+decoding can begin. `paranoid-realaudio` decodes Cook, the sound of most of them: its numbers are those of ITU-T G.722.1, from which it came, and how it tells two channels
+together was measured. It has 28.8 (`RealAudio` 2) too, which is ITU-T G.728 in other frames. Not there yet: 14.4, Sipro, and the pictures (RV10 to RV40). Decisions: the READMEs of both.
+
 ### 4.1aa Subtitles that are pictures (2026-12-29)
 
 For a player: PGS of discs of high definition, and `VobSub` of DVDs. `paranoid-film` lists them as tracks of text in Matroska, transport streams of discs, program

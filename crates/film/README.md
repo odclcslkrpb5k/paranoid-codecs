@@ -2,7 +2,7 @@
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
-program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; ASF (`.wmv`, `.wma`); Flash (`.flv`); DV; Ogg; and IVF. Of files of
+program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; ASF (`.wmv`, `.wma`); Flash (`.flv`); RealMedia (`.rm`, `.rmvb`, `.ra`); DV; Ogg; and IVF. Of files of
 sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA, Monkey's Audio, Musepack, DSDIFF and DSF.
 
 ```rust
@@ -108,6 +108,20 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **What RTMP was given later is read as well:** codecs by four letters (HEVC, AV1, VP9, Opus, FLAC, AC-3), and several tracks of a kind, also many in one tag.
 - **Where something is broken, the next tag is looked for** whose length stands after it once more.
 - **What sets a codec up is taken once.** Films joined together out of several with other settings show only the first rightly.
+
+### RealMedia
+
+- **All packets are gone through,** as nothing says where a picture lies in them: one may be in many, and one packet may have several. `Reader::near` goes by the list at the
+  end that says where decoding can begin, or by halves where there is none.
+- **Which pictures stand for themselves is read from the pictures,** and so is when they are shown: a few bits of the time are in them. *Why:* what packets say of that is wrong in
+  some films, both ways, and a packet has the time of its first piece only.
+- **`Film::unpack` makes of a picture's pieces what Matroska stores:** how many there are, where each begins, and then all of them. *Why:* a decoder needs to know one form only.
+- **Woven sound is put in order.** Its frames lie scattered over some packets, so that a lost one is heard less; all that belong together are one sample here, and frames of the codec follow
+  each other in it. How is told in the head of the track, but for the 38 pairs of parts that change places in Sipro's, which were measured.
+- **A track's `priv` is all that its head says,** from `VIDO` or `.ra` on, as in Matroska.
+- **Of several forms of a track, made for lines of other speeds, each is a track,** and the one with most bits is the default.
+- **Where something is broken, the next packet is looked for** after which another one comes.
+- **Woven sound in Matroska is handed on as it is there:** not in order yet.
 
 ### Musepack
 
@@ -285,6 +299,8 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **ASF:** four films that `FFmpeg` writes, whose samples have the bytes, times and marks of `ffprobe`, and any time found without the index; and one written by the
   tests with what `FFmpeg` never writes (`tests/asf.rs`). Against `ffprobe` 8.0.1 (2026-12-28; not part of the tests): of 23 public files all samples are the
   same, but for the last of four files that are cut off, which are not whole.
+- **RealMedia:** 17 public files, with every order of sound and every version of pictures: all bytes and times are those of `ffprobe`, and any time is found. Films that the tests make of pieces, woven sound and several forms are
+  read with and without their list, whole, cut, and with other bytes in the middle.
 - **Flash:** eight films that `FFmpeg` writes, with every codec that it has for them: samples, times and marks are those of `ffprobe`, and any time is found without
   the index; and by hand what it never writes (`tests/flv.rs`). Against `ffprobe` 8.0.1 (2026-12-29; not part of the tests): the ten files that `FFmpeg` is
   tested with have the same samples, but for the last of one that is cut off, for the first byte of VP6, and for films put together, whose times go on here.

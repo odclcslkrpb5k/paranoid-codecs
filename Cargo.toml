@@ -19,6 +19,7 @@ default-members = [
     "crates/dsd",
     "crates/musepack",
     "crates/nellymoser",
+    "crates/realaudio",
     "crates/opus",
     "crates/pcm",
     "crates/flac",
@@ -115,6 +116,7 @@ paranoid-gsm = { path = "crates/gsm" }
 paranoid-dsd = { path = "crates/dsd" }
 paranoid-musepack = { path = "crates/musepack" }
 paranoid-nellymoser = { path = "crates/nellymoser" }
+paranoid-realaudio = { path = "crates/realaudio" }
 paranoid-amr = { path = "crates/amr" }
 paranoid-h264 = { path = "crates/h264" }
 paranoid-reel = { path = "crates/reel" }

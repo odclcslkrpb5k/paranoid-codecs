@@ -64,7 +64,7 @@ pub(crate) struct Line {
 }
 
 /// Room for one more, of the bytes of memory that are left. It grows by half, and what it takes is counted when it does.
-fn reserve<T>(all: &mut Vec<T>, room: &mut usize) -> Result<(), Error> {
+pub(crate) fn reserve<T>(all: &mut Vec<T>, room: &mut usize) -> Result<(), Error> {
     if all.len() < all.capacity() {
         return Ok(());
     }

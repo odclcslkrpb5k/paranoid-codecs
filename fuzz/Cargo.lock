@@ -189,6 +189,7 @@ dependencies = [
  "paranoid-psd",
  "paranoid-qoi",
  "paranoid-raw",
+ "paranoid-realaudio",
  "paranoid-speex",
  "paranoid-subtitles",
  "paranoid-svg",
@@ -428,6 +429,14 @@ version = "0.1.0"
 dependencies = [
  "paranoid-jpeg",
  "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-realaudio"
+version = "0.1.0"
+dependencies = [
+ "paranoid-mpa",
+ "paranoid-vorbis",
 ]
 
 [[package]]

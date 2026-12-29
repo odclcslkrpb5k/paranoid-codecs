@@ -27,6 +27,7 @@ paranoid-gsm
 paranoid-dsd
 paranoid-musepack
 paranoid-nellymoser
+paranoid-realaudio
 paranoid-amr
 paranoid-dct
 paranoid-mpeg4

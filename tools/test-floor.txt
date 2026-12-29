@@ -150,6 +150,7 @@ paranoid-film::packets 17
 paranoid-film::subs 4
 paranoid-film::ogg 5
 paranoid-film::disc 3
+paranoid-film::real 6
 paranoid-film::pack 3
 paranoid-film::plain 16
 paranoid-ac3::conformance 13
@@ -221,6 +222,7 @@ paranoid-film::flv 9
 paranoid-dsd 4
 paranoid-dsd::sound 7
 paranoid-musepack 7
+paranoid-realaudio 10
 paranoid-nellymoser 1
 paranoid-nellymoser::sound 3
 paranoid-tta 0

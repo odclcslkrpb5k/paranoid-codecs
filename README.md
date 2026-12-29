@@ -11,7 +11,7 @@ enforced before allocating, fuzzed, and checked against an independent reference
 |---|---|
 | **Video** | H.264, HEVC, AV1, VP9, VP8, Theora, VC-1 (WMV 9), MPEG-4 Part 2 (DivX, Xvid), H.263 of phones, MPEG-2, MPEG-1, ProRes, DV |
 | **Sound** | AAC and HE-AAC, Opus, Vorbis, MP3 and MP2, FLAC, ALAC, Dolby Digital and Digital Plus, Dolby TrueHD and MLP, DTS, DTS-HD and DTS Express, Windows Media Audio 1 and 2, PCM, ADPCM, GSM, AMR |
-| **Files of films and sound** | MP4 and MOV, Matroska and WebM, MPEG transport and program streams, AVI, ASF (`.wmv`, `.wma`), Flash (`.flv`), DV, Ogg, WAV and other files of sound alone, bare streams |
+| **Files of films and sound** | MP4 and MOV, Matroska and WebM, MPEG transport and program streams, AVI, ASF (`.wmv`, `.wma`), Flash (`.flv`), RealMedia, DV, Ogg, WAV and other files of sound alone, bare streams |
 | **Subtitles** | SRT, WebVTT, ASS, and text inside films; pictures of Blu-ray (PGS) and DVD (VobSub) |
 | **Pictures** | JPEG, PNG and APNG, GIF, WebP, AVIF, HEIC, JPEG XL, TIFF, BMP, ICO, TGA, PNM, QOI, DDS, OpenEXR, Radiance HDR, PSD, XCF, previews of camera raw files |
 | **Drawings** | SVG with its fonts and text |
@@ -66,6 +66,7 @@ Packets, frames or bytes in any pieces go in, samples come out.
 - **[`paranoid-adpcm`](crates/adpcm/README.md)**: sound of which differences are stored (ADPCM), Microsoft's and the IMA's, of WAV, AVI and QuickTime.
 - **[`paranoid-wma`](crates/wma/README.md)**: Windows Media Audio, versions 1 and 2, Professional, Lossless and Voice, of `.wma` and `.wmv` files.
 - **[`paranoid-nellymoser`](crates/nellymoser/README.md)**: the sound that Flash recorded from microphones, and many of its early films have.
+- **[`paranoid-realaudio`](crates/realaudio/README.md)**: the sound of RealMedia files: Cook (RealAudio G2 and after) and 28.8.
 - **[`paranoid-dsd`](crates/dsd/README.md)**: sound of one bit a sample, as of SACDs (`.dsf`, `.dff`), also packed (DST).
 - **[`paranoid-musepack`](crates/musepack/README.md)**: Musepack sound, versions 7 and 8.
 - **[`paranoid-gsm`](crates/gsm/README.md)**: sound of the first digital telephones (GSM 06.10), of WAV, AVI and QuickTime.
@@ -76,7 +77,7 @@ Packets, frames or bytes in any pieces go in, samples come out.
 What lies around the pictures and the sound.
 
 - **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (MP4 and MOV, Matroska and WebM, MPEG
-  streams, AVI, ASF, Flash, DV, Ogg, WAV, IVF, bare streams), when they are shown, and what the file says of itself. It asks for the bytes it wants and
+  streams, AVI, ASF, Flash, RealMedia, DV, Ogg, WAV, IVF, bare streams), when they are shown, and what the file says of itself. It asks for the bytes it wants and
   reads nothing itself, and can be asked before it is done.
 - **[`paranoid-subtitles`](crates/subtitles/README.md)**: subtitles as text, of files (SRT, WebVTT, ASS) and of films: plain lines, and when they are shown; and as pictures, of Blu-ray and DVD.
 

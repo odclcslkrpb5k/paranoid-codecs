@@ -22,6 +22,12 @@ mod numbers;
 mod setup;
 mod transform;
 
+/// The transform of this crate, for a sibling that needs the same one. Not for others: it changes as this crate needs.
+#[doc(hidden)]
+pub mod parts {
+    pub use crate::transform::{Cosines, real, single};
+}
+
 use bits::Bits;
 use book::Book;
 use curve::Told;
