@@ -105,6 +105,10 @@ name = "paranoid-amr"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-ape"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-av1"
 version = "0.1.0"
 dependencies = [
@@ -146,6 +150,7 @@ dependencies = [
  "paranoid-adpcm",
  "paranoid-alac",
  "paranoid-amr",
+ "paranoid-ape",
  "paranoid-av1",
  "paranoid-avif",
  "paranoid-bmp",
@@ -187,11 +192,13 @@ dependencies = [
  "paranoid-theora",
  "paranoid-tiff",
  "paranoid-truehd",
+ "paranoid-tta",
  "paranoid-vc1",
  "paranoid-vector",
  "paranoid-vorbis",
  "paranoid-vp8",
  "paranoid-vp9",
+ "paranoid-wavpack",
  "paranoid-webp",
  "paranoid-wma",
  "paranoid-woff",
@@ -458,6 +465,10 @@ name = "paranoid-truehd"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-tta"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-unicode"
 version = "0.1.0"
 
@@ -492,6 +503,10 @@ version = "0.1.0"
 dependencies = [
  "paranoid-reel",
 ]
+
+[[package]]
+name = "paranoid-wavpack"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-webp"

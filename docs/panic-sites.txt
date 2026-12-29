@@ -200,6 +200,10 @@
 #   picture, after a try_reserve_exact for all in the same function; blocks that are told of (`flags`, `read`, `numbers`) are no more than the blocks of a
 #   frame, which Read::begin has room for. And dts with DTS Express: its decoder and its channels are pushed after a try_reserve_exact in the same function.
 #   Found and eliminated on the way: the overflow checks of two enumerates, and rows of a plane taken from the last on.
+#
+# Reviewed 2026-12-29, wavpack, tta and ape: what is pushed or resized comes after a try_reserve_exact for all of it in the same function. And film's
+#   monkey::unpack: as many bytes as it was given and at most three more, after a try_reserve for four more. Found and eliminated on the way: a
+#   counter without end beside a list of speakers, and `position` in what `take` leaves, which counts with a check where a slice's own does not.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -244,6 +248,10 @@ paranoid-ac3: paranoid_ac3::numbers::hybrid -> core::panicking::panic_const::pan
 paranoid-ac3: paranoid_ac3::sound::groups -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::sum)
 paranoid-adpcm: <paranoid_adpcm::Decoder>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-amr: <paranoid_amr::Voice>::frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-ape: <paranoid_ape::Decoder>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-ape: <paranoid_ape::channel::Channel>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-ape: paranoid_ape::reserve::<f32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-ape: paranoid_ape::reserve::<i32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-av1 features=threads: <*mut [paranoid_av1::bands::Joint]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
 paranoid-av1 features=threads: <*mut [paranoid_av1::seen::Region]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
 paranoid-av1 features=threads: <*mut [paranoid_reel::Held<alloc::sync::Arc<paranoid_av1::obu::Trail>>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
@@ -519,6 +527,7 @@ paranoid-film features=h264: <paranoid_film::way::Cue as core::slice::sort::shar
 paranoid-film features=h264: paranoid_film::entry::put -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: paranoid_film::id3::joined -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: paranoid_film::mkv::laced -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: paranoid_film::monkey::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: paranoid_film::mp4::describe -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: paranoid_film::note::push -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-film features=h264: paranoid_film::ogg_heads::laced -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
@@ -593,6 +602,7 @@ paranoid-film features=hevc: <paranoid_film::way::Cue as core::slice::sort::shar
 paranoid-film features=hevc: paranoid_film::entry::put -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=hevc: paranoid_film::id3::joined -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: paranoid_film::mkv::laced -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: paranoid_film::monkey::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=hevc: paranoid_film::mp4::describe -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=hevc: paranoid_film::note::push -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-film features=hevc: paranoid_film::ogg_heads::laced -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
@@ -655,6 +665,7 @@ paranoid-film: <paranoid_film::way::Cue as core::slice::sort::shared::smallsort:
 paranoid-film: paranoid_film::entry::put -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: paranoid_film::id3::joined -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: paranoid_film::mkv::laced -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: paranoid_film::monkey::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: paranoid_film::mp4::describe -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: paranoid_film::note::push -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-film: paranoid_film::ogg_heads::laced -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
@@ -1436,6 +1447,7 @@ paranoid-vp9: paranoid_vp9::run::shown -> alloc::raw_vec::handle_error (through 
 paranoid-vp9: paranoid_vp9::run::shown::copy::<u16>::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-vp9: paranoid_vp9::run::shown::copy::<u8>::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-vp9: paranoid_vp9::tile::tiles -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-wavpack: <paranoid_wavpack::dsd::Tables>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-webp: <paranoid_webp::lossless::Decoder>::code -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-webp: <paranoid_webp::lossless::Decoder>::groups -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

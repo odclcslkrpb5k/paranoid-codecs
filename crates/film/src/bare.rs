@@ -8,6 +8,7 @@ use crate::entry::put;
 use crate::frames::{ENOUGH, Form, HEAD, Head, LONGEST};
 use crate::id3::{self, Tag};
 use crate::line::{Line, One};
+use crate::music;
 use crate::note::{About, Head as Title, Letters, Notes, Value, text};
 use crate::ogg_heads::comment;
 use crate::{Container, Error, Kind, Sample, Shown, Sound, Track, wide};
@@ -41,6 +42,8 @@ enum Stage {
     },
     Frames,
     Flac,
+    /// It is music of another kind: see [`Bare::other`].
+    Other,
 }
 
 /// What STREAMINFO says of FLAC (RFC 9639, 8.2).
@@ -302,6 +305,7 @@ impl Bare {
                     self.table(own, end)?;
                     false
                 }
+                Stage::Other => return Ok(Some((self.at, PIECE))),
                 Stage::Frames => self.frames(own, left, tracks)?,
                 Stage::Flac => {
                     if let Some(way) = self.way {
@@ -321,10 +325,17 @@ impl Bare {
         }
     }
 
+    /// Where music of another kind begins after a tag, and what that said. It is read by [`music`], once this has returned.
+    pub(crate) fn other(&mut self) -> Option<(u64, Notes)> {
+        matches!(self.stage, Stage::Other).then(|| (self.at, std::mem::take(&mut self.notes)))
+    }
+
     /// A tag, or what it is.
     fn told_by(&mut self, own: &[u8], is_all: bool) -> Result<(), Error> {
         if let Some((tag, at)) = Tag::new(own, self.at) {
             (self.stage, self.at) = (Stage::Tag(tag), at);
+        } else if music::is_one(own) {
+            self.stage = Stage::Other;
         } else if own.starts_with(b"fLaC") {
             (self.stage, self.at) = (Stage::Block, self.at.saturating_add(4));
         } else {

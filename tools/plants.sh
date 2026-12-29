@@ -2115,6 +2115,78 @@ plant_theora_damage_unsaid() {
   # A sample that ends too early is called whole.
   sed -i 's/^        self\.is_whole = is_read && !bits\.is_over();$/        self.is_whole = is_read || bits.is_over();/' crates/theora/src/read.rs
 }
+plant_dts_express_noise_goes_on() {
+  # After a reset noise goes on from where it was.
+  sed -i '/^        self\.chance = Chance(1);$/d' crates/dts/src/express.rs
+}
+plant_wma_noise_goes_on() {
+  # The same.
+  sed -i '/^        self\.next_number = 0;$/d' crates/wma/src/older.rs
+}
+plant_ape_guess() {
+  # Where the end of a frame does not tell which way it is counted, always the first is taken.
+  sed -i 's/if far\[1\] > far\[0\]/if far[1] > self.long/' crates/ape/src/lib.rs
+}
+plant_ape_between() {
+  # One of the sums of the other kind of 24 bits is cut off.
+  sed -i 's/if way == Way::Narrow { cut } else { sum }/if way == Way::Wide { sum } else { cut }/' crates/ape/src/filter.rs
+}
+plant_ape_sum_unsaid() {
+  # The end of a frame is not compared.
+  sed -i 's/self\.left > 0 || /self.left < u32::MAX || /' crates/ape/src/lib.rs
+}
+plant_ape_old_steps() {
+  # Before 3.95 a step of none counts as none.
+  sed -i 's/if own == 0 \&\& self\.is_new { 0 }/if own == 0 { 0 }/' crates/ape/src/channel.rs
+}
+plant_film_ape_groups() {
+  # A frame that begins within a group begins with it.
+  sed -i 's/get(skip\.\.)/get(skip \& 1..)/' crates/film/src/monkey.rs
+}
+plant_tta_way() {
+  # What is learned from the sample two before is half as much.
+  sed -i 's/way(second, 2), way(step, 2)/way(second, 2), way(step, 1)/' crates/tta/src/channel.rs
+}
+plant_tta_sum_unsaid() {
+  # A frame's sum is not compared.
+  sed -i 's/^        if sum(own) != u32::from_le_bytes(\*told) {$/        if sum(own) != u32::from_le_bytes(*told) \&\& own.is_empty() {/' crates/tta/src/lib.rs
+}
+plant_film_tag_before() {
+  # What a tag before other music said is forgotten.
+  sed -i 's/then(|| (self\.at, std::mem::take(&mut self\.notes)))/then(|| (self.at, Notes::default()))/' crates/film/src/bare.rs
+}
+plant_wavpack_within() {
+  # A part of the other channel can grow to more than the whole of it.
+  sed -i 's/^            by\.wrapping_add(step)\.min(WHOLE)$/            by.wrapping_add(step).min(WHOLE + 1)/' crates/wavpack/src/passes.rs
+}
+plant_wavpack_same_bits() {
+  # Last bits that are all the same are ones in all that is above 0.
+  sed -i 's/^            let last = own & 1;$/            let last = i32::from(own > 0);/' crates/wavpack/src/finish.rs
+}
+plant_wavpack_sum_unsaid() {
+  # What the samples add up to is not compared.
+  sed -i 's/^        if add(all) != head\.sum {$/        if add(all) != head.sum \&\& all.is_empty() {/' crates/wavpack/src/block.rs
+}
+plant_wavpack_noise_level() {
+  # How loud a channel is of late follows too fast.
+  sed -i 's/^const SLOWLY: u32 = 8;$/const SLOWLY: u32 = 7;/' crates/wavpack/src/words.rs
+}
+plant_wavpack_dsd_slope() {
+  # What helped to guess a bit is not learned.
+  sed -i 's/^        if up ^ down < 0 {$/        if up ^ down > 0 {/' crates/wavpack/src/dsd.rs
+}
+plant_wavpack_bits_turned() {
+  # Of eight bits at once the lowest is taken for the first.
+  sed -i 's/if own & (0x80 >> (at % 8)) > 0/if own \& (0x01 << (at % 8)) > 0/' crates/wavpack/src/slow.rs
+}
+plant_film_wavpack_near() {
+  # A place that is too late is taken for the time that is looked for.
+  sed -i 's/^            Some(head) if at < way\.high\.0 && head\.first <= way\.goal => {$/            Some(head) if at < way.high.0 \&\& head.first >= way.goal => {/' crates/film/src/music.rs
+}
+plant_film_ape_entries() {
+  # The last entry of a tag at the end is not read.
+  sed -i 's/^        let Some(left) = self\.left\.checked_sub(1) else { return Ok(None) };$/        let Some(left) = self.left.checked_sub(2) else { return Ok(None) };/' crates/film/src/ape.rs
+}
 plant_theora_long_run() {
   # After the longest run the next one is always of the other kind.
   sed -i 's/^            self\.is_told = self\.left == LONGEST;$/            self.is_told = self.left > LONGEST;/' crates/theora/src/bits.rs

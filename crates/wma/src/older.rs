@@ -387,6 +387,7 @@ impl Older {
         self.is_anew = true;
         self.turn = Turn::default();
         self.before = None;
+        self.next_number = 0;
         for own in &mut self.channels {
             own.kept.fill(0.0);
             own.sound.fill(0.0);

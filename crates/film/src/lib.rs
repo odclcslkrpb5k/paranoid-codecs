@@ -35,6 +35,7 @@
 //! # }
 //! ```
 
+mod ape;
 mod asf;
 mod avi;
 mod bare;
@@ -54,7 +55,9 @@ mod id3;
 mod ivf;
 mod line;
 mod mkv;
+mod monkey;
 mod mp4;
+mod music;
 mod names;
 mod near;
 mod note;
@@ -138,6 +141,12 @@ pub enum Container {
     Au,
     /// FLAC as it is.
     Flac,
+    /// `WavPack` as it is: `.wv`.
+    WavPack,
+    /// True Audio: `.tta`.
+    Tta,
+    /// Monkey's Audio: `.ape`.
+    Ape,
     /// The frames of a codec for sound, one after the other, with no more than tags around them: `.mp3`, `.aac`, `.ac3`, `.eac3`, `.dts`,
     /// `.amr`.
     Frames,
@@ -358,6 +367,7 @@ enum Source {
     Ogg(ogg::Ogg),
     Plain(plain::Plain),
     Bare(bare::Bare),
+    Music(music::Music),
     Avi(avi::Avi),
     Asf(asf::Asf),
     Dv(dv::Dv),
@@ -386,6 +396,7 @@ impl Film {
             Source::Ogg(_) => Container::Ogg,
             Source::Plain(own) => own.container(),
             Source::Bare(own) => return own.container(),
+            Source::Music(own) => own.container(),
             Source::Avi(_) => Container::Avi,
             Source::Asf(_) => Container::Asf,
             Source::Dv(_) => Container::Dv,
@@ -420,6 +431,7 @@ impl Film {
             Source::Ogg(own) => Some(&own.notes),
             Source::Plain(own) => Some(&own.notes),
             Source::Bare(own) => Some(&own.notes),
+            Source::Music(own) => Some(&own.notes),
             Source::Avi(own) => Some(&own.notes),
             Source::Asf(own) => Some(&own.notes),
             Source::None | Source::Ivf(_) | Source::Packed(_) | Source::Dv(_) => None,
@@ -446,7 +458,13 @@ impl Film {
             Source::Dv(own) if track < 2 => own.count(),
             Source::Plain(own) if track == 0 => own.count(),
             Source::Bare(own) if track == 0 => own.count(),
-            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) | Source::Dv(_) => 0,
+            Source::Music(own) if track == 0 => own.count(),
+            Source::None
+            | Source::Ivf(_)
+            | Source::Plain(_)
+            | Source::Bare(_)
+            | Source::Music(_)
+            | Source::Dv(_) => 0,
         }
     }
 
@@ -464,9 +482,13 @@ impl Film {
             Source::Dv(own) if track < 2 => own.sample(number),
             Source::Plain(own) if track == 0 => own.sample(number, self.whole),
             Source::Bare(own) if track == 0 => own.sample(number, self.whole),
-            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) | Source::Dv(_) => {
-                None
-            }
+            Source::Music(own) if track == 0 => own.sample(number, self.whole),
+            Source::None
+            | Source::Ivf(_)
+            | Source::Plain(_)
+            | Source::Bare(_)
+            | Source::Music(_)
+            | Source::Dv(_) => None,
         }
     }
 
@@ -485,9 +507,13 @@ impl Film {
             Source::Dv(own) if track < 2 => (number < own.count()).then_some(number),
             Source::Plain(own) if track == 0 => own.begin(number),
             Source::Bare(own) if track == 0 => own.begin(number),
-            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) | Source::Dv(_) => {
-                None
-            }
+            Source::Music(own) if track == 0 => own.begin(number),
+            Source::None
+            | Source::Ivf(_)
+            | Source::Plain(_)
+            | Source::Bare(_)
+            | Source::Music(_)
+            | Source::Dv(_) => None,
         };
         let begin = last(number)?;
         let shown = |number| self.sample(track, number).map(|own| own.shown);
@@ -506,7 +532,12 @@ impl Film {
             Source::Ogg(own) => own.skipped,
             Source::Avi(own) => own.skipped,
             Source::Asf(own) => own.skipped,
-            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) | Source::Dv(_) => 0,
+            Source::None
+            | Source::Ivf(_)
+            | Source::Plain(_)
+            | Source::Bare(_)
+            | Source::Music(_)
+            | Source::Dv(_) => 0,
         }
     }
 
@@ -517,6 +548,7 @@ impl Film {
         match &self.source {
             Source::Packed(_) | Source::Ogg(_) | Source::Asf(_) => true,
             Source::Mkv(own) => own.is_packed(),
+            Source::Music(own) => own.is_packed(),
             Source::None
             | Source::Ivf(_)
             | Source::Mp4(_)
@@ -548,6 +580,12 @@ impl Film {
         }
         if let Source::Ogg(own) = &self.source {
             return own.unpack((track, number), bytes, to);
+        }
+        if let Source::Music(own) = &self.source
+            && track == 0
+            && own.is_packed()
+        {
+            return own.unpack(number, bytes, to);
         }
         let own = self.sample(track, number).ok_or(Error::Invalid("no such sample"))?;
         let size = usize::try_from(own.size).unwrap_or(usize::MAX);
@@ -588,9 +626,13 @@ impl Film {
             Source::Dv(own) if track < 2 => own.at(time),
             Source::Plain(own) if track == 0 => own.at(time, self.whole),
             Source::Bare(own) if track == 0 => own.at(time, self.whole),
-            Source::None | Source::Ivf(_) | Source::Plain(_) | Source::Bare(_) | Source::Dv(_) => {
-                Shown::Nothing
-            }
+            Source::Music(own) if track == 0 => own.at(time, self.whole),
+            Source::None
+            | Source::Ivf(_)
+            | Source::Plain(_)
+            | Source::Bare(_)
+            | Source::Music(_)
+            | Source::Dv(_) => Shown::Nothing,
         }
     }
 }
@@ -671,12 +713,21 @@ impl Reader {
                 reader.want(from, size);
                 return Some(reader);
             }
+            Source::Music(own) if track == 0 => {
+                let (own, (from, size)) = own.near(time, length)?;
+                let film = Film { tracks, whole: length == 0, source: Source::Music(own) };
+                let mut reader =
+                    Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
+                reader.want(from, size);
+                return Some(reader);
+            }
             Source::None
             | Source::Ivf(_)
             | Source::Mp4(_)
             | Source::Avi(_)
             | Source::Dv(_)
             | Source::Plain(_)
+            | Source::Music(_)
             | Source::Bare(_) => {
                 return None;
             }
@@ -739,6 +790,8 @@ impl Reader {
                 Source::Plain(own)
             } else if [&b"fLaC"[..], b"ID3", b"#!AMR"].iter().any(|own| bytes.starts_with(own)) {
                 Source::Bare(bare::Bare::new(0, None, self.limits.index))
+            } else if music::is_one(bytes) {
+                Source::Music(music::Music::new(0, note::Notes::default(), self.limits.index))
             } else if bytes.starts_with(b"DKIF") {
                 Source::Ivf(ivf::Frames::default())
             } else if !self.is_odd && bytes.len() < PACKETS {
@@ -777,7 +830,16 @@ impl Reader {
                 own.read((from, bytes), self.length, range, &mut self.film.tracks)?
             }
             Source::Plain(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
-            Source::Bare(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
+            Source::Bare(own) => {
+                let next = own.read((from, bytes), self.length, &mut self.film.tracks)?;
+                // (After a tag there may be another kind of file than those.)
+                if let Some((at, notes)) = own.other() {
+                    let own = music::Music::new(at, notes, self.limits.index);
+                    self.film.source = Source::Music(own);
+                }
+                next
+            }
+            Source::Music(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
             Source::Avi(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
             Source::Asf(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
             Source::Dv(own) => {
@@ -806,7 +868,7 @@ impl Reader {
     fn want(&mut self, from: u64, size: usize) {
         let least = match &self.film.source {
             Source::Ogg(_) => ogg::PAGE,
-            Source::Plain(_) | Source::Bare(_) => bare::PIECE,
+            Source::Plain(_) | Source::Bare(_) | Source::Music(_) => bare::PIECE,
             Source::Avi(_) | Source::Asf(_) => avi::PIECE,
             Source::None
             | Source::Ivf(_)

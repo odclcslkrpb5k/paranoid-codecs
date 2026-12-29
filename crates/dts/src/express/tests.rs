@@ -372,6 +372,26 @@ fn packets_of_few_bytes_are_frames() {
     }
 }
 
+/// Noise too is the same again.
+#[test]
+fn a_decoder_that_is_reset_is_as_new() {
+    for kind in KINDS {
+        let mut own = Express::new();
+        let all = frames(kind, 5, 3);
+        let mut played = || {
+            let sounds = all.iter().map(|packet| {
+                own.packet(packet).unwrap().unwrap();
+                own.sound.iter().map(|own| own.to_bits()).collect()
+            });
+            let sounds: Vec<Vec<u32>> = sounds.collect();
+            own.reset();
+            sounds
+        };
+        let first = played();
+        assert!(first == played(), "{kind:?}");
+    }
+}
+
 /// One of four packets is not what it was: it is silent and as long as the others, and what comes after it has nothing of what was before.
 #[test]
 fn a_damaged_packet_of_few_bytes_is_silent() {

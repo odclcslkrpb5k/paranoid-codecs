@@ -41,6 +41,9 @@ default-members = [
     "crates/reel",
     "crates/svg",
     "crates/theora",
+    "crates/wavpack",
+    "crates/tta",
+    "crates/ape",
     "crates/tiff",
     "crates/unicode",
     "crates/vector",
@@ -132,6 +135,9 @@ paranoid-heic = { path = "crates/heic" }
 paranoid-jxl = { path = "crates/jxl" }
 paranoid-ccitt = { path = "crates/ccitt" }
 paranoid-theora = { path = "crates/theora" }
+paranoid-wavpack = { path = "crates/wavpack" }
+paranoid-tta = { path = "crates/tta" }
+paranoid-ape = { path = "crates/ape" }
 paranoid-tiff = { path = "crates/tiff" }
 paranoid-xml = { path = "crates/xml" }
 paranoid-vector = { path = "crates/vector" }

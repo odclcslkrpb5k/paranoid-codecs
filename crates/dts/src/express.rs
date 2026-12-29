@@ -261,6 +261,7 @@ impl Express {
 
     pub(crate) fn reset(&mut self) {
         self.tones.reset();
+        self.chance = Chance(1);
         self.passed = [[0.0; 2]; 5];
         self.rests.iter_mut().for_each(|own| *own = [0.0; MOST]);
         for own in &mut self.channels {

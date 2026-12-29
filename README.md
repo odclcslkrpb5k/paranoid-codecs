@@ -54,6 +54,9 @@ Packets, frames or bytes in any pieces go in, samples come out.
 - **[`paranoid-mpa`](crates/mpa/README.md)**: MPEG sound of layers I, II (MP2) and III (MP3), the same way.
 - **[`paranoid-flac`](crates/flac/README.md)**: FLAC sound, every sample as it was, and every damaged frame known.
 - **[`paranoid-alac`](crates/alac/README.md)**: Apple Lossless sound (ALAC), every sample as it was.
+- **[`paranoid-wavpack`](crates/wavpack/README.md)**: WavPack sound, without loss or with it, of numbers with a point, and of one bit a sample (DSD).
+- **[`paranoid-ape`](crates/ape/README.md)**: Monkey's Audio, every sample as it was.
+- **[`paranoid-tta`](crates/tta/README.md)**: TTA sound (True Audio), every sample as it was.
 - **[`paranoid-ac3`](crates/ac3/README.md)**: Dolby Digital sound, AC-3 and Enhanced AC-3, of all channels: bytes in any pieces, frames of
   samples out.
 - **[`paranoid-truehd`](crates/truehd/README.md)**: Dolby TrueHD sound of Blu-rays, and MLP of DVDs with sound alone, both without loss.

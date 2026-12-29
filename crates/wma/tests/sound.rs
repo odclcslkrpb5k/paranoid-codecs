@@ -160,6 +160,29 @@ fn by_lot_frames_that_go_on() {
     lots("on", &[FIRST, SECOND], &[3, 3], OFF);
 }
 
+/// Noise too is the same again.
+#[test]
+fn a_decoder_that_is_reset_is_as_new() {
+    let mut lot = Lot(7);
+    for (tag, rate) in [(FIRST, 22_050), (SECOND, 44_100)] {
+        let mut extra = vec![0; if tag == FIRST { 4 } else { 10 }];
+        extra[if tag == FIRST { 2 } else { 4 }] = 1;
+        let data = Vec::new();
+        let stream = Stream { tag, channels: 1, rate, bytes: rate / 12, align: 900, extra, data };
+        let stream = drawn(&mut lot, stream);
+        let mut decoder = Decoder::new(&stream.format()).unwrap();
+        let mut played = || {
+            let all = stream.packets().map(|own| decoder.frame(own).unwrap().samples.to_vec());
+            let all: Vec<Vec<f32>> = all.collect();
+            decoder.reset();
+            all
+        };
+        let first = played();
+        assert!(first.concat().iter().any(|own| own.abs() > 1e-6));
+        assert!(first == played(), "{tag}");
+    }
+}
+
 #[test]
 fn from_any_packet_on() {
     let stream = drawn(

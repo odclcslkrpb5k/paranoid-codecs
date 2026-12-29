@@ -344,6 +344,23 @@ The sound of the files of 4.1y paranoid-vc1, versions 1 and 2, which most of the
 and three oddities were decided by real files. The same as `FFmpeg` 8.0.1 on what its encoder writes, on streams by lot and on public files. Professional came the same day: up to
 eight channels, its seven books measured too, the same as `FFmpeg` on 33 public files and on streams by lot. Then Lossless, bit for bit as `FFmpeg` and, of one song, as the recording it was made from; and `Frame::early`, which says how long before a packet's time its sound is to be heard. And Voice, which is another format: its tables measured as well, the same as `FFmpeg` on streams by lot, and as the sound that `FFmpeg`'s tests are held to on three real files, which `FFmpeg` 8 itself no longer is. Decisions: the README of the crate.
 
+### 4.1y paranoid-wavpack (C16, 2026-12-29)
+
+WavPack for a player, as in music files and Matroska: every sample as it was, whole numbers of 8 to 32 bits, numbers with a point, up to 32 channels,
+files with losses, and DSD, of which a filter makes ordinary samples. The same as what `FFmpeg` and the format's own program make of 26 sample files and
+of 918 that this program wrote, in every way that it has; short ones of these are the tests. `paranoid-film` reads `.wv` with its tags, and finds a time
+without going through all of the file. Decisions: crates/wavpack/README.md.
+
+### 4.1y paranoid-ape (C16, 2026-12-29)
+
+Monkey's Audio, for a player: `.ape` files of versions 3.93 (2001) up to today's, of 8 to 32 bits, with fractions too, and up to 32 channels. Compared with the
+format's own program and with `FFmpeg`. A frame is as long as 27 seconds, and is decoded in pieces. Decisions: crates/ape/README.md.
+
+### 4.1y paranoid-tta (C16, 2026-12-29)
+
+TTA, True Audio, for a player, as in `.tta` files and Matroska: every sample as it was, of 8 to 24 bits and up to 8 channels. Compared with `FFmpeg`, both
+ways. Files that are kept secret by a password are not read. Decisions: crates/tta/README.md.
+
 ### 4.1y paranoid-amr (C16, 2026-12-28)
 
 The sound of films made with phones before AAC, and of recorded speech: AMR, narrow (4.75 to 12.2 kbit/s) and wide (6.6 to 23.85). Bit for bit as the
@@ -651,5 +668,5 @@ photo: 50 → 47 (50).
 | C13 | Smaller formats: the preview in camera raw files (done 2026-12-24: §4.1n), PSD's merged picture (done: §4.1o), XCF (done: §4.1p), Radiance HDR (done: §4.1q), OpenEXR (done: §4.1r), DDS (done: §4.1s) | done |
 | C14 | AVIF (done 2026-12-24: §4.1u), then JPEG XL (done 2026-12-24: §4.1v), then HEIC, each a crate of its own that an app can leave out | after C13. HEVC, inside HEIC, is patented: a crate apart, and last |
 | C15 | Films for a player (owner, 2026-12-26): AV1, MP4, MPEG-1 and 2, H.264, HEVC (done 2026-12-27), then MKV, WebM (done) and Ogg with VP9 and VP8 (done), AVI with MPEG-4 part 2, ASF with VC-1 (done), Theora (done 2026-12-29), and what else files call for. Their sound so far: AAC, layers I to III, AC-3, E-AC-3, Opus, PCM, FLAC, ALAC, Vorbis, DTS with DTS Express, TrueHD, WMA and AMR (done) | under way |
-| C16 | Sound that is not in those yet, and files of sound alone (owner, 2026-12-27), in this order. With MKV: PCM of every kind (discs' and A-law and µ-law too), FLAC, ALAC, Vorbis, DTS and TrueHD (MLP). Then files of sound: WAV (RF64, W64), AIFF, CAF, AU, FLAC, Ogg, and MP3, AAC, AC-3 and DTS by themselves (done). With AVI: ADPCM (Microsoft's, IMA's). With ASF: WMA (1, 2, Pro, Lossless, Voice). Then the rarer ones: AMR (phones; done), Speex, WavPack, Monkey's Audio, Musepack, TTA, DSD, xHE-AAC, GSM, and RealAudio's | under way; each a crate of its own that an app can leave out |
+| C16 | Sound that is not in those yet, and files of sound alone (owner, 2026-12-27), in this order. With MKV: PCM of every kind (discs' and A-law and µ-law too), FLAC, ALAC, Vorbis, DTS and TrueHD (MLP). Then files of sound: WAV (RF64, W64), AIFF, CAF, AU, FLAC, Ogg, and MP3, AAC, AC-3 and DTS by themselves (done). With AVI: ADPCM (Microsoft's, IMA's). With ASF: WMA (1, 2, Pro, Lossless, Voice). Then the rarer ones: AMR (phones; done), WavPack, TTA and Monkey's Audio (done), Speex, Musepack, DSD, xHE-AAC, GSM, and RealAudio's | under way; each a crate of its own that an app can leave out |
 | C17 | For Mainsheet's EPUB (asked 2026-12-28): what `Levels` and `order` of paranoid-unicode cost at worst; paranoid-svg for a drawing inside a chapter, with pictures from the caller, and entities off if asked. Offered to Mainsheet to write: where lines break (UAX 14) and names compared without case, for paranoid-unicode; WOFF and WOFF2, for paranoid-font | after C16, but for what Mainsheet needs sooner |

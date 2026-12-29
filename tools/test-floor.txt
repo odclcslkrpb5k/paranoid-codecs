@@ -27,7 +27,7 @@ paranoid-flac 0
 paranoid-flac::sound 7
 paranoid-alac 0
 paranoid-alac::sound 4
-paranoid-dts 24
+paranoid-dts 25
 paranoid-truehd 6
 paranoid-vorbis 5
 paranoid-vorbis::lots 1
@@ -205,10 +205,17 @@ paranoid-prores::meter 1
 paranoid-wma 1
 paranoid-wma::lossless 8
 paranoid-wma::pro 8
-paranoid-wma::sound 11
+paranoid-wma::sound 12
 paranoid-wma::voice 10
 paranoid-woff 0
 paranoid-woff::woff 12
+paranoid-ape 1
+paranoid-ape::sound 8
+paranoid-tta 0
+paranoid-tta::sound 3
+paranoid-wavpack 6
+paranoid-wavpack::files 3
+paranoid-wavpack::sound 8
 paranoid-theora 11
 paranoid-theora::files 1
 paranoid-theora::films 4

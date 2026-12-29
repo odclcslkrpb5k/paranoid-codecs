@@ -105,7 +105,8 @@ fuzz_target!(|data: &[u8]| {
                 let mut to = Vec::new();
                 let _may_be_cut = film.unpack(track, number, bytes, &mut to);
                 // (A Matroska may say once what all samples begin with.)
-                assert!(to.len() <= bytes.len() || data.starts_with(b"\x1A\x45\xDF\xA3"));
+                // (Of Monkey's Audio a group of four that is cut off is filled up.)
+                assert!(to.len() <= bytes.len() + 3 || data.starts_with(b"\x1A\x45\xDF\xA3"));
             }
             assert!(own.until.is_none_or(|until| until > own.shown));
             assert!(film.begin(track, number).is_none_or(|begins| begins <= number));

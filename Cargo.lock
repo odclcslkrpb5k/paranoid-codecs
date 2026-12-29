@@ -184,6 +184,13 @@ name = "paranoid-amr"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-ape"
+version = "0.1.0"
+dependencies = [
+ "paranoid-film",
+]
+
+[[package]]
 name = "paranoid-av1"
 version = "0.1.0"
 dependencies = [
@@ -541,6 +548,13 @@ name = "paranoid-truehd"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-tta"
+version = "0.1.0"
+dependencies = [
+ "paranoid-film",
+]
+
+[[package]]
 name = "paranoid-unicode"
 version = "0.1.0"
 dependencies = [
@@ -583,6 +597,13 @@ version = "0.1.0"
 dependencies = [
  "paranoid-reel",
  "proptest",
+]
+
+[[package]]
+name = "paranoid-wavpack"
+version = "0.1.0"
+dependencies = [
+ "paranoid-film",
 ]
 
 [[package]]

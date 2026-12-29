@@ -3,7 +3,7 @@
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
 program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; ASF (`.wmv`, `.wma`); DV; Ogg; and IVF. Of files of
-sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are.
+sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA and Monkey's Audio.
 
 ```rust
 let mut reader = Reader::new(length_of_the_file, Limits::default());
@@ -53,6 +53,20 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **A film that begins at a second or later begins at 0 here:** it was cut out of a broadcast. The end is cut to where the last page says.
 - **A time is found by halves,** as there is no index: `Reader::near` reads some pages and has it. That works once the last page was read, and only for
   films of one part, as times begin anew in each. Sound is read from a quarter of a second before, which decoders need to begin with.
+
+### WavPack, TTA and Monkey's Audio
+
+- **All blocks are gone through by their heads alone,** 32 bytes each, which say where the next one is. `Reader::near` finds a time without that: it guesses a
+  place from how long the sound is, and has it after some tries. *Why:* a file of an hour has 7,000 blocks, and a player need not wait for them.
+- **The blocks of more than two channels are one sample.** What a block of Matroska has is shorter: its setup is `priv`, and a file's has none.
+- **The tag at the end is read first,** right after the first block: `APEv2`, or the first ID3. What is damaged costs that block, and the next, if the
+  damage is where it says how long it is.
+
+- **A TTA has a table of how long each frame is,** so all is known at once. Its setup is `priv`: the file's first 22 bytes. A Matroska has no such setup for it: its
+  track says the same.
+- **Frames of Monkey's Audio have to be put in order,** by `Film::unpack`: of each four bytes in the file the last is the first, counted from the first frame on,
+  and a frame may begin within such a group. So a sample's bytes are more than its own, and those of two samples may overlap. Its setup is `priv`: the
+  file's head.
 
 ### AVI
 
