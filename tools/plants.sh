@@ -2007,3 +2007,23 @@ plant_film_range_told_wrong() {
   # The range of samples is taken for the bit before it.
   sed -i 's/^        self\.skip(3)?;$/        self.skip(2)?;/' crates/film/src/facts.rs
 }
+plant_av1_last_eight_of_a_row_not_filtered() {
+  # A filter asks for one sample more than there is after the last of a row.
+  sed -i 's/^            let long = TAPS\.wrapping_add(W)\.wrapping_sub(1);$/            let long = TAPS.wrapping_add(W);/' crates/av1/src/inter.rs
+}
+plant_av1_upper_bits_alone() {
+  # What upper bits leave of a sum is rounded as if it were nothing.
+  sed -i 's/^            let rest = low\.wrapping_sub(high\.wrapping_shl(LOW_BITS))\.wrapping_add(end\.round);$/            let rest = (low \& 63).wrapping_add(end.round);/' crates/av1/src/inter.rs
+}
+plant_av1_a_sum_beyond_white_goes_round() {
+  # A sum of restoration that has more than 16 bits goes round, and white is black.
+  sed -i 's/^        let sum = sum\.saturating_add(high(v3, t3));$/        let sum = sum.wrapping_add(high(v3, t3));/' crates/av1/src/mend.rs
+}
+plant_av1_nothing_is_a_sample() {
+  # What is outside of a frame is taken for the most there is.
+  sed -i 's/^const BITS: i16 = (1 << 12) - 1;$/const BITS: i16 = i16::MAX;/' crates/av1/src/lines.rs
+}
+plant_av1_edges_of_a_narrow_transform_left_out() {
+  # Along the upper edge of a transform only its first four samples are filtered.
+  sed -i 's/^            let wide = if down && is_edge { 1 } else/            let wide = if down \&\& is_edge \&\& x > 0 { 1 } else/' crates/av1/src/edges.rs
+}

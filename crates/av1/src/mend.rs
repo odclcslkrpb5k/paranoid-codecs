@@ -1,6 +1,7 @@
 //! Frames stretched to their full width (§7.16), and mended (§7.17).
 
 use crate::frame::Frame;
+use crate::inter::packed;
 use crate::predict::Plane;
 use crate::tables::{SGR_PARAMS, UPSCALE_FILTER};
 use crate::tile::{Map, Mend, at, size};
@@ -198,29 +199,32 @@ pub(crate) fn mend(
 }
 
 /// Seven lines, each times its tap: the first and the last have the same one, and so on, and are added before that; so four
-/// multiplications are enough. From each sample `less` is taken first, which is what keeps two of them within 16 bits. (By itself, so
-/// that it is done to many at once; and each tap is there as often as there are samples, for the compiler to see in each place that it
-/// has 16 bits: of one number that it has made longer before it no longer knows that, and multiplies 32 bits, which takes far more.)
-#[inline(never)]
-fn seven(sums: &mut [i32; WIDE], lines: [&[i16; WIDE]; 7], taps: &[[i16; WIDE]; 4], less: i16) {
-    let both = |v: i16, w: i16| v.wrapping_sub(less).wrapping_add(w.wrapping_sub(less));
-    let times = |v: i16, much: i16| i32::from(v).wrapping_mul(much.into());
-    let pair = |k: usize| {
-        let (first, last) = (at_line(&lines, k), at_line(&lines, 6usize.wrapping_sub(k)));
-        first.iter().zip(last).zip(at_line(&taps.each_ref(), k))
-    };
-    let middle = at_line(&lines, 3).iter().zip(at_line(&taps.each_ref(), 3));
-    let all = pair(0).zip(pair(1)).zip(pair(2).zip(middle));
-    for (sum, ((one, two), (three, (v, much)))) in sums.iter_mut().zip(all) {
-        let [one, two, three] = [one, two, three].map(|((v, w), much)| times(both(*v, *w), *much));
-        let own = times(v.wrapping_sub(less), *much);
-        *sum = one.wrapping_add(two).wrapping_add(three).wrapping_add(own);
+/// multiplications are enough. From each sample `less` is taken first, which is what keeps two of them within 16 bits.
+///
+/// The sums have more bits than that. But the upper bits of all samples, filtered apart, are nearly all of a sum; and what they are not is
+/// within 16 bits again (all bits below `BITS`, times all taps), and so is known by the lower 16 bits of the sum. `end` is given both. (The
+/// taps are 263 at most, all together: that in the middle, which is the one that may be so large, is added last, and so that a sum that is
+/// even more than 16 bits is the most there is. That is far beyond white, or black.)
+fn seven<const BITS: u32>(
+    out: &mut [i16; WIDE],
+    lines: [&[i16; WIDE]; 7],
+    [t0, t1, t2, t3]: [i16; 4],
+    less: i16,
+    end: impl Fn(i16, i16) -> i16,
+) {
+    let [l0, l1, l2, middle, r2, r1, r0] = lines;
+    let twice = less.wrapping_mul(2);
+    let both = |v: &i16, w: &i16| v.wrapping_add(*w).wrapping_sub(twice);
+    let high = |v: i16, much: i16| v.wrapping_shr(BITS).wrapping_mul(much);
+    let sides = l0.iter().zip(r0).zip(l1.iter().zip(r1)).zip(l2.iter().zip(r2));
+    for (slot, ((((l0, r0), (l1, r1)), (l2, r2)), v3)) in out.iter_mut().zip(sides.zip(middle)) {
+        let (v0, v1, v2, v3) = (both(l0, r0), both(l1, r1), both(l2, r2), v3.wrapping_sub(less));
+        let low = v0.wrapping_mul(t0).wrapping_add(v1.wrapping_mul(t1));
+        let low = low.wrapping_add(v2.wrapping_mul(t2)).wrapping_add(v3.wrapping_mul(t3));
+        let sum = high(v0, t0).wrapping_add(high(v1, t1)).wrapping_add(high(v2, t2));
+        let sum = sum.saturating_add(high(v3, t3));
+        *slot = end(sum, low.wrapping_sub(sum.wrapping_shl(BITS)));
     }
-}
-
-/// One of some lines.
-fn at_line<'l>(lines: &[&'l [i16; WIDE]], which: usize) -> &'l [i16; WIDE] {
-    lines.get(which).copied().unwrap_or(&[0; WIDE])
 }
 
 impl Part {
@@ -310,42 +314,45 @@ impl Part {
         let taps = |own: [i8; 3]| {
             let [a, b, c] = own.map(i16::from);
             let middle = 128i16.wrapping_sub(a.wrapping_add(b).wrapping_add(c).wrapping_mul(2));
-            [a, b, c, middle].map(|much| [much; WIDE])
+            [a, b, c, middle]
         };
         let (down, across) = (taps(down), taps(across));
         let depth = u32::from(depth);
         // How many bits are cut off after the first time, and after the second.
         let first = if depth == 12 { 5u32 } else { 3 };
         let second = 14u32.wrapping_sub(first);
-        let offset = 1i32.wrapping_shl(depth.wrapping_add(6).wrapping_sub(first));
+        // (All these have 16 bits.)
+        let offset = 1i16.wrapping_shl(depth.wrapping_add(6).wrapping_sub(first));
         let most = 1i32
             .wrapping_shl(depth.wrapping_add(8).wrapping_sub(first))
             .wrapping_sub(1)
-            .wrapping_sub(offset);
-        let white = 1i32.wrapping_shl(depth).wrapping_sub(1);
+            .wrapping_sub(offset.into());
+        let (least, most) = (offset.wrapping_neg(), packed(most));
+        let white = 1i16.wrapping_shl(depth).wrapping_sub(1);
         let high = self.high.wrapping_add(AROUND * 2);
+        let round = 1i16.wrapping_shl(first) / 2;
+        let up = 6u32.wrapping_sub(first);
         for (line, row) in self.rows.iter_mut().zip(&self.all).take(high) {
-            let mut sums = [0i32; WIDE];
             let from = |j: usize| row.get(j..).and_then(<[i16]>::first_chunk).unwrap_or(&[0; WIDE]);
-            seven(&mut sums, [0, 1, 2, 3, 4, 5, 6].map(from), &across, 0);
-            for (slot, sum) in line.iter_mut().zip(sums) {
-                let sum = sum.wrapping_add(1i32.wrapping_shl(first) / 2);
-                let v = sum.wrapping_shr(first).max(offset.wrapping_neg()).min(most);
-                *slot = i16::try_from(v).unwrap_or(0);
-            }
+            seven::<6>(line, [0, 1, 2, 3, 4, 5, 6].map(from), across, 0, |sum, rest| {
+                let v =
+                    sum.wrapping_shl(up).wrapping_add(rest.wrapping_add(round).wrapping_shr(first));
+                v.max(least).min(most)
+            });
         }
         // (Numbers are from less one offset to three of them: less one, two of them are within 16 bits, as an offset is 2^13 at most. All
-        // taps together are 128, and so many offsets are added again.)
-        let less = i16::try_from(offset).unwrap_or(0);
-        let again = offset.wrapping_mul(128).wrapping_add(1i32.wrapping_shl(second) / 2);
+        // taps together are 128, and so many offsets are added again: after 7 bits are cut off, one.)
+        let round = 1i16.wrapping_shl(second) / 2;
+        let rest_bits = second.wrapping_sub(7);
+        let again = offset.wrapping_shr(rest_bits);
         for (row, own) in rows.from(x, self.wide).zip(self.rows.windows(7)).take(self.high) {
             let Some(own) = own.first_chunk::<7>() else { continue };
-            let mut sums = [0i32; WIDE];
-            seven(&mut sums, own.each_ref(), &down, less);
-            for (slot, sum) in row.iter_mut().zip(sums) {
-                let sum = sum.wrapping_add(again);
-                *slot = u16::try_from(sum.wrapping_shr(second).max(0).min(white)).unwrap_or(0);
-            }
+            let mut made = [0i16; WIDE];
+            seven::<7>(&mut made, own.each_ref(), down, offset, |sum, rest| {
+                let v = sum.saturating_add(rest.wrapping_add(round).wrapping_shr(7));
+                v.wrapping_shr(rest_bits).wrapping_add(again).max(0).min(white)
+            });
+            row.iter_mut().zip(made).for_each(|(slot, v)| *slot = v.cast_unsigned());
         }
     }
 
@@ -361,7 +368,7 @@ impl Part {
         let [one, two] = &self.made;
         let [w0, w1] = much.map(i32::from);
         let w2 = 128i32.wrapping_sub(w0).wrapping_sub(w1);
-        let white = 1i32.wrapping_shl(depth.into()).wrapping_sub(1);
+        let white = packed(1i32.wrapping_shl(depth.into()).wrapping_sub(1));
         let rows = rows.from(x, self.wide).zip(one.iter().zip(two.iter()));
         for (row, (one, two)) in rows.take(self.high) {
             for ((slot, &one), &two) in row.iter_mut().zip(one).zip(two) {
@@ -370,7 +377,7 @@ impl Part {
                 v = v.wrapping_add(w0.wrapping_mul(if first > 0 { one } else { own }));
                 v = v.wrapping_add(w2.wrapping_mul(if second > 0 { two } else { own }));
                 let v = v.wrapping_add(1024).wrapping_shr(11);
-                *slot = u16::try_from(v.max(0).min(white)).unwrap_or(0);
+                *slot = packed(v).max(0).min(white).cast_unsigned();
             }
         }
     }
@@ -472,5 +479,84 @@ fn weigh<'a, const BITS: u32>(
     {
         let v = flat.wrapping_mul(v.into()).wrapping_add(average);
         *slot = v.wrapping_add(1i32.wrapping_shl(BITS) / 2).wrapping_shr(BITS);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AROUND, HIGH, Part, Rows, WIDE};
+
+    /// §7.17.4 as it is written, in numbers that have room for anything.
+    #[expect(
+        clippy::arithmetic_side_effects,
+        reason = "a test: numbers of 64 bits, made of a few of 12"
+    )]
+    fn plain(all: &[Vec<i64>], (x, y): (usize, usize), taps: [[i8; 3]; 2], depth: u32) -> i64 {
+        let whole = |taps: [i8; 3]| {
+            let [first, next, last] = taps.map(i64::from);
+            [first, next, last, 128 - 2 * (first + next + last), last, next, first]
+        };
+        let (down, across) = (whole(taps[0]), whole(taps[1]));
+        let first = if depth == 12 { 5 } else { 3 };
+        let second = 14 - first;
+        let offset = 1i64 << (depth + 6 - first);
+        let most = (1i64 << (depth + 8 - first)) - 1 - offset;
+        let row = |row: &Vec<i64>| {
+            let sum: i64 = across.iter().zip(&row[x..]).map(|(tap, v)| tap * v).sum();
+            ((sum + (1 << first) / 2) >> first).clamp(-offset, most)
+        };
+        let sum: i64 = down.iter().zip(&all[y..]).map(|(tap, own)| tap * row(own)).sum();
+        ((sum + (1 << second) / 2) >> second).clamp(0, (1 << depth) - 1)
+    }
+
+    /// With taps as large and as small as they can be, and samples black or white by chance, or as is worst for the taps.
+    #[test]
+    fn sums_that_do_not_fit_are_black_or_white_all_the_same() {
+        let mut state = 7u32;
+        let mut part = Part::new().unwrap();
+        (part.wide, part.high) = (WIDE, HIGH);
+        let ends = [[-5, -23, -17], [10, 8, 46], [-5, -23, 46], [10, 8, -17], [3, -7, 15]];
+        for depth in [8u8, 10, 12] {
+            let white = (1i64 << depth) - 1;
+            for down in ends {
+                for across in ends {
+                    for kind in 0..3usize {
+                        // (Where a tap is less than 0, in both ways or not.)
+                        let less = |taps: [i8; 3], at: usize| {
+                            [taps[0], taps[1], taps[2], 1, taps[2], taps[1], taps[0], 1][at % 8] < 0
+                        };
+                        let mut all = vec![vec![0i64; WIDE + AROUND * 2]; HIGH + AROUND * 2];
+                        for (y, row) in all.iter_mut().enumerate() {
+                            for (x, v) in row.iter_mut().enumerate() {
+                                state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                                let is_white = match kind {
+                                    0 => state >> 16 & 1 == 0,
+                                    1 => less(down, y) == less(across, x),
+                                    _ => less(down, y) != less(across, x),
+                                };
+                                *v = if is_white { white } else { 0 };
+                            }
+                        }
+                        for (slots, row) in part.all.iter_mut().zip(&all) {
+                            for (slot, v) in slots.iter_mut().zip(row) {
+                                *slot = i16::try_from(*v).unwrap();
+                            }
+                        }
+                        let mut samples = vec![0u16; WIDE * HIGH];
+                        let mut rows = Rows { samples: &mut samples, stride: WIDE };
+                        part.wiener(&mut rows, 0, [down, across], depth);
+                        for (at, &own) in samples.iter().enumerate() {
+                            let wanted =
+                                plain(&all, (at % WIDE, at / WIDE), [down, across], depth.into());
+                            assert_eq!(
+                                i64::from(own),
+                                wanted,
+                                "{depth} {down:?} {across:?} {kind} {at}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
     }
 }

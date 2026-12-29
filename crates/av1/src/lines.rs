@@ -6,8 +6,11 @@ use crate::tables::{CDEF_DIRECTIONS, CDEF_UV_DIR};
 use crate::tile::{Map, at, size};
 use crate::{Error, many, part};
 
-/// What is outside of the frame: far more than any sample, and so far from all that it counts nothing.
-const NOTHING: i16 = 30_000;
+/// What is outside of the frame: far more than any sample, and so far from all that it counts nothing. (It counts something only if it is not
+/// farther than a strength times 2^10; the least there is of that, by how both are made, is less than three quarters of this.)
+const NOTHING: i16 = 1 << 14;
+/// All bits that a sample may have; [`NOTHING`] has none of these.
+const BITS: i16 = (1 << 12) - 1;
 /// How many samples there are around those that are filtered.
 const AROUND: usize = 2;
 
@@ -320,42 +323,84 @@ fn square<const W: usize>(
     };
     let counts = counts.get(used).unwrap_or_default();
     let from = y.wrapping_mul(band.stride).wrapping_add(x);
-    let rows = band.samples.get_mut(from..).unwrap_or_default().chunks_mut(band.stride.max(1));
-    for (i, row) in (0..strip.rows).zip(rows) {
-        let row = row.get_mut(..W).unwrap_or_default();
-        let place =
-            i.wrapping_add(AROUND).wrapping_mul(strip.stride).wrapping_add(x).wrapping_add(AROUND);
-        let line = |far: isize| -> [i16; W] {
-            let from = strip.all.get(place.wrapping_add_signed(far)..).unwrap_or_default();
-            from.first_chunk().copied().unwrap_or([NOTHING; W])
-        };
-        let own = line(0);
-        let (mut sums, mut least, mut most) = ([0i16; W], own, own);
-        for count in counts {
-            for line in [line(count.far), line(count.far.wrapping_neg())] {
-                for ((sum, &own), &v) in sums.iter_mut().zip(&own).zip(&line) {
-                    let far = v.wrapping_sub(own);
-                    let size = far.wrapping_abs();
-                    let much = count.strength.wrapping_sub(size.wrapping_shr(count.less));
-                    let much = much.max(0).min(size);
-                    let much = if far < 0 { much.wrapping_neg() } else { much };
-                    *sum = sum.wrapping_add(much.wrapping_mul(count.much));
-                }
-                least.iter_mut().zip(&line).for_each(|(least, &v)| *least = (*least).min(v));
-                for ((most, &own), &v) in most.iter_mut().zip(&own).zip(&line) {
-                    *most = (*most).max(if v == NOTHING { own } else { v });
-                }
+    let mut rows = band.samples.get_mut(from..).unwrap_or_default().chunks_mut(band.stride.max(1));
+    let first = AROUND.wrapping_mul(strip.stride).wrapping_add(x).wrapping_add(AROUND);
+    let is_bound = along > 0 && across > 0;
+    // Two rows of eight at once, or four of four.
+    for i in (0..strip.rows).step_by(if W == 8 { 2 } else { 4 }) {
+        let place = first.wrapping_add(i.wrapping_mul(strip.stride));
+        let some = Near::<W> { all: &strip.all, stride: strip.stride, place };
+        let made =
+            if is_bound { made::<W, true>(&some, counts) } else { made::<W, false>(&some, counts) };
+        for (own, row) in made.as_chunks::<W>().0.iter().zip(rows.by_ref()) {
+            if let Some(row) = row.first_chunk_mut::<W>() {
+                *row = own.map(i16::cast_unsigned);
             }
         }
-        let bounds = least.iter().zip(&most);
-        for (((slot, &own), &sum), (&least, &most)) in
-            row.iter_mut().zip(&own).zip(&sums).zip(bounds)
-        {
-            // (Rounded from nothing, both ways.)
-            let v = sum.wrapping_add(8).wrapping_add(sum.wrapping_shr(15)).wrapping_shr(4);
-            *slot = own.wrapping_add(v).max(least).min(most).cast_unsigned();
+    }
+}
+
+/// How many samples are filtered at once: a compiler makes better vectors of so many than of the eight of a row.
+const LANES: usize = 16;
+
+/// Samples of some rows, `W` of each.
+struct Near<'s, const W: usize> {
+    all: &'s [i16],
+    stride: usize,
+    place: usize,
+}
+
+impl<const W: usize> Near<'_, W> {
+    /// Those that are so far from them.
+    #[inline]
+    fn at(&self, far: isize) -> [i16; LANES] {
+        let mut out = [NOTHING; LANES];
+        let mut place = self.place.wrapping_add_signed(far);
+        for slots in out.as_chunks_mut::<W>().0 {
+            if let Some(own) = self.all.get(place..).and_then(<[i16]>::first_chunk::<W>) {
+                *slots = *own;
+            }
+            place = place.wrapping_add(self.stride);
+        }
+        out
+    }
+}
+
+/// What samples are made; `BOUND`: they are to be within the least and the most of those that are looked at.
+fn made<const W: usize, const BOUND: bool>(some: &Near<'_, W>, counts: &[Count]) -> [i16; LANES] {
+    let own = some.at(0);
+    let (mut sums, mut least, mut most) = ([0i16; LANES], own, own);
+    for count in counts {
+        let Count { much, strength, less, .. } = *count;
+        for line in [some.at(count.far), some.at(count.far.wrapping_neg())] {
+            for ((sum, &own), &v) in sums.iter_mut().zip(&own).zip(&line) {
+                let far = v.wrapping_sub(own);
+                let size = far.wrapping_abs();
+                let part = strength.wrapping_sub(size.wrapping_shr(less)).max(0).min(size);
+                // (All bits of it are those of the sign, and so it is made less than 0 or not.)
+                let sign = far.wrapping_shr(15);
+                let part = (part ^ sign).wrapping_sub(sign);
+                *sum = sum.wrapping_add(part.wrapping_mul(much));
+            }
+            if BOUND {
+                least.iter_mut().zip(&line).for_each(|(least, &v)| *least = (*least).min(v));
+                // (Of `NOTHING` no bit is left.)
+                most.iter_mut().zip(&line).for_each(|(most, &v)| *most = (*most).max(v & BITS));
+            }
         }
     }
+    let mut out = own;
+    for (slot, &sum) in out.iter_mut().zip(&sums) {
+        // (Rounded from nothing, both ways.)
+        let v = sum.wrapping_add(8).wrapping_add(sum.wrapping_shr(15)).wrapping_shr(4);
+        *slot = slot.wrapping_add(v);
+    }
+    if BOUND {
+        for (slot, (&least, &most)) in out.iter_mut().zip(least.iter().zip(&most)) {
+            *slot = (*slot).max(least).min(most);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

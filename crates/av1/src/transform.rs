@@ -49,6 +49,8 @@ trait Kind {
 
     fn of(v: i32) -> Self::Value;
     fn whole(v: Self::Value) -> i32;
+    /// The nearest number that is no larger than `most`, which is all 16 bits or more.
+    fn within(v: i32, most: i32) -> Self::Value;
     /// Sum and difference, no larger than `most`.
     fn both(a: Self::Value, b: Self::Value, most: i32) -> (Self::Value, Self::Value);
     /// The sum of some numbers, each so many times, of 4096.
@@ -93,6 +95,12 @@ impl Kind for Short {
         v.into()
     }
 
+    // (`most` is never less than there is room for.)
+    #[inline]
+    fn within(v: i32, _: i32) -> i16 {
+        short(v)
+    }
+
     #[inline]
     fn both(a: i16, b: i16, _most: i32) -> (i16, i16) {
         // (The most is what there is room for.)
@@ -122,6 +130,11 @@ impl Kind for Middle {
     }
 
     #[inline]
+    fn within(v: i32, most: i32) -> i32 {
+        v.max(most.wrapping_neg().wrapping_sub(1)).min(most)
+    }
+
+    #[inline]
     fn both(a: i32, b: i32, most: i32) -> (i32, i32) {
         both(a, b, most)
     }
@@ -144,6 +157,11 @@ impl Kind for Long {
 
     fn whole(v: i32) -> i32 {
         v
+    }
+
+    #[inline]
+    fn within(v: i32, most: i32) -> i32 {
+        v.max(most.wrapping_neg().wrapping_sub(1)).min(most)
     }
 
     fn both(a: i32, b: i32, most: i32) -> (i32, i32) {
@@ -532,17 +550,24 @@ struct Shape {
 struct Out<'o> {
     samples: &'o mut [u16],
     stride: usize,
-    white: i32,
+    white: i16,
 }
 
 impl Out<'_> {
-    /// Adds a line of so many columns, each its own.
-    fn add<const L: usize>(&mut self, (x, y): (usize, usize), line: &[i32; L]) {
+    /// Adds a line of so many columns, each its own. (What has more than 16 bits makes black or white of any sample, and so does the most or
+    /// the least there is of these.)
+    fn add<const L: usize>(&mut self, (x, y): (usize, usize), line: &[i16; L]) {
         let from = y.wrapping_mul(self.stride).wrapping_add(x);
         let row = self.samples.get_mut(from..).unwrap_or_default();
-        for (slot, &v) in row.iter_mut().zip(line) {
-            *slot =
-                u16::try_from(i32::from(*slot).wrapping_add(v).max(0).min(self.white)).unwrap_or(0);
+        let white = self.white;
+        let added = |slot: &mut u16, v: i16| {
+            *slot = slot.cast_signed().saturating_add(v).max(0).min(white).cast_unsigned();
+        };
+        // (Many at once, but where the picture ends.)
+        if let Some(row) = row.first_chunk_mut::<L>() {
+            row.iter_mut().zip(line).for_each(|(slot, &v)| added(slot, v));
+        } else {
+            row.iter_mut().zip(line).for_each(|(slot, &v)| added(slot, v));
         }
     }
 }
@@ -573,7 +598,7 @@ impl Numbers {
             shift: if exact { 0 } else { u32::from(at::<u8>(&TRANSFORM_ROW_SHIFT, tx)) },
             most: (most(depth.wrapping_add(8)), most(depth.wrapping_add(6).max(16))),
         };
-        let white = 1i32.wrapping_shl(depth.into()).wrapping_sub(1);
+        let white = 1i16.wrapping_shl(depth.into()).wrapping_sub(1);
         let mut out = Out { samples: out, stride, white };
         if self.reach == (1, 1) && kind == 0 && !exact {
             self.level(shape, &mut out);
@@ -609,7 +634,7 @@ impl Numbers {
         let v = if shape.sides.0.abs_diff(shape.sides.1) == 1 { turned(v) } else { v };
         let v = rounded(turned(v).into(), shape.shift);
         let v = v.max(shape.most.1.wrapping_neg().wrapping_sub(1)).min(shape.most.1);
-        let v = rounded(turned(v).into(), 4);
+        let v = short(rounded(turned(v).into(), 4));
         let (wide, high) = (1usize.wrapping_shl(shape.sides.0), 1usize.wrapping_shl(shape.sides.1));
         for y in 0..high {
             for x in (0..wide).step_by(4) {
@@ -654,10 +679,11 @@ fn make_rows<K: Kind, C: Kind>(
         let half = 1i32.wrapping_shl(shape.shift) / 2;
         for (x, line) in (0..wide).zip(lines.iter()) {
             let x = if back { wide.wrapping_sub(x).wrapping_sub(1) } else { x };
-            for (row, &v) in rows.iter_mut().zip(line) {
+            let line = line
+                .map(|v| C::within(K::whole(v).wrapping_add(half).wrapping_shr(shape.shift), most));
+            for (row, v) in rows.iter_mut().zip(line) {
                 if let Some(slot) = row.get_mut(x) {
-                    let v = K::whole(v).wrapping_add(half).wrapping_shr(shape.shift);
-                    *slot = C::of(v.max(most.wrapping_neg().wrapping_sub(1)).min(most));
+                    *slot = v;
                 }
             }
         }
@@ -690,9 +716,11 @@ fn make_columns<K: Kind>(
         }
         for (y, line) in (0..high).zip(lines.iter()) {
             let y = if up { high.wrapping_sub(y).wrapping_sub(1) } else { y };
-            let line = line.map(K::whole);
-            let line =
-                if shape.exact { line } else { line.map(|v| v.wrapping_add(8).wrapping_shr(4)) };
+            let line = if shape.exact {
+                line.map(|v| short(K::whole(v)))
+            } else {
+                line.map(|v| short(K::whole(v).wrapping_add(8).wrapping_shr(4)))
+            };
             match line.first_chunk::<4>() {
                 Some(line) if wide == 4 => out.add((x, y), line),
                 _ => out.add((x, y), &line),

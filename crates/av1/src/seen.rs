@@ -152,6 +152,11 @@ impl Seen {
         own.made.wait().get(plane).and_then(|own| own.get(from..)).unwrap_or_default()
     }
 
+    /// How many samples a row of a plane has.
+    pub(crate) fn wide(&self, plane: usize) -> usize {
+        self.shape.wide.get(plane).copied().unwrap_or(0)
+    }
+
     /// The first so many columns and rows of a plane, by themselves.
     pub(crate) fn copy(&self, plane: usize, (wide, high): (usize, usize)) -> Result<Plane, Error> {
         let mut samples = many(wide.checked_mul(high).ok_or(Error::OutOfMemory)?, 0)?;

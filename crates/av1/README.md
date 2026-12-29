@@ -67,8 +67,12 @@ frames that are stretched, and grain. Planes are given as they are stored: what 
 
   | Film | 1 thread | 4 threads | 8 threads |
   |---|---|---|---|
-  | 1080p, from 780 | 31.8 (140) | 82.8 (48) | 85.2 (43) |
-  | 1080p, from 120 | 14.5 (338) | 41.8 (90) | 38.1 (102) |
-  | 1080p, another, from 1201 | 18.1 (276) | 50.0 (75) | 52.0 (76) |
-  | 1080p, the same, from 2240 | 14.0 (391) | 41.3 (111) | 33.5 (110) |
-  | 2160p | 3.7 (681) | 11.5 (244) | 12.7 (261) |
+  | 1080p, from 780 | 40.4 (110) | 98.1 (35) | 100.8 (37) |
+  | 1080p, from 120 | 20.7 (239) | 58.2 (62) | 60.7 (80) |
+  | 1080p, another, from 1201 | 24.0 (212) | 60.9 (60) | 63.5 (62) |
+  | 1080p, the same, from 2240 | 20.0 (284) | 56.8 (84) | 60.9 (78) |
+  | 2160p | 5.2 (485) | 15.0 (229) | 16.1 (247) |
+
+- **Filters are done in 16 bits, though their sums have more:** the upper bits of all samples are filtered apart, and what they leave of a sum is known by its lower 16 bits. So a
+  processor does eight at once without anything written for it, and without `unsafe`. That nothing is lost by it is shown by tests with the largest taps and samples
+  (`filters_in_16_bits_are_those_of_the_standard`, `sums_that_do_not_fit_are_black_or_white_all_the_same`): no film at hand has a sum of restoration that is too large.

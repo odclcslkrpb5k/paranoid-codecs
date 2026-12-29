@@ -139,20 +139,23 @@ fn one<const OTHERS: bool>(whole: Whole<'_>, samples: Samples<'_>, part: Part) {
     let sharp = i32::from(frame.edges.sharpness);
     let (step, along) = if down { (stride, 1) } else { (1, stride) };
     let widest = if number == 0 { 16usize } else { 8 };
-    let side = |cell: Cell| {
-        let (wide, high) = tx_log2(if number == 0 { cell.tx } else { cell.tx_colour });
-        if down { high } else { wide }
-    };
+    let sides = |cell: Cell| tx_log2(if number == 0 { cell.tx } else { cell.tx_colour });
+    let across = |(wide, high)| if down { high } else { wide };
     for row in (rows.0..rows.1).step_by(size(1u32.wrapping_shl(y))) {
-        for col in (cols.0..cols.1).step_by(size(1u32.wrapping_shl(x))) {
+        let mut next = cols.0;
+        while next < cols.1 {
+            let col = next;
             let place = if down { row.wrapping_shr(y) } else { col.wrapping_shr(x) };
-            if place == 0 {
-                continue;
-            }
             let (own_row, own_col) = (row | y, col | x);
             let cell = map.cell(own_row, own_col);
-            let own = side(cell);
-            if place & 1u32.wrapping_shl(own).wrapping_sub(1) != 0 {
+            let both = sides(cell);
+            let own = across(both);
+            let is_edge = place & 1u32.wrapping_shl(own).wrapping_sub(1) == 0;
+            // To the next square, or to the next transform if there is nothing more to be done in this one. (It begins at a multiple of its width.)
+            let wide = if down && is_edge { 1 } else { 1u32.wrapping_shl(both.0) };
+            let to = col.wrapping_shr(x) & wide.wrapping_sub(1);
+            next = col.wrapping_add(wide.wrapping_sub(to).wrapping_shl(x));
+            if place == 0 || !is_edge {
                 continue;
             }
             // (Where no block is from another frame that is not looked up.)
@@ -196,7 +199,7 @@ fn one<const OTHERS: bool>(whole: Whole<'_>, samples: Samples<'_>, part: Part) {
                 flat: 1i32.wrapping_shl(shift),
                 white: 256i32.wrapping_shl(shift).wrapping_sub(1),
             };
-            let taps = 4usize.wrapping_shl(own.min(side(before))).min(widest);
+            let taps = 4usize.wrapping_shl(own.min(across(sides(before)))).min(widest);
             let from = size(row.wrapping_shr(y)).wrapping_mul(4).wrapping_mul(stride);
             let from = from.wrapping_add(size(col.wrapping_shr(x)).wrapping_mul(4));
             let from = from.wrapping_sub(before_all);

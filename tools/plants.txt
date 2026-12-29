@@ -550,3 +550,8 @@ woff_places_overflow|tests|FAIL .* places_get_four_bytes
 film_set_without_the_picture_itself|tests|FAIL .* a_set_is_told_by_the_one_before
 film_steps_go_on_after_their_end|tests|FAIL .* a_list_of_steps_ends_early
 film_range_told_wrong|tests|FAIL .* colours_are_told_by_the_codec_too
+av1_last_eight_of_a_row_not_filtered|tests|FAIL .* films
+av1_upper_bits_alone|tests|FAIL .* filters_in_16_bits_are_those_of_the_standard
+av1_a_sum_beyond_white_goes_round|tests|FAIL .* sums_that_do_not_fit_are_black_or_white_all_the_same
+av1_nothing_is_a_sample|tests|FAIL .* films
+av1_edges_of_a_narrow_transform_left_out|tests|FAIL .* films
