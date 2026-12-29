@@ -36,6 +36,7 @@ Any picture of a film in any order, decoding only what it needs: made for player
   it needs; equal to `FFmpeg` to the last bit.
 - **[`paranoid-mpeg4`](crates/mpeg4/README.md)**: MPEG-4 Part 2 video, as DivX and Xvid films have it, H.263 of phones and of Flash, and `RealVideo` 1 and 2: any
   picture of a film in any order.
+- **[`paranoid-realvideo`](crates/realvideo/README.md)**: `RealVideo` 3 and 4, as in `.rmvb` films: any picture of a film in any order. (Patents: see there.)
 - **[`paranoid-vc1`](crates/vc1/README.md)**: VC-1 video, as in WMV films and early Blu-ray discs: any picture of a film in any order. (Patents: see there.)
 - **[`paranoid-dct`](crates/dct/README.md)**: the transform that MPEG-1, MPEG-2 and MPEG-4 Part 2 share, and the finer one of ProRes and DV.
 - **[`paranoid-prores`](crates/prores/README.md)**: Apple ProRes, 422 Proxy to 4444 XQ, with alpha, on several threads if asked.

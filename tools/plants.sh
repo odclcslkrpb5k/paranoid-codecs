@@ -2447,3 +2447,31 @@ plant_theora_long_run() {
   # After the longest run the next one is always of the other kind.
   sed -i 's/^            self\.is_told = self\.left == LONGEST;$/            self.is_told = self.left > LONGEST;/' crates/theora/src/bits.rs
 }
+plant_realvideo_long_run() {
+  # A picture in which nothing changed is refused, as FFmpeg does.
+  sed -i 's/if own > self\.whats\.len() {/if own >= self.whats.len() {/' crates/realvideo/src/piece.rs
+}
+plant_realvideo_second_colour() {
+  # The second colour is smoothed by what is told of itself.
+  sed -i 's/if is_down \&\& number == 2 {/if is_down \&\& number == 9 {/' crates/realvideo/src/smooth.rs
+}
+plant_realvideo_times_go_on() {
+  # Times do not begin again.
+  sed -i 's/a\.wrapping_sub(b) \& 0x1FFF;/a.wrapping_sub(b) \& 0xFFFF;/' crates/realvideo/src/run.rs
+}
+plant_realvideo_width() {
+  # A width as it would be if it were a multiple of 16.
+  sed -i 's/\[160, 172, 240/[160, 176, 240/' crates/realvideo/src/head.rs
+}
+plant_realvideo_joined_once() {
+  # Of a piece that was cut in three the last part is lost.
+  sed -i 's/while next < pieces\.len() \&\& after_it\.is_none() {/if next < pieces.len() \&\& after_it.is_none() {/' crates/realvideo/src/frame.rs
+}
+plant_realvideo_read_twice() {
+  # Macroblocks are read as often as pieces tell of them.
+  sed -i 's/is_none_or(Option::is_some) {/is_none_or(|own| own.is_some() \&\& own.is_none()) {/' crates/realvideo/src/piece.rs
+}
+plant_film_real_second_times() {
+  # Pictures of RealVideo 2 are shown when their packets say, which is in the order they are stored in.
+  sed -i 's/b"RV20" => (bits\.wrapping_shr(30), Some(bits\.wrapping_shr(10) \& TURN)),/b"RV20" => (bits.wrapping_shr(30), None),/' crates/film/src/real_heads.rs
+}

@@ -216,6 +216,8 @@
 # Reviewed 2026-12-29, musepack: one push in Decoder::new, after a try_reserve on the line before.
 # Reviewed 2026-12-29, dsd and film's disc: pushes and one resize, each after a try_reserve in the same function for as many or more.
 # Reviewed 2026-12-29, realaudio and film's real: the same: pushes, resizes and copies, each after a try_reserve in the same function for as many or more.
+# Reviewed 2026-12-29, realvideo: two pushes in Run::push, after a try_reserve(1) of both lists at its beginning, and an extend_from_slice in run::shown, after a
+#   try_reserve_exact for all rows in the same function: as in mpeg4, whose code they are.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1321,6 +1323,8 @@ paranoid-realaudio: <alloc::raw_vec::RawVec<paranoid_realaudio::cook::Part>>::gr
 paranoid-realaudio: <paranoid_realaudio::Decoder>::frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-realaudio: paranoid_realaudio::grow::<f32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-realaudio: paranoid_realaudio::grow::<u8> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-realvideo: <paranoid_realvideo::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-realvideo: paranoid_realvideo::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-reel: <paranoid_reel::places::Places>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-speex: <paranoid_speex::Voice>::hand -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-speex: <paranoid_speex::Voice>::hand -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

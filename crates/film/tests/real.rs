@@ -104,9 +104,11 @@ fn noise(seed: usize, count: usize) -> Vec<u8> {
     (0..count).map(|_| next()).collect()
 }
 
-/// A picture of RV40 of this kind (0, 2 or 3), that says when it is shown.
-fn drawn(turn: usize, kind: u32, time: u32, count: usize) -> Vec<u8> {
-    let head = (kind << 29 | (time & 0x1FFF) << 6).to_be_bytes();
+/// A picture of RV40 or RV20 of this kind (0, 2 or 3), that says when it is shown.
+fn drawn(codec: [u8; 4], turn: usize, kind: u32, time: u32, count: usize) -> Vec<u8> {
+    let (kind_at, time_at) = if codec == *b"RV20" { (30, 10) } else { (29, 6) };
+    let head = kind << kind_at | (time & 0x1FFF) << time_at;
+    let head = head.to_be_bytes();
     [&head[..], &noise(turn, count - 4)].concat()
 }
 
@@ -134,7 +136,7 @@ struct Made {
 type Packed = (u32, bool, Vec<u8>);
 
 /// A second of pictures.
-fn filmed(second: usize, told: &mut Vec<(i64, bool, Vec<u8>)>) -> Vec<Packed> {
+fn filmed(codec: [u8; 4], second: usize, told: &mut Vec<(i64, bool, Vec<u8>)>) -> Vec<Packed> {
     let mut packets: Vec<Packed> = Vec::new();
     for turn in (0..10).map(|own| second * 10 + own) {
         // (Every third is shown before the one that is stored before it.)
@@ -146,7 +148,7 @@ fn filmed(second: usize, told: &mut Vec<(i64, bool, Vec<u8>)>) -> Vec<Packed> {
         };
         let time = turn as u32 * 100;
         let shown = if kind == 3 { time - 150 } else { time };
-        let own = drawn(turn, kind, shown, 60 + noise(turn, 1)[0] as usize * 11);
+        let own = drawn(codec, turn, kind, shown, 60 + noise(turn, 1)[0] as usize * 11);
         let mut table = vec![0u8];
         if turn % 7 == 3 {
             // (A whole one that says how long it is, and when.)
@@ -187,12 +189,16 @@ fn woven(second: usize) -> (Vec<u8>, Vec<Vec<u8>>) {
 
 /// Seconds of film, 10 pictures each of which every 20th is whole, with a list of these at the end, or none.
 fn made(seconds: usize, has_list: bool) -> Made {
+    made_of(*b"RV40", seconds, has_list)
+}
+
+fn made_of(codec: [u8; 4], seconds: usize, has_list: bool) -> Made {
     let mut data = [&b".RMF\0\0\0\x12\0\0\0\0\0\0\0\0\0\x05"[..]].concat();
     let place = data.len();
     data.extend(chunk(*b"PROP", &[0; 40]));
     let said = [&[0u8, 7][..], b"A title", &[0, 4], b"Name", &[0, 0], &[0, 2], b"\xE9!"].concat();
     data.extend(chunk(*b"CONT", &said));
-    data.extend(stream(0, 5000, "video/x-pn-realvideo", &pictures(*b"RV40")));
+    data.extend(stream(0, 5000, "video/x-pn-realvideo", &pictures(codec)));
     let sizes = (ROWS as u16, ROW as u16, PIECE as u16, 0);
     let voice = voice(*b"genr", *b"cook", sizes, &[1, 0, 0, 3, 8, 0, 0, 37]);
     data.extend(stream(1, 1000, "audio/x-pn-realaudio", &voice));
@@ -206,7 +212,7 @@ fn made(seconds: usize, has_list: bool) -> Made {
     data.extend(chunk(*b"DATA", &[0; 8]));
     let (mut told, mut sound, mut list) = (Vec::new(), Vec::new(), Vec::new());
     for second in 0..seconds {
-        let packets = filmed(second, &mut told);
+        let packets = filmed(codec, second, &mut told);
         let (all, woven) = woven(second);
         let mut row = 0;
         for (index, own) in (0..).zip(packets) {
@@ -271,6 +277,20 @@ fn sum(own: &[u8]) -> String {
         }
     }
     format!("{:08x}", !all)
+}
+
+/// Those that `RealVideo` 2 has between others are stored after the later of both, and say when they are shown, in bits that begin again every
+/// eight seconds.
+#[test]
+fn pictures_of_real_video_2_say_when_they_are_shown() {
+    let Made { data, pictures, .. } = made_of(*b"RV20", 40, true);
+    let (reader, result) = read(&data, 5000);
+    assert_eq!(result, Ok(()));
+    for (number, own) in (0..).zip(&pictures) {
+        let told = reader.film().sample(0, number).unwrap();
+        assert_eq!((told.shown, told.begins), (own.0, Some(own.1)), "{number}");
+    }
+    assert_eq!(reader.film().count(0), 400);
 }
 
 #[test]

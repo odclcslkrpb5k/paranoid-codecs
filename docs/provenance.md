@@ -35,6 +35,8 @@ tools/check-structure rule 9 checks that each file with a "Copied from" header i
 | crates/mpeg4/src/tables.rs (`BESIDE`) | ITU-T H.263 (01/2005), table I.2 | The format's own numbers | Taken from its text by a program |
 | crates/mpeg4/src (the rest) | Written after the same, and ITU-T H.263 (01/2005) for films of phones; what later editions added (quarters of samples, turned pictures) as `FFmpeg` 8.0.1 reads them | Our own code | No text is copied |
 | crates/mpeg4/src/{real,real_blocks,edges}.rs | ITU-T H.263 (01/2005), annexes I, J, O and T; the heads of `RealVideo`'s pictures as `FFmpeg` 8.0.1 reads them; the codes of first numbers measured from what it makes of all codes | Our own code | No text is copied, nor any table of `FFmpeg` |
+| crates/realvideo/src/{codes,tables}.rs | Measured: what `FFmpeg` 8.0.1 makes of pictures that were made to ask it | The format's own numbers | Made, not copied; how is in crates/realvideo/README.md |
+| crates/realvideo/src (the rest) | Nothing is published; how the format goes is as `FFmpeg` 8.0.1 reads it | Our own code | No text is copied, nor any table |
 | crates/vc1/src/tables.rs, lines.rs | SMPTE ST 421:2013, clauses 7 to 11 | The format's own numbers | Taken from its text by a program |
 | crates/vc1/src (the rest) | Written after SMPTE ST 421:2013; what it leaves open as `FFmpeg` 8.0.1 decodes it, and what older films do otherwise found by trying | Our own code | No text is copied |
 | crates/dct/src/lib.rs | The factors are those of `FFmpeg`'s plain transform, as that of crates/mpeg2 was, whose code this is | Our own code | Moved here, 2026-12-27 |

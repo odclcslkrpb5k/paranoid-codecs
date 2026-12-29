@@ -44,7 +44,7 @@ pub(crate) struct Setup {
     sizes: [Option<(u32, u32)>; SIZES],
 }
 
-/// The time of the pictures of `RealVideo` 2, in thousandths of a second.
+/// The time of the pictures of `RealVideo` 2, in quarters of a thousandth of a second.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Clock {
     now: i32,

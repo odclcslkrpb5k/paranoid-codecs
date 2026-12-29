@@ -361,7 +361,12 @@ format's own program and with `FFmpeg`. A frame is as long as 27 seconds, and is
 `paranoid-film` reads `.rm`, `.rmvb` and `.ra`: pictures that lie in pieces, sound that is woven over many packets, several forms of a track, and the list of where
 decoding can begin. `paranoid-realaudio` decodes Cook, the sound of most of them: its numbers are those of ITU-T G.722.1, from which it came, and how it tells two channels
 together was measured. It has 28.8 (`RealAudio` 2) too, which is ITU-T G.728 in other frames. `paranoid-mpeg4` decodes the pictures of `RealVideo` 1 and 2 (`Run::real`). Not there yet:
-14.4, Sipro, and the pictures of RV30 and RV40. Decisions: the READMEs of both.
+14.4 and Sipro. Decisions: the READMEs of both.
+
+### 4.1y paranoid-realvideo (C16, 2026-12-29)
+
+`RealVideo` 3 and 4, for a player: the films of `.rmvb`. Nothing is published of them, and all their numbers were measured. The same as `FFmpeg` to the last bit on films drawn by
+lot and on some 40,600 pictures of real ones, but for 100 that it refuses or that are damaged. Decisions: crates/realvideo/README.md.
 
 ### 4.1aa Subtitles that are pictures (2026-12-29)
 

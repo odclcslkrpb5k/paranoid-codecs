@@ -119,12 +119,14 @@ impl Pictures {
     }
 
     /// What a picture says of its kind, by its first bytes: up to 1 it is made of itself alone, and 3 is one that later ones are stored before. (What
-    /// packets say of that is not true of all.) And when it is shown, of the codecs that say so, in a few bits that begin again every eight seconds.
+    /// packets say of that is not true of all.) And when it is shown, of the codecs that say so, in a few bits that begin again every eight seconds. (`FFmpeg`
+    /// takes those of `RealVideo` 2 for fours of a thousandth of a second, but then pictures are shown before others that were shown before them. Its first version tells it
+    /// otherwise, but has no pictures that are shown before others.)
     pub(crate) fn turn(codec: [u8; 4], own: &[u8]) -> Option<(u32, Option<u32>)> {
         let bits = four(own, 0)?;
         let (kind, time) = match &codec {
             b"RV10" => (bits.wrapping_shr(29) & 2, None),
-            b"RV20" => (bits.wrapping_shr(30), None),
+            b"RV20" => (bits.wrapping_shr(30), Some(bits.wrapping_shr(10) & TURN)),
             b"RV30" => (bits.wrapping_shr(27), Some(bits.wrapping_shr(7) & TURN)),
             b"RV40" => (bits.wrapping_shr(29), Some(bits.wrapping_shr(6) & TURN)),
             _ => return None,

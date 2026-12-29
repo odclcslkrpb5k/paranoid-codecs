@@ -661,3 +661,10 @@ pack_one_more|tests|FAIL .* frames_that_begin_in_the_middle_of_a_byte
 pack_across_groups|tests|FAIL .* frames_that_begin_in_the_middle_of_a_byte
 nellymoser_mean|tests|FAIL .* bits_are_given_out_as_there
 nellymoser_noise_goes_on|tests|FAIL .* packets_can_be_cut_and_joined
+realvideo_long_run|tests|FAIL .* a_picture_in_which_nothing_changed
+realvideo_second_colour|tests|FAIL .* of_real_video_3
+realvideo_times_go_on|tests|FAIL .* of_real_video_(3|4)
+realvideo_width|tests|FAIL .* sizes
+realvideo_joined_once|tests|FAIL .* pieces_that_go_on
+realvideo_read_twice|tests|FAIL .* pieces_that_tell_the_same
+film_real_second_times|tests|FAIL .* pictures_of_real_video_2_say_when_they_are_shown

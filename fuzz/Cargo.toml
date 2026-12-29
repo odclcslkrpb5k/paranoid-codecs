@@ -43,6 +43,7 @@ paranoid-nellymoser = { path = "../crates/nellymoser" }
 paranoid-realaudio = { path = "../crates/realaudio" }
 paranoid-amr = { path = "../crates/amr" }
 paranoid-mpeg4 = { path = "../crates/mpeg4" }
+paranoid-realvideo = { path = "../crates/realvideo" }
 paranoid-vc1 = { path = "../crates/vc1" }
 paranoid-dv = { path = "../crates/dv" }
 paranoid-prores = { path = "../crates/prores", features = ["threads"] }
@@ -361,6 +362,13 @@ bench = false
 [[bin]]
 name = "mpeg4"
 path = "fuzz_targets/mpeg4.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "realvideo"
+path = "fuzz_targets/realvideo.rs"
 test = false
 doc = false
 bench = false

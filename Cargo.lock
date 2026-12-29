@@ -515,6 +515,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-realvideo"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+]
+
+[[package]]
 name = "paranoid-reel"
 version = "0.1.0"
 

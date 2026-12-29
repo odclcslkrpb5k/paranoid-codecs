@@ -60,6 +60,7 @@ owner() { # path
     fuzz/seeds/gsm/*) echo paranoid-gsm ;;
     fuzz/seeds/amr/*) echo paranoid-amr ;;
     fuzz/seeds/mpeg4/*) echo paranoid-mpeg4 ;;
+    fuzz/seeds/realvideo/*) echo paranoid-realvideo ;;
     fuzz/seeds/vc1/*) echo paranoid-vc1 ;;
     fuzz/seeds/dv/*) echo paranoid-dv ;;
     fuzz/seeds/prores/*) echo paranoid-prores ;;

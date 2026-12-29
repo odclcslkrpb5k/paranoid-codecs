@@ -150,7 +150,7 @@ paranoid-film::packets 17
 paranoid-film::subs 4
 paranoid-film::ogg 5
 paranoid-film::disc 3
-paranoid-film::real 6
+paranoid-film::real 7
 paranoid-film::pack 3
 paranoid-film::plain 16
 paranoid-ac3::conformance 13
@@ -197,6 +197,10 @@ paranoid-gsm 0
 paranoid-gsm::sound 3
 paranoid-amr 0
 paranoid-amr::sound 5
+paranoid-realvideo 0
+paranoid-realvideo::conformance 5
+paranoid-realvideo::meter 1
+paranoid-realvideo::run 16
 paranoid-mpeg4 0
 paranoid-mpeg4::conformance 20
 paranoid-mpeg4::meter 1
