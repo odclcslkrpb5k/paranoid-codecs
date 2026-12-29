@@ -11,6 +11,7 @@
 )]
 #![allow(dead_code, reason = "each test takes some of it")]
 
+pub(crate) mod real;
 #[path = "../../src/tables.rs"]
 mod tables;
 

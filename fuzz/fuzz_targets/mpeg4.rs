@@ -1,5 +1,6 @@
 //! MPEG-4 part 2 on arbitrary bytes, under small limits, cut into samples where headers come after pictures: forwards, and in
-//! another order, which changes none. Also as Flash has it, if the first byte is an F. Never a panic; the planes are as large as the film says.
+//! another order, which changes none. Also as Flash has it, if the first byte is an F; and as `RealVideo`, if it is an R: then come the length of what is
+//! said of the film, that, and samples, each after its length in two bytes. Never a panic; the planes are as large as the film says.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -39,13 +40,37 @@ fn cut(data: &[u8], is_flash: bool) -> Vec<&[u8]> {
     all
 }
 
+/// What is said of a film of `RealVideo`, and its samples: at most 10.
+fn real(data: &[u8]) -> Option<(&[u8], Vec<&[u8]>)> {
+    let (long, rest) = data.split_first()?;
+    let (setup, mut rest) = rest.split_at_checked((*long).into())?;
+    let mut all = Vec::new();
+    while let Some((long, own)) = rest.split_first_chunk::<2>().filter(|_| all.len() < 10) {
+        let (own, after) = own.split_at(own.len().min(u16::from_be_bytes(*long).into()));
+        all.push(own);
+        rest = after;
+    }
+    Some((setup, all))
+}
+
 fuzz_target!(|data: &[u8]| {
     let limits = Limits { max_side: 2048, max_pixels: 1 << 15, max_work: 1 << 20 };
+    if let Some(data) = data.strip_prefix(b"R") {
+        let Some((setup, samples)) = real(data) else { return };
+        let new = || Run::real(limits, setup);
+        if let (Ok(run), Ok(other)) = (new(), new()) {
+            read(limits, (run, other), &samples);
+        }
+        return;
+    }
     let flash = data.strip_prefix(b"F");
     let samples = cut(flash.unwrap_or(data), flash.is_some());
     let new = if flash.is_some() { Run::flash } else { Run::new };
-    let (mut run, mut other) = (new(limits), new(limits));
-    for sample in &samples {
+    read(limits, (new(limits), new(limits)), &samples);
+});
+
+fn read(limits: Limits, (mut run, mut other): (Run, Run), samples: &[&[u8]]) {
+    for sample in samples {
         let said = run.push(sample);
         assert!(run.spent() <= limits.max_work);
         assert!(said == other.push(sample));
@@ -74,4 +99,4 @@ fuzz_target!(|data: &[u8]| {
             assert!(own == first, "another picture in another order");
         }
     }
-});
+}

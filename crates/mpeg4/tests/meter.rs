@@ -12,6 +12,7 @@
 
 mod made;
 
+use made::real::{self, Real};
 use made::{Asked, film};
 use paranoid_mpeg4::{Limits, Run};
 use std::sync::atomic::AtomicBool;
@@ -37,9 +38,12 @@ fn repeated(asked: Asked, bytes: &[u8], times: usize) -> Vec<Vec<u8>> {
     samples
 }
 
-fn cases() -> Vec<(&'static str, Vec<Vec<u8>>)> {
+/// A name, what is said of the film before if it is of `RealVideo`, and its samples.
+type Case = (&'static str, Option<Vec<u8>>, Vec<Vec<u8>>);
+
+fn cases() -> Vec<Case> {
     let plain = Asked { size: (320, 256), kinds: "IPBBPB", ..Asked::default() };
-    vec![
+    let all = vec![
         ("frames", film(plain)),
         ("fields", film(Asked { has_fields: true, ..plain })),
         ("quarters", film(Asked { is_quarter: true, ..plain })),
@@ -62,12 +66,60 @@ fn cases() -> Vec<(&'static str, Vec<Vec<u8>>)> {
         ),
         ("headers only", vec![[0, 0, 1, 0xB3].repeat(50_000); 4]),
         ("colours only", vec![[0, 0, 1, 0xB5, 0x8D, 0xFF, 0xFF, 0xFF].repeat(30_000); 4]),
+    ];
+    all.into_iter().map(|(name, samples)| (name, None, samples)).collect()
+}
+
+/// Films of `RealVideo`, with what is said of them before.
+fn cases_of_real() -> Vec<Case> {
+    let second = Real {
+        seed: 5,
+        size: (320, 256),
+        kinds: "IPBBPB",
+        version: 0x2020_1002,
+        has_long: true,
+        other: None,
+    };
+    let first = Real { kinds: "IPPPP", version: 0x1000_3001, ..second };
+    let film = |name, asked| {
+        let (setup, samples) = real::film(asked);
+        (name, Some(setup), samples)
+    };
+    // Each picture as so many pieces of the same: its first head and then these bytes.
+    let again = |name, asked, bytes: &[u8], count: u8| {
+        let (setup, mut samples) = real::film(asked);
+        for sample in &mut samples {
+            let start = usize::from(sample[0]) * 8 + 9;
+            let mut own = sample[start..start + 5].to_vec();
+            own.extend(bytes.repeat(40_000 / usize::from(count)));
+            *sample = vec![count - 1];
+            for at in 0..usize::from(count) {
+                sample.extend([1, 0, 0, 0]);
+                sample.extend(u32::try_from(at * own.len()).unwrap().to_le_bytes());
+            }
+            sample.extend(own.repeat(count.into()));
+        }
+        (name, Some(setup), samples)
+    };
+    vec![
+        film("RealVideo 1", first),
+        film("RealVideo 2", second),
+        film("RealVideo 2, small", Real { size: (16, 32), kinds: "IPBBPBBPBBPBBP", ..second }),
+        again("RealVideo 1, noughts", first, &[0], 200),
+        again("RealVideo 1, ones", first, &[0xFF], 200),
+        again("RealVideo 2, noughts", second, &[0], 200),
+        again("RealVideo 2, ones", second, &[0xFF], 200),
+        again("RealVideo 2, one piece", second, &[0xFF], 1),
+        again("RealVideo 2, anything", second, &[0x5A, 0x93, 0xC6, 0x2D, 0x71], 100),
     ]
 }
 
 /// All of a film: its units.
-fn read(samples: &[Vec<u8>]) -> u64 {
-    let mut run = Run::new(Limits::default());
+fn read((_, setup, samples): &Case) -> u64 {
+    let mut run = match setup {
+        Some(own) => Run::real(Limits::default(), own).unwrap(),
+        None => Run::new(Limits::default()),
+    };
     let go = AtomicBool::new(false);
     let mut units = 0;
     for sample in samples {
@@ -87,7 +139,8 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
         // Timing means nothing unoptimised: the gate's "work meters" step runs this in release.
         return;
     }
-    for (name, samples) in cases() {
+    for case in cases().into_iter().chain(cases_of_real()) {
+        let name = case.0;
         let (mut best, mut units) = (f64::MAX, 0);
         // What is too dear is timed again after a while: the machine may have been busy with something else.
         for round in 0..6 {
@@ -99,11 +152,11 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
             }
             for _ in 0..3 {
                 // (So often that it takes some 10 ms: the time a thread has had is not told more finely.)
-                units = read(&samples);
+                units = read(&case);
                 let times = (ENOUGH / units).max(1);
                 let start = on_processor();
                 for _ in 0..times {
-                    units = read(&samples);
+                    units = read(&case);
                 }
                 best = best.min((on_processor() - start) / times as f64);
             }

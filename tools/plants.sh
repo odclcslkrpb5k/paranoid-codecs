@@ -2203,6 +2203,34 @@ plant_mpeg4_flash_long() {
   # Flash's long numbers are the short ones.
   sed -i 's/if long { 11 } else { 7 }/if long { 7 } else { 11 }/' crates/mpeg4/src/blocks.rs
 }
+plant_mpeg4_real_pieces_without_end() {
+  # The same is read for as many pieces as say it.
+  sed -i 's/^pub(crate) const TIMES: usize = 2;/pub(crate) const TIMES: usize = 200;/' crates/mpeg4/src/real_blocks.rs
+}
+plant_mpeg4_real_edges_by_the_first() {
+  # An edge is smoothed as the block before it has it.
+  sed -i 's/if after > 0 { after } else { before }/if before > 0 { before } else { after }/' crates/mpeg4/src/edges.rs
+}
+plant_mpeg4_real_long_goes_round() {
+  # Long motions go round a step too early.
+  sed -i 's/own < -63 {/own < -62 {/' crates/mpeg4/src/real_blocks.rs
+}
+plant_mpeg4_real_colour_coarse() {
+  # One scale of colour is the coarsest.
+  sed -i 's/7\.\.=9 => scale/7..=8 => scale/' crates/mpeg4/src/real_blocks.rs
+}
+plant_mpeg4_real_time_without_turn() {
+  # The time is not known to begin anew.
+  sed -i 's/if far > HALF {/if far > HALF.wrapping_mul(4) {/; s/far < HALF\.wrapping_neg() {/far < HALF.wrapping_mul(-4) {/' crates/mpeg4/src/real.rs
+}
+plant_mpeg4_real_first_codes() {
+  # The longest codes of first numbers say the same as shorter ones.
+  sed -i 's/if size == 9 { 128 } else { 0 }/if size == 10 { 128 } else { 0 }/' crates/mpeg4/src/real_blocks.rs
+}
+plant_mpeg4_real_joined_twice() {
+  # A piece that was read as the end of the one before is read again.
+  sed -i 's/taken = is_joined\.into(),/taken = usize::from(is_joined \&\& number > 99),/' crates/mpeg4/src/real_blocks.rs
+}
 plant_adpcm_flash_turns() {
   # The steps of Flash's differences of 5 bits grow too slowly.
   sed -i 's/8, 10, 13, 16\]/8, 10, 12, 16]/' crates/adpcm/src/lib.rs

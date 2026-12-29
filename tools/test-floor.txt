@@ -198,9 +198,9 @@ paranoid-gsm::sound 3
 paranoid-amr 0
 paranoid-amr::sound 5
 paranoid-mpeg4 0
-paranoid-mpeg4::conformance 17
+paranoid-mpeg4::conformance 20
 paranoid-mpeg4::meter 1
-paranoid-mpeg4::run 12
+paranoid-mpeg4::run 17
 paranoid-vc1 14
 paranoid-vc1::meter 1
 paranoid-vc1::run 12

@@ -1,6 +1,7 @@
 //! What is said of a film and of each picture (§6.2.3 to §6.2.6).
 
 use crate::bits::Bits;
+use crate::real::Real;
 use crate::tables::{SCANS, WEIGHTS};
 use crate::{Colour, Error, Info, Limits};
 
@@ -48,6 +49,8 @@ pub(crate) struct Sequence {
     /// As Flash had it, after that, but without groups of rows; and with a second length for numbers that have no code.
     pub(crate) is_flash: bool,
     pub(crate) has_long: bool,
+    /// As `RealVideo` 1 and 2 have it, after that too.
+    pub(crate) real: Option<Real>,
     /// Bits that a moment within a second has.
     pub(crate) time_bits: u32,
 }
@@ -299,6 +302,7 @@ impl Sequence {
             is_short: false,
             is_flash: false,
             has_long: false,
+            real: None,
             time_bits,
         })
     }
@@ -537,7 +541,7 @@ impl Told {
 }
 
 /// What is not said of the films of telephones: numbers count moments of 30000 / 1001 a second (ITU-T H.263 §5.1.2).
-const SHORT: Sequence = Sequence {
+pub(crate) const SHORT: Sequence = Sequence {
     size: (0, 0),
     pixel: None,
     colour: None,
@@ -554,11 +558,12 @@ const SHORT: Sequence = Sequence {
     is_short: true,
     is_flash: false,
     has_long: false,
+    real: None,
     time_bits: 8,
 };
 
 /// A head that says nothing.
-const PLAIN: Head = Head {
+pub(crate) const PLAIN: Head = Head {
     kind: Kind::Intra,
     rounds_down: false,
     firsts_until: 32,

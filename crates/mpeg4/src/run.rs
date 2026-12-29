@@ -3,9 +3,10 @@
 use crate::bits::{Bits, Units};
 use crate::frame::{Frame, Made, Other, Others, Shape, make};
 use crate::header::{GROUP, Head, Kind, LAYERS, OBJECT, PICTURE, Sequence, Told, colour};
+use crate::real::{Clock as RealClock, Setup};
 use crate::{
-    BLOCK_WORK, BYTE_WORK, Colour, Error, Info, Layer, Limits, Motion, Picture, TURNED_WORK, many,
-    spend,
+    BLOCK_WORK, BYTE_WORK, Colour, Error, Info, Layer, Limits, Motion, Picture, REAL_WORK,
+    TURNED_WORK, many, spend,
 };
 use paranoid_reel::{Film, Plan, Reel, Worth};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -122,6 +123,8 @@ fn cost(data: &[u8]) -> u64 {
 pub struct Run {
     limits: Limits,
     is_flash: bool,
+    /// What a `RealMedia` file says of its pictures, and the time of the last.
+    real: Option<(Setup, RealClock)>,
     work: u64,
     sequence: Option<Sequence>,
     colour: Option<Colour>,
@@ -219,6 +222,7 @@ impl Run {
         Self {
             limits,
             is_flash: false,
+            real: None,
             work: 0,
             sequence: None,
             colour: None,
@@ -237,6 +241,17 @@ impl Run {
     #[must_use]
     pub fn flash(limits: Limits) -> Self {
         Self { is_flash: true, ..Self::new(limits) }
+    }
+
+    /// Of a `RealMedia` film whose codec is called `RV10` or `RV20`. `setup` is what the container has of its pictures, from its length and `VIDO` on:
+    /// the private part of a track in Matroska too. A sample is the pieces of a picture, with a byte and eight for each before them that say where
+    /// they begin, as Matroska has it and `paranoid-film` gives it.
+    ///
+    /// # Errors
+    /// [`Error::Corrupt`] or [`Error::Unsupported`] if it is not of such a film.
+    pub fn real(limits: Limits, setup: &[u8]) -> Result<Self, Error> {
+        let setup = Setup::read(setup)?;
+        Ok(Self { real: Some((setup, RealClock::default())), ..Self::new(limits) })
     }
 
     /// How much work the last sample or picture was.
@@ -343,6 +358,12 @@ impl Run {
 
     /// Reads the headers of a sample: whether all its pictures could be read, and there was one at least, or it said that there is none.
     fn scan(&mut self, data: &[u8]) -> Result<bool, Error> {
+        if let Some((setup, clock)) = &mut self.real {
+            let (told, film) = setup.told(data, clock)?;
+            self.sequence = Some(film);
+            self.add(told, 0)?;
+            return Ok(true);
+        }
         if self.is_flash {
             let (told, film) = Told::flash(data)?;
             self.sequence = Some(film);
@@ -652,6 +673,7 @@ impl Run {
         spend(&mut self.work, self.limits, cost(data))?;
         // (Turning a picture is a sum for each sample of its own.)
         let times = if entry.head.kind == Kind::Warped { TURNED_WORK } else { BLOCK_WORK };
+        let times = if self.real.is_some() { REAL_WORK } else { times };
         spend(&mut self.work, self.limits, blocks(Shape::of(sequence)).saturating_mul(times))?;
         let data = data.get(entry.at..).unwrap_or_default();
         let get = |own: Option<Anchor>| {

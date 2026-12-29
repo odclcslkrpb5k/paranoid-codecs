@@ -5,7 +5,9 @@ use crate::blocks::{Reader, Said, Side, Task};
 use crate::header::{Head, Kind, Sequence};
 use crate::motion::View;
 use crate::moves::{Shift, place_of};
-use crate::{Error, many};
+use crate::real::Real;
+use crate::real_blocks::More;
+use crate::{Error, edges, many};
 use paranoid_dct as dct;
 use std::sync::atomic::AtomicBool;
 
@@ -222,6 +224,10 @@ pub(crate) fn make(
     let mut done = many(all, false)?;
     let mut sides = [many(shape.across, Side::default())?, many(shape.across, Side::default())?];
     let mut said = many(if film.is_apart { all } else { 0 }, Said::default())?;
+    let is_second = film.real.is_some_and(Real::is_second);
+    let mut scales = many(if is_second { all } else { 0 }, 0)?;
+    let is_between = film.real.is_some() && head.kind == Kind::Both;
+    let mut both = many(if is_between { all } else { 0 }, [[0; 2]; 2])?;
     let mut bits = Bits::new(data);
     bits.skip(head.data_at);
     let mut reader = Reader {
@@ -235,13 +241,17 @@ pub(crate) fn make(
         scale: head.scale,
         last: Default::default(),
         lacks: false,
+        real: More { scales: &mut scales, both: &mut both, ..More::default() },
     };
-    let is_whole = reader.read();
+    let is_whole = if film.real.is_some() { reader.real(data) } else { reader.read() };
     let lacks = reader.lacks;
     let whole = is_whole && done.iter().all(|own| *own);
     if !whole {
         let past = others.past.filter(|_| head.kind != Kind::Intra);
         frame.mend(&done, past.map(|own| own.frame));
+    }
+    if is_second {
+        edges::smooth(&mut frame, &scales);
     }
     Ok((frame, Made { whole, lacks }))
 }

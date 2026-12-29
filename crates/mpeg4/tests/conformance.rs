@@ -9,6 +9,7 @@
 
 mod made;
 
+use made::real::Real;
 use made::{Asked, film as drawn};
 use paranoid_mpeg4::{Limits, Picture, Run};
 use std::process::Command;
@@ -391,4 +392,72 @@ fn drawn_and_turned() {
         }
     }
     lots(Asked { warp: (2, 1), kinds: "ISSBS", is_quarter: true, ..PLAIN });
+}
+
+/// Films of `RealVideo` drawn by lot, each picture compared to the last bit.
+fn real(asked: Real) {
+    let (setup, samples) = made::real::film(asked);
+    let name = if asked.version >> 28 == 1 { "rv10" } else { "rv20" };
+    let film = made::real::avi(asked, &setup, &samples);
+    let before = format!("-cpuflags 0 -flags +bitexact -idct simple -f avi -c:v {name} -i INPUT");
+    let (theirs, words) = with_words(
+        &before,
+        &film,
+        "-noautoscale -fps_mode passthrough -pix_fmt yuv420p -f rawvideo",
+    );
+    assert_eq!(words, "", "{asked:?}");
+    let mut run = Run::real(Limits::default(), &setup).unwrap();
+    for own in &samples {
+        assert!(run.push(own).unwrap().sound, "{asked:?}");
+    }
+    let mut all = vec![None; samples.len()];
+    for number in 0..samples.len() {
+        let own = run.picture(number, |own| &samples[own], &AtomicBool::new(false)).unwrap();
+        all[run.place(number).unwrap_or(samples.len() - 1)] = own;
+    }
+    let all: Vec<_> = all.into_iter().flatten().collect();
+    let is_later = asked.version >> 20 & 255 >= 2;
+    let mut rest = &theirs[..];
+    for (number, own) in all.iter().enumerate() {
+        // (`FFmpeg` 8.0.1 does not give the last picture of each size, where there can be some between others.)
+        if is_later && all.get(number + 1).is_none_or(|next| next.info.width != own.info.width) {
+            continue;
+        }
+        assert!(own.complete, "{asked:?}: {number}");
+        let own: Vec<u8> = own.planes.iter().flat_map(|own| own.samples.clone()).collect();
+        let theirs = rest.split_off(..own.len()).unwrap();
+        let off = own.iter().zip(theirs).position(|(one, two)| one != two);
+        assert_eq!(off, None, "{asked:?}: picture {number}");
+    }
+    assert!(rest.is_empty(), "{asked:?}");
+}
+
+#[test]
+fn of_real_video_1() {
+    for seed in 1..=12 {
+        let version = if seed % 3 == 0 { 0x1000_1000 } else { 0x1000_3001 };
+        let version = if seed % 3 == 1 { 0x1000_0000 } else { version };
+        let size = if seed % 2 == 0 { (96, 80) } else { (176, 144) };
+        real(Real { seed, size, kinds: "IPPPPIPP", version, has_long: seed % 4 < 2, other: None });
+    }
+}
+
+#[test]
+fn of_real_video_2() {
+    for seed in 1..=12 {
+        let version = if seed % 3 == 0 { 0x2010_0001 } else { 0x2020_1002 };
+        let kinds = if seed % 3 == 0 { "IPPPIPP" } else { "IPBBPBIBBPP" };
+        let size = if seed % 2 == 0 { (96, 80) } else { (176, 144) };
+        real(Real { seed, size, kinds, version, has_long: seed % 4 < 2, other: None });
+    }
+}
+
+/// Pictures of two sizes in one film.
+#[test]
+fn of_real_video_that_changes_its_size() {
+    for (seed, version) in [(1, 0x2010_0001), (2, 0x2020_1002)] {
+        let other = Some((64, 48));
+        let kinds = "IPPIPIPPIPP";
+        real(Real { seed, size: (176, 144), kinds, version, has_long: true, other });
+    }
 }

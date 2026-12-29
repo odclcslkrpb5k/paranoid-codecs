@@ -32,7 +32,9 @@ tools/check-structure rule 9 checks that each file with a "Copied from" header i
 | crates/dts/src/vectors.rs; `HALVES` in crates/dts/src/factors.rs | Measured: read out of the sound that `FFmpeg` 8.0.1 makes of streams that our tests make. No edition of the specification has them | The format's own numbers | Made, not copied; how is in crates/dts/README.md |
 | crates/dts/src (the rest) | Written after ETSI TS 102 114 V1.6.1; where it leaves something open, as `FFmpeg` does it | Our own code | No text is copied |
 | crates/mpeg4/src/tables.rs | MPEG's working paper WG11 N2202 (ISO/IEC 14496-2, committee draft, 1998-05-15), annex B; the scans, weights and steps in clauses 6 and 7 | The format's own numbers | Taken from its text by a program |
+| crates/mpeg4/src/tables.rs (`BESIDE`) | ITU-T H.263 (01/2005), table I.2 | The format's own numbers | Taken from its text by a program |
 | crates/mpeg4/src (the rest) | Written after the same, and ITU-T H.263 (01/2005) for films of phones; what later editions added (quarters of samples, turned pictures) as `FFmpeg` 8.0.1 reads them | Our own code | No text is copied |
+| crates/mpeg4/src/{real,real_blocks,edges}.rs | ITU-T H.263 (01/2005), annexes I, J, O and T; the heads of `RealVideo`'s pictures as `FFmpeg` 8.0.1 reads them; the codes of first numbers measured from what it makes of all codes | Our own code | No text is copied, nor any table of `FFmpeg` |
 | crates/vc1/src/tables.rs, lines.rs | SMPTE ST 421:2013, clauses 7 to 11 | The format's own numbers | Taken from its text by a program |
 | crates/vc1/src (the rest) | Written after SMPTE ST 421:2013; what it leaves open as `FFmpeg` 8.0.1 decodes it, and what older films do otherwise found by trying | Our own code | No text is copied |
 | crates/dct/src/lib.rs | The factors are those of `FFmpeg`'s plain transform, as that of crates/mpeg2 was, whose code this is | Our own code | Moved here, 2026-12-27 |

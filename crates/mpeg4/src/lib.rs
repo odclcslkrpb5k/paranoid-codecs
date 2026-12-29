@@ -15,10 +15,13 @@
 
 mod bits;
 mod blocks;
+mod edges;
 mod frame;
 mod header;
 mod motion;
 mod moves;
+mod real;
+mod real_blocks;
 mod run;
 mod tables;
 
@@ -29,6 +32,8 @@ use std::fmt;
 const BLOCK_WORK: u64 = 600;
 /// The same, in a picture whose macroblocks can be turned: measured by the meter's test, as it costs so much more.
 const TURNED_WORK: u64 = BLOCK_WORK * 3;
+/// The same in films of `RealVideo`, of which damaged ones may have macroblocks told twice.
+const REAL_WORK: u64 = BLOCK_WORK * 2;
 /// And a byte of what is stored.
 const BYTE_WORK: u64 = 12;
 

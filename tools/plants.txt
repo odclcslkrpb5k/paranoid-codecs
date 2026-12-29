@@ -9,6 +9,7 @@ uncounted: Cargo.lock
 # Those that need more than one edit: the same line for each way through the code, or a check and its second.
 places: crate_without_workspace_lints > 2
 places: mpeg2_stop_not_heard > 2
+places: mpeg4_real_time_without_turn > 2
 places: reel_stop_not_heard > 3
 places: h264_start_code_between_pieces > 2
 places: h264_worth_not_heard > 2
@@ -621,6 +622,13 @@ flv_past_its_tag|tests|FAIL .* tracks_of_one_kind_have_numbers
 flv_seconds|tests|FAIL .* (what_is_said_of_a_film_is_read|films_are_as_ffmpeg_reads_them)
 mpeg4_flash_spare|tests|FAIL .* of_the_first_flash
 mpeg4_flash_long|tests|FAIL .* of_flash
+mpeg4_real_pieces_without_end|tests|FAIL .* real_pieces_that_tell_the_same
+mpeg4_real_edges_by_the_first|tests|FAIL .* of_real_video_2
+mpeg4_real_long_goes_round|tests|FAIL .* of_real_video_(1|2)
+mpeg4_real_colour_coarse|tests|FAIL .* of_real_video_2
+mpeg4_real_time_without_turn|tests|FAIL .* of_real_video_2
+mpeg4_real_first_codes|tests|FAIL .* of_real_video_1
+mpeg4_real_joined_twice|tests|FAIL .* (of_real_video|real_films_in_any_order)
 adpcm_flash_turns|tests|FAIL .* flashs_sounds_as_it_did
 dsd_first_alone|tests|FAIL .* what_is_packed_comes_out_as_it_went_in
 dsd_one_told|tests|FAIL .* what_is_packed_comes_out_as_it_went_in

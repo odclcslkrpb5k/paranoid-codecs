@@ -7,7 +7,8 @@
 
 mod made;
 
-use made::{Asked, Lot, film};
+use made::real::Real;
+use made::{Asked, Lot, film, real};
 use paranoid_mpeg4::{Error, Limits, Needs, Picture, Run, Said};
 use std::sync::atomic::AtomicBool;
 
@@ -315,4 +316,171 @@ fn times_longer_than_the_header_says() {
     assert!(
         found.iter().zip(&whole).all(|(own, whole)| own.complete && own.planes == whole.planes)
     );
+}
+
+/// `RealVideo` 2 with pictures between others.
+const REAL: Real = Real {
+    seed: 3,
+    size: (96, 64),
+    kinds: "IPBBPBBIBBPBBP",
+    version: 0x2020_1002,
+    has_long: true,
+    other: None,
+};
+
+/// All pictures of a film of `RealVideo`, as far as there are any.
+fn all_real(setup: &[u8], samples: &[Vec<u8>]) -> Vec<Option<Picture>> {
+    let mut run = Run::real(Limits::default(), setup).unwrap();
+    for sample in samples {
+        let _said = run.push(sample);
+        assert!(run.spent() <= Limits::default().max_work);
+    }
+    let of = |run: &mut Run, at| get(run, samples, at).unwrap_or_default();
+    (0..samples.len()).map(|at| of(&mut run, at)).collect()
+}
+
+#[test]
+fn real_films_in_any_order() {
+    let first = Real { kinds: "IPPPIPPPPPPIPP", version: 0x1000_3001, ..REAL };
+    for asked in [REAL, first, Real { version: 0x2010_0001, ..first }] {
+        let (setup, samples) = real::film(asked);
+        let whole = all_real(&setup, &samples);
+        assert!(whole.iter().flatten().all(|own| own.complete));
+        let mut run = Run::real(Limits::default(), &setup).unwrap();
+        for (sample, kind) in samples.iter().zip(asked.kinds.chars()) {
+            let said = run.push(sample).unwrap();
+            assert_eq!((said.shows, said.sound), (true, true));
+            assert_eq!(said.begins, kind == 'I', "{asked:?}: {}", run.len());
+        }
+        for at in (0..samples.len()).rev() {
+            assert!(get(&mut run, &samples, at).unwrap() == whole[at], "{asked:?}: {at}");
+        }
+        // Entered at the second key.
+        let key = asked.kinds.rfind('I').unwrap();
+        let mut run = Run::real(Limits::default(), &setup).unwrap();
+        for (at, kind) in (0..).zip(asked.kinds.chars()).skip(key) {
+            let said = run.push(&samples[at]).unwrap();
+            // (Those right after it are made of one before it, too.)
+            let is_early = kind == 'B' && at < key + 3;
+            assert_eq!(said.sound, !is_early, "{asked:?}: {at}");
+            let own = get(&mut run, &samples[key..], at - key).unwrap();
+            assert!(is_early || own == whole[at], "{asked:?}: {at}");
+        }
+    }
+}
+
+/// The pieces of a sample: where they begin, after what is said of them.
+fn pieces(sample: &[u8]) -> (usize, Vec<usize>) {
+    let count = usize::from(sample[0]) + 1;
+    let of = |at: usize| u32::from_le_bytes(sample[at * 8 + 5..][..4].try_into().unwrap());
+    (1 + count * 8, (0..count).map(|at| usize::try_from(of(at)).unwrap()).collect())
+}
+
+/// One that is lost leaves the others of its picture as they are; and what is made of it is not whole either.
+#[test]
+fn real_pieces_that_are_lost() {
+    for version in [0x1000_3001, 0x2010_0001] {
+        let asked = Real { kinds: "IPPPPPIPP", size: (176, 144), version, ..REAL };
+        let mut lost = 0;
+        for seed in 1..8 {
+            let (setup, samples) = real::film(Real { seed, ..asked });
+            let whole = all_real(&setup, &samples);
+            let mut other = samples.clone();
+            let (start, all) = pieces(&other[2]);
+            if all.len() < 2 {
+                continue;
+            }
+            lost += 1;
+            // The last piece, up to the end: its head says of no macroblock that is there.
+            let from = start + all[all.len() - 1];
+            other[2].truncate(from + 1);
+            let own = all_real(&setup, &other);
+            let of = |at: usize| own[at].as_ref().unwrap();
+            assert!(of(1).complete && own[..2] == whole[..2]);
+            assert!((2..6).all(|at| !of(at).complete), "{version:x} {seed}");
+            assert!(own[6..] == whole[6..], "{version:x} {seed}");
+            let line = |own: &Picture| own.planes[0].samples[..8].to_vec();
+            assert_eq!(line(of(2)), line(whole[2].as_ref().unwrap()), "{version:x} {seed}");
+        }
+        assert!(lost > 2);
+    }
+}
+
+#[test]
+fn real_films_that_are_damaged() {
+    let mut lot = Lot::new(9);
+    let mut below = |own: usize| usize::try_from(lot.below(u32::try_from(own).unwrap())).unwrap();
+    let old = Real { kinds: "IPPPIPPP", version: 0x1000_3001, ..REAL };
+    for asked in [REAL, old, Real { other: Some((64, 48)), ..REAL }] {
+        let (setup, samples) = real::film(asked);
+        for _ in 0..60 {
+            let mut other = samples.clone();
+            let sample = below(other.len());
+            let own = &mut other[sample];
+            for _ in 0..=below(3) {
+                let at = below(own.len());
+                own[at] ^= 1 << below(8);
+            }
+            if below(4) == 0 {
+                own.truncate(below(own.len()));
+            }
+            let all = all_real(&setup, &other);
+            assert_eq!(all.len(), samples.len());
+        }
+    }
+}
+
+/// The same macroblocks told by each of 256 pieces: read twice at most, and so the work that is said before is all there is.
+#[test]
+fn real_pieces_that_tell_the_same() {
+    let (setup, samples) = real::film(Real { size: (16, 16), kinds: "I", ..REAL });
+    let (start, _) = pieces(&samples[0]);
+    let own = &samples[0][start..];
+    let made = |count: u8| {
+        let mut sample = vec![count - 1];
+        for at in 0..usize::from(count) {
+            sample.extend([1, 0, 0, 0]);
+            sample.extend(u32::try_from(at * own.len()).unwrap().to_le_bytes());
+        }
+        sample.extend(own.repeat(count.into()));
+        vec![sample]
+    };
+    for (count, is_whole) in [(1, true), (2, true), (3, false), (255, false)] {
+        let all = all_real(&setup, &made(count));
+        assert_eq!(all[0].as_ref().unwrap().complete, is_whole, "{count}");
+    }
+}
+
+#[test]
+fn real_setups() {
+    let (setup, samples) = real::film(REAL);
+    let new = |setup: &[u8]| Run::real(Limits::default(), setup).map(|_| ());
+    assert_eq!(new(&setup), Ok(()));
+    for long in 0..34 {
+        assert_eq!(new(&setup[..long]), Err(Error::Truncated), "{long}");
+    }
+    let with = |version: u32| {
+        let mut own = setup.clone();
+        own[30..34].copy_from_slice(&version.to_be_bytes());
+        own
+    };
+    assert_eq!(new(&with(0x1000_2000)), Err(Error::Unsupported("motions that overlap")));
+    let other = Err(Error::Unsupported("another version of RealVideo"));
+    assert_eq!((new(&with(0x3000_0000)), new(&with(0))), (other, other));
+    // One that has none between others has no such picture, and one of too many samples is refused.
+    let (early, mut own) = real::film(Real { version: 0x2010_0001, kinds: "IP", ..REAL });
+    let mut run = Run::real(Limits::default(), &early).unwrap();
+    assert!(run.push(&own[0]).is_ok());
+    let (start, _) = pieces(&own[1]);
+    own[1][start] |= 0xC0;
+    assert_eq!(run.push(&own[1]), Err(Error::Corrupt("no picture")));
+    let small = Limits { max_side: 90, ..Limits::default() };
+    let large = Err(Error::TooLarge { width: 96, height: 64 });
+    assert_eq!(Run::real(small, &setup).unwrap().push(&samples[0]), large);
+    // A size of which the film does not say.
+    let (setup, samples) = real::film(Real { other: Some((64, 48)), ..REAL });
+    let mut run = Run::real(Limits::default(), &setup[..34]).unwrap();
+    let said: Vec<_> = samples.iter().map(|own| run.push(own)).collect();
+    let none = Err(Error::Corrupt("a size that is not told"));
+    assert!(said[..7].iter().all(Result::is_ok) && said[7..].iter().all(|own| *own == none));
 }

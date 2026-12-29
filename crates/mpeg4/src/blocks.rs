@@ -4,8 +4,10 @@ use crate::bits::{Bits, MARKER};
 use crate::frame::{Frame, Other, Was, What};
 use crate::header::{Head, Kind, Sequence, signed};
 use crate::moves::{Moves, Shift, middle, place_of};
+use crate::real::Real;
+use crate::real_blocks::More as RealMore;
 use crate::tables::{
-    Code, FILLING, INTER, INTER_MORE, INTRA, INTRA_MORE, KIND_BITS, KINDS, KINDS_INTRA,
+    BESIDE, Code, FILLING, INTER, INTER_MORE, INTRA, INTRA_MORE, KIND_BITS, KINDS, KINDS_INTRA,
     MOTION_BITS, MOTIONS, More, PATTERN_BITS, PATTERNS, SCANS, SIZE_BITS, SIZES, STEP_BITS, Step,
     TWO_WAY, TWO_WAY_BITS,
 };
@@ -30,10 +32,10 @@ pub(crate) struct Task<'a> {
 
 /// What a block leaves for those beside and below it: its first number as it is multiplied, and the others of its first row and of its first column.
 #[derive(Clone, Copy, Debug, Default)]
-struct Edge {
-    first: i32,
-    row: [i16; 7],
-    column: [i16; 7],
+pub(crate) struct Edge {
+    pub(crate) first: i32,
+    pub(crate) row: [i16; 7],
+    pub(crate) column: [i16; 7],
 }
 
 /// What a macroblock leaves, if it is made of nothing else.
@@ -42,7 +44,7 @@ pub(crate) struct Side {
     /// One more than its number.
     at: usize,
     scale: i32,
-    blocks: [Edge; 6],
+    pub(crate) blocks: [Edge; 6],
 }
 
 /// What a first number is told as if there is nothing beside it.
@@ -52,17 +54,19 @@ const MIDDLE: i32 = 1024;
 #[derive(Clone, Copy, Debug, Default)]
 #[expect(clippy::struct_excessive_bools, reason = "each is a thing of its own that is so or not")]
 pub(crate) struct Said {
-    is_intra: bool,
-    is_skipped: bool,
+    pub(crate) is_intra: bool,
+    pub(crate) is_skipped: bool,
     is_warped: bool,
     /// Which of its six blocks have numbers, the first the highest bit.
-    pattern: u32,
+    pub(crate) pattern: u32,
     /// Numbers of its edges are told as differences too.
-    has_edges: bool,
+    pub(crate) has_edges: bool,
+    /// And those are of the block on its left, if the macroblock says which.
+    pub(crate) from_left: bool,
     /// First numbers have codes of their own.
     has_firsts: bool,
     by_field: bool,
-    scale: i32,
+    pub(crate) scale: i32,
     /// First numbers that were read before the others.
     firsts: Option<[i32; 6]>,
 }
@@ -83,6 +87,17 @@ pub(crate) struct Reader<'a, 'b> {
     /// The last motions of a row in a picture between two: forward of both fields, and backward.
     pub(crate) last: [[[i32; 2]; 2]; 2],
     pub(crate) lacks: bool,
+    /// What only `RealVideo` needs.
+    pub(crate) real: RealMore<'b>,
+}
+
+/// By which table the numbers of a block are told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Codes {
+    Intra,
+    Inter,
+    /// As differences to a block beside it, as H.263 has it.
+    Beside,
 }
 
 fn code(table: &[Code], next: u32, bits: u32) -> Result<Code, Broken> {
@@ -97,20 +112,20 @@ fn nearest(own: i32, by: i32) -> i32 {
     own.checked_div(by).unwrap_or(0)
 }
 
-fn short(own: i32) -> i16 {
+pub(crate) fn short(own: i32) -> i16 {
     i16::try_from(own.clamp(-2048, 2047)).unwrap_or(0)
 }
 
 impl Reader<'_, '_> {
-    fn across(&self) -> usize {
+    pub(crate) fn across(&self) -> usize {
         self.frame.shape.across
     }
 
-    fn all(&self) -> usize {
+    pub(crate) fn all(&self) -> usize {
         self.across().saturating_mul(self.frame.shape.down)
     }
 
-    fn code(&mut self, table: &[Code], bits: u32) -> Result<i8, Broken> {
+    pub(crate) fn code(&mut self, table: &[Code], bits: u32) -> Result<i8, Broken> {
         let own = code(table, self.bits.next(), bits)?;
         self.bits.skip(own.long.into());
         Ok(own.value)
@@ -283,7 +298,7 @@ impl Reader<'_, '_> {
     }
 
     /// Motions and numbers of a macroblock of which the rest is told.
-    fn make(&mut self, at: usize, said: &Said) -> Result<(), Broken> {
+    pub(crate) fn make(&mut self, at: usize, said: &Said) -> Result<(), Broken> {
         if !said.is_intra {
             let was = *self.frame.was.get(at).ok_or(Broken)?;
             let moves = if said.is_warped { Moves::WARPED } else { Moves::of(&was) };
@@ -292,7 +307,11 @@ impl Reader<'_, '_> {
         self.numbers(at, said)
     }
 
-    fn quantity(&mut self) {
+    pub(crate) fn quantity(&mut self) {
+        if self.task.film.real.is_some_and(Real::is_second) {
+            self.scale = crate::real_blocks::quantity(&mut self.bits, self.scale);
+            return;
+        }
         let by = [-1, -2, 1, 2];
         let own = usize::try_from(self.bits.read(2)).unwrap_or(0);
         self.scale = self.scale.saturating_add(by.get(own).copied().unwrap_or(0)).clamp(1, 31);
@@ -323,7 +342,7 @@ impl Reader<'_, '_> {
     }
 
     /// A macroblock of a picture that is made of nothing else. Of one that is told in pieces only the first.
-    fn say_intra(&mut self, is_apart: bool) -> Result<Option<Said>, Broken> {
+    pub(crate) fn say_intra(&mut self, is_apart: bool) -> Result<Option<Said>, Broken> {
         let mut kind = FILLING;
         while kind == FILLING {
             if self.bits.is_over() {
@@ -351,7 +370,10 @@ impl Reader<'_, '_> {
                 own.firsts = Some(self.six()?);
             }
         } else {
-            own.has_edges = !is_short && self.bits.flag();
+            let is_told = self.task.film.real.is_some_and(Real::is_second)
+                && self.task.head.kind == Kind::Intra;
+            own.has_edges = (is_told || !is_short) && self.bits.flag();
+            own.from_left = is_told && own.has_edges && self.bits.flag();
             let more = u32::try_from(self.code(&PATTERNS, PATTERN_BITS)?).unwrap_or(0);
             own.pattern |= more.wrapping_shl(2);
             if kind >= 16 {
@@ -364,7 +386,7 @@ impl Reader<'_, '_> {
     }
 
     /// A macroblock of a picture that is made of the one before: all but its numbers.
-    fn say(&mut self, at: usize) -> Result<Option<Said>, Broken> {
+    pub(crate) fn say(&mut self, at: usize) -> Result<Option<Said>, Broken> {
         let Some(kind) = self.kind(at)? else { return Ok(Some(self.skipped(at)?)) };
         if kind >= 12 {
             self.keep(at, Was { what: What::Intra, ..Was::default() })?;
@@ -409,7 +431,7 @@ impl Reader<'_, '_> {
         }
     }
 
-    fn keep(&mut self, at: usize, own: Was) -> Result<(), Broken> {
+    pub(crate) fn keep(&mut self, at: usize, own: Was) -> Result<(), Broken> {
         *self.frame.was.get_mut(at).ok_or(Broken)? = own;
         Ok(())
     }
@@ -480,6 +502,9 @@ impl Reader<'_, '_> {
         let above = at.checked_sub(across);
         let beyond = above.and_then(|own| own.checked_add(1));
         let beyond = beyond.filter(|_| x.saturating_add(1) < across);
+        // (Telephones: without the one above, that beyond it does not count either.)
+        let is_first = above.is_none_or(|own| own < self.first);
+        let beyond = beyond.filter(|_| !(self.task.film.is_short && is_first));
         let [first, second, third, _] = own.vectors;
         let three = match block {
             0 => [of(left, 1), of(above, 2), of(beyond, 2)],
@@ -491,7 +516,7 @@ impl Reader<'_, '_> {
     }
 
     /// One motion, across and down (§7.5.3).
-    fn vector(&mut self, guess: [i16; 2], reach: u32) -> Result<[i16; 2], Broken> {
+    pub(crate) fn vector(&mut self, guess: [i16; 2], reach: u32) -> Result<[i16; 2], Broken> {
         let mut out = [0; 2];
         for (to, guess) in out.iter_mut().zip(guess) {
             let bits = reach.wrapping_sub(1);
@@ -501,6 +526,10 @@ impl Reader<'_, '_> {
                 let far = change.wrapping_abs().wrapping_sub(1).wrapping_shl(bits);
                 let far = far.wrapping_add(rest).wrapping_add(1);
                 change = if change < 0 { far.wrapping_neg() } else { far };
+            }
+            if self.task.film.real.is_some_and(|own| own.has_long) {
+                *to = crate::real_blocks::long(guess, change);
+                continue;
             }
             // It goes round: from -32 to 31, times 2 to the number of bits.
             let most = 32i32.wrapping_shl(bits);
@@ -693,7 +722,7 @@ impl Reader<'_, '_> {
     }
 
     /// The side of a macroblock beside this one, if it is made of nothing else and in the same packet.
-    fn side(&self, at: Option<usize>) -> Option<&Side> {
+    pub(crate) fn side(&self, at: Option<usize>) -> Option<&Side> {
         let at = at.filter(|own| *own >= self.first)?;
         let (x, y) = place_of(at, self.across());
         let own = self.sides.get(y & 1)?.get(x)?;
@@ -701,12 +730,15 @@ impl Reader<'_, '_> {
     }
 
     /// The numbers of a macroblock's blocks, and what they become.
-    fn numbers(&mut self, at: usize, said: &Said) -> Result<(), Broken> {
+    pub(crate) fn numbers(&mut self, at: usize, said: &Said) -> Result<(), Broken> {
         let mut own = Side { at: at.saturating_add(1), scale: said.scale, ..Side::default() };
         if said.pattern == 0 && !said.is_intra {
             return Ok(());
         }
+        let light = *said;
+        let colour = Said { scale: self.colour_scale(said.scale), ..light };
         for block in 0..6 {
+            let said = if block < 4 { &light } else { &colour };
             let has = said.pattern & 32u32.wrapping_shr(u32::try_from(block).unwrap_or(0)) > 0;
             if said.is_intra {
                 let mut all = [0i16; 64];
@@ -740,7 +772,7 @@ impl Reader<'_, '_> {
         let mut odd = 0;
         let mut others = 0;
         let scan = self.scan(None);
-        self.steps(false, 0, |number, level| {
+        self.steps(Codes::Inter, 0, |number, level| {
             let place = usize::from(*scan.get(number)?);
             let own = level.wrapping_abs().wrapping_mul(2);
             let own = if has_weights {
@@ -767,7 +799,7 @@ impl Reader<'_, '_> {
     }
 
     /// In which order the numbers of a block come: `from_left` is whether its edges are told as differences to the block beside it.
-    fn scan(&self, from_left: Option<bool>) -> &'static [u8; 64] {
+    pub(crate) fn scan(&self, from_left: Option<bool>) -> &'static [u8; 64] {
         let [corners, rows, columns] = &SCANS;
         match from_left {
             _ if self.task.head.other_scan => columns,
@@ -787,17 +819,18 @@ impl Reader<'_, '_> {
     ) -> Result<Edge, Broken> {
         let scale = said.scale;
         if self.task.film.is_short {
-            // (Of 8 bits, and 255 stands for 128, as that would be too many zeros after 1.)
-            let first = match self.bits.number(8) {
-                255 => 128,
-                own => own,
-            };
+            if self.task.film.real.is_some_and(Real::is_second)
+                && self.task.head.kind == Kind::Intra
+            {
+                return self.block_beside(at, block, said, has, (all, own));
+            }
+            let first = self.first_plain(block)?;
             let [to, ..] = &mut *all;
             *to = short(first.wrapping_mul(8));
             if has {
                 let scan = self.scan(None);
                 let more = scale.wrapping_sub(1) | 1;
-                self.steps(false, 1, |number, level| {
+                self.steps(Codes::Inter, 1, |number, level| {
                     let size = level.wrapping_abs().wrapping_mul(2).wrapping_mul(scale);
                     let size = size.wrapping_add(more);
                     let own = if level < 0 { size.wrapping_neg() } else { size };
@@ -820,7 +853,7 @@ impl Reader<'_, '_> {
         }
         if has {
             let scan = self.scan(said.has_edges.then_some(from_left));
-            self.steps(true, start, |number, level| {
+            self.steps(Codes::Intra, start, |number, level| {
                 *all.get_mut(usize::from(*scan.get(number)?))? = i16::try_from(level).ok()?;
                 Some(())
             })?;
@@ -915,14 +948,19 @@ impl Reader<'_, '_> {
 
     /// Reads the numbers of a block, from the first or the second place on, and gives each with its place in their order.
     #[inline]
-    fn steps(
+    pub(crate) fn steps(
         &mut self,
-        is_intra: bool,
+        codes: Codes,
         start: usize,
         mut put: impl FnMut(usize, i32) -> Option<()>,
     ) -> Result<(), Broken> {
         let is_two_way = self.task.film.is_two_way && self.task.head.kind != Kind::Both;
-        let (table, more) = if is_intra { (&INTRA, &INTRA_MORE) } else { (&INTER, &INTER_MORE) };
+        let is_intra = codes == Codes::Intra;
+        let (table, more) = match codes {
+            Codes::Intra => (&INTRA, &INTRA_MORE),
+            Codes::Inter => (&INTER, &INTER_MORE),
+            Codes::Beside => (&BESIDE, &INTER_MORE),
+        };
         let mut at = start;
         loop {
             let next = self.bits.next();
@@ -975,6 +1013,9 @@ impl Reader<'_, '_> {
             }
             let level = self.bits.number(8);
             let level = if level > 127 { level.wrapping_sub(256) } else { level };
+            if let (-128, Some(real)) = (level, self.task.film.real) {
+                return Ok((run, crate::real_blocks::large(&mut self.bits, real), is_last));
+            }
             // (0 and -128 are none.)
             return if level.trailing_zeros() >= 7 {
                 Err(Broken)
