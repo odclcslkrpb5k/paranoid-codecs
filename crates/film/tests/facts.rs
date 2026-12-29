@@ -180,3 +180,54 @@ fn how_light_a_film_is_is_told() {
     let (reader, first) = read(&made("e.mp4", "-c:v libx264"));
     assert_eq!(reader.film().tracks()[0].light(&first), None);
 }
+
+/// Colours as the codec's own headers have them, whatever the film says; with all that may come before them in a header.
+#[test]
+fn colours_are_told_by_the_codec_too() {
+    let hdr = (9, 16, 9, Some(false));
+    let odd = (6, 1, 6, Some(false));
+    let x265 = "libx265 -x265-params log-level=error";
+    for (names, codec, format, wanted) in [
+        ("mp4 mkv", "libx264", "yuv420p10le", Some(hdr)),
+        ("mp4", "libx264", "yuv420p10le", Some((9, 16, 9, Some(true)))),
+        (
+            "mkv",
+            "libx264 -x264-params cqm=jvt:interlaced=1:sar=5/7:overscan=show",
+            "yuv420p10le",
+            Some(odd),
+        ),
+        ("mkv", "libx264 -x264-params cqm4=9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9", "yuv444p", Some(odd)),
+        ("mkv", "libx264 -profile:v baseline -bf 0", "yuv420p", Some(odd)),
+        ("mp4 mkv", x265, "yuv420p10le", Some(hdr)),
+        (
+            "mkv",
+            "libx265 -x265-params log-level=error:scaling-list=default:temporal-layers=3:bframes=8:ref=5",
+            "yuv420p",
+            Some(odd),
+        ),
+        ("mkv", x265, "yuv422p10le", Some(hdr)),
+        ("mp4 mkv webm", "libsvtav1 -preset 12", "yuv420p10le", Some(hdr)),
+        ("mkv", "libaom-av1 -cpu-used 8", "yuv420p", Some(odd)),
+        ("mp4", "libvpx-vp9 -deadline realtime", "yuv420p", Some(odd)),
+        ("mkv", "libvpx-vp9 -deadline realtime", "yuv420p10le", Some((9, 2, 9, Some(false)))),
+        ("mkv", "libvpx-vp9 -deadline realtime", "gbrp", Some((1, 13, 0, Some(true)))),
+        ("ts mkv", "mpeg2video", "yuv420p", Some((6, 1, 6, None))),
+        ("ts", "mpeg1video", "yuv420p", None),
+    ] {
+        // (The pictures say it: `FFmpeg` 8 goes by them, and not by what it is told of the film.)
+        let (light, matrix) = match wanted {
+            Some((9, ..)) => ("bt2020:color_trc=smpte2084", "bt2020nc"),
+            Some((1, ..)) => ("bt709:color_trc=iec61966-2-1", "gbr"),
+            _ => ("smpte170m:color_trc=bt709", "smpte170m"),
+        };
+        let range = if matches!(wanted, Some((.., Some(true)))) { "pc" } else { "tv" };
+        let set = format!("setparams=color_primaries={light}:colorspace={matrix}:range={range}");
+        let how = format!("-vf format={format},{set} -c:v {codec}");
+        for name in names.split(' ') {
+            let (reader, first) = read(&made(&format!("f.{name}"), &how));
+            let own = reader.film().tracks()[0].coding(&first).unwrap().colour;
+            let own = own.map(|own| (own.primaries, own.transfer, own.matrix, own.is_full));
+            assert_eq!(own, wanted, "{name} {how}");
+        }
+    }
+}

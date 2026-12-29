@@ -1,6 +1,6 @@
 //! What a track's pictures are, as their codec's own headers say it: for who wants to show it. Nothing is decoded.
 
-use crate::{Error, Track};
+use crate::{Colour, Error, Track};
 use std::fmt;
 
 /// How pictures are coded.
@@ -17,6 +17,8 @@ pub struct Coding {
     /// Bits of a sample.
     pub depth: u8,
     pub chroma: Chroma,
+    /// What the codec's own headers say of its colours, if they do. (A film may say something else: [`crate::Picture`].)
+    pub colour: Option<Colour>,
 }
 
 /// See [`Coding::level`].
@@ -93,8 +95,9 @@ pub struct Screen {
 
 /// Units of the first sample that are looked at: what is looked for comes before its picture.
 const UNITS: usize = 64;
-/// Bytes of a unit that are read of a sequence's head: far more than what is wanted of it has.
-const HEAD: usize = 128;
+/// Bytes of a unit that are read of a sequence's head. What is wanted last, its colours, comes after lists of steps and of pictures to be made
+/// of, which have some hundred bytes in the worst of films; in those of which it is cut off here the colours are not told.
+const HEAD: usize = 1024;
 /// The most bytes of a unit in which an encoder's note is looked for. That of `x264` has 700.
 const NOTE: usize = 1 << 13;
 /// What a unit of H.264 or HEVC does not have as it is: after two zeros comes a 3 that is not its own.
@@ -136,6 +139,55 @@ impl Bits<'_> {
         }
         1u32.checked_shl(zeros)?.wrapping_sub(1).checked_add(self.read(zeros)?)
     }
+
+    fn flag(&mut self) -> Option<bool> {
+        Some(self.read(1)? == 1)
+    }
+
+    /// So many of them, which are not looked at.
+    fn longs(&mut self, count: u32) -> Option<()> {
+        for _ in 0..count {
+            self.long()?;
+        }
+        Some(())
+    }
+
+    /// One that may be below 0: 1, -1, 2, -2 and so on.
+    fn signed(&mut self) -> Option<i32> {
+        let own = self.long()?;
+        let far = i32::try_from(own.div_ceil(2)).ok()?;
+        Some(if own & 1 == 1 { far } else { far.wrapping_neg() })
+    }
+
+    /// Three numbers of colours, a byte each (ISO/IEC 23091-2).
+    fn colours(&mut self) -> Option<(u16, u16, u16)> {
+        Some((self.small(8)?.into(), self.small(8)?.into(), self.small(8)?.into()))
+    }
+
+    /// What H.264 and HEVC say of their pictures' use (Annex E of both), as far as the colours.
+    fn uses(&mut self) -> Option<Colour> {
+        // How wide a sample is, whether all is to be shown, and then what is wanted.
+        if self.flag()? && self.read(8)? == 255 {
+            self.skip(32)?;
+        }
+        if self.flag()? {
+            self.skip(1)?;
+        }
+        if !self.flag()? {
+            return None;
+        }
+        self.skip(3)?;
+        let is_full = Some(self.flag()?);
+        let own = if self.flag()? { self.colours()? } else { UNSAID };
+        Some(colour(own, is_full))
+    }
+}
+
+/// Colours of which nothing is said, by the numbers of ISO/IEC 23091-2.
+const UNSAID: (u16, u16, u16) = (2, 2, 2);
+
+fn colour((primaries, transfer, matrix): (u16, u16, u16), is_full: Option<bool>) -> Colour {
+    Colour { primaries, transfer, matrix, is_full }
 }
 
 fn chroma(own: u32) -> Option<Chroma> {
@@ -193,6 +245,8 @@ fn avc(data: &[u8]) -> Option<Coding> {
         bits.skip(usize::from(own == 3))?;
         depth = deeper(bits.long()?)?;
     }
+    // (Colours that can't be found are no reason to say nothing.)
+    let colour = avc_colour(&mut bits, HIGH.contains(&number).then_some(stored));
     let is_old = matches!(number, 66 | 77 | 88);
     let is_between = level == 9 || level == 11 && is_old && flags & 0x10 != 0;
     let level = if is_between {
@@ -207,7 +261,58 @@ fn avc(data: &[u8]) -> Option<Coding> {
         is_high_tier: false,
         depth,
         chroma: stored,
+        colour,
     })
+}
+
+/// The rest of it, as far as the colours; `stored` if it says how they are stored, from after the depth of light on.
+fn avc_colour(bits: &mut Bits<'_>, stored: Option<Chroma>) -> Option<Colour> {
+    if let Some(stored) = stored {
+        bits.long()?;
+        bits.skip(1)?;
+        if bits.flag()? {
+            // Steps: six lists of 16, and two or six of 64.
+            for which in 0..if stored == Chroma::Full { 12 } else { 8 } {
+                if bits.flag()? {
+                    avc_steps(bits, if which < 6 { 16 } else { 64 })?;
+                }
+            }
+        }
+    }
+    bits.long()?;
+    match bits.long()? {
+        0 => bits.longs(1)?,
+        1 => {
+            bits.skip(1)?;
+            bits.longs(2)?;
+            let count = bits.long()?;
+            bits.longs(count)?;
+        }
+        _ => {}
+    }
+    bits.longs(1)?;
+    bits.skip(1)?;
+    bits.longs(2)?;
+    if !bits.flag()? {
+        bits.skip(1)?;
+    }
+    bits.skip(1)?;
+    if bits.flag()? {
+        bits.longs(4)?;
+    }
+    if bits.flag()? { bits.uses() } else { None }
+}
+
+/// A list of steps (7.3.2.1.1.1): each by how far it is from the one before; a 0 ends it.
+fn avc_steps(bits: &mut Bits<'_>, count: u32) -> Option<()> {
+    let mut last = 8i32;
+    for _ in 0..count {
+        last = last.wrapping_add(bits.signed()?) & 255;
+        if last == 0 {
+            break;
+        }
+    }
+    Some(())
 }
 
 /// Profiles of HEVC (Annex A, F to I).
@@ -238,6 +343,7 @@ fn hevc(first: u8, level: u8, stored: u32, more: u32) -> Option<Coding> {
         is_high_tier: first & 32 != 0,
         depth: deeper(more)?,
         chroma: chroma(stored)?,
+        colour: None,
     })
 }
 
@@ -267,7 +373,129 @@ fn hevc_sequence(data: &[u8]) -> Option<Coding> {
             bits.long()?;
         }
     }
-    hevc(first, level, stored, bits.long()?)
+    let own = hevc(first, level, stored, bits.long()?)?;
+    // (Colours that can't be found are no reason to say nothing.)
+    Some(Coding { colour: hevc_colour(&mut bits, layers), ..own })
+}
+
+/// The rest of it, as far as the colours, from after the depth of light on.
+fn hevc_colour(bits: &mut Bits<'_>, layers: u32) -> Option<Colour> {
+    /// How many sets, and how many pictures far away, a sequence may have (7.4.3.2.1).
+    const MOST: (u32, u32) = (64, 32);
+    bits.long()?;
+    // The order of pictures has so many bits.
+    let order = bits.long()?.checked_add(4)?;
+    let sizes = if bits.flag()? { layers.checked_add(1)? } else { 1 };
+    // How many pictures there are to hold, for each layer; and then the sides of blocks and transforms.
+    bits.longs(sizes.checked_mul(3)?.checked_add(6)?)?;
+    if bits.flag()? && bits.flag()? {
+        hevc_steps(bits)?;
+    }
+    bits.skip(2)?;
+    if bits.flag()? {
+        bits.skip(8)?;
+        bits.longs(2)?;
+        bits.skip(1)?;
+    }
+    let count = Some(bits.long()?).filter(|own| *own <= MOST.0)?;
+    let mut set = Set::default();
+    for which in 0..count {
+        set = if which > 0 && bits.flag()? { set.next(bits)? } else { Set::read(bits)? };
+    }
+    if bits.flag()? {
+        let count = Some(bits.long()?).filter(|own| *own <= MOST.1)?;
+        for _ in 0..count {
+            bits.read(order)?;
+            bits.skip(1)?;
+        }
+    }
+    bits.skip(2)?;
+    if bits.flag()? { bits.uses() } else { None }
+}
+
+/// Lists of steps (7.3.4): six of each of four sizes, and two of the last.
+fn hevc_steps(bits: &mut Bits<'_>) -> Option<()> {
+    // (The larger two have the first step apart, before the others.)
+    for (steps, count) in [(16, 6), (64, 6), (65, 6), (65, 2)] {
+        for _ in 0..count {
+            if bits.flag()? {
+                bits.longs(steps)?;
+            } else {
+                bits.long()?;
+            }
+        }
+    }
+    Some(())
+}
+
+/// Pictures that others may be made of, by how far away they are shown (7.4.8): those before, and those after, the nearest of both first. Kept
+/// because the next set may be told by it.
+#[derive(Clone, Copy, Default)]
+struct Set {
+    far: [i32; Self::MOST],
+    before: usize,
+    all: usize,
+}
+
+impl Set {
+    /// There are never more than 16 to be held.
+    const MOST: usize = 16;
+
+    fn put(&mut self, far: i32) -> Option<()> {
+        *self.far.get_mut(self.all)? = far;
+        self.all = self.all.checked_add(1)?;
+        Some(())
+    }
+
+    /// One that is told by itself.
+    fn read(bits: &mut Bits<'_>) -> Option<Self> {
+        let mut own = Self::default();
+        let (before, after) = (bits.long()?, bits.long()?);
+        for (count, step) in [(before, -1i32), (after, 1)] {
+            let mut far = 0i32;
+            for _ in 0..count {
+                let more = i32::try_from(bits.long()?).ok()?.checked_add(1)?;
+                far = far.checked_add(more.checked_mul(step)?)?;
+                bits.skip(1)?;
+                own.put(far)?;
+            }
+            if step < 0 {
+                own.before = own.all;
+            }
+        }
+        Some(own)
+    }
+
+    /// One that is told by this: all of it moved, and what it was told for itself, or some of these.
+    fn next(self, bits: &mut Bits<'_>) -> Option<Self> {
+        let is_less = bits.flag()?;
+        let far = i32::try_from(bits.long()?).ok()?.checked_add(1)?;
+        let far = if is_less { far.wrapping_neg() } else { far };
+        // Each of these, and then the picture itself.
+        let mut moved = [None; Self::MOST + 1];
+        for (slot, own) in moved.iter_mut().zip(self.far.iter().take(self.all).chain([&0])) {
+            // (One that is not used by this picture is kept for others, or is not in the set.)
+            if bits.flag()? || bits.flag()? {
+                *slot = Some(own.checked_add(far)?);
+            }
+        }
+        let (own, itself) = (moved.get(..self.all)?, *moved.get(self.all)?);
+        let (before, after) = own.split_at_checked(self.before)?;
+        let mut to = Self::default();
+        let is_before = |own: &i32| *own < 0;
+        for own in after.iter().rev().chain([&itself]).chain(before).flatten() {
+            if is_before(own) {
+                to.put(*own)?;
+            }
+        }
+        to.before = to.all;
+        for own in before.iter().rev().chain([&itself]).chain(after).flatten() {
+            if *own > 0 {
+                to.put(*own)?;
+            }
+        }
+        Some(to)
+    }
 }
 
 /// `av1C` (AV1 in ISO base media files, 2.3.3).
@@ -294,7 +522,110 @@ fn av1(own: &[u8]) -> Option<Coding> {
             _ => 10,
         },
         chroma: stored,
+        // (After four bytes comes the sequence itself, if it is there.)
+        colour: own.get(4..).and_then(av1_colour),
     })
+}
+
+/// The colours of the first sequence of AV1 among some units (5.3 and 5.5).
+fn av1_colour(units: &[u8]) -> Option<Colour> {
+    /// How many units are looked at: a sequence comes first, or after what separates times.
+    const FIRST: usize = 4;
+    let mut rest = units;
+    for _ in 0..FIRST {
+        let head = *rest.split_off_first()?;
+        if head & 4 != 0 {
+            rest.split_off_first()?;
+        }
+        let mut long = rest.len();
+        if head & 2 != 0 {
+            long = 0;
+            for place in 0..5u32 {
+                let own = *rest.split_off_first()?;
+                let part = usize::from(own & 127).checked_shl(place.wrapping_mul(7))?;
+                long |= part;
+                if own < 128 {
+                    break;
+                }
+            }
+        }
+        let own = rest.split_off(..long)?;
+        if head.wrapping_shr(3) & 15 == 1 {
+            return av1_sequence(own);
+        }
+    }
+    None
+}
+
+/// A sequence of AV1 as far as its colours (5.5).
+fn av1_sequence(data: &[u8]) -> Option<Colour> {
+    let mut bits = Bits { data, at: 0 };
+    let profile = bits.small(3)?;
+    bits.skip(1)?;
+    let is_short = bits.flag()?;
+    if is_short {
+        bits.skip(5)?;
+    } else {
+        av1_points(&mut bits)?;
+    }
+    let (wide, high) = (bits.read(4)?, bits.read(4)?);
+    bits.skip(usize::try_from(wide.checked_add(high)?.checked_add(2)?).ok()?)?;
+    if !is_short && bits.flag()? {
+        bits.skip(7)?;
+    }
+    bits.skip(3)?;
+    if !is_short {
+        bits.skip(4)?;
+        let has_order = bits.flag()?;
+        bits.skip(if has_order { 2 } else { 0 })?;
+        // Whether there are tools for screens is said here, or by each frame.
+        let has_screens = bits.flag()? || bits.flag()?;
+        if has_screens && !bits.flag()? {
+            bits.skip(1)?;
+        }
+        bits.skip(if has_order { 3 } else { 0 })?;
+    }
+    bits.skip(3)?;
+    let is_deep = bits.flag()?;
+    if profile == 2 && is_deep {
+        bits.skip(1)?;
+    }
+    let is_grey = profile != 1 && bits.flag()?;
+    let own = if bits.flag()? { bits.colours()? } else { UNSAID };
+    // (sRGB as it is has all of its range, and does not say so.)
+    let is_full = if !is_grey && own == (1, 13, 0) { true } else { bits.flag()? };
+    Some(colour(own, Some(is_full)))
+}
+
+/// What AV1 says of times, and of what a decoder has to be able to do, which comes before the size of pictures.
+fn av1_points(bits: &mut Bits<'_>) -> Option<()> {
+    let mut delay = None;
+    if bits.flag()? {
+        bits.skip(64)?;
+        if bits.flag()? {
+            bits.long()?;
+        }
+        if bits.flag()? {
+            delay = Some(usize::try_from(bits.read(5)?).ok()?.checked_add(1)?);
+            bits.skip(42)?;
+        }
+    }
+    let has_first = bits.flag()?;
+    for _ in 0..bits.read(5)?.checked_add(1)? {
+        bits.skip(12)?;
+        if bits.read(5)? > 7 {
+            bits.skip(1)?;
+        }
+        if let Some(delay) = delay
+            && bits.flag()?
+        {
+            bits.skip(delay.checked_mul(2)?.checked_add(1)?)?;
+        }
+        if has_first && bits.flag()? {
+            bits.skip(4)?;
+        }
+    }
+    Some(())
 }
 
 /// VP9 calls its profiles by numbers alone.
@@ -304,7 +635,7 @@ fn vp9_profile(own: u8) -> Option<&'static str> {
 
 /// `vpcC` (VP codecs in ISO base media files), after its version.
 fn vp9(own: &[u8]) -> Option<Coding> {
-    let &[_, _, _, _, number, level, more, ..] = own else { return None };
+    let &[_, _, _, _, number, level, more, ref colours @ ..] = own else { return None };
     let depth = Some(more.wrapping_shr(4)).filter(|own| matches!(own, 8 | 10 | 12))?;
     Some(Coding {
         profile: vp9_profile(number),
@@ -314,6 +645,10 @@ fn vp9(own: &[u8]) -> Option<Coding> {
         depth,
         // (The first two are both 4:2:0, with samples of colour at other places.)
         chroma: chroma(u32::from(more.wrapping_shr(1) & 7).max(1))?,
+        colour: colours.first_chunk().map(|own| {
+            let [primaries, transfer, matrix] = own.map(u16::from);
+            colour((primaries, transfer, matrix), Some(more & 1 == 1))
+        }),
     })
 }
 
@@ -350,22 +685,39 @@ fn vp9_frame(data: &[u8]) -> Option<Coding> {
         _ if bits.read(1)? == 1 => 12,
         _ => 10,
     };
-    let is_plain = bits.read(3)? == 7;
+    let space = bits.read(3)?;
+    let is_plain = space == 7;
+    let is_full = is_plain || bits.flag()?;
+    // By the table of 7.2.2. (Of what a sample's light is nothing is said, but of sRGB.)
+    let said = match space {
+        1 => (5, 2, 5),
+        2 => (1, 2, 1),
+        3 => (6, 2, 6),
+        4 => (7, 2, 7),
+        5 => (9, 2, 9),
+        7 => (1, 13, 0),
+        _ => UNSAID,
+    };
     let stored = match (is_plain, number & 1) {
         (true, _) => Chroma::Full,
         (false, 0) => Chroma::Quarter,
-        (false, _) => {
-            bits.skip(1)?;
-            match (bits.read(1)?, bits.read(1)?) {
-                (1, 1) => Chroma::Quarter,
-                (1, _) => Chroma::Half,
-                (_, 1) => Chroma::Rows,
-                _ => Chroma::Full,
-            }
-        }
+        (false, _) => match (bits.read(1)?, bits.read(1)?) {
+            (1, 1) => Chroma::Quarter,
+            (1, _) => Chroma::Half,
+            (_, 1) => Chroma::Rows,
+            _ => Chroma::Full,
+        },
     };
     let profile = vp9_profile(number);
-    Some(Coding { profile, number, level: None, is_high_tier: false, depth, chroma: stored })
+    Some(Coding {
+        profile,
+        number,
+        level: None,
+        is_high_tier: false,
+        depth,
+        chroma: stored,
+        colour: Some(colour(said, Some(is_full))),
+    })
 }
 
 /// The heads of a sequence of MPEG-1 or MPEG-2 (ISO/IEC 13818-2, 6.2.2).
@@ -377,6 +729,7 @@ fn mpeg(data: &[u8], is_two: bool) -> Option<Coding> {
         is_high_tier: false,
         depth: 8,
         chroma: Chroma::Quarter,
+        colour: None,
     };
     if !is_two {
         return Some(own);
@@ -414,6 +767,14 @@ fn mpeg(data: &[u8], is_two: bool) -> Option<Coding> {
     own.level = Some(level).filter(|own| !own.is_empty()).map(Level::Name);
     own.chroma =
         chroma(u32::from(second.wrapping_shr(1) & 3)).filter(|own| *own != Chroma::None)?;
+    // How it is to be shown (6.2.2.4), if there are colours in it.
+    let shown = data.windows(8).find(|own| {
+        own.starts_with(&[0, 0, 1, 0xB5]) && own.get(4).is_some_and(|own| own & 0xF1 == 0x21)
+    });
+    own.colour = shown.and_then(|own| {
+        let mut bits = Bits { data: own, at: 40 };
+        Some(colour(bits.colours()?, None))
+    });
     Some(own)
 }
 
@@ -615,7 +976,15 @@ const PRORES: [([u8; 4], &str, bool); 6] = [
 fn prores(codec: [u8; 4]) -> Option<Coding> {
     let (number, own) = (0..u8::MAX).zip(PRORES).find(|own| own.1.0 == codec)?;
     let (depth, chroma) = if own.2 { (12, Chroma::Full) } else { (10, Chroma::Half) };
-    Some(Coding { profile: Some(own.1), number, level: None, is_high_tier: false, depth, chroma })
+    Some(Coding {
+        profile: Some(own.1),
+        number,
+        level: None,
+        is_high_tier: false,
+        depth,
+        chroma,
+        colour: None,
+    })
 }
 
 impl Track {
@@ -785,5 +1154,39 @@ mod tests {
             let _all = units(own, None, &mut |_| Some(()));
             let _all = beside(own, &mut |_, _| ());
         }
+    }
+
+    /// Bits as they are written here, filled up with zeros.
+    fn bits(text: &str) -> Vec<u8> {
+        let all: Vec<char> = text.chars().filter(|own| *own != ' ').collect();
+        let one =
+            |own: &[char]| (0..8).fold(0, |sum, at| sum << 1 | u8::from(own.get(at) == Some(&'1')));
+        all.chunks(8).map(one).collect()
+    }
+
+    /// Those one and three before, and two after; and then all of them one nearer to the end, of which the first is the picture itself, which is in no
+    /// set. (No encoder at hand stores such in a sequence; those of the conformance streams do.)
+    #[test]
+    fn a_set_is_told_by_the_one_before() {
+        let data = bits("011 010 11 0101 0101");
+        let first = Set::read(&mut Bits { data: &data, at: 0 }).unwrap();
+        assert_eq!((&first.far[..3], first.before, first.all), (&[-1, -3, 2][..], 2, 3));
+        let data = bits("0 1 1 01 1 1 1");
+        let mut own = Bits { data: &data, at: 0 };
+        let next = first.next(&mut own).unwrap();
+        assert_eq!((&next.far[..3], next.before, next.all), (&[-2, 1, 3][..], 1, 3));
+        assert_eq!(own.at, 7);
+        // And without those that are not used and not kept: the second, and the picture itself.
+        let data = bits("0 1 1 00 1 00");
+        let next = first.next(&mut Bits { data: &data, at: 0 }).unwrap();
+        assert_eq!((&next.far[..1], next.before, next.all), (&[3][..], 0, 1));
+    }
+
+    /// Steps go on from the last, and a 0 ends the list (8 at the beginning, one more, and then 9 less).
+    #[test]
+    fn a_list_of_steps_ends_early() {
+        let data = bits("010 000010011 1111");
+        let mut own = Bits { data: &data, at: 0 };
+        assert_eq!((avc_steps(&mut own, 16), own.at), (Some(()), 12));
     }
 }

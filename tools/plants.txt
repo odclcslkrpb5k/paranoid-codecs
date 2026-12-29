@@ -547,3 +547,6 @@ woff_trusts_the_size|tests|FAIL .* limits_hold_to_the_byte
 woff_points_are_free|tests|FAIL .* points_have_their_price
 woff_steps_mirrored|tests|FAIL .* a_step_of_every_kind_is_right
 woff_places_overflow|tests|FAIL .* places_get_four_bytes
+film_set_without_the_picture_itself|tests|FAIL .* a_set_is_told_by_the_one_before
+film_steps_go_on_after_their_end|tests|FAIL .* a_list_of_steps_ends_early
+film_range_told_wrong|tests|FAIL .* colours_are_told_by_the_codec_too

@@ -1995,3 +1995,15 @@ plant_woff_places_overflow() {
   # Places keep two bytes though the outlines grew.
   sed -i 's/^        let is_long = self\.was_long || u16::try_from(halves)\.is_err();$/        let is_long = self.was_long || halves == u32::MAX;/' crates/woff/src/glyphs.rs
 }
+plant_film_set_without_the_picture_itself() {
+  # Of a set of pictures that is told by another the picture itself is left out.
+  sed -i 's/^\( *\)for (slot, own) in moved\.iter_mut()\.zip(self\.far\.iter()\.take(self\.all)\.chain(\[&0\])) {$/\1for (slot, own) in moved.iter_mut().zip(self.far.iter().take(self.all).chain([\&9])) {/' crates/film/src/facts.rs
+}
+plant_film_steps_go_on_after_their_end() {
+  # A list of steps that ends early is read to where it could have ended.
+  sed -i '/^fn avc_steps/,/^}/s/if last == 0 {/if last == 256 {/' crates/film/src/facts.rs
+}
+plant_film_range_told_wrong() {
+  # The range of samples is taken for the bit before it.
+  sed -i 's/^        self\.skip(3)?;$/        self.skip(2)?;/' crates/film/src/facts.rs
+}
