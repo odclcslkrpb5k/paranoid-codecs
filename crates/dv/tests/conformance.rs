@@ -112,6 +112,37 @@ fn sound_is_the_same() {
     }
 }
 
+/// Tapes for the home say in another place than others that high tones are louder, and what is in the other place is not that. (The bits are as in `libdv`,
+/// which has them from IEC 61834.)
+#[test]
+fn louder_high_tones_are_told() {
+    let home = film(576, "25", "yuv420p", 0, "");
+    let studio = film(480, "30000/1001", "yuv411p", 0, "");
+    assert_eq!((home[4] & 7, studio[4] & 7), (0, 1));
+    // The two bits of the source, those of its control, and whether tapes for the home and others are.
+    let of = [
+        (0b10, 0b11, (false, false)),
+        (0b01, 0b11, (true, false)),
+        (0b11, 0b01, (false, true)),
+        (0b01, 0b00, (true, false)),
+        (0b00, 0b00, (false, false)),
+    ];
+    for (source, control, (at_home, elsewhere)) in of {
+        for (film, wanted) in [(&home, at_home), (&studio, elsewhere)] {
+            let mut film = film.clone();
+            for block in film.as_chunks_mut::<80>().0.iter_mut().filter(|own| own[0] >> 5 == 3) {
+                match block[3] {
+                    0x50 => block[7] = block[7] & 0x3F | source << 6,
+                    0x51 => block[4] = block[4] & 0xFC | control,
+                    _ => {}
+                }
+            }
+            let own = sound(&film).unwrap().unwrap().is_emphasized;
+            assert_eq!(own, wanted, "{source:b} {control:b}");
+        }
+    }
+}
+
 /// Four channels of 12 bits, of which `FFmpeg` writes none: so a film's sound is said to be that, whatever its bytes are.
 #[test]
 fn sound_of_twelve_bits() {

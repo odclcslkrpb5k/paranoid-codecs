@@ -23,6 +23,7 @@ It has DV and DVCAM of camcorders, DVCPRO, and DVCPRO50, of 25 and of 30 picture
 - **Four codes in the printed standard lack a digit** (table 25 of SMPTE 314M). They are known by the lengths that table 24 tells: with these the codes are
   complete and none begins another, which is checked when this is compiled.
 - **Sound of 12 bits is made 16 bits** as the standard says, which is exact. Channels of the two halves of a tape are given side by side.
+- **Louder high tones (`is_emphasized`) are told, and not undone.** Tapes for the home say it in another place than SMPTE 314M does; which it is, the frame's head tells.
 - **Films call it by many names:** `dvc `, `dvcp`, `dvpp`, `dv5n`, `dv5p` in MP4 and MOV, and `dvsd`, `dv25`, `dv50` and more in AVI. Frames say themselves what
   they are, so all of these can be given to it.
 - **Not in it:** DVCPRO HD (SMPTE 370M).

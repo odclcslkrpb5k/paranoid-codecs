@@ -1,7 +1,7 @@
 //! The sound of a frame (SMPTE 314M, §4.6), whose samples are strewn over its blocks. That has only 48 kHz and 16 bits; the other rates and numbers of 12
 //! bits, for four channels on tapes of two, are of IEC 61834.
 
-use crate::packs::{SEQUENCE, SOUND_CONTROL, SOUND_SOURCE, of_sound};
+use crate::packs::{SEQUENCE, SOUND_CONTROL, SOUND_SOURCE, is_of_home, of_sound};
 use crate::segment::BLOCK;
 use crate::{Error, Info, many};
 
@@ -55,7 +55,7 @@ struct Form {
 
 impl Form {
     /// Of the packs in some sequences; none if there is no sound.
-    fn read(data: &[u8], is_50: bool) -> Result<Option<Self>, Error> {
+    fn read(data: &[u8], is_50: bool, is_home: bool) -> Result<Option<Self>, Error> {
         /// Samples of a frame if the pack says "none more", for 30 pictures and for 25, of 48, 44.1 and 32 kHz.
         const LEAST: [[usize; 3]; 2] = [[1580, 1452, 1053], [1896, 1742, 1264]];
         let mut sequences = data.chunks(SEQUENCE * BLOCK);
@@ -80,19 +80,27 @@ impl Form {
             1 => true,
             _ => return Err(Error::Unsupported("sound of an unknown kind of samples")),
         };
-        let mut sequences = data.chunks(SEQUENCE * BLOCK);
-        let control = sequences.find_map(|own| of_sound(own, SOUND_CONTROL));
+        // Tapes for the home say it in this pack: a bit that is not set for "on", and then one for 50/15 µs. With them the two bits where SMPTE 314M has it say
+        // whether the source was scrambled.
+        let is_emphasized = if is_home {
+            kind.wrapping_shr(6) == 1
+        } else {
+            let mut sequences = data.chunks(SEQUENCE * BLOCK);
+            let control = sequences.find_map(|own| of_sound(own, SOUND_CONTROL));
+            control.is_some_and(|own| own[1] & 3 == 1)
+        };
         Ok(Some(Self {
             rate,
             count: least.saturating_add(usize::from(size & 63)),
             is_double,
-            is_emphasized: control.is_some_and(|own| own[1] & 3 == 1),
+            is_emphasized,
         }))
     }
 }
 
 pub(crate) fn make(info: Info, data: &[u8]) -> Result<Option<Sound>, Error> {
     let is_50 = info.height == 576;
+    let is_home = data.get(4).is_some_and(|own| is_of_home(*own));
     // The sound of one channel is in half the sequences.
     let sequences = if is_50 { 6usize } else { 5 };
     let part = sequences.wrapping_mul(SEQUENCE).wrapping_mul(BLOCK);
@@ -100,7 +108,7 @@ pub(crate) fn make(info: Info, data: &[u8]) -> Result<Option<Sound>, Error> {
     let mut parts = 0usize;
     // (As many as have sound like the first: what comes after one without is not looked for.)
     for own in data.chunks_exact(part.max(1)) {
-        let Some(own) = Form::read(own, is_50)? else { break };
+        let Some(own) = Form::read(own, is_50, is_home)? else { break };
         if form.is_some_and(|first| (first.rate, first.is_double) != (own.rate, own.is_double)) {
             break;
         }

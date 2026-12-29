@@ -117,6 +117,11 @@ fn recorded(data: &[u8]) -> Option<Moment> {
     })
 }
 
+/// By the fifth byte of a frame: it is as camcorders for the home record (IEC 61834), and not as SMPTE 314M says.
+pub(crate) fn is_of_home(tracks: u8) -> bool {
+    tracks.trailing_zeros() >= 3
+}
+
 pub(crate) fn info(data: &[u8]) -> Result<Info, Error> {
     /// What the first block of a frame begins with: section 0, sequence 0, block 0 (§4.3.1). The other bits are not the same everywhere.
     const FIRST: (u8, u8, u8) = (0, 0, 0);
@@ -128,7 +133,7 @@ pub(crate) fn info(data: &[u8]) -> Result<Info, Error> {
     let first = data.get(..6 * BLOCK).ok_or(Error::Truncated)?;
     // (If it is not said, it is what tapes for the home have.)
     let kind = of_video(first, VIDEO_SOURCE).map_or(0, |own| own[3] & 31);
-    let is_home = tracks.trailing_zeros() >= 3;
+    let is_home = is_of_home(tracks);
     let sampling = match (kind, is_50 && is_home) {
         (0, true) => Sampling::Four20,
         (0, false) => Sampling::Four11,
