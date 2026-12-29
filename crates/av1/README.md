@@ -33,7 +33,7 @@ frames that are stretched, and grain. Planes are given as they are stored: what 
   made of frames that were never read; those are refused, not shown wrong. `Run::needs` says how many frames and pixels are still
   to be decoded for a picture, without decoding any; `Run::held` and `Run::let_go` are for one who has several runs and one budget
   for them all, and `Run::set_max_pixels` for one whose budget changes. With `Run::picture_by` and `Run::let_go_by` the caller says which
-  pictures it wants next, as in a film that goes back what comes next was of use longest ago (crates/reel/README.md). `Run::picture_told` tells before each frame how
+  pictures it wants next, as in a film that goes back what comes next was of use longest ago (crates/reel/README.md). What is in the eight places after the last sample read counts as much as the next one would: any frame may ask for it, however long ago it was shown. `Run::picture_told` tells before each frame how
   many are left, so that a player can time them and tell whether a picture will come soon enough. `max_work` is for each picture, as a film may be of any length. All films of the tests are read forwards,
   backwards and at random, with much room and little, and are the same as from a `Decoder`. Measured on 2026-12-26 on a busy
   machine, with 250 pictures of 1280 by 720 of which only the first needs no other (`tools/seek`): 0.4 ms for one that is held or

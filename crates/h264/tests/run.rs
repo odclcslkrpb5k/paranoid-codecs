@@ -585,3 +585,25 @@ fn what_a_picture_uses_is_said() {
     }
     assert!(pairs > 20 && used > 100, "{pairs} {used}");
 }
+
+/// Played forwards, with little room after each picture and headers read only as they are needed, no frame is made twice: what may still be asked for of
+/// those before stays, however long ago it was shown.
+#[test]
+fn films_that_are_played_are_made_once() {
+    /// As many as others can be made of after any one, in these films.
+    const KEPT: u64 = 4;
+    for film in films("") {
+        let samples = &film.samples;
+        let mut run = Run::new(Limits::default());
+        let mut made = 0;
+        for (at, sample) in samples.iter().enumerate() {
+            let _said = run.push(sample);
+            made += run.needs(at).unwrap().unwrap().frames;
+            let worth = |own: usize| if own > at { u64::MAX } else { u64::try_from(own).unwrap() };
+            let own = run.picture_by(at, |at| samples[at].as_slice(), &GO, worth);
+            assert!(own.unwrap().is_some(), "{} {at}", film.name);
+            run.let_go_by(KEPT * FRAME, worth);
+        }
+        assert_eq!(made, samples.len(), "{}", film.name);
+    }
+}

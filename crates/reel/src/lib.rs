@@ -208,7 +208,8 @@ impl<F> Reel<F> {
 
     /// What frames are worth, `own` saying what each of the first so many is worth by itself. One that is held is also worth as much
     /// as any that is not, and would be decoded from it: or, of those near to what is wanted, the frames that all others are made
-    /// of would go first. `work` grows by one for each frame, to `most` at the most.
+    /// of would go first. `next` is what the frame after all of these is worth, of which nothing is known yet; and so is each of `kept` at least, which are
+    /// those that it can be made of. `work` grows by one for each frame, to `most` at the most.
     ///
     /// # Errors
     /// [`Error::WorkLimit`] and [`Error::OutOfMemory`].
@@ -216,6 +217,7 @@ impl<F> Reel<F> {
         &self,
         film: &impl Film,
         (count, own): (usize, impl Fn(usize) -> u64),
+        (next, kept): (u64, impl IntoIterator<Item = usize>),
         (work, most): (&mut u64, u64),
     ) -> Result<Worth, Error> {
         let units = u64::try_from(count).unwrap_or(u64::MAX);
@@ -225,6 +227,11 @@ impl<F> Reel<F> {
         all.resize(count, (0, false));
         for (number, to) in (0..usize::MAX).zip(&mut all) {
             to.0 = own(number);
+        }
+        for number in kept {
+            if let Some(to) = all.get_mut(number) {
+                to.0 = to.0.max(next);
+            }
         }
         for own in &self.held {
             if let Some(to) = all.get_mut(own.number) {
@@ -412,7 +419,7 @@ mod tests {
         assert_eq!(room(20, &|_| false), Ok([false; 3]));
         assert_eq!(room(19, &|_| false), Err(Error::Full));
         let far = |own: usize| u64::try_from(own).unwrap();
-        let worth = reel.worth(&film, (3, far), (&mut 0, NO_LIMIT)).unwrap();
+        let worth = reel.worth(&film, (3, far), (0, None), (&mut 0, NO_LIMIT)).unwrap();
         assert_eq!([0, 2, 7].map(|own| worth.of(own)), [0, 2, 0]);
     }
 
@@ -446,17 +453,17 @@ mod tests {
         let far = |own: usize| u64::try_from(own).unwrap();
         let near = |own: usize| 9 - far(own);
         let plan = reel.plan(&film, 4, (&mut 0, NO_LIMIT)).unwrap();
-        let worth = reel.worth(&film, (6, far), (&mut 0, NO_LIMIT)).unwrap();
+        let worth = reel.worth(&film, (6, far), (0, None), (&mut 0, NO_LIMIT)).unwrap();
         reel.make_room(&film, (4, &plan), 40, &worth).unwrap();
         assert_eq!([0, 1, 2, 3].map(|own| reel.get(own).is_some()), [true, false, true, true]);
-        let worth = reel.worth(&film, (6, near), (&mut 0, NO_LIMIT)).unwrap();
+        let worth = reel.worth(&film, (6, near), (0, None), (&mut 0, NO_LIMIT)).unwrap();
         reel.let_go(20, &worth);
         assert_eq!([0, 2, 3].map(|own| reel.get(own).is_some()), [true, true, false]);
         reel.let_go(10, &worth);
         assert!(reel.get(0).is_some());
         let mut work = 0;
-        assert_eq!(reel.worth(&film, (6, far), (&mut work, 5)), Err(Error::WorkLimit));
-        assert!(reel.worth(&film, (6, far), (&mut work, 6)).is_ok());
+        assert_eq!(reel.worth(&film, (6, far), (0, None), (&mut work, 5)), Err(Error::WorkLimit));
+        assert!(reel.worth(&film, (6, far), (0, None), (&mut work, 6)).is_ok());
         assert_eq!(work, 6);
     }
 
@@ -467,11 +474,25 @@ mod tests {
         let mut reel = Reel::default();
         decode(&mut reel, &film, 3, NO_LIMIT);
         let own = |number: usize| [1, 2, 3, 4, 9, 5][number];
-        let worth = |reel: &Reel<_>| reel.worth(&film, (6, own), (&mut 0, NO_LIMIT)).unwrap().all;
+        let worth = |reel: &Reel<_>| {
+            reel.worth(&film, (6, own), (0, None), (&mut 0, NO_LIMIT)).unwrap().all
+        };
         // (All that the fifth needs before the fourth is of no more use for it.)
         assert_eq!(worth(&reel), [1, 2, 3, 9, 9, 5]);
         reel.forget(3);
         assert_eq!(worth(&reel), [1, 2, 9, 9, 9, 5]);
+    }
+
+    /// What a frame that is not known yet can be made of is worth as much as that, held or not; and no less than it was.
+    #[test]
+    fn what_the_next_can_be_made_of_is_worth_as_much() {
+        let film = made(&[&[], &[0], &[1], &[2]]);
+        let mut reel = Reel::default();
+        decode(&mut reel, &film, 1, NO_LIMIT);
+        let own = |number: usize| [1, 8, 3, 4][number];
+        let kept = [0, 1, 2, 9];
+        let worth = reel.worth(&film, (4, own), (6, kept), (&mut 0, NO_LIMIT)).unwrap();
+        assert_eq!(worth.all, [6, 8, 6, 4]);
     }
 
     #[test]

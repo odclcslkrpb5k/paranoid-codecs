@@ -29,6 +29,8 @@ let frame = reel.get(wanted);
   next. *Why:* by that alone, the frames that all those near it are made of went first, and it was worse than going by the last use:
   13 frames decoded for 11, in a film of 20 that went back (2026-12-26). With it, in one of 61 frames of which only the first needs
   no other: 87 for 127 with room for 6, 41 for 48 with room for 20, and the same 21 with room for 40.
+- **What the next frame can be made of is worth as much as that one,** though nothing is known of it yet: the caller names those frames, which a codec's
+  own rules tell (its places after the last frame that was read). Else one that was shown long ago goes, and is decoded again with all that it needs.
 - **`crew` is how threads share the work,** for a codec that says how a frame is read and how a row of it is made (`Craft`). One frame is read
   while others are made, and one is made of another that is not done yet, row by row behind it. What is begun can be left after a row and gone on with
   later, by any thread: so to stop, to jump and to work ahead are the same thing. Rows are begun in their order: what a row waits for is always

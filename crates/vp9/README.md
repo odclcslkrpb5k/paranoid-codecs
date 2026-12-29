@@ -52,4 +52,5 @@ stored, a byte a sample or two: what colours they are is for who reads the conta
 - **Speed,** measured on 2026-12-28 on four cores of a desktop, pictures a second on one thread and on four with three begun ahead: 74 and 180 of a film of
   1920 by 1080, 51 and 150 of a harder one, 13 and 41 of one of 3840 by 2160 (`examples/forward.rs`).
 - **What is kept decides on the slowest picture.** A frame may be read with what one of long ago left. Where that is gone, all since then is read again: in a
-  real film a hundred frames for one picture. A player that has `Run::picture_by` value what comes over all that was shown did not wait for that once.
+  real film a hundred frames for one picture. So with `Run::picture_by` all that a sample after the last one read may
+  still use counts as much as that sample would; and a player should value what comes over all that was shown.

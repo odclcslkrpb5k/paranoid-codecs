@@ -4,8 +4,9 @@ mod aom;
 
 use aom::{Asked, Drawn, film, frame};
 use paranoid_av1::{
-    Choice, Decoder, Error, Limits, decode, decode_choice, decode_metered, probe, probe_choice,
+    Choice, Decoder, Error, Limits, Run, decode, decode_choice, decode_metered, probe, probe_choice,
 };
+use std::sync::atomic::AtomicBool;
 
 const NOT_THERE: Error = Error::Corrupt("a frame that needs one that is not there");
 
@@ -550,4 +551,27 @@ fn a_tile_that_does_not_end_as_it_is_to_is_not_whole() {
         let found = decode(&joined(&data, None), Limits::default()).unwrap();
         assert_eq!((found.planes == whole.planes, found.complete), (true, complete));
     }
+}
+
+/// Played forwards, with little room after each picture and headers read only as they are needed, no frame is made twice: what may still be asked for of
+/// those before stays, however long ago it was shown.
+#[test]
+fn a_film_that_is_played_is_made_once() {
+    /// As many as others can be made of after any one.
+    const KEPT: u64 = 8;
+    let samples =
+        film(Asked { more: "--lag-in-frames=19 --auto-alt-ref=1 --cpu-used=4", ..PLAIN }, 40);
+    let mut run = Run::new(Limits::default());
+    let mut made = 0;
+    for (at, sample) in samples.iter().enumerate() {
+        run.push(sample).unwrap();
+        made += run.needs(at).unwrap().unwrap().frames;
+        // (What comes, before all that was shown; and of that the nearest.)
+        let worth = |own: usize| if own > at { u64::MAX } else { u64::try_from(own).unwrap() };
+        let own = run.picture_by(at, |at| samples[at].as_slice(), &AtomicBool::new(false), worth);
+        assert!(own.unwrap().is_some(), "{at}");
+        run.let_go_by(KEPT * (150 * 100), worth);
+    }
+    // (One of them is shown later, and made out of its turn.)
+    assert_eq!(made, 41);
 }

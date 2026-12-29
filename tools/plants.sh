@@ -645,6 +645,30 @@ plant_reel_worth_of_what_is_held() {
   # What is made of a frame counts for it, though it is there itself.
   sed -i 's/^            let Some(&(worth, false)) = all\.get(number) else { continue };$/            let Some(\&(worth, _)) = all.get(number) else { continue };/' crates/reel/src/lib.rs
 }
+plant_reel_next_not_thought_of() {
+  # What the next sample may be made of is worth no more than what it shows.
+  sed -i 's/to\.0 = to\.0\.max(next);/to.0 = to.0.max(next.min(1));/' crates/reel/src/lib.rs
+}
+plant_av1_places_not_kept() {
+  # What is in the places after the last sample may go first.
+  sed -i 's/^        self\.places\.into_iter()\.flatten()$/        self.places.into_iter().flatten().skip(8)/' crates/av1/src/run.rs
+}
+plant_vp9_places_not_kept() {
+  # What is in the places after the last sample may go first.
+  sed -i 's/^        let places = self\.places\.into_iter()\.flatten()\.map(samples_of);$/        let places = self.places.into_iter().skip(8).flatten().map(samples_of);/' crates/vp9/src/run.rs
+}
+plant_vp8_places_not_kept() {
+  # What is in the places after the last sample may go first.
+  sed -i 's/^        self\.places\.into_iter()\.flatten()\.map(samples_of)\.chain(last)$/        self.places.into_iter().skip(3).flatten().map(samples_of).chain(last)/' crates/vp8/src/run.rs
+}
+plant_h264_held_not_kept() {
+  # What is held for others after the last sample may go first.
+  sed -i 's/^        self\.buffer\.held\.iter()\.filter_map(|own| own\.frame)$/        self.buffer.held.iter().skip(99).filter_map(|own| own.frame)/' crates/h264/src/run.rs
+}
+plant_hevc_held_not_kept() {
+  # What is held for others after the last sample may go first.
+  sed -i 's/^        self\.held\.iter()\.map(|own| own\.number)$/        self.held.iter().skip(99).map(|own| own.number)/' crates/hevc/src/run.rs
+}
 plant_mpeg2_worth_not_heard() {
   # What the caller wants to keep is not looked at.
   sed -i 's/let own = |own| worth(self\.known\.sample(own));/let own = |own| worth(self.known.sample(own)).min(1);/' crates/mpeg2/src/run.rs

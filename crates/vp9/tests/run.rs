@@ -393,3 +393,24 @@ fn what_was_only_read_can_be_made_later() {
     }
     assert_eq!(count, 2 + 4);
 }
+
+/// Played forwards, with little room after each picture and headers read only as they are needed, no frame is made twice: what may still be asked for of
+/// those before stays, however long ago it was shown.
+#[test]
+fn a_film_that_is_played_is_made_once() {
+    /// As many as others can be made of after any one.
+    const KEPT: u64 = 8;
+    let samples = chain("-lag-in-frames 16 -auto-alt-ref 1 -cpu-used 1", 40);
+    let mut run = Run::new(Limits::default());
+    let mut made = 0;
+    for (at, sample) in samples.iter().enumerate() {
+        run.push(sample).unwrap();
+        made += run.needs(at).unwrap().unwrap().frames;
+        // (What comes, before all that was shown; and of that the nearest.)
+        let worth = |own: usize| if own > at { u64::MAX } else { u64::try_from(own).unwrap() };
+        let own = run.picture_by(at, |at| samples[at].as_slice(), &GO, worth);
+        assert!(own.unwrap().is_some(), "{at}");
+        run.let_go_by(KEPT * PICTURE, worth);
+    }
+    assert_eq!(made, 40);
+}

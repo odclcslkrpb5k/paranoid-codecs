@@ -99,8 +99,9 @@ impl Entry {
 }
 
 impl Known {
+    /// The sample that a frame is there for: which may be one after its own, that shows it.
     fn sample(&self, number: usize) -> usize {
-        self.frames.get(number / 2).map_or(usize::MAX, |own| own.sample)
+        self.frames.get(number / 2).map_or(usize::MAX, |own| own.shown.unwrap_or(own.sample))
     }
 
     pub(crate) fn entry(&self, number: usize) -> Result<&Entry, Error> {
@@ -387,6 +388,7 @@ impl Run {
     /// that this picture does not need, those go first that are worth least, and of these those that were of no use for longest. A
     /// frame that is held counts as much as the most that is worth of its own sample and of those that would have to be decoded
     /// from it: so a player says how near a sample is to what comes next, and need not know what it is made of.
+    /// It is asked for the number after the last sample too: what the next may be made of, which is not known yet, counts as much as that.
     ///
     /// While a film plays on, each sample to come should be worth more than any that was shown, however near: else a frame that nothing was made of for long
     /// may go just before it is needed again, and all since then is decoded once more for one picture.
@@ -421,6 +423,12 @@ impl Run {
         self.show(sample, &data, stop, Some(worth), &each)
     }
 
+    /// What is in the eight places, and what the next is read with: all that a sample after the last one can be made of.
+    fn kept(&self) -> impl Iterator<Item = usize> + '_ {
+        let places = self.places.into_iter().flatten().map(samples_of);
+        places.chain(self.sets.into_iter().chain([self.parts, self.last]).flatten().map(left_of))
+    }
+
     fn show<'d>(
         &mut self,
         sample: usize,
@@ -434,10 +442,13 @@ impl Run {
         let wanted = samples_of(frame);
         let mut ranks = Worth::default();
         if let Some(worth) = worth {
-            let paid = (&mut self.work, self.limits.max_work);
+            let mut work = self.work;
+            let paid = (&mut work, self.limits.max_work);
             let own = |own| worth(self.known.sample(own));
+            let next = (worth(self.samples.len()), self.kept());
             let count = self.known.frames.len().saturating_mul(2);
-            ranks = self.reel.worth(&self.known, (count, own), paid)?;
+            ranks = self.reel.worth(&self.known, (count, own), next, paid)?;
+            self.work = work;
         }
         let mut own = self.decode(wanted, data, stop, (&ranks, each));
         // With those begun ahead of their time, or frames of earlier pictures, there may be more that are needed than there is room for.
@@ -482,10 +493,11 @@ impl Run {
     /// The same, but what is worth least goes first, as [`Self::picture_by`] has it.
     pub fn let_go_by(&mut self, pixels: u64, worth: impl Fn(usize) -> u64) {
         let own = |own| worth(self.known.sample(own));
+        let next = (worth(self.samples.len()), self.kept());
         let paid = (&mut 0, self.limits.max_work);
         let count = self.known.frames.len().saturating_mul(2);
         // (Without memory for that, by their last use.)
-        let ranks = self.reel.worth(&self.known, (count, own), paid);
+        let ranks = self.reel.worth(&self.known, (count, own), next, paid);
         self.drop_spare(pixels);
         let pixels = pixels.saturating_sub(self.room.board.pixels());
         self.reel.let_go(pixels, &ranks.unwrap_or_default());

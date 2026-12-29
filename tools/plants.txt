@@ -190,6 +190,12 @@ reel_newest_goes_first|tests|FAIL .* what_was_of_no_use_for_longest_goes_first
 reel_needed_frame_let_go|tests|FAIL .* paranoid-reel [a-z]
 reel_last_of_use_let_go|tests|FAIL .* what_was_of_no_use_for_longest_goes_first
 reel_worth_by_itself|tests|FAIL .* what_others_are_made_of_is_worth_as_much
+reel_next_not_thought_of|tests|FAIL .* what_the_next_can_be_made_of_is_worth_as_much
+av1_places_not_kept|tests|FAIL .* a_film_that_is_played_is_made_once
+vp9_places_not_kept|tests|FAIL .* a_film_that_is_played_is_made_once
+vp8_places_not_kept|tests|FAIL .* a_film_that_is_played_is_made_once
+h264_held_not_kept|tests|FAIL .* films_that_are_played_are_made_once
+hevc_held_not_kept|tests|FAIL .* a_film_that_is_played_is_made_once
 reel_worth_of_what_is_held|tests|FAIL .* what_others_are_made_of_is_worth_as_much
 h264_side_not_limited|tests|FAIL .* limits_hold
 h264_own_field_not_filled|tests|FAIL .* a_field_that_breaks_off_is_as_the_other
