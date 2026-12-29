@@ -5,14 +5,15 @@
 //! and the last [`ABOVE`] lines as they are once this row is filtered. Both are handed on in pieces, so that it can begin long before
 //! this one ends.
 
+use crate::bands::{Bands, Three};
 use crate::edges::{self, Strengths};
 use crate::frame::{Sample, Shape};
 use crate::make::{ABOVE, Maker, SQUARE, Whole};
-use crate::{Error, many, parallel, size};
-use std::sync::atomic::Ordering;
+use crate::{Error, many, size};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 
 /// What one row hands on to the next, in pieces of a square each.
+#[derive(Debug)]
 struct Lane<T> {
     /// For each piece its lines in all planes, one after the other.
     pieces: Vec<Mutex<Vec<T>>>,
@@ -87,82 +88,74 @@ impl<T: Sample> Lane<T> {
 }
 
 /// What a row hands on: as it is made, and filtered.
-struct Border<T> {
+#[derive(Debug)]
+pub(crate) struct Border<T> {
     made: Lane<T>,
     filtered: Lane<T>,
 }
 
-/// The lines of a frame that are not given to a row yet.
-struct Bands<'a, T> {
-    rest: [&'a mut [T]; 3],
-    row: u32,
-}
-
-impl<'a, T> Bands<'a, T> {
-    /// The next row, and its lines: all but those which the row after it changes, and with those of the row before it.
-    fn next(&mut self, shape: &Shape) -> Option<(u32, [&'a mut [T]; 3])> {
-        let row = self.row;
-        let (_, down) = shape.squares();
-        if row >= down {
-            return None;
-        }
-        self.row = row.wrapping_add(1);
-        let is_last = self.row == down;
-        let mut plane = 0usize;
-        let own = self.rest.each_mut().map(|rest| {
-            let (wide, _) = shape.plane(plane);
-            let mut lines = size(SQUARE.wrapping_shr(shape.format.shifts(plane).1));
-            plane = plane.wrapping_add(1);
-            if row == 0 {
-                lines = lines.saturating_sub(ABOVE);
+impl<T: Sample> Border<T> {
+    /// For each row of a frame one: in the memory of those of another, if there are any.
+    pub(crate) fn all(shape: &Shape, gone: Option<Vec<Self>>) -> Result<Vec<Self>, Error> {
+        let (across, down) = shape.squares();
+        let (across, down) = (size(across), size(down));
+        let mut all = gone.unwrap_or_default();
+        // (Their pieces are as large for any format.)
+        let is_like = |own: &Self| own.made.pieces.len() == across;
+        if all.len() != down || !all.iter().all(is_like) {
+            all.clear();
+            all.try_reserve_exact(down).map_err(|_e| Error::OutOfMemory)?;
+            for _ in 0..down {
+                all.push(Self { made: Lane::new(across, 1)?, filtered: Lane::new(across, ABOVE)? });
             }
-            let all = std::mem::take(rest);
-            let size = wide.wrapping_mul(lines);
-            let size = if is_last { all.len() } else { size.min(all.len()) };
-            let (own, others) = all.split_at_mut_checked(size).unwrap_or_default();
-            *rest = others;
-            own
-        });
-        Some((row, own))
+        }
+        for lane in all.iter_mut().flat_map(|own| [&mut own.made, &mut own.filtered]) {
+            *lane.done.get_mut().unwrap_or_else(PoisonError::into_inner) = 0;
+        }
+        Ok(all)
     }
 }
 
-/// Makes all of a frame, on so many threads.
+/// Whatever ends a row, nobody waits for it any longer. (If all is written already this changes nothing.)
+struct Ending<'a, T: Sample> {
+    bands: &'a Bands<T>,
+    row: usize,
+    below: &'a Border<T>,
+}
+
+impl<T: Sample> Drop for Ending<'_, T> {
+    fn drop(&mut self) {
+        self.below.made.say(usize::MAX);
+        self.below.filtered.say(usize::MAX);
+        self.bands.put(self.row, Three::default());
+    }
+}
+
+/// Room of a thread for making rows, and for frames of which size.
+pub(crate) type Kept<T> = Option<(Shape, Maker<T>)>;
+
+/// Makes a row of a frame. It waits for the one above it, and for lines of other frames.
 pub(crate) fn make<T: Sample>(
-    planes: &mut [Vec<T>; 3],
-    whole: &Whole<'_>,
-    threads: usize,
+    (whole, strengths): (&Whole<'_>, &Strengths),
+    row: u32,
+    (bands, borders): (&Bands<T>, &[Border<T>]),
+    kept: &mut Kept<T>,
 ) -> Result<(), Error> {
-    let (across, down) = whole.shape.squares();
-    let (across, rows) = (size(across), size(down));
-    let threads = threads.max(1).min(rows.max(1));
-    let mut borders: Vec<Border<T>> = Vec::new();
-    borders.try_reserve_exact(rows).map_err(|_e| Error::OutOfMemory)?;
-    for _ in 0..rows {
-        borders.push(Border { made: Lane::new(across, 1)?, filtered: Lane::new(across, ABOVE)? });
+    let number = size(row);
+    let Some(below) = borders.get(number) else { return Ok(()) };
+    let ending = Ending { bands, row: number, below };
+    if kept.as_ref().is_none_or(|own| own.0 != whole.shape) {
+        *kept = None;
+        *kept = Some((whole.shape, Maker::new(&whole.shape)?));
     }
-    let mut makers: Vec<Maker<T>> = Vec::new();
-    makers.try_reserve_exact(threads).map_err(|_e| Error::OutOfMemory)?;
-    for _ in 0..threads {
-        makers.push(Maker::new(&whole.shape)?);
-    }
-    let bands = Mutex::new(Bands { rest: planes.each_mut().map(|own| &mut own[..]), row: 0 });
-    let borders = &borders;
-    let strengths = Strengths::new(whole.head.sharpness, whole.shape.format.depth);
-    parallel::run(&mut makers, |maker| {
-        loop {
-            // (Rows are taken in their order: so the one before is done, or some thread is at it.)
-            let own = lock(&bands).next(&whole.shape);
-            let Some((row, bands)) = own else { return };
-            let above = row.checked_sub(1).and_then(|own| borders.get(size(own)));
-            let Some(below) = borders.get(size(row)) else { return };
-            one(whole, &strengths, row, (maker, bands), (above, below));
-            // (Whatever there was, no one waits for more.)
-            below.made.say(usize::MAX);
-            below.filtered.say(usize::MAX);
-        }
-    });
-    if whole.stop.load(Ordering::Relaxed) { Err(Error::Stopped) } else { Ok(()) }
+    let Some((_, maker)) = kept else { return Ok(()) };
+    let above = number.checked_sub(1).and_then(|own| borders.get(own));
+    one(whole, strengths, row, maker, (above, below));
+    let mut lines = bands.room(number);
+    write(&whole.shape, maker, row, &mut lines);
+    bands.put(number, lines);
+    drop(ending);
+    Ok(())
 }
 
 /// Makes a row.
@@ -170,12 +163,9 @@ fn one<T: Sample>(
     whole: &Whole<'_>,
     strengths: &Strengths,
     row: u32,
-    (maker, bands): (&mut Maker<T>, [&mut [T]; 3]),
+    maker: &mut Maker<T>,
     (above, below): (Option<&Border<T>>, &Border<T>),
 ) {
-    if whole.stop.load(Ordering::Relaxed) {
-        return;
-    }
     let shape = &whole.shape;
     let (across, _) = shape.squares();
     for (col, piece) in (0..across).zip(0usize..) {
@@ -205,12 +195,11 @@ fn one<T: Sample>(
     let last = size(across).wrapping_sub(1);
     below.filtered.copy(last, shape, maker, Copy::Out);
     below.filtered.say(size(across));
-    write(shape, maker, row, bands);
 }
 
 /// Writes what is done of a row to the frame.
-fn write<T: Sample>(shape: &Shape, maker: &Maker<T>, row: u32, bands: [&mut [T]; 3]) {
-    for ((number, plane), band) in (0usize..).zip(&maker.planes).zip(bands) {
+fn write<T: Sample>(shape: &Shape, maker: &Maker<T>, row: u32, bands: &mut Three<T>) {
+    for ((number, plane), band) in (0..3usize).zip(&maker.planes).zip(bands) {
         let (wide, _) = shape.plane(number);
         let first = if row == 0 { ABOVE } else { 0 };
         for (line, to) in (first..usize::MAX).zip(band.chunks_mut(wide.max(1))) {

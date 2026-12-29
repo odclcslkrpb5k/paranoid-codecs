@@ -42,6 +42,8 @@ fuzz_target!(|data: &[u8]| {
     let threads = NonZeroUsize::new(if data.len() % 4 == 0 { 3 } else { 1 }).unwrap();
     let mut run = Run::new(limits);
     let mut other = Run::new(limits).on_threads(threads);
+    // (And some with frames begun ahead.)
+    other.read_ahead(if data.len() % 8 == 0 { 2 } else { 0 });
     let mut samples = pieces(data);
     samples.truncate(MOST);
     for sample in &samples {

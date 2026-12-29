@@ -69,7 +69,14 @@ try() {
     printf 'RED      %s: the tests of %s fail with nothing planted\n' "$name" "$caught"
     return 1
   fi
-  printf 'caught   %s: %s\n' "$name" "$(grep -E '^ *FAIL ' try.log | grep -oE '[a-z_0-9]+$' | sort -u | tr '\n' ' ')"
+  local names
+  names=$(grep -E '^ *FAIL ' try.log | grep -oE '[a-z_0-9]+$' | sort -u | tr '\n' ' ') || true
+  # (A plant that does not compile, or that crashes all tests, shows nothing of what they see.)
+  if [[ -z "$names" ]]; then
+    printf 'CRASHED  %s: no test failed by its name, see .cache/plant-try/try.log\n' "$name"
+    return 1
+  fi
+  printf 'caught   %s: %s\n' "$name" "$names"
 }
 
 # How to run the tests that may see what is wrong in a crate: its own, and those of the crates that use it.

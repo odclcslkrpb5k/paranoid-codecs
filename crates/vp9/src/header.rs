@@ -186,7 +186,7 @@ fn colours(bits: &mut Bits<'_>, profile: u8) -> Result<Format, Error> {
 }
 
 fn sides(bits: &mut Bits<'_>) -> Result<(u32, u32), Error> {
-    let one = |bits: &mut Bits<'_>| Ok(bits.number(16)?.saturating_add(1));
+    let one = |bits: &mut Bits<'_>| Ok::<_, Error>(bits.number(16)?.saturating_add(1));
     Ok((one(bits)?, one(bits)?))
 }
 

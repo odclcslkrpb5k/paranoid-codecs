@@ -125,7 +125,7 @@ fn load<T: Sample>(plane: &Plane<T>, edge: &Edge, far: usize) -> Around {
     all
 }
 
-/// Puts back so many on each side: 4, or 8.
+/// Puts back so many on each side: 4, or 8; or 2 that are between rows.
 fn store<T: Sample>(plane: &mut Plane<T>, edge: &Edge, all: &Around, far: usize) {
     let own = all.get(8usize.wrapping_sub(far)..).unwrap_or_default();
     let stride = plane.stride.max(1);
@@ -163,72 +163,77 @@ fn mask(own: bool) -> i16 {
     i16::from(own).wrapping_neg()
 }
 
-/// Whether two differ by more than so much.
+/// How much two samples differ in a lane.
 #[inline]
-fn differ(a: &Lanes, b: &Lanes, most: i16, to: &mut Lanes) {
-    for (to, (a, b)) in to.iter_mut().zip(a.iter().zip(b)) {
-        *to |= mask(a.wrapping_sub(*b).wrapping_abs() > most);
-    }
+fn apart(a: &Lanes, b: &Lanes, lane: usize) -> i16 {
+    at(a, lane).wrapping_sub(at(b, lane)).wrapping_abs()
 }
 
 fn is_any(own: &Lanes) -> bool {
     own.iter().fold(0, |all, own| all | own) != 0
 }
 
+/// (Never put in the place of its call: the search for edges needs the processor's registers for itself.)
+#[inline(never)]
 fn filter<T: Sample>(plane: &mut Plane<T>, edge: &Edge, strengths: &Strengths) {
     let far = if edge.reach == 2 { 8 } else { 4 };
     let mut all = load(plane, edge, far);
     let [.., p3, p2, p1, p0, q0, q1, q2, q3, _, _, _, _] = &all;
     let own = edge.strength;
-    // (Lanes that are past the frame's end stay as they are.)
-    let mut off = [0; LONG];
-    for (off, i) in off.iter_mut().zip(0..LONG) {
-        *off = mask(i >= edge.count);
+    // (Lanes that are past the frame's end stay as they are. The largest difference is looked for, and compared once.)
+    let mut on = [0; LONG];
+    for (on, i) in on.iter_mut().zip(0..LONG) {
+        let before = apart(p3, p2, i).max(apart(p2, p1, i)).max(apart(p1, p0, i));
+        let after = apart(q1, q0, i).max(apart(q2, q1, i)).max(apart(q3, q2, i));
+        let near = apart(p0, q0, i).wrapping_mul(2);
+        let over = near.wrapping_add(apart(p1, q1, i).wrapping_shr(1));
+        *on = mask(before.max(after) <= own.side) & mask(over <= own.over);
     }
-    for (a, b) in [(p3, p2), (p2, p1), (p1, p0), (q1, q0), (q2, q1), (q3, q2)] {
-        differ(a, b, own.side, &mut off);
+    for on in on.iter_mut().skip(edge.count) {
+        *on = 0;
     }
-    for (off, ((p0, q0), (p1, q1))) in off.iter_mut().zip(p0.iter().zip(q0).zip(p1.iter().zip(q1)))
-    {
-        let near = p0.wrapping_sub(*q0).wrapping_abs().wrapping_mul(2);
-        let next = p1.wrapping_sub(*q1).wrapping_abs().wrapping_shr(1);
-        *off |= mask(near.wrapping_add(next) > own.over);
-    }
-    let on = off.map(|own| !own);
     if !is_any(&on) {
         return;
     }
+    let most = strengths.flat;
     let mut flat = [0; LONG];
     if edge.reach > 0 {
-        let mut not = off;
-        for (a, b) in [(p1, p0), (q1, q0), (p2, p0), (q2, q0), (p3, p0), (q3, q0)] {
-            differ(a, b, strengths.flat, &mut not);
+        for ((flat, on), i) in flat.iter_mut().zip(&on).zip(0..LONG) {
+            let before = apart(p1, p0, i).max(apart(p2, p0, i)).max(apart(p3, p0, i));
+            let after = apart(q1, q0, i).max(apart(q2, q0, i)).max(apart(q3, q0, i));
+            *flat = mask(before.max(after) <= most) & *on;
         }
-        flat = not.map(|own| !own);
     }
     let mut flatter = [0; LONG];
     if edge.reach > 1 && is_any(&flat) {
-        let mut not = flat.map(|own| !own);
         let [p7, p6, p5, p4, .., q4, q5, q6, q7] = &all;
-        for own in [p7, p6, p5, p4] {
-            differ(own, p0, strengths.flat, &mut not);
+        for ((flatter, flat), i) in flatter.iter_mut().zip(&flat).zip(0..LONG) {
+            let before = apart(p7, p0, i).max(apart(p6, p0, i));
+            let before = before.max(apart(p5, p0, i)).max(apart(p4, p0, i));
+            let after = apart(q4, q0, i).max(apart(q5, q0, i));
+            let after = after.max(apart(q6, q0, i)).max(apart(q7, q0, i));
+            *flatter = mask(before.max(after) <= most) & *flat;
         }
-        for own in [q4, q5, q6, q7] {
-            differ(own, q0, strengths.flat, &mut not);
-        }
-        flatter = not.map(|own| !own);
+    }
+    if !is_any(&flat) {
+        narrow(&mut all, &on, own.sharp, strengths.most);
+        store(plane, edge, &all, if edge.is_down { 2 } else { 4 });
+        return;
     }
     let before = all;
-    let mut far = 4;
-    narrow(&mut all, &on, own.sharp, strengths.most);
-    if is_any(&flat) {
+    // (What a wider filter changes in all lanes a narrower one need not.)
+    if flat != on {
+        narrow(&mut all, &on, own.sharp, strengths.most);
+    }
+    if flatter != flat {
         wide::<3>(&before, &mut all, &flat);
     }
     if is_any(&flatter) {
-        far = 8;
         wide::<7>(&before, &mut all, &flatter);
+        store(plane, edge, &all, 8);
+    } else {
+        store(plane, edge, &all, 4);
     }
-    store(plane, edge, &all, far);
 }
 
 /// §8.8.5.2.
@@ -310,50 +315,41 @@ struct Way {
 }
 
 impl Way {
-    /// How far the filter may reach at an edge, if it is filtered there: `x` and `y` are where it is, in fours of samples of the plane.
+    /// How far the filter may reach at the two edges of a cell, that at its beginning and that in its middle, if they are filtered: `x` and `y` are where it is, in
+    /// fours of samples of the plane.
     #[inline]
-    fn reach(&self, cell: &Cell, x: u32, y: u32) -> Option<u8> {
+    fn reach(&self, cell: &Cell, x: u32, y: u32) -> [Option<u8>; 2] {
         let (across, halved, all) = if self.is_down {
             (y, self.shifts.1, self.eights.1)
         } else {
             (x, self.shifts.0, self.eights.0)
         };
-        let is_even = across & 1 == 0;
-        // (Squares are never larger than their block: so where none ends no block does. Those of colours are no larger than those of light.)
-        if !is_even && cell.square > 0 && !self.is_colour {
-            return None;
-        }
         let square = if self.is_colour {
             colour_square(cell.size, cell.square, self.shifts).unwrap_or(0)
         } else {
             cell.square
         };
+        let is_empty = cell.skip && cell.from[0] > 0;
+        let is_last = |across: u32| halved > 0 && across == all.wrapping_sub(1);
         let within = across & 15;
-        if within & 1u32.wrapping_shl(square.into()).wrapping_sub(1) != 0 {
-            return None;
-        }
-        // (Where the frame ends in the middle of eight samples of colours, those edges are left out.)
-        if self.is_down
-            && !is_even
-            && self.shifts.0 > 0
-            && self.eights.0 & 1 == 1
-            && x.wrapping_add(1) >= self.eights.0
-        {
-            return None;
-        }
-        if cell.skip && cell.from[0] > 0 {
+        let mut first = within & 1u32.wrapping_shl(square.into()).wrapping_sub(1) == 0;
+        if is_empty && first {
             // Only where a block ends.
             let size = if halved > 0 { cell.size.max(Size::SIXTEEN) } else { cell.size };
             let (wide, high) = size.eights();
             let long = if self.is_down { high } else { wide };
-            let eights = across.wrapping_shr(1).wrapping_shl(halved);
-            if !is_even || eights & long.wrapping_sub(1) != 0 {
-                return None;
-            }
+            first = across.wrapping_shr(1).wrapping_shl(halved) & long.wrapping_sub(1) == 0;
         }
-        let reach = if square == 0 && within.trailing_zeros() >= 3 { 1 } else { square.min(2) };
-        let is_last = halved > 0 && across == all.wrapping_sub(1);
-        Some(if is_last { reach.min(1) } else { reach })
+        let far = if square == 0 && within.trailing_zeros() >= 3 { 1 } else { square.min(2) };
+        let far = if is_last(across) { far.min(1) } else { far };
+        // (Squares are never larger than their block: so where none ends no block does. Where the frame ends in the middle of eight samples of
+        // colours, those edges are left out.)
+        let is_cut = self.is_down
+            && self.shifts.0 > 0
+            && self.eights.0 & 1 == 1
+            && x.wrapping_add(1) >= self.eights.0;
+        let second = square == 0 && !is_empty && !is_cut;
+        [first.then_some(far), second.then_some(0)]
     }
 }
 
@@ -377,30 +373,39 @@ pub(crate) fn square<T: Sample>(
         let bottom = top.wrapping_add(fours(SQUARE / 4, shifts.1)).min(all.1);
         for is_down in [false, true] {
             let way = Way { is_down, is_colour: number > 0, shifts, eights };
-            let steps = if is_down { (2, 1) } else { (1, 2) };
-            for y in (top..bottom).step_by(steps.1) {
-                for x in (left..right).step_by(steps.0) {
-                    if if is_down { y == 0 } else { x == 0 } {
-                        continue;
-                    }
-                    let cell = whole.cells.get(
-                        x.wrapping_shr(1).wrapping_shl(shifts.0),
-                        y.wrapping_shr(1).wrapping_shl(shifts.1),
-                    );
+            for y in (top..bottom).step_by(2) {
+                // (A cell is of eight samples each way, in fours of samples of the plane two; of halved colours only each second is looked at.)
+                let from = left.wrapping_shr(1).wrapping_shl(shifts.0);
+                let line = y.wrapping_shr(1).wrapping_shl(shifts.1);
+                let cells = whole.cells.row(from, line, SQUARE / 8);
+                let cells = cells.iter().step_by(1usize.wrapping_shl(shifts.0));
+                for (cell, x) in cells.zip((left..right).step_by(2)) {
                     if cell.level == 0 {
                         continue;
                     }
-                    let Some(reach) = way.reach(&cell, x, y) else { continue };
-                    let rest = if is_down { right.wrapping_sub(x) } else { bottom.wrapping_sub(y) };
-                    let edge = Edge {
-                        x: size(x.wrapping_mul(4)),
-                        y: size(y.wrapping_sub(top).wrapping_mul(4)).wrapping_add(ABOVE),
-                        is_down,
-                        count: size(rest.wrapping_mul(4)).min(LONG),
-                        reach,
-                        strength: at(&strengths.all, cell.level.into()),
-                    };
-                    filter(plane, &edge, strengths);
+                    let strength = at(&strengths.all, cell.level.into());
+                    for (reach, more) in way.reach(cell, x, y).into_iter().zip(0..2) {
+                        let Some(reach) = reach else { continue };
+                        let (x, y) = if is_down {
+                            (x, y.wrapping_add(more))
+                        } else {
+                            (x.wrapping_add(more), y)
+                        };
+                        if (if is_down { y == 0 } else { x == 0 }) || x >= right || y >= bottom {
+                            continue;
+                        }
+                        let rest =
+                            if is_down { right.wrapping_sub(x) } else { bottom.wrapping_sub(y) };
+                        let edge = Edge {
+                            x: size(x.wrapping_mul(4)),
+                            y: size(y.wrapping_sub(top).wrapping_mul(4)).wrapping_add(ABOVE),
+                            is_down,
+                            count: size(rest.wrapping_mul(4)).min(LONG),
+                            reach,
+                            strength,
+                        };
+                        filter(plane, &edge, strengths);
+                    }
                 }
             }
         }

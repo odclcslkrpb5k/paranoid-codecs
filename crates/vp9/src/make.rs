@@ -1,6 +1,6 @@
 //! The samples of a frame, square by square, from what was read of it.
 
-use crate::frame::{Frame, Sample, Shape};
+use crate::frame::{Sample, Shape, Shown};
 use crate::header::{Header, USED};
 use crate::inter::{Room, Spot, View, clamp, scale};
 use crate::intra::{self, Place};
@@ -8,7 +8,6 @@ use crate::map::{Block, Cell, Column, Table, Vector};
 use crate::tile::{between, waves};
 use crate::transform::{self, Placed};
 use crate::{Error, at, header, many, size};
-use std::sync::atomic::AtomicBool;
 
 /// Lines of a plane, one after the other.
 pub(crate) struct Plane<T> {
@@ -37,10 +36,9 @@ pub(crate) struct Whole<'a> {
     pub(crate) cells: &'a Table<Cell>,
     pub(crate) columns: &'a [Column],
     /// The frames that it is made of.
-    pub(crate) frames: [Option<&'a Frame>; USED],
+    pub(crate) frames: [Option<&'a Shown>; USED],
     /// Nothing of it is missing.
     pub(crate) is_all: bool,
-    pub(crate) stop: &'a AtomicBool,
 }
 
 /// So many lines of the row above are with a row: as many as the filter of the edge between them looks at.
@@ -114,14 +112,12 @@ impl<T: Sample> Maker<T> {
             let (wide, high) = whole.shape.plane(number);
             let (x, y) = (size(corner.x.wrapping_shr(x_by)), size(corner.y.wrapping_shr(y_by)));
             let (across, down) = (SQUARE.wrapping_shr(x_by), SQUARE.wrapping_shr(y_by));
-            let from = spare.and_then(|own| own.get(number)).map_or(&[][..], Vec::as_slice);
             for line in 0..size(down) {
                 let to = plane.row(x, line.wrapping_add(ABOVE), size(across));
                 to.fill(middle);
                 let line = y.wrapping_add(line);
-                let first = line.wrapping_mul(wide).wrapping_add(x);
-                let count = size(across).min(wide.saturating_sub(x));
-                let own = from.get(first..first.wrapping_add(count)).filter(|_| line < high);
+                let Some(from) = spare.filter(|_| line < high) else { continue };
+                let own = from.lines(number, line).get(..wide).and_then(|own| own.get(x..));
                 to.iter_mut().zip(own.unwrap_or_default()).for_each(|(to, own)| *to = *own);
             }
         }
@@ -253,11 +249,12 @@ fn take<T: Sample>(
         let Some(which) = usize::from(*from).checked_sub(1) else { continue };
         let frame = whole.frames.get(which).copied().flatten();
         let frame = frame.filter(|own| header::is_scaled_well(whole.shape.size, own.shape.size));
-        let samples = frame.and_then(|own| T::planes(&own.planes)?.get(number));
-        let (Some(frame), Some(samples)) = (frame, samples) else { continue };
+        let bands = frame.and_then(|own| T::planes(&own.planes));
+        let (Some(frame), Some(bands)) = (frame, bands) else { continue };
         let (all_wide, all_high) = frame.shape.plane(number);
         let view = View {
-            samples: samples.as_slice(),
+            bands,
+            plane: number,
             wide: all_wide,
             high: all_high,
             scale: scale(whole.shape.size, frame.shape.size),

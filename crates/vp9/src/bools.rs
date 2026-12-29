@@ -15,7 +15,28 @@ pub(crate) struct Bools<'a> {
     more: i32,
 }
 
+/// Where one is, for one who goes on later: how many bytes are left, and what was read of those before.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Held {
+    rest: usize,
+    value: u64,
+    range: u32,
+    more: i32,
+}
+
 impl<'a> Bools<'a> {
+    pub(crate) fn held(&self) -> Held {
+        let Self { data, value, range, more } = *self;
+        Held { rest: data.len(), value, range, more }
+    }
+
+    /// Goes on with the same data.
+    pub(crate) fn again(data: &'a [u8], own: Held) -> Self {
+        let Held { rest, value, range, more } = own;
+        let data = data.get(data.len().saturating_sub(rest)..).unwrap_or_default();
+        Self { data, value, range, more }
+    }
+
     /// `None` if there is nothing, or its first bit is not 0 as it has to be.
     pub(crate) fn new(data: &'a [u8]) -> Option<Self> {
         if data.is_empty() {

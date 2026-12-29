@@ -777,7 +777,7 @@ plant_h264_never_entered_untold() {
 }
 plant_reel_frames_told_late() {
   # A frame is told of once it is no longer wanted.
-  sed -i 's/each(self\.plan\.todo\.len()\.saturating_sub(self\.turn));$/each(self.plan.todo.len().saturating_sub(self.turn).saturating_sub(1));/' crates/reel/src/crew.rs
+  sed -i 's/^\( *\)each(count);$/\1each(count.saturating_sub(1));/' crates/reel/src/crew.rs
 }
 plant_film_packed_index_unbounded() {
   sed -i 's/^        \*room = room\.checked_sub(bytes)\.ok_or(Error::TooLarge)?;$/        *room = room.saturating_sub(bytes);/' crates/film/src/packed.rs
@@ -985,7 +985,7 @@ plant_heif_other_kind_unsaid() {
 }
 plant_vp9_damage_unsaid() {
   # A tile that ends before all is read is called whole.
-  sed -i '/^ *is_there \&= !self\.bools\.is_over();$/d' crates/vp9/src/tile.rs
+  sed -i '/^ *self\.is_there \&= !self\.bools\.is_over();$/d' crates/vp9/src/tile.rs
 }
 plant_vp9_doubt_not_handed_on() {
   # A picture made of what may be missing is called complete.
@@ -1005,7 +1005,7 @@ plant_vp9_learned_too_fast() {
 }
 plant_vp9_last_colours_too_wide() {
   # The last edge of halved colours is filtered as far as any.
-  sed -i 's/Some(if is_last { reach\.min(1) } else { reach })/Some(if is_last { reach.min(2) } else { reach })/' crates/vp9/src/edges.rs
+  sed -i 's/if is_last(across) { far\.min(1) }/if is_last(across) { far.min(2) }/' crates/vp9/src/edges.rs
 }
 plant_vp9_segments_forgotten() {
   # Which segment a block was of is not kept for later frames.
@@ -1014,6 +1014,26 @@ plant_vp9_segments_forgotten() {
 plant_vp9_tail_bits_shifted() {
   # The bits of the largest numbers begin one too early where samples have more than 8.
   sed -i 's/let more = 12usize\.saturating_sub/let more = 11usize.saturating_sub/' crates/vp9/src/tile.rs
+}
+plant_vp9_frame_read_twice() {
+  # Making a frame that was only just read costs as much as if it were read again.
+  sed -i 's/number(at) == own\.checked_add(1))$/number(at) == own.checked_add(3))/' crates/reel/src/crew.rs
+}
+plant_vp9_block_cut_at_a_band() {
+  # Of a block in two rows of another frame only the part in the first is made.
+  sed -i 's/^                first = first\.wrapping_add(high);$/                first = first.max(around.1).max(high);/' crates/vp9/src/inter.rs
+}
+plant_vp9_middle_filter_left_out() {
+  # Where some samples of an edge are filtered as far as any, the others are filtered as if they were not flat.
+  sed -i 's/^    if flatter != flat {$/    if !is_any(\&flatter) {/' crates/vp9/src/edges.rs
+}
+plant_vp9_cut_eights_filtered() {
+  # Edges in the middle of eight samples of colours are filtered too where the frame ends in them.
+  sed -i 's/\&\& x\.wrapping_add(1) >= self\.eights\.0;/\&\& x.wrapping_sub(1) >= self.eights.0;/' crates/vp9/src/edges.rs
+}
+plant_dv_emphasis_turned() {
+  # Tapes for the home are said to have louder high tones if they have not.
+  sed -i 's/kind\.wrapping_shr(6) == 1$/kind.wrapping_shr(6) == 3/' crates/dv/src/sound.rs
 }
 plant_vp8_damage_unsaid() {
   # A part that ends before all is read is called whole.
@@ -1089,7 +1109,7 @@ plant_reel_ahead_for_nothing() {
 }
 plant_reel_free_ahead() {
   # What was done ahead of its time is not paid for.
-  sed -i 's/^\( *\)let paid = self\.paid\.saturating_add(stored(craft, number, data)\.1);$/\1let is_new = u64::from(self.opened <= self.turn);\n\1let cost = stored(craft, number, data).1.wrapping_mul(is_new);\n\1let paid = self.paid.saturating_add(cost);/' crates/reel/src/crew.rs
+  sed -i 's/^\( *\)let paid = self\.paid\.saturating_add(paid);$/\1let is_new = u64::from(self.opened <= self.turn);\n\1let paid = self.paid.saturating_add(paid.wrapping_mul(is_new));/' crates/reel/src/crew.rs
 }
 plant_h264_start_code_between_pieces() {
   # Two zeros at the end of a piece, and what comes after them in the next one, are not seen.

@@ -87,7 +87,7 @@ paranoid-vp8::meter 1
 paranoid-vp8::run 12
 paranoid-vp9::films 5
 paranoid-vp9::meter 1
-paranoid-vp9::run 13
+paranoid-vp9::run 15
 paranoid-hevc::coded 2
 paranoid-hevc::conformance 2
 paranoid-hevc::decode 9
@@ -198,7 +198,7 @@ paranoid-vc1 14
 paranoid-vc1::meter 1
 paranoid-vc1::run 12
 paranoid-dv 0
-paranoid-dv::conformance 6
+paranoid-dv::conformance 7
 paranoid-prores 1
 paranoid-prores::conformance 9
 paranoid-prores::meter 1

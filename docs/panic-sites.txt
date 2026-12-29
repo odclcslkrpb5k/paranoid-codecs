@@ -190,6 +190,11 @@
 #   function that cannot fail. reel's pieces are pushed after a try_reserve for all of a picture's, and one that is left goes back to where it was.
 #   The old filters' on threads are gone. `Record::numbers` resizes after a try_reserve for
 #   as many. Found and eliminated: a division by the side of a square, and `VecDeque::extend`'s sum of lengths.
+# Reviewed 2026-12-28, vp9 on the threads of reel (`crew`), with rows of squares filtered where they are made and frames seen in bands: its pushes and extends
+#   (bands, rows' borders, pieces, columns, tiles' bytes and places, blocks, counts, marks, planes and their lines) come after a try_reserve for one or all
+#   of them in the same function. The lines of all bands come to what is reserved for the plane, as a band is only made with as many as it has. `Arc::new`,
+#   the clone of an Arc (one for each column of tiles, at most 64), OnceLock's and the threads' own are the kinds that av1 and h264 have. Found and eliminated:
+#   three counters without end.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1350,74 +1355,69 @@ paranoid-vp8: paranoid_vp8::header::ways -> alloc::raw_vec::handle_error (throug
 paranoid-vp8: paranoid_vp8::run::shown -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-vp8: paranoid_vp8::run::shown -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vp8: paranoid_vp8::squares::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-vp9 features=threads: <alloc::raw_vec::RawVec<paranoid_vp9::Layer>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vp9 features=threads: <*mut [paranoid_vp9::bands::Band<u16>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
+paranoid-vp9 features=threads: <*mut [paranoid_vp9::bands::Band<u8>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
+paranoid-vp9 features=threads: <<std::sync::once::Once>::call_once_force<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::initialize<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::get_or_init<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::try_insert::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} as core::ops::function::FnOnce<(&std::sync::once::OnceState,)>>::call_once::{shim:vtable#0} -> core::option::unwrap_failed
 paranoid-vp9 features=threads: <alloc::raw_vec::RawVec<paranoid_vp9::map::Block>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-vp9 features=threads: <alloc::raw_vec::RawVec<paranoid_vp9::map::Mark>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vp9 features=threads: <alloc::raw_vec::RawVec<paranoid_vp9::map::Works>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vp9 features=threads: <alloc::raw_vec::RawVec<paranoid_vp9::tile::Own>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vp9 features=threads: <paranoid_reel::Reel<alloc::sync::Arc<paranoid_vp9::frame::Frame>>>::forget -> core::panicking::panic_fmt (through <alloc::vec::Vec>::retain)
+paranoid-vp9 features=threads: <paranoid_reel::crew::Board<paranoid_vp9::run::Known>>::clear -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-vp9 features=threads: <paranoid_reel::crew::Room<paranoid_vp9::run::Known>>::clear -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-vp9 features=threads: <paranoid_vp9::bands::Bands<u16>>::is_cleared -> core::panicking::panic_fmt (through <std::sync::once_lock::OnceLock>::take)
+paranoid-vp9 features=threads: <paranoid_vp9::bands::Bands<u16>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9 features=threads: <paranoid_vp9::bands::Bands<u16>>::new -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
+paranoid-vp9 features=threads: <paranoid_vp9::bands::Bands<u8>>::is_cleared -> core::panicking::panic_fmt (through <std::sync::once_lock::OnceLock>::take)
+paranoid-vp9 features=threads: <paranoid_vp9::bands::Bands<u8>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9 features=threads: <paranoid_vp9::bands::Bands<u8>>::new -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
+paranoid-vp9 features=threads: <paranoid_vp9::read::Job>::end -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9 features=threads: <paranoid_vp9::read::Job>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9 features=threads: <paranoid_vp9::read::Job>::read -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+paranoid-vp9 features=threads: <paranoid_vp9::rows::Border<u16>>::all -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9 features=threads: <paranoid_vp9::rows::Border<u8>>::all -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vp9 features=threads: <paranoid_vp9::rows::Lane<u16>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vp9 features=threads: <paranoid_vp9::rows::Lane<u8>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9 features=threads: <paranoid_vp9::run::Known as paranoid_reel::crew::Craft>::frame -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-vp9 features=threads: <paranoid_vp9::run::Run>::one -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vp9 features=threads: <paranoid_vp9::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-vp9 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_vp9::parallel::run<(), paranoid_vp9::read::columns::{closure#2}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
-paranoid-vp9 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_vp9::parallel::run<(), paranoid_vp9::read::columns::{closure#2}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
-paranoid-vp9 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_vp9::parallel::run<(), paranoid_vp9::read::columns::{closure#2}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
-paranoid-vp9 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_vp9::parallel::run<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
-paranoid-vp9 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_vp9::parallel::run<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
-paranoid-vp9 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_vp9::parallel::run<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
-paranoid-vp9 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_vp9::parallel::run<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
-paranoid-vp9 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_vp9::parallel::run<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
-paranoid-vp9 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_vp9::parallel::run<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<(), paranoid_vp9::read::columns::{closure#2}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u16>, paranoid_vp9::rows::make<u16>::{closure#3}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
-paranoid-vp9 features=threads: paranoid_vp9::parallel::run::<paranoid_vp9::make::Maker<u8>, paranoid_vp9::rows::make<u8>::{closure#3}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
-paranoid-vp9 features=threads: paranoid_vp9::read::columns -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-vp9 features=threads: paranoid_vp9::read::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-vp9 features=threads: paranoid_vp9::rows::make::<u16> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-vp9 features=threads: paranoid_vp9::rows::make::<u8> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9 features=threads: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::initialize<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::get_or_init<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::try_insert::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} -> core::option::unwrap_failed
+paranoid-vp9 features=threads: paranoid_reel::crew::shared::<paranoid_vp9::read::Opened> -> alloc::alloc::handle_alloc_error (through <alloc::sync::Arc>::new)
+paranoid-vp9 features=threads: paranoid_vp9::run::shown -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9 features=threads: paranoid_vp9::run::shown::copy::<u16>::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-vp9 features=threads: paranoid_vp9::run::shown::copy::<u8>::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-vp9 features=threads: paranoid_vp9::tile::tiles -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-vp9: <alloc::raw_vec::RawVec<paranoid_vp9::Layer>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vp9: <*mut [paranoid_vp9::bands::Band<u16>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
+paranoid-vp9: <*mut [paranoid_vp9::bands::Band<u8>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
+paranoid-vp9: <<std::sync::once::Once>::call_once_force<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::initialize<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::get_or_init<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::try_insert::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} as core::ops::function::FnOnce<(&std::sync::once::OnceState,)>>::call_once::{shim:vtable#0} -> core::option::unwrap_failed
 paranoid-vp9: <alloc::raw_vec::RawVec<paranoid_vp9::map::Block>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-vp9: <alloc::raw_vec::RawVec<paranoid_vp9::map::Mark>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vp9: <alloc::raw_vec::RawVec<paranoid_vp9::map::Works>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vp9: <alloc::raw_vec::RawVec<paranoid_vp9::tile::Own>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vp9: <paranoid_reel::Reel<alloc::sync::Arc<paranoid_vp9::frame::Frame>>>::forget -> core::panicking::panic_fmt (through <alloc::vec::Vec>::retain)
+paranoid-vp9: <paranoid_reel::crew::Board<paranoid_vp9::run::Known>>::clear -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-vp9: <paranoid_reel::crew::Room<paranoid_vp9::run::Known>>::clear -> core::panicking::panic_fmt (through core::ptr::drop_glue)
+paranoid-vp9: <paranoid_vp9::bands::Bands<u16>>::is_cleared -> core::panicking::panic_fmt (through <std::sync::once_lock::OnceLock>::take)
+paranoid-vp9: <paranoid_vp9::bands::Bands<u16>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9: <paranoid_vp9::bands::Bands<u16>>::new -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
+paranoid-vp9: <paranoid_vp9::bands::Bands<u8>>::is_cleared -> core::panicking::panic_fmt (through <std::sync::once_lock::OnceLock>::take)
+paranoid-vp9: <paranoid_vp9::bands::Bands<u8>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9: <paranoid_vp9::bands::Bands<u8>>::new -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
+paranoid-vp9: <paranoid_vp9::read::Job>::end -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9: <paranoid_vp9::read::Job>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9: <paranoid_vp9::read::Job>::read -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
+paranoid-vp9: <paranoid_vp9::rows::Border<u16>>::all -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9: <paranoid_vp9::rows::Border<u8>>::all -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vp9: <paranoid_vp9::rows::Lane<u16>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vp9: <paranoid_vp9::rows::Lane<u8>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9: <paranoid_vp9::run::Known as paranoid_reel::crew::Craft>::frame -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-vp9: <paranoid_vp9::run::Run>::one -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vp9: <paranoid_vp9::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-vp9: paranoid_vp9::read::columns -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-vp9: paranoid_vp9::read::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-vp9: paranoid_vp9::rows::make::<u16> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-vp9: paranoid_vp9::rows::make::<u8> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9: <std::sync::once::Once>::call_once_force::<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::initialize<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::get_or_init<<std::sync::once_lock::OnceLock<paranoid_vp9::read::Left>>::try_insert::{closure#0}>::{closure#0}, !>::{closure#0}>::{closure#0} -> core::option::unwrap_failed
+paranoid-vp9: paranoid_reel::crew::shared::<paranoid_vp9::read::Opened> -> alloc::alloc::handle_alloc_error (through <alloc::sync::Arc>::new)
+paranoid-vp9: paranoid_vp9::run::shown -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vp9: paranoid_vp9::run::shown::copy::<u16>::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-vp9: paranoid_vp9::run::shown::copy::<u8>::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-vp9: paranoid_vp9::tile::tiles -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-webp: <paranoid_webp::lossless::Decoder>::code -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-webp: <paranoid_webp::lossless::Decoder>::groups -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

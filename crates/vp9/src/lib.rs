@@ -17,9 +17,11 @@
 //!
 //! Sections (§) are those of the VP9 Bitstream & Decoding Process Specification, version 0.7.
 
+mod bands;
 mod bits;
 mod bools;
 mod codes;
+mod craft;
 mod edges;
 mod frame;
 mod header;
@@ -186,9 +188,16 @@ fn at<T: Copy + Default>(list: &[T], i: usize) -> T {
 
 fn many<T: Clone>(len: usize, one: T) -> Result<Vec<T>, Error> {
     let mut v = Vec::new();
+    renew(&mut v, len, one)?;
+    Ok(v)
+}
+
+/// The same in memory that is there.
+fn renew<T: Clone>(v: &mut Vec<T>, len: usize, one: T) -> Result<(), Error> {
+    v.clear();
     v.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
     v.resize(len, one);
-    Ok(v)
+    Ok(())
 }
 
 fn spend(work: &mut u64, limits: Limits, units: u64) -> Result<(), Error> {

@@ -1,7 +1,10 @@
 //! Samples, and the planes of a frame that others are made of.
 
+use crate::bands::Bands;
+use crate::read::{Drawn, Left};
 use crate::transform::Number;
-use crate::{Error, Format, many, size};
+use crate::{Error, Format, size};
+use std::sync::{Mutex, OnceLock};
 
 /// A sample: of 8 bits, or of up to 12 in 16.
 pub(crate) trait Sample: Copy + Default + PartialEq + Send + Sync + 'static {
@@ -15,10 +18,10 @@ pub(crate) trait Sample: Copy + Default + PartialEq + Send + Sync + 'static {
     /// `W` samples in a line, each made of eight from its own on, each multiplied by its own of 128ths.
     fn across<const W: usize>(own: &[Self], by: &Taps, most: i16, to: &mut [i16; W]);
     /// The same of samples below each other.
-    fn down<const W: usize>(own: &[[i16; W]; 8], by: &Taps, most: i16, to: &mut [i16; W]);
+    fn down<const W: usize>(own: &[[i16; ACROSS]; 8], by: &Taps, most: i16, to: &mut [i16; W]);
     /// Eight lines as columns.
     fn turned(own: &[[Self; 8]; 8], to: &mut [[Self; 8]; 8]);
-    fn planes(own: &Planes) -> Option<&[Vec<Self>; 3]>;
+    fn planes(own: &Planes) -> Option<&Bands<Self>>;
 }
 
 /// The most samples that are made at a time.
@@ -90,7 +93,7 @@ impl Sample for u8 {
     }
 
     #[inline]
-    fn down<const W: usize>(own: &[[i16; W]; 8], by: &Taps, _: i16, to: &mut [i16; W]) {
+    fn down<const W: usize>(own: &[[i16; ACROSS]; 8], by: &Taps, _: i16, to: &mut [i16; W]) {
         for (i, to) in (0..W).zip(to) {
             let mut sum = RAISED;
             for (row, by) in own.iter().zip(by) {
@@ -119,7 +122,7 @@ impl Sample for u8 {
         *to = [a, b, c, d, e, f, g, h].map(u64::to_le_bytes);
     }
 
-    fn planes(own: &Planes) -> Option<&[Vec<Self>; 3]> {
+    fn planes(own: &Planes) -> Option<&Bands<Self>> {
         if let Planes::Narrow(own) = own { Some(own) } else { None }
     }
 }
@@ -163,7 +166,7 @@ impl Sample for u16 {
     }
 
     #[inline]
-    fn down<const W: usize>(own: &[[i16; W]; 8], by: &Taps, most: i16, to: &mut [i16; W]) {
+    fn down<const W: usize>(own: &[[i16; ACROSS]; 8], by: &Taps, most: i16, to: &mut [i16; W]) {
         for (i, to) in (0..W).zip(to) {
             let mut sum = 0i32;
             for (row, by) in own.iter().zip(by) {
@@ -182,7 +185,7 @@ impl Sample for u16 {
         }
     }
 
-    fn planes(own: &Planes) -> Option<&[Vec<Self>; 3]> {
+    fn planes(own: &Planes) -> Option<&Bands<Self>> {
         if let Planes::Wide(own) = own { Some(own) } else { None }
     }
 }
@@ -228,35 +231,47 @@ impl Shape {
     }
 }
 
-/// The planes of a frame, a row after the other.
+/// The planes of a frame.
+#[derive(Debug)]
 pub(crate) enum Planes {
-    Narrow([Vec<u8>; 3]),
-    Wide([Vec<u16>; 3]),
-}
-
-/// The middle of all values.
-fn blank<T: Sample>(shape: &Shape) -> Result<[Vec<T>; 3], Error> {
-    let middle = T::cut(shape.most().wrapping_shr(1).wrapping_add(1));
-    let one = |plane: usize| {
-        let (wide, high) = shape.plane(plane);
-        many(wide.checked_mul(high).ok_or(Error::OutOfMemory)?, middle)
-    };
-    Ok([one(0)?, one(1)?, one(2)?])
+    Narrow(Bands<u8>),
+    Wide(Bands<u16>),
 }
 
 impl Planes {
-    pub(crate) fn new(shape: &Shape) -> Result<Self, Error> {
-        Ok(if shape.format.depth > 8 {
-            Self::Wide(blank(shape)?)
-        } else {
-            Self::Narrow(blank(shape)?)
+    /// Those of a frame that is still to be made: in the memory of another, if there is one that is like it.
+    pub(crate) fn new(shape: &Shape, gone: Option<Self>) -> Result<Self, Error> {
+        let is_wide = shape.format.depth > 8;
+        Ok(match gone {
+            Some(Self::Narrow(own)) if !is_wide => Self::Narrow(Bands::new(shape, Some(own))?),
+            Some(Self::Wide(own)) if is_wide => Self::Wide(Bands::new(shape, Some(own))?),
+            _ if is_wide => Self::Wide(Bands::new(shape, None)?),
+            _ => Self::Narrow(Bands::new(shape, None)?),
         })
     }
 }
 
-pub(crate) struct Frame {
+/// The samples of a frame, which may still be made.
+#[derive(Debug)]
+pub(crate) struct Shown {
     pub(crate) shape: Shape,
     pub(crate) planes: Planes,
-    /// All of it was there, and all that it is made of.
-    pub(crate) is_whole: bool,
+    /// Once it is made: all of it was there, and all that it is made of.
+    pub(crate) is_whole: OnceLock<bool>,
+}
+
+/// What a frame leaves once it is read, which it may not be yet.
+#[derive(Default)]
+pub(crate) struct Leaves {
+    pub(crate) left: OnceLock<Left>,
+    /// What its samples are made from, if they are wanted next, until they are.
+    pub(crate) drawn: Mutex<Option<Drawn>>,
+    pub(crate) is_whole: OnceLock<bool>,
+}
+
+/// What is held of a frame.
+#[expect(clippy::large_enum_variant, reason = "a `Box` ends the program where there is no memory")]
+pub(crate) enum Frame {
+    Leaves(Leaves),
+    Shown(Shown),
 }

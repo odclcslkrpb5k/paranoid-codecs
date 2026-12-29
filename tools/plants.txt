@@ -287,6 +287,10 @@ vp9_learned_too_fast|tests|FAIL .* paranoid-vp9::films
 vp9_last_colours_too_wide|tests|FAIL .* paranoid-vp9::films
 vp9_segments_forgotten|tests|FAIL .* all_tools
 vp9_tail_bits_shifted|tests|FAIL .* all_layouts_and_depths
+vp9_frame_read_twice|tests|FAIL .* what_was_only_read_can_be_made_later
+vp9_block_cut_at_a_band|tests|FAIL .* paranoid-vp9::films
+vp9_middle_filter_left_out|tests|FAIL .* paranoid-vp9::films
+vp9_cut_eights_filtered|tests|FAIL .* paranoid-vp9::films
 hevc_damage_unsaid|tests|FAIL .* a_slice_that_is_not_there_is_grey
 hevc_older_sequence_used|tests|FAIL .* what_is_said_and_not_read
 hevc_colours_too_coarse|tests|FAIL .* made::all_tools_give
@@ -494,6 +498,7 @@ prores_damage_unsaid|tests|FAIL .* what_is_damaged_says_so
 dv_last_column_like_the_others|tests|FAIL .* of_every_kind
 dv_errors_unsaid|tests|FAIL .* what_is_damaged_is_said
 dv_sound_of_12_bits_off|tests|FAIL .* sound_of_twelve_bits
+dv_emphasis_turned|tests|FAIL .* louder_high_tones_are_told
 film_dv_too_large|tests|FAIL .* dv_as_it_comes_from_a_tape
 film_dv_rest_unsaid|tests|FAIL .* dv_as_it_comes_from_a_tape
 film_dv_sound_inside_lost|tests|FAIL .* dv_with_its_sound_inside

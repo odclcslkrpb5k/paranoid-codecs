@@ -1,6 +1,6 @@
 //! Reads tiles: what each block is made of, and its numbers (§6.4).
 
-use crate::bools::Bools;
+use crate::bools::{Bools, Held};
 use crate::codes::{
     Axis, AxisCounts, CLASS_TREE, Counts, FILTER_TREE, JOINT_TREE, MODE_TREE, PART_TREE, Probs,
     SEGMENT_TREE, SIZE_TREE, SPLIT_TREE, Two, WAY_TREE, Ways, count, tree,
@@ -14,8 +14,7 @@ use crate::map::{
 use crate::tables;
 use crate::transform::{Placed, Waves};
 use crate::vectors::{Around, Edge, Old, Spot, for_part, is_short};
-use crate::{Error, at, many, size};
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::{Error, at, renew, size};
 
 /// One place of a square in the order in which its numbers are stored: where it is, and the two before it that say how large it is likely to be.
 #[derive(Clone, Copy, Default)]
@@ -147,7 +146,6 @@ pub(crate) struct Reading<'a> {
     pub(crate) parts: Option<&'a Table<u8>>,
     /// Numbers are kept, and not only read.
     pub(crate) keep: bool,
-    pub(crate) stop: &'a AtomicBool,
     levels: [[[u8; 2]; 4]; SEGMENTS],
     /// For each part of the frame how coarse steps are: of light and colours, the first number and others.
     steps: [[[u16; 2]; 2]; SEGMENTS],
@@ -159,12 +157,11 @@ impl<'a> Reading<'a> {
         shape: Shape,
         (old, parts): (Option<&'a Table<Old>>, Option<&'a Table<u8>>),
         keep: bool,
-        stop: &'a AtomicBool,
     ) -> Self {
         let segments = head.segments.unwrap_or_default();
         let levels = segments.map(|own| levels(head, own));
         let steps = segments.map(|own| coarseness(head, own));
-        Self { head, ways, probs, shape, old, parts, keep, stop, levels, steps }
+        Self { head, ways, probs, shape, old, parts, keep, levels, steps }
     }
 }
 
@@ -213,6 +210,7 @@ fn coarseness(head: &Header, own: Segment) -> [[u16; 2]; 2] {
 }
 
 /// What was above, for each eight samples across, of this column of tiles.
+#[derive(Default)]
 struct Above {
     splits: Vec<u8>,
     same: Vec<u8>,
@@ -233,6 +231,114 @@ struct Left {
     numbers: [[u8; 16]; 3],
 }
 
+impl Above {
+    /// As it is before the first tile, for so many eights of samples.
+    fn renew(&mut self, room: usize) -> Result<(), Error> {
+        let twice = room.saturating_mul(2);
+        renew(&mut self.splits, room, 0)?;
+        renew(&mut self.same, room, 0)?;
+        renew(&mut self.modes, twice, MEAN)?;
+        renew(&mut self.vectors, room, Edge::default())?;
+        self.numbers.iter_mut().try_for_each(|own| renew(own, twice, 0))
+    }
+}
+
+/// A column of tiles that is being read, for one who goes on later.
+#[derive(Default)]
+pub(crate) struct Own {
+    from: u32,
+    to: u32,
+    /// Which of its tiles is read, and the row of eights in that; and where in its data, once that was begun.
+    row: u32,
+    y: u32,
+    held: Option<Held>,
+    /// Something is still to be read of that tile.
+    is_there: bool,
+    cells: Table<Cell>,
+    parts: Option<Table<u8>>,
+    counts: Counts,
+    above: Above,
+    pub(crate) works: Works,
+    pub(crate) is_whole: bool,
+}
+
+impl Own {
+    /// Nothing of it is read yet. This takes memory of another.
+    pub(crate) fn new(
+        (head, shape): (&Header, &Shape),
+        (from, to): (u32, u32),
+        gone: Self,
+    ) -> Result<Self, Error> {
+        let wide = to.saturating_sub(from);
+        let (_, high) = shape.eights();
+        let Self { cells, parts, mut above, mut works, .. } = gone;
+        // (Blocks go over the frame's edge, up to that of a square of 64.)
+        above.renew(size(wide.div_ceil(8).saturating_mul(8)))?;
+        works.clear();
+        let is_told = head.segments.and(head.told).is_some();
+        let parts = is_told.then(|| Table::again(wide, high, parts.unwrap_or_default()));
+        Ok(Self {
+            from,
+            to,
+            cells: Table::again(wide, high, cells)?,
+            parts: parts.transpose()?,
+            above,
+            works,
+            is_whole: true,
+            ..Self::default()
+        })
+    }
+
+    /// What there is to make, once all is read; and where that begins.
+    pub(crate) fn column(&mut self) -> Column {
+        Column { from: self.from, to: self.to, works: std::mem::take(&mut self.works) }
+    }
+
+    pub(crate) fn cells(&self) -> (&Table<Cell>, Option<&Table<u8>>, &Counts) {
+        (&self.cells, self.parts.as_ref(), &self.counts)
+    }
+
+    /// Goes on with it, as far as there is time: whether all is read. What is damaged ends a tile, and [`Self::is_whole`] says so. `tile` gives the
+    /// data of each tile of the column.
+    pub(crate) fn read<'a>(
+        &mut self,
+        frame: &'a Reading<'a>,
+        tile: impl Fn(u32) -> &'a [u8],
+        is_over: &dyn Fn() -> bool,
+    ) -> Result<bool, Error> {
+        let (_, high) = frame.shape.eights();
+        let first = self.row;
+        for ((top, bottom), row) in bounds(high, frame.head.rows).zip(0..u32::MAX).skip(size(first))
+        {
+            let data = tile(row);
+            self.row = row;
+            let bools = if let Some(own) = self.held {
+                Some(Bools::again(data, own))
+            } else {
+                self.y = top;
+                let own = Bools::new(data);
+                self.is_there = own.is_some();
+                own
+            };
+            // (Of one that is not there nothing is read.)
+            let bools = bools.or_else(|| Bools::new(&[0])).ok_or(Error::Truncated)?;
+            let mut tile = Tile::on(frame, bools, std::mem::take(self));
+            let is_all = tile.read(bottom, is_over);
+            *self = tile.left();
+            if !is_all? {
+                return Ok(false);
+            }
+            self.held = None;
+            self.is_whole &= self.is_there || top == bottom || self.from == self.to;
+        }
+        // (So that one who goes on finds nothing more.)
+        self.row = u32::MAX;
+        let mark = self.works.mark();
+        push(&mut self.works.marks, mark)?;
+        Ok(true)
+    }
+}
+
 /// Reads a column of tiles.
 pub(crate) struct Tile<'a> {
     frame: &'a Reading<'a>,
@@ -248,7 +354,11 @@ pub(crate) struct Tile<'a> {
     works: Works,
     /// Room for [`Square::read`].
     sizes: [u8; 1024],
-    pub(crate) is_whole: bool,
+    /// As [`Own`] has them.
+    row: u32,
+    y: u32,
+    is_there: bool,
+    is_whole: bool,
 }
 
 /// What a block is, while it is read.
@@ -271,73 +381,60 @@ struct Now {
 }
 
 impl<'a> Tile<'a> {
-    pub(crate) fn new(frame: &'a Reading<'a>, from: u32, to: u32) -> Result<Self, Error> {
-        let wide = to.saturating_sub(from);
-        let (_, high) = frame.shape.eights();
-        // (Blocks go over the frame's edge, up to that of a square of 64.)
-        let room = size(wide.div_ceil(8).saturating_mul(8));
-        let twice = room.saturating_mul(2);
-        let parts = frame.head.segments.and(frame.head.told);
-        Ok(Self {
+    fn on(frame: &'a Reading<'a>, bools: Bools<'a>, own: Own) -> Self {
+        let Own {
+            from, to, row, y, is_there, cells, parts, counts, above, works, is_whole, ..
+        } = own;
+        Self {
             frame,
-            bools: Bools::new(&[0]).ok_or(Error::Truncated)?,
+            bools,
             from,
             to,
-            cells: Table::new(wide, high)?,
-            parts: parts.map(|_| Table::new(wide, high)).transpose()?,
-            counts: Counts::default(),
-            above: Above {
-                splits: many(room, 0)?,
-                same: many(room, 0)?,
-                modes: many(twice, MEAN)?,
-                vectors: many(room, Edge::default())?,
-                numbers: [many(twice, 0)?, many(twice, 0)?, many(twice, 0)?],
-            },
+            cells,
+            parts,
+            counts,
+            above,
             left: Left::default(),
-            works: Works::default(),
+            works,
             sizes: [0; 1024],
-            is_whole: true,
-        })
+            row,
+            y,
+            is_there,
+            is_whole,
+        }
     }
 
-    /// Reads the next tile of the column, from one row of eights to another. What is damaged ends it, and [`Self::is_whole`] says so.
-    pub(crate) fn read(&mut self, data: &'a [u8], top: u32, bottom: u32) -> Result<(), Error> {
-        let mut is_there = false;
-        if let Some(own) = Bools::new(data) {
-            (self.bools, is_there) = (own, true);
-        }
-        for y in (top..bottom).step_by(8) {
-            self.left = Left::default();
-            if self.frame.stop.load(Ordering::Relaxed) {
-                return Err(Error::Stopped);
+    /// All that is needed to go on.
+    fn left(self) -> Own {
+        let held = Some(self.bools.held());
+        let Self { from, to, row, y, is_there, cells, parts, counts, above, works, .. } = self;
+        let is_whole = self.is_whole;
+        Own { from, to, row, y, held, is_there, cells, parts, counts, above, works, is_whole }
+    }
+
+    /// Reads the tile as far as there is time, up to a row of eights: whether that is all of it.
+    fn read(&mut self, bottom: u32, is_over: &dyn Fn() -> bool) -> Result<bool, Error> {
+        while self.y < bottom {
+            if is_over() {
+                return Ok(false);
             }
+            self.left = Left::default();
             for x in (self.from..self.to).step_by(8) {
                 let mark = self.works.mark();
                 push(&mut self.works.marks, mark)?;
-                if !is_there {
+                if !self.is_there {
                     continue;
                 }
-                match self.split(x, y, Size::LARGEST) {
+                match self.split(x, self.y, Size::LARGEST) {
                     Ok(()) => {}
                     Err(Error::OutOfMemory) => return Err(Error::OutOfMemory),
-                    Err(_) => is_there = false,
+                    Err(_) => self.is_there = false,
                 }
-                is_there &= !self.bools.is_over();
+                self.is_there &= !self.bools.is_over();
             }
+            self.y = self.y.wrapping_add(8);
         }
-        self.is_whole &= is_there || top == bottom || self.from == self.to;
-        Ok(())
-    }
-
-    /// What there is to make, and all that is known of the blocks.
-    #[expect(clippy::type_complexity, reason = "all that a column is taken apart into")]
-    pub(crate) fn done(
-        mut self,
-    ) -> Result<(Column, Table<Cell>, Option<Table<u8>>, Counts), Error> {
-        let mark = self.works.mark();
-        push(&mut self.works.marks, mark)?;
-        let own = Column { from: self.from, to: self.to, works: self.works };
-        Ok((own, self.cells, self.parts, self.counts))
+        Ok(true)
     }
 
     /// A square, in parts (§6.4.3).
@@ -1393,23 +1490,25 @@ pub(crate) fn bounds(eights: u32, log2: u8) -> impl Iterator<Item = (u32, u32)> 
     (0..1u32.wrapping_shl(log2.into())).map(move |own| (one(own), one(own.wrapping_add(1))))
 }
 
-/// The tiles of a frame, row after row; the last ones are missing if they are not there (§6.4).
-pub(crate) fn tiles<'a>(data: &'a [u8], count: usize) -> Result<Vec<&'a [u8]>, Error> {
-    let mut all: Vec<&'a [u8]> = Vec::new();
+/// Where the tiles of a frame are in its data, row after row; the last ones are missing if they are not there (§6.4).
+pub(crate) fn tiles(data: &[u8], count: usize) -> Result<Vec<(usize, usize)>, Error> {
+    let mut all: Vec<(usize, usize)> = Vec::new();
     all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
     let mut rest = data;
     for number in 1..=count {
+        let from = data.len().saturating_sub(rest.len());
         if number == count {
-            all.push(rest);
+            all.push((from, data.len()));
             break;
         }
         let Some((long, after)) = rest.split_first_chunk::<4>() else { break };
         let long = size(u32::from_be_bytes(*long));
-        let Some((own, after)) = after.split_at_checked(long) else {
-            all.push(after);
+        let from = data.len().saturating_sub(after.len());
+        let Some((_, after)) = after.split_at_checked(long) else {
+            all.push((from, data.len()));
             break;
         };
-        all.push(own);
+        all.push((from, data.len().saturating_sub(after.len())));
         rest = after;
     }
     Ok(all)

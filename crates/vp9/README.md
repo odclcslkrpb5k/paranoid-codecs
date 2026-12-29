@@ -29,8 +29,11 @@ stored, a byte a sample or two: what colours they are is for who reads the conta
   vectors, segments). Most later frames need the second of all before them back to the last key, but the first of a few only. So they are held
   apart, and a frame of which nobody needs the samples is read but not made. *Where a film was made with `frame-parallel`, those between need not
   even be read* (`tests/run.rs`, `what_is_only_read_costs_less`).
-- **Reading and making are two stages,** as in `paranoid-hevc`: columns of tiles are read at the same time, then rows of 64 lines are made at the
-  same time, each some squares behind the one above.
+- **What a frame leaves is kept whenever it is read,** also where only its samples were asked for: the frame after it is read with that. So no
+  frame is read twice when a film is played (`tests/run.rs`, `no_frame_is_read_twice`). It counts as an eighth of the frame's pixels.
+- **Reading and making are two stages,** shared among threads by `paranoid_reel::crew`, as in `paranoid-h264`, `paranoid-hevc` and `paranoid-av1`:
+  columns of tiles are read at the same time, then rows of 64 lines are made at the same time, each some squares behind the one above; and
+  a frame can be made while those that it is made of still are. `Run::read_ahead` lets threads with nothing to do begin with later frames.
 - **What a picture shows does not hang on what was there before it.** A frame that is made of one that is not there is as if that were
   grey; `complete` is false then, and for all that is made of it. The same comes out in any order, with any
   memory, and on any number of threads (`tests/threads.rs`, `tests/run.rs`, and fuzzing).
@@ -46,5 +49,7 @@ stored, a byte a sample or two: what colours they are is for who reads the conta
   backwards and on four threads (2026-12-27). Among them are all profiles of 8 bits, frames of changing size, and frames without a key before
   them. They are not kept here. Kept are films that `libvpx` makes while the tests run, with all its tools, all layouts, and 8, 10 and 12 bits, against
   `FFmpeg`'s own decoder (`tests/films.rs`); and prediction from frames of any size against the formulas of the specification (`src/inter.rs`).
-- **Speed,** measured on 2026-12-27 on a busy machine: 15 ms a picture of 1920 by 1080 on one thread, where `FFmpeg` without assembly takes 23,
-  and with it 5.
+- **Speed,** measured on 2026-12-28 on four cores of a desktop, pictures a second on one thread and on four with three begun ahead: 74 and 180 of a film of
+  1920 by 1080, 51 and 150 of a harder one, 13 and 41 of one of 3840 by 2160 (`examples/forward.rs`).
+- **What is kept decides on the slowest picture.** A frame may be read with what one of long ago left. Where that is gone, all since then is read again: in a
+  real film a hundred frames for one picture. A player that has `Run::picture_by` value what comes over all that was shown did not wait for that once.

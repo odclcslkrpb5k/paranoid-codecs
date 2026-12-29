@@ -49,12 +49,26 @@ pub trait Craft: Film + Sync + Sized {
     /// Which samples a picture is in: two, if each has a field of it. And how much work it is if they have so many bytes together.
     fn samples(&self, number: usize) -> [Option<usize>; 2];
     fn cost(&self, number: usize, bytes: usize) -> u64;
+    /// The same where the picture of the number before it is decoded just before, for a codec that gives a picture two numbers: what of it others
+    /// need most often, and all of it. The second goes on from what the first had then.
+    fn cost_after(&self, number: usize, bytes: usize) -> u64 {
+        self.cost(number, bytes)
+    }
+    /// How many pictures there are to decode, for whoever is told: none if nothing is said of the first of these.
+    #[must_use]
+    fn count(todo: &[usize]) -> Option<usize> {
+        Some(todo.len())
+    }
 
     /// A picture that is still to be made, in the memory of another if that will do.
     ///
     /// # Errors
     /// There is no memory for it.
     fn frame(&self, number: usize, gone: Option<Self::Frame>) -> Result<Self::Frame, Self::Error>;
+    /// Whether the memory of one may do for a picture: if not it is there for another.
+    fn is_of_use(&self, _number: usize, _gone: &Self::Frame) -> bool {
+        true
+    }
     /// Gets ready to read one: it is of these samples.
     ///
     /// # Errors
@@ -116,6 +130,8 @@ pub trait Craft: Film + Sync + Sized {
     fn end(frame: &Self::Frame, told: Option<Self::Told>, is_whole: bool) -> Option<Self::Spare>;
     /// What was said then; none if that is still to come.
     fn is_whole(frame: &Self::Frame) -> Option<bool>;
+    /// The next number will not go on from this picture, or has done so: what is only there for that can go. See [`Self::cost_after`].
+    fn alone(_: &Self::Frame) {}
 }
 
 /// The samples of a picture: see [`Craft::samples`]. (Of one that is not there it is as if nothing was in it.)
@@ -124,12 +140,13 @@ pub type Data<'a> = [Option<&'a [u8]>; 2];
 /// The samples of a picture, and how much work it is.
 fn stored<'d, C: Craft>(
     craft: &C,
-    number: usize,
+    (number, is_after): (usize, bool),
     data: &impl Fn(usize) -> &'d [u8],
 ) -> (Data<'d>, u64) {
     let own = craft.samples(number).map(|own| own.map(data));
     let bytes = own.iter().flatten().fold(0usize, |sum, own| sum.saturating_add(own.len()));
-    (own, craft.cost(number, bytes))
+    let cost = if is_after { craft.cost_after(number, bytes) } else { craft.cost(number, bytes) };
+    (own, cost)
 }
 
 /// The pictures that one is made of, by their numbers.
@@ -156,6 +173,8 @@ pub struct Slot<C: Craft> {
     pub frame: Arc<C::Frame>,
     /// The pictures that it is made of.
     pub uses: Vec<(usize, Arc<C::Frame>)>,
+    /// That of the next number is wanted too: see [`Craft::cost_after`].
+    pub is_followed: bool,
     /// What is still to be read, until all is.
     job: Mutex<Option<C::Job>>,
     told: OnceLock<C::Told>,
@@ -185,13 +204,14 @@ impl<C: Craft> Place<C> {
     /// `data` is what it is read from; `spare` is memory for it.
     fn new(
         craft: &C,
-        number: usize,
+        (number, is_followed): (usize, bool),
         (data, cost, pixels): (Data<'_>, u64, u64),
         (frame, uses): (C::Frame, Uses<C>),
         spare: C::Spare,
     ) -> Result<Self, C::Error> {
         let frame = shared(frame).map_err(|_e| C::OUT_OF_MEMORY)?;
-        let mut slot = Slot { number, frame, uses, job: Mutex::new(None), told: OnceLock::new() };
+        let (job, told) = (Mutex::new(None), OnceLock::new());
+        let mut slot = Slot { number, frame, uses, is_followed, job, told };
         slot.job = Mutex::new(Some(craft.begin(&slot, data, spare)?));
         Ok(Self {
             slot: shared(slot).map_err(|_e| C::OUT_OF_MEMORY)?,
@@ -531,7 +551,8 @@ impl<C: Craft> Crew<'_, C> {
 /// What is kept from one picture that is wanted to the next: those that were begun ahead, and memory.
 pub struct Room<C: Craft> {
     pub board: Board<C>,
-    gone: Option<C::Frame>,
+    /// (Two, as pictures of two kinds may take turns.)
+    gone: [Option<C::Frame>; 2],
     spares: Vec<C::Spare>,
     makers: Vec<C::Makers>,
 }
@@ -539,13 +560,20 @@ pub struct Room<C: Craft> {
 impl<C: Craft> Room<C> {
     /// Gives all memory back that is there for pictures to come.
     pub fn clear(&mut self) {
-        (self.gone, self.spares, self.makers) = (None, Vec::new(), Vec::new());
+        (self.gone, self.spares, self.makers) = ([None, None], Vec::new(), Vec::new());
+    }
+
+    /// Memory for a picture, if there is any.
+    fn take(&mut self, craft: &C, number: usize) -> Option<C::Frame> {
+        let mut gone = self.gone.iter_mut();
+        let is_of_use = |own: &C::Frame| craft.is_of_use(number, own);
+        gone.find(|own| own.as_ref().is_some_and(is_of_use))?.take()
     }
 }
 
 impl<C: Craft> Default for Room<C> {
     fn default() -> Self {
-        Self { board: Board::default(), gone: None, spares: Vec::new(), makers: Vec::new() }
+        Self { board: Board::default(), gone: [None, None], spares: Vec::new(), makers: Vec::new() }
     }
 }
 
@@ -633,6 +661,7 @@ pub fn decode<'d, C: Craft, R>(
                 then.take().ok_or(C::MISSING)?(own)
             });
             crew.end();
+            lead.leave();
         });
     }
     room.board = crew.board.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -682,6 +711,14 @@ impl<C: Craft> Lead<'_, '_, C> {
         Ok(())
     }
 
+    /// What the next would have gone on from is not kept for longer than this call: that may never be asked for.
+    fn leave(&self) {
+        let last = self.turn.checked_sub(1).and_then(|own| self.plan.todo.get(own));
+        if let Some(own) = last.and_then(|own| self.reel.get(*own)) {
+            C::alone(own);
+        }
+    }
+
     /// Holds all pictures of the plan that are done, in their order: whether that is all of them.
     fn turns<'d>(
         &mut self,
@@ -691,12 +728,16 @@ impl<C: Craft> Lead<'_, '_, C> {
         let craft = self.crew.craft;
         while let Some(&number) = self.plan.todo.get(self.turn) {
             if !self.is_paid {
-                each(self.plan.todo.len().saturating_sub(self.turn));
+                let rest = self.plan.todo.get(self.turn..).unwrap_or_default();
+                if let Some(count) = C::count(rest) {
+                    each(count);
+                }
                 if self.crew.stop.load(Ordering::Relaxed) {
                     return Err(C::STOPPED);
                 }
                 // (Each is paid for in its turn, whenever it is decoded and by how many threads: so that the same is refused for all.)
-                let paid = self.paid.saturating_add(stored(craft, number, data).1);
+                let paid = stored(craft, (number, self.is_after(self.turn)), data).1;
+                let paid = self.paid.saturating_add(paid);
                 if paid > self.most.0 {
                     return Err(C::WORK_LIMIT);
                 }
@@ -709,6 +750,12 @@ impl<C: Craft> Lead<'_, '_, C> {
             let is_whole = craft.uses(number).eq(uses.iter().map(|own| Some(own.0)))
                 && uses.iter().all(|own| C::is_whole(&own.1) == Some(true));
             let (frame, spare) = own.end(is_whole);
+            if let Some(before) = number.checked_sub(1).and_then(|own| self.reel.get(own)) {
+                C::alone(before);
+            }
+            if self.plan.todo.get(self.turn.saturating_add(1)) != Some(&number.saturating_add(1)) {
+                C::alone(&frame);
+            }
             self.reel.put(craft, number, frame);
             if let Some(spare) = spare.filter(|_| self.room.spares.try_reserve(1).is_ok()) {
                 self.room.spares.push(spare);
@@ -717,6 +764,13 @@ impl<C: Craft> Lead<'_, '_, C> {
             self.is_paid = false;
         }
         Ok(true)
+    }
+
+    /// Whether one of the plan comes just after that of the number before it.
+    fn is_after(&self, at: usize) -> bool {
+        let number = |at: usize| self.plan.todo.get(at).copied();
+        let before = at.checked_sub(1).and_then(number);
+        before.is_some_and(|own| number(at) == own.checked_add(1))
     }
 
     /// Begins with one more picture, if there is one, and time and room for it: whether there may be another.
@@ -734,7 +788,8 @@ impl<C: Craft> Lead<'_, '_, C> {
         if !is_open(front) {
             // (It is not refused for want of what it does not need itself.)
             drop(board);
-            let own = self.begin(front, stored(craft, front, data), false)?;
+            let samples = stored(craft, (front, self.is_after(self.turn)), data);
+            let own = self.begin(front, samples, false)?;
             self.opened = self.opened.saturating_add(1);
             return own.ok_or(C::MISSING).map(|()| true);
         }
@@ -754,7 +809,8 @@ impl<C: Craft> Lead<'_, '_, C> {
         let Some(number) = next.filter(|own| craft.pixels(*own).is_some()) else {
             return Ok(false);
         };
-        let (samples, cost) = stored(craft, number, data);
+        let is_after = !is_ahead && self.is_after(self.opened);
+        let (samples, cost) = stored(craft, (number, is_after), data);
         // (Of those that are begun ahead of their time nothing is said where they are not there; and what is not paid for has to be such that
         // it can be.)
         let costs = board.places.iter().filter(|own| own.slot.number != front);
@@ -810,11 +866,14 @@ impl<C: Craft> Lead<'_, '_, C> {
         drop(board);
         let gone = gone.map_err(|own| craft.refused(number, own))?;
         if let Some(gone) = gone.and_then(Arc::into_inner) {
-            self.room.gone = Some(gone);
+            self.room.gone = [Some(gone), self.room.gone[0].take()];
         }
-        let frame = craft.frame(number, self.room.gone.take())?;
+        let frame = craft.frame(number, self.room.take(craft, number))?;
         let spare = self.room.spares.pop().unwrap_or_default();
-        let own = Place::new(craft, number, (samples, cost, pixels), (frame, uses), spare)?;
+        let next = number.saturating_add(1);
+        let is_followed = if is_ahead { next <= self.last } else { self.plan.todo.contains(&next) };
+        let own = (number, is_followed);
+        let own = Place::new(craft, own, (samples, cost, pixels), (frame, uses), spare)?;
         let mut board = self.crew.lock();
         board.put(own)?;
         self.crew.call(board);

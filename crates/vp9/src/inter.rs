@@ -1,5 +1,6 @@
 //! Samples of blocks that are made of other frames (§8.5.2).
 
+use crate::bands::Bands;
 use crate::frame::{ACROSS, Sample, Taps};
 use crate::make::Plane;
 use crate::map::{Size, Vector};
@@ -39,7 +40,8 @@ type Scale = (i64, i64);
 /// A plane of another frame.
 #[derive(Clone, Copy)]
 pub(crate) struct View<'a, T> {
-    pub(crate) samples: &'a [T],
+    pub(crate) bands: &'a Bands<T>,
+    pub(crate) plane: usize,
     pub(crate) wide: usize,
     pub(crate) high: usize,
     /// If it is not as large as this one.
@@ -99,37 +101,35 @@ pub(crate) struct Room<T> {
 }
 
 impl<T: Sample> View<'_, T> {
-    /// So many samples across and down from a place on, and how far it is from a row to the next. What is past an edge is as the last before it.
-    fn window<'b>(
-        &'b self,
-        (x, y): (i32, i32),
-        (wide, high): (usize, usize),
-        window: &'b mut [T],
-    ) -> (&'b [T], usize) {
-        let inside = |from: i32, count: usize, all: usize| {
-            let from = usize::try_from(from).ok()?;
-            (from.checked_add(count)? <= all).then_some(from)
-        };
-        if let (Some(x), Some(y)) = (inside(x, wide, self.wide), inside(y, high, self.high)) {
-            let from = y.wrapping_mul(self.wide).wrapping_add(x);
-            return (self.samples.get(from..).unwrap_or_default(), self.wide);
-        }
+    /// So many samples across and down from a place on, put together: what is past an edge is as the last before it.
+    fn window(&self, (x, y): (i32, i32), (wide, high): (usize, usize), window: &mut [T]) {
+        let is_inside = inside(x, wide, self.wide);
         for (by, slots) in
             (0..i32::MAX).zip(window.as_chunks_mut::<LINES>().0.iter_mut().take(high))
         {
             let row = self.row(y.wrapping_add(by));
+            if let Some(x) = is_inside {
+                let own = row.get(x..).unwrap_or_default();
+                slots.iter_mut().take(wide).zip(own).for_each(|(slot, own)| *slot = *own);
+                continue;
+            }
             for (by, slot) in (0..i32::MAX).zip(slots.iter_mut().take(wide)) {
                 *slot = at(row, near(x.wrapping_add(by), self.wide));
             }
         }
-        (window, LINES)
     }
 
     /// The row nearest to one.
     fn row(&self, y: i32) -> &[T] {
-        let from = near(y, self.high).wrapping_mul(self.wide);
-        self.samples.get(from..from.saturating_add(self.wide)).unwrap_or_default()
+        let lines = self.bands.lines(self.plane, near(y, self.high));
+        lines.get(..self.wide).unwrap_or_default()
     }
+}
+
+/// Where so many begin, if all of them are inside.
+fn inside(from: i32, count: usize, all: usize) -> Option<usize> {
+    let from = usize::try_from(from).ok()?;
+    (from.checked_add(count)? <= all).then_some(from)
 }
 
 /// The nearest place that there is.
@@ -164,6 +164,7 @@ struct Way {
 impl<T: Sample> Room<T> {
     pub(crate) fn new() -> Result<Self, Error> {
         Ok(Self {
+            // (More than [`LINES`] columns of [`ACROSS`] need: these are as many as [`SIDE`] has.)
             lines: many(FAR_LINES.saturating_mul(SIDE), 0)?,
             window: many(LINES.saturating_mul(LINES), T::default())?,
         })
@@ -193,31 +194,58 @@ impl<T: Sample> Room<T> {
         };
         let from = (back(from.0, part_x), back(from.1, part_y));
         let around = (more(spot.wide, part_x), more(spot.high, part_y));
-        let (own, step) = view.window(from, around, &mut self.window);
-        if way.part == (0, 0) && !is_second {
-            for (row, own) in
-                (spot.row..spot.row.wrapping_add(spot.high)).zip(own.chunks(step.max(1)))
-            {
-                let to = plane.row(size(spot.x), row, spot.wide);
-                if let Some(own) = own.get(..to.len()) {
-                    to.copy_from_slice(own);
+        let stride = plane.stride;
+        let first = spot.row.wrapping_mul(stride).wrapping_add(size(spot.x));
+        let out = plane.samples.get_mut(first..).unwrap_or_default();
+        let is_down = part_y > 0;
+        // Some of its lines, which are one after the other, from so many after its first.
+        let lines = &mut self.lines;
+        let mut some = |own: Block<'_, T>, first: usize| {
+            let to = first.wrapping_mul(stride);
+            let to = (out.get_mut(to..).unwrap_or_default(), stride);
+            match spot.wide {
+                _ if is_down => {
+                    let lines = lines.as_chunks_mut::<ACROSS>().0.as_chunks_mut::<LINES>().0;
+                    let all = own.columns(spot.wide).zip(lines);
+                    for ((own, wide), lines) in all {
+                        let lines = lines.get_mut(first..).unwrap_or_default();
+                        match wide {
+                            16.. => across::<T, 16>(own, way, lines),
+                            8.. => across::<T, 8>(own, way, lines),
+                            _ => across::<T, 4>(own, way, lines),
+                        }
+                    }
+                }
+                _ if way.part.0 == 0 && !is_second => own.copy(spot.wide, to),
+                16.. => rows::<T, 16>(own, way, spot.wide, to),
+                8.. => rows::<T, 8>(own, way, spot.wide, to),
+                _ => rows::<T, 4>(own, way, spot.wide, to),
+            }
+        };
+        let is_inside = (inside(from.0, around.0, view.wide), inside(from.1, around.1, view.high));
+        if let (Some(x), Some(y)) = is_inside {
+            let mut first = 0usize;
+            while first < around.1 {
+                let (own, high) = view.bands.rest(view.plane, y.wrapping_add(first));
+                let high = high.min(around.1.wrapping_sub(first)).max(1);
+                let own = own.get(x..).unwrap_or_default();
+                some(Block { samples: own, stride: view.wide, high }, first);
+                first = first.wrapping_add(high);
+            }
+        } else {
+            view.window(from, around, &mut self.window);
+            some(Block { samples: &self.window, stride: LINES, high: around.1 }, 0);
+        }
+        if is_down {
+            let lines = lines.as_chunks::<ACROSS>().0.as_chunks::<LINES>().0.iter();
+            for (lines, col) in lines.zip((0..spot.wide).step_by(ACROSS)) {
+                let to = (out.get_mut(col..).unwrap_or_default(), stride);
+                match spot.wide {
+                    16.. => down::<T, 16>(lines, way, spot.high, to),
+                    8.. => down::<T, 8>(lines, way, spot.high, to),
+                    _ => down::<T, 4>(lines, way, spot.high, to),
                 }
             }
-            return;
-        }
-        // (In pieces as wide as is known when it is built, so that each is done some samples at a time.)
-        let mut col = 0usize;
-        while col < spot.wide {
-            let own = own.get(col..).unwrap_or_default();
-            let mut spot = spot;
-            spot.x = spot.x.wrapping_add(u32::try_from(col).unwrap_or(0));
-            let to = (&mut *plane, spot);
-            let wide = match spot.wide.wrapping_sub(col) {
-                16.. => piece::<T, 16>((own, step), way, to, &mut self.lines),
-                8.. => piece::<T, 8>((own, step), way, to, &mut self.lines),
-                _ => piece::<T, 4>((own, step), way, to, &mut self.lines),
-            };
-            col = col.wrapping_add(wide);
         }
     }
 
@@ -281,53 +309,102 @@ impl<T: Sample> Room<T> {
     }
 }
 
-/// So many columns of a block; how many these are.
-fn piece<T: Sample, const W: usize>(
-    (own, step): (&[T], usize),
+/// Lines of another frame that lie one after the other: so many samples from one to the next.
+#[derive(Clone, Copy)]
+struct Block<'a, T> {
+    samples: &'a [T],
+    stride: usize,
+    high: usize,
+}
+
+impl<'a, T: Sample> Block<'a, T> {
+    /// In columns of [`ACROSS`], or as wide as it is if that is less; and how wide each is.
+    fn columns(self, wide: usize) -> impl Iterator<Item = (Self, usize)> {
+        (0..wide).step_by(ACROSS).map(move |col| {
+            let samples = self.samples.get(col..).unwrap_or_default();
+            (Self { samples, ..self }, wide.wrapping_sub(col))
+        })
+    }
+
+    /// The line at a place, and those after it.
+    #[inline]
+    fn line(&self, at: usize) -> &'a [T] {
+        self.samples.get(at..).unwrap_or_default()
+    }
+
+    fn copy(self, wide: usize, (to, stride): (&mut [T], usize)) {
+        let mut from = 0usize;
+        for to in to.chunks_mut(stride.max(1)).take(self.high) {
+            if let (Some(own), Some(to)) = (self.line(from).get(..wide), to.get_mut(..wide)) {
+                to.copy_from_slice(own);
+            }
+            from = from.wrapping_add(self.stride);
+        }
+    }
+}
+
+/// The taps for how far something is past whole samples; none if it is not.
+fn taps(way: Way, part: usize) -> Option<&'static Taps> {
+    TAPS.get(usize::from(way.filter))?.get(part).filter(|_| part > 0)
+}
+
+/// A line, filtered across if it has to be.
+#[inline]
+fn line<T: Sample, const W: usize>(own: &[T], taps: Option<&Taps>, most: i16, to: &mut [i16; W]) {
+    if let Some(taps) = taps {
+        T::across(own, taps, most, to);
+    } else if let Some(own) = own.first_chunk::<W>() {
+        to.iter_mut().zip(own).for_each(|(to, own)| *to = own.wide());
+    }
+}
+
+/// Lines of `W` columns, to be filtered down.
+fn across<T: Sample, const W: usize>(own: Block<'_, T>, way: Way, to: &mut [[i16; ACROSS]]) {
+    let taps = taps(way, way.part.0);
+    let mut from = 0usize;
+    for to in to.iter_mut().take(own.high) {
+        if let Some(to) = to.first_chunk_mut::<W>() {
+            line(own.line(from), taps, way.most, to);
+        }
+        from = from.wrapping_add(own.stride);
+    }
+}
+
+/// Lines that are not filtered down, `W` columns at a time.
+fn rows<T: Sample, const W: usize>(
+    own: Block<'_, T>,
     way: Way,
-    (plane, spot): (&mut Plane<T>, Spot),
-    lines: &mut [i16],
-) -> usize {
-    let rows = own.chunks(step.max(1));
-    let plain = |row: &[T], to: &mut [i16; W]| {
-        if let Some(row) = row.first_chunk::<W>() {
-            for (to, own) in to.iter_mut().zip(row) {
-                *to = own.wide();
-            }
+    wide: usize,
+    (to, stride): (&mut [T], usize),
+) {
+    let taps = taps(way, way.part.0);
+    let mut from = 0usize;
+    for to in to.chunks_mut(stride.max(1)).take(own.high) {
+        let to = to.get_mut(..wide).unwrap_or_default();
+        let own_line = own.line(from);
+        for (to, col) in to.as_chunks_mut::<W>().0.iter_mut().zip((0..wide).step_by(W)) {
+            let mut made = [0; W];
+            line(own_line.get(col..).unwrap_or_default(), taps, way.most, &mut made);
+            put(&made, to, way.is_second);
         }
-    };
-    let taps = |part: usize| TAPS.get(usize::from(way.filter)).and_then(|own| own.get(part));
-    let (Some(across), Some(down)) = (taps(way.part.0), taps(way.part.1)) else { return W };
-    let x = size(spot.x);
-    if way.part.1 == 0 {
-        for (row, own) in (spot.row..spot.row.wrapping_add(spot.high)).zip(rows) {
-            let mut line = [0; W];
-            if way.part.0 == 0 {
-                plain(own, &mut line);
-            } else {
-                T::across(own, across, way.most, &mut line);
-            }
-            put(&line, plane.row(x, row, W), way.is_second);
-        }
-        return W;
+        from = from.wrapping_add(own.stride);
     }
-    let lines = lines.as_chunks_mut::<W>().0;
-    for (line, own) in lines.iter_mut().zip(rows).take(spot.high.wrapping_add(MORE)) {
-        if way.part.0 == 0 {
-            plain(own, line);
-        } else {
-            T::across(own, across, way.most, line);
-        }
+}
+
+/// `W` columns of a block, each sample of eight lines.
+fn down<T: Sample, const W: usize>(
+    lines: &[[i16; ACROSS]],
+    way: Way,
+    high: usize,
+    (to, stride): (&mut [T], usize),
+) {
+    let Some(taps) = taps(way, way.part.1) else { return };
+    let own = lines.windows(8).filter_map(<[[i16; ACROSS]]>::first_chunk::<8>);
+    for (own, to) in own.zip(to.chunks_mut(stride.max(1))).take(high) {
+        let mut made = [0; W];
+        T::down(own, taps, way.most, &mut made);
+        put(&made, to, way.is_second);
     }
-    let mut from = &*lines;
-    for row in spot.row..spot.row.wrapping_add(spot.high) {
-        let Some(own) = from.first_chunk::<8>() else { return W };
-        let mut line = [0; W];
-        T::down(own, down, way.most, &mut line);
-        put(&line, plane.row(x, row, W), way.is_second);
-        from = from.get(1..).unwrap_or_default();
-    }
-    W
 }
 
 #[cfg(test)]
@@ -337,7 +414,9 @@ fn piece<T: Sample, const W: usize>(
 )]
 mod tests {
     use super::{Room, Spot, View, scale};
-    use crate::frame::Sample;
+    use crate::Format;
+    use crate::bands::Bands;
+    use crate::frame::{Sample, Shape};
     use crate::header::is_scaled_well;
     use crate::make::Plane;
     use crate::tables;
@@ -401,8 +480,17 @@ mod tests {
         let samples: Vec<i16> = (0..count).map(|_| next()).collect();
         let far: Vec<i64> = samples.iter().map(|own| i64::from(*own)).collect();
         let near: Vec<T> = samples.iter().map(|own| T::cut(*own)).collect();
+        let format = Format {
+            depth: if own.most == 255 { 8 } else { 12 },
+            halved: (false, false),
+            matrix: 2,
+            full: false,
+        };
+        let bands = Bands::new(&Shape { format, size: own.other }, None).unwrap();
+        bands.fill(0, &near);
         let view = View {
-            samples: near.as_slice(),
+            bands: &bands,
+            plane: 0,
             wide: usize::try_from(own.other.0).unwrap(),
             high: usize::try_from(own.other.1).unwrap(),
             scale: scale(own.size, own.other),

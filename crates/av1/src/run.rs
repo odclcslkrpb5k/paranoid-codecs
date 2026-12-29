@@ -365,6 +365,9 @@ impl Run {
     /// frame that is held counts as much as the most that is worth of its own sample and of those that would have to be decoded
     /// from it: so a player says how near a sample is to what comes next, and need not know what it is made of.
     ///
+    /// While a film plays on, each sample to come should be worth more than any that was shown, however near: else a frame that nothing was made of for long
+    /// may go just before it is needed again, and all since then is decoded once more for one picture.
+    ///
     /// # Errors
     /// As [`Self::picture`].
     pub fn picture_by<'d>(

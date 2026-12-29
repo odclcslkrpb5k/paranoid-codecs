@@ -1,7 +1,7 @@
 //! What is known of a frame's blocks: beside its numbers all that is read of it.
 
 use crate::transform::Placed;
-use crate::{Error, at, many, size};
+use crate::{Error, at, renew, size};
 
 /// How far a block's samples are from where it is, in eighths of a sample.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -137,7 +137,7 @@ pub(crate) struct Mark {
 }
 
 /// What there is to make for a column of tiles.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct Works {
     pub(crate) blocks: Vec<Block>,
     /// How many numbers each square has, one after the other as they are made.
@@ -160,6 +160,14 @@ pub(crate) fn push<T>(list: &mut Vec<T>, own: T) -> Result<(), Error> {
 }
 
 impl Works {
+    /// Nothing is in it, and its memory stays.
+    pub(crate) fn clear(&mut self) {
+        self.blocks.clear();
+        self.counts.clear();
+        self.numbers.clear();
+        self.marks.clear();
+    }
+
     pub(crate) fn mark(&self) -> Mark {
         let (blocks, counts) = (self.blocks.len(), self.counts.len());
         Mark { blocks, counts, numbers: self.numbers.len() }
@@ -167,6 +175,7 @@ impl Works {
 }
 
 /// A column of tiles, once it is read.
+#[derive(Debug)]
 pub(crate) struct Column {
     /// The eights of samples that it begins and ends with.
     pub(crate) from: u32,
@@ -175,6 +184,7 @@ pub(crate) struct Column {
 }
 
 /// A table with something for each 8 by 8 samples of a part of a frame.
+#[derive(Debug, Default)]
 pub(crate) struct Table<T> {
     pub(crate) wide: u32,
     pub(crate) high: u32,
@@ -183,8 +193,15 @@ pub(crate) struct Table<T> {
 
 impl<T: Copy + Default> Table<T> {
     pub(crate) fn new(wide: u32, high: u32) -> Result<Self, Error> {
+        Self::again(wide, high, Self::default())
+    }
+
+    /// The same in the memory of another.
+    pub(crate) fn again(wide: u32, high: u32, gone: Self) -> Result<Self, Error> {
         let count = size(wide).checked_mul(size(high)).ok_or(Error::OutOfMemory)?;
-        Ok(Self { wide, high, all: many(count, T::default())? })
+        let mut all = gone.all;
+        renew(&mut all, count, T::default())?;
+        Ok(Self { wide, high, all })
     }
 
     /// What is there, or nothing outside.

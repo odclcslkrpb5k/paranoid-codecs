@@ -42,7 +42,9 @@ fn made(layout: usize, depth: u32, more: &'static str, count: usize) -> Vec<Vec<
 
 /// How an encoder is told not to look ahead, and not to have pictures read with what those before them left.
 const PLAIN: &str = "-lag-in-frames 0 -cpu-used 5";
-const APART: &str = "-lag-in-frames 0 -cpu-used 5 -frame-parallel 1 -error-resilient 1";
+/// The same with two layers in time: no picture is made of any of the second. And where none is read with what others left either.
+const LAYERS: &str = "-lag-in-frames 0 -cpu-used 5 -b:v 200k -ts-parameters ts_number_layers=2:ts_target_bitrate=120,200:ts_rate_decimator=2,1:ts_periodicity=2:ts_layer_id=0,1:ts_layering_mode=2";
+const LAYERS_APART: &str = "-lag-in-frames 0 -cpu-used 5 -frame-parallel 1 -error-resilient 1 -b:v 200k -ts-parameters ts_number_layers=2:ts_target_bitrate=120,200:ts_rate_decimator=2,1:ts_periodicity=2:ts_layer_id=0,1:ts_layering_mode=2";
 
 /// All samples given, whatever is said of them.
 fn given(samples: &[Vec<u8>], limits: Limits) -> Run {
@@ -106,13 +108,13 @@ fn only_what_is_needed_is_decoded() {
     let mut run = given(&samples, Limits::default());
     let needs = |run: &Run, at| run.needs(at).unwrap().unwrap();
     // (The last begins anew.)
-    assert_eq!(needs(&run, 8), Needs { frames: 1, pixels: PICTURE });
+    // (What frames leave besides samples counts as an eighth.)
+    assert_eq!(needs(&run, 8), Needs { frames: 1, pixels: PICTURE + PICTURE / 8 });
     assert_eq!(needs(&run, 0).frames, 1);
     let most = needs(&run, 3).frames;
     assert!((2..=6).contains(&most), "{most}");
     get(&mut run, &samples, 3).unwrap();
     assert_eq!(needs(&run, 3).frames, 0);
-    // (What frames leave besides samples counts as an eighth.)
     let held = run.held();
     assert!(held >= u64::try_from(most).unwrap() * PICTURE && held < 7 * 2 * PICTURE, "{held}");
     run.let_go(PICTURE);
@@ -199,16 +201,17 @@ fn damage_is_handed_on() {
     }
 }
 
-/// Where frames leave nothing that others are read with, those between are not even read; else they are, but not made.
+/// Where frames leave nothing that others are read with, those that no picture needs are not even read; else they are, but not made.
 #[test]
 fn what_is_only_read_costs_less() {
-    // Each is made of the one before; only the last was changed so that it begins anew.
-    for (more, is_apart) in [(PLAIN, false), (APART, true)] {
-        let samples = chain(more, 6);
+    for (more, is_apart) in [(LAYERS, false), (LAYERS_APART, true)] {
+        let samples = chain(more, 9);
         let run = given(&samples, Limits::default());
-        let last = run.needs(5).unwrap().unwrap();
-        let left = last.pixels - u64::try_from(last.frames).unwrap() * PICTURE;
-        assert_eq!(left == 0, is_apart, "{last:?}");
+        let last = run.needs(8).unwrap().unwrap();
+        // (Each second one is made of others, and none of it.)
+        assert_eq!(last.frames, 5, "{last:?}");
+        let read = (last.pixels - 5 * PICTURE) / (PICTURE / 8);
+        assert_eq!(read, if is_apart { 5 } else { 9 }, "{last:?}");
     }
 }
 
@@ -350,4 +353,43 @@ fn a_film_after_another() {
     }
     let formats = [0, count].map(|at| run.header(at).unwrap().format);
     assert_eq!(formats.map(|own| (own.halved.0, own.depth)), [(true, 8), (false, 12)]);
+}
+
+/// Each picture is wanted after the one before it: what was read of a frame for its samples is not read again for what comes next.
+#[test]
+fn no_frame_is_read_twice() {
+    let samples = chain(PLAIN, 6);
+    let mut run = given(&samples, Limits::default());
+    for at in 0..samples.len() {
+        let own = run.needs(at).unwrap().unwrap();
+        assert_eq!(own, Needs { frames: 1, pixels: PICTURE + PICTURE / 8 }, "{at}");
+        get(&mut run, &samples, at).unwrap();
+    }
+}
+
+/// Where a frame was only read for others, and its samples are wanted later, it is read again; and they are the same. That is as much work as one that is read and
+/// made at once: which is so paid for once, and not twice.
+#[test]
+fn what_was_only_read_can_be_made_later() {
+    let samples = chain(LAYERS, 9);
+    let mut forwards = given(&samples, Limits::default());
+    let mut spent = Vec::new();
+    for at in 0..samples.len() {
+        get(&mut forwards, &samples, at).unwrap();
+        spent.push(forwards.spent());
+    }
+    let whole = all(&samples);
+    let mut count = 0;
+    for last in [4, 8] {
+        let mut run = given(&samples, Limits::default());
+        get(&mut run, &samples, last).unwrap();
+        for (at, whole) in whole.iter().enumerate().take(last) {
+            // (What it left is there, and only its samples are to be made.)
+            let is_read = run.needs(at).unwrap().unwrap() == Needs { frames: 1, pixels: PICTURE };
+            count += usize::from(is_read);
+            assert!(get(&mut run, &samples, at).unwrap().unwrap() == *whole, "{at}");
+            assert!(!is_read || run.spent() == spent[at], "{at}: {} {}", run.spent(), spent[at]);
+        }
+    }
+    assert_eq!(count, 2 + 4);
 }
