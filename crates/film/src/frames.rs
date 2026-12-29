@@ -81,6 +81,8 @@ pub(crate) struct Head {
     pub(crate) channels: u32,
     /// It belongs to the frame before it.
     pub(crate) is_more: bool,
+    /// Its number among those of a frame, if a frame can begin with another than 0.
+    number: Option<u32>,
     /// What no frame of a file has otherwise than the others, with its rate.
     kind: u8,
 }
@@ -89,6 +91,13 @@ impl Head {
     /// Whether one can follow the other in a file.
     pub(crate) fn is_like(&self, own: &Self) -> bool {
         self.is_more || own.is_more || (self.rate, self.kind) == (own.rate, own.kind)
+    }
+
+    /// The same in a file that begins with some frame: one of its number is the first of a frame as well. (Such sound was to be heard with
+    /// that of another stream, which has the numbers before.)
+    pub(crate) fn among(self, first: &Self) -> Self {
+        let is_first = self.number.is_some() && self.number == first.number;
+        Self { is_more: self.is_more && !is_first, ..self }
     }
 }
 
@@ -145,6 +154,7 @@ fn mpeg(own: &[u8]) -> Option<Head> {
         rate,
         channels: if bits(24, 2) == 3 { 1 } else { 2 },
         is_more: false,
+        number: None,
         kind: u8::try_from(layer).unwrap_or(0),
     })
 }
@@ -165,6 +175,7 @@ fn adts(own: &[u8]) -> Option<Head> {
         rate: of(&AAC_RATES, part(own, 18, 4))?,
         channels: of(&AAC_CHANNELS, part(own, 23, 3))?,
         is_more: false,
+        number: None,
         kind: u8::try_from(part(own, 16, 2)).unwrap_or(0),
     })
 }
@@ -198,6 +209,7 @@ fn ac3(own: &[u8]) -> Option<Head> {
             rate,
             channels: of(&AC3_CHANNELS, mode)?.wrapping_add(low),
             is_more: false,
+            number: None,
             kind: 0,
         });
     }
@@ -220,6 +232,7 @@ fn ac3(own: &[u8]) -> Option<Head> {
         channels: of(&AC3_CHANNELS, part(own, 36, 3))?.wrapping_add(part(own, 39, 1)),
         // (More channels, or another programme.)
         is_more: kind == 1 || number > 0,
+        number: None,
         kind: 0,
     })
 }
@@ -240,6 +253,7 @@ fn dts(own: &[u8]) -> Option<Head> {
         rate,
         channels: channels.wrapping_add(low),
         is_more: false,
+        number: None,
         kind: 0,
     })
 }
@@ -255,22 +269,23 @@ fn dts_more(own: &[u8], is_alone: bool) -> Option<Head> {
     let size = part(own, 3u32.wrapping_add(head), long).wrapping_add(4) & !3;
     let first = part(own, 3, head).wrapping_add(1);
     let is_more = !is_alone || part(own, 0, 2) > 0;
-    let mut own = Head {
+    let is_told = part(own, after, 1) == 1;
+    let own = Head {
         codec: *b"dtsc",
         size,
-        moments: part(own, after.wrapping_add(3), 3).wrapping_add(1).wrapping_mul(512),
+        moments: if is_told {
+            part(own, after.wrapping_add(3), 3).wrapping_add(1).wrapping_mul(512)
+        } else {
+            0
+        },
         rate: of(&DTS_CLOCKS, part(own, after.wrapping_add(1), 2)).unwrap_or(0),
         channels: 0,
         is_more,
-        kind: part(own, after, 1).try_into().unwrap_or(0),
+        number: is_alone.then(|| part(own, 0, 2)),
+        kind: is_told.into(),
     };
-    if is_more {
-        own.moments = 0;
-    } else if own.kind == 0 || own.rate == 0 {
-        // (It does not say how long it is.)
-        return None;
-    }
-    (size > first).then_some(own)
+    // (One that begins a frame has to say how long that is.)
+    (size > first && (is_more || is_told && own.rate != 0)).then_some(own)
 }
 
 /// (The first byte has the kind, one bit for whether it is whole, and three that are 0.)
@@ -285,6 +300,7 @@ fn amr(own: &[u8], is_wide: bool) -> Option<Head> {
         rate: if is_wide { 16_000 } else { 8_000 },
         channels: 1,
         is_more: false,
+        number: None,
         kind: 0,
     })
 }
@@ -308,10 +324,17 @@ impl Form {
 
     /// Whether so many frames follow each other from here on, or fewer up to the very end if `is_all` that there is.
     fn is_here(self, own: &[u8], count: usize, is_all: bool) -> bool {
-        let Some(first) = self.read(own).filter(|own| !own.is_more) else { return false };
+        let first = self.read(own).map(|own| own.among(&own));
+        let Some(first) = first.filter(|own| !own.is_more && own.moments > 0 && own.rate > 0)
+        else {
+            return false;
+        };
         let mut rest = own;
         for _ in 0..count {
-            let Some(head) = self.read(rest).filter(|own| own.is_like(&first)) else {
+            let head = self.read(rest).map(|own| own.among(&first));
+            // (One with a lower number would be the first of a frame, and this the rest of one.)
+            let Some(head) = head.filter(|own| own.is_like(&first) && own.number >= first.number)
+            else {
                 return false;
             };
             let after = usize::try_from(head.size).ok().and_then(|size| rest.get(size..));
@@ -368,7 +391,8 @@ impl Form {
         is_all: bool,
     ) -> Option<usize> {
         self.next(own, most, |own| {
-            let head = self.read(own).filter(|own| own.is_like(first) && !own.is_more);
+            let head = self.read(own).map(|own| own.among(first));
+            let head = head.filter(|own| own.is_like(first) && !own.is_more);
             let size = head.and_then(|own| usize::try_from(own.size).ok());
             let after = size.filter(|own| *own <= LONGEST).and_then(|size| own.get(size..));
             after.is_some_and(|after| {

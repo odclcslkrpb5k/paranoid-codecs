@@ -471,7 +471,7 @@ impl Bare {
             if rest.is_empty() || rest.len() < HEAD && !is_all {
                 return Ok(true);
             }
-            let head = form.read(rest);
+            let head = form.read(rest).map(|own| own.among(&self.like.unwrap_or(own)));
             let head = head.filter(|own| self.like.is_none_or(|like| own.is_like(&like)));
             let Some(head) = head.filter(|_| self.is_sure) else {
                 let Some(like) = self.like else { return Ok(true) };
@@ -481,7 +481,8 @@ impl Bare {
                 let found = form.again(rest, most, &like, is_all);
                 self.is_sure = found.is_some();
                 if found.is_some() {
-                    self.like = found.and_then(|at| form.read(rest.get(at..)?));
+                    let head = found.and_then(|at| form.read(rest.get(at..)?));
+                    self.like = head.map(|own| own.among(&own));
                 }
                 if found.is_none() && is_all && self.notes.all.is_empty() {
                     id3::old(rest, &mut self.notes)?;

@@ -48,6 +48,7 @@ paranoid-subtitles = { path = "../crates/subtitles" }
 paranoid-vorbis = { path = "../crates/vorbis" }
 paranoid-av1 = { path = "../crates/av1", features = ["threads"] }
 paranoid-hevc = { path = "../crates/hevc", features = ["threads"] }
+paranoid-theora = { path = "../crates/theora" }
 paranoid-vp8 = { path = "../crates/vp8" }
 paranoid-vp9 = { path = "../crates/vp9", features = ["threads"] }
 paranoid-heic = { path = "../crates/heic", features = ["threads"] }
@@ -170,6 +171,13 @@ bench = false
 [[bin]]
 name = "av1"
 path = "fuzz_targets/av1.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "theora"
+path = "fuzz_targets/theora.rs"
 test = false
 doc = false
 bench = false

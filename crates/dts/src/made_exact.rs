@@ -42,7 +42,13 @@ pub(crate) fn seal(to: &mut Writer, from: usize, summed: usize, (at, bits): (usi
 }
 
 /// A substream with some kinds of sound, by the bit that says that each is there.
-pub(crate) fn substream(
+pub(crate) fn substream(all: &[(u32, Vec<u8>)], channels: usize, ways: (u32, u32)) -> Vec<u8> {
+    substream_at(0, all, channels, ways)
+}
+
+/// One with a number: a packet can have four.
+pub(crate) fn substream_at(
+    number: u32,
     all: &[(u32, Vec<u8>)],
     channels: usize,
     (room, rate): (u32, u32),
@@ -51,7 +57,7 @@ pub(crate) fn substream(
     let mut to = Writer::default();
     to.put(crate::substream::MARK, 32);
     to.put(0, 8);
-    to.put(0, 2);
+    to.put(number, 2);
     to.flag(true);
     to.put(0, 12);
     let sizes = to.count;
@@ -61,7 +67,7 @@ pub(crate) fn substream(
     to.put(0, 5);
     to.flag(false);
     to.put(0, 6);
-    to.put(1, 1);
+    to.put(1, number + 1);
     to.put(1, 8);
     to.flag(false);
     to.put(small(long - 1), 20);
@@ -87,8 +93,10 @@ pub(crate) fn substream(
         };
         assert!(own.len() <= 1 << bits, "{kind} {}", own.len());
         to.put(small(own.len() - 1), bits);
-        if *kind == 0x200 {
+        if *kind & 0x300 != 0 {
             to.flag(false);
+        }
+        if *kind == 0x200 {
             to.put(0, 3);
         }
     }

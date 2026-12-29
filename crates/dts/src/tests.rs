@@ -14,7 +14,7 @@ fn heard(stream: &[u8]) -> Vec<i32> {
     play(stream, &["-flags", "+bitexact"])
 }
 
-fn play(stream: &[u8], how: &[&str]) -> Vec<i32> {
+pub(crate) fn play(stream: &[u8], how: &[&str]) -> Vec<i32> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let own = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!("paranoid-dts-{}-{own}.dts", std::process::id());

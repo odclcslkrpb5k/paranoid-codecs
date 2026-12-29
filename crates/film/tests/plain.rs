@@ -606,3 +606,37 @@ fn sound_that_changes_goes_on() {
     assert_eq!(places(reader.film()), wanted);
     assert_eq!(reader.film().sample(0, 3).unwrap().shown, 3 * 4608);
 }
+
+/// DTS without a core that was to be heard with another stream: its parts are numbered from after those of that one, and each frame begins
+/// with the lowest number there is.
+#[test]
+fn frames_need_not_begin_with_the_first_number() {
+    /// Bytes of a part: any number that can be divided by four.
+    const SIZE: usize = 40;
+    let part = |number: u32| {
+        // (A head of 8 bytes, how long it is, 48,000 a second, and 4,096 samples.)
+        let head = number << 30 | 7 << 21 | (SIZE as u32 - 1) << 5 | 1 << 4 | 2 << 2 | 0b11;
+        let mut own = [&[0x64, 0x58, 0x20, 0x25, 0][..], &head.to_be_bytes(), &[0x80]].concat();
+        own.resize(SIZE, 0);
+        own
+    };
+    // For the numbers of the parts: where the first frame begins, how many parts a frame has, and how many frames there are.
+    for (numbers, first, each, count) in [
+        (&[2, 2, 2, 2, 2, 2, 2, 2][..], 0, 1, 8),
+        (&[2, 3, 2, 3, 2, 3, 2, 3], 0, 2, 4),
+        (&[0, 1, 0, 1, 0, 1, 0, 1], 0, 2, 4),
+        (&[1, 0, 1, 0, 1, 0, 1, 0, 1], 1, 2, 4),
+    ] {
+        let data: Vec<u8> = numbers.iter().flat_map(|own| part(*own)).collect();
+        let (reader, result) = read(&data, 0);
+        assert_eq!(result, Ok(()), "{numbers:?}");
+        let film = reader.film();
+        assert_eq!((film.tracks()[0].codec, film.count(0)), (*b"dtsc", count), "{numbers:?}");
+        for number in 0..count {
+            let own = film.sample(0, number).unwrap();
+            let at = (first + number * each) * SIZE;
+            assert_eq!((own.at, own.size), (at as u64, (each * SIZE) as u32), "{numbers:?}");
+            assert_eq!(own.shown, i64::try_from(number).unwrap() * 4096);
+        }
+    }
+}

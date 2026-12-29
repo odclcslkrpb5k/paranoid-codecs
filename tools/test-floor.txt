@@ -27,7 +27,7 @@ paranoid-flac 0
 paranoid-flac::sound 7
 paranoid-alac 0
 paranoid-alac::sound 4
-paranoid-dts 9
+paranoid-dts 24
 paranoid-truehd 6
 paranoid-vorbis 5
 paranoid-vorbis::lots 1
@@ -146,7 +146,7 @@ paranoid-film::mkv 12
 paranoid-film::mp4 23
 paranoid-film::packets 17
 paranoid-film::ogg 5
-paranoid-film::plain 14
+paranoid-film::plain 15
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
 paranoid-h264::meter 1
@@ -209,3 +209,9 @@ paranoid-wma::sound 11
 paranoid-wma::voice 10
 paranoid-woff 0
 paranoid-woff::woff 12
+paranoid-theora 11
+paranoid-theora::files 1
+paranoid-theora::films 4
+paranoid-theora::lots 1
+paranoid-theora::meter 1
+paranoid-theora::run 14

@@ -42,8 +42,8 @@ enum End {
 #[derive(Clone, Copy)]
 enum Kind {
     Core(usize),
-    /// How long it is, and whether it is the first of its frame.
-    More(usize, bool),
+    /// How long it is, and its number: those of a frame are in the order of theirs, and the first need not be 0.
+    More(usize, u32),
 }
 
 /// What begins here, and how many bytes it has as they are given.
@@ -58,8 +58,8 @@ fn kind(data: &[u8], form: Form) -> Option<Kind> {
     match bits.next() {
         MARK => Head::read(&mut bits).map(|own| Kind::Core(form.given(own.size))),
         substream::MARK => {
-            let (size, is_first) = substream::size(&head)?;
-            Some(Kind::More(form.given(size), is_first))
+            let (size, number) = substream::size(&head)?;
+            Some(Kind::More(form.given(size), number))
         }
         _ => None,
     }
@@ -134,9 +134,9 @@ impl Stream {
 
     /// Where the frame ends that begins with something. (What is cut off at the end of a stream is none.)
     fn end(&self, rest: &[u8], form: Form, first: Kind) -> End {
-        let (mut end, mut can_have_first) = match first {
-            Kind::Core(size) => (size, true),
-            Kind::More(size, _) => (size, false),
+        let (mut end, mut last) = match first {
+            Kind::Core(size) => (size, None),
+            Kind::More(size, number) => (size, Some(number)),
         };
         let mut is_known = self.is_known;
         loop {
@@ -148,11 +148,11 @@ impl Stream {
             if after.len() < HEAD && !self.is_last {
                 return End::Unknown;
             }
-            // (One that is the first of its frame belongs to a core before it, but not to another like it.)
+            // (One whose number is no higher than that of the one before is of the next frame.)
             match kind(after, form) {
-                Some(Kind::More(size, is_first)) if !is_first || can_have_first => {
+                Some(Kind::More(size, number)) if last.is_none_or(|last| number > last) => {
                     end = next.saturating_add(size);
-                    (is_known, can_have_first) = (true, false);
+                    (is_known, last) = (true, Some(number));
                 }
                 // Where none came before, what follows has to be one as well, as sound can look like one.
                 own => {

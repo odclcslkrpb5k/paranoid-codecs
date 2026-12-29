@@ -267,6 +267,11 @@ VP8 video for a player, as in the first years of WebM: any picture of a film in 
 files that are VP8's, by hand; the tests as they run have `libvpx` make films and compare with `FFmpeg`'s own decoder, and draw frames by lot that say
 anything a frame can, which no encoder does, and compare with `libvpx`'s. Decisions: crates/vp8/README.md.
 
+### 4.1y paranoid-theora (2026-12-29)
+
+Theora video for a player, as in Ogg films before WebM: any picture of a film in any order. Right to the last bit on films that `libtheora` makes and
+on frames drawn by lot that say anything a frame can, both compared with `FFmpeg`'s own decoder. Decisions: crates/theora/README.md.
+
 ### 4.1y paranoid-mpa and paranoid-ac3 (2026-12-26)
 
 The sound of DVDs and broadcasts for a player: MPEG layers I and II, and Dolby Digital with its Enhanced form. Bytes go in as the container
@@ -305,7 +310,7 @@ crates/subtitles/README.md. Those that are pictures (PGS, VobSub, DVB) are not r
 The sound of discs and of films made of them: the core, all that can be added to it (more channels, more bits, twice as many samples a second), and
 sound without loss. Whole numbers only, as what is without loss is what the core lacks. The same as `FFmpeg` 8.0.1 to the last bit on streams that the
 tests make by lot and on 23 real ones, compared by hand. Four tables that no edition of the specification has were measured out of played
-sound. DTS Express is to come. Decisions: crates/dts/README.md.
+sound. DTS Express too, in stereo where a stream has a mix for that. Decisions: crates/dts/README.md.
 
 ### 4.1y paranoid-truehd (2026-12-27)
 
@@ -645,6 +650,6 @@ photo: 50 → 47 (50).
 | C12 | What SVG text and paint still lack: the scripts of India and South-East Asia (done 2026-12-23: §4.1j); then gradients round a point in fonts, feature variations, JPEGs in four inks (done 2026-12-23). CFF2 waits: none of 630 fonts looked at has it | done but for CFF2 (owner's order for C12 to C14, 2026-12-23) |
 | C13 | Smaller formats: the preview in camera raw files (done 2026-12-24: §4.1n), PSD's merged picture (done: §4.1o), XCF (done: §4.1p), Radiance HDR (done: §4.1q), OpenEXR (done: §4.1r), DDS (done: §4.1s) | done |
 | C14 | AVIF (done 2026-12-24: §4.1u), then JPEG XL (done 2026-12-24: §4.1v), then HEIC, each a crate of its own that an app can leave out | after C13. HEVC, inside HEIC, is patented: a crate apart, and last |
-| C15 | Films for a player (owner, 2026-12-26): AV1, MP4, MPEG-1 and 2, H.264, HEVC (done 2026-12-27), then MKV, WebM (done) and Ogg with VP9 and VP8 (done), AVI with MPEG-4 part 2, ASF with VC-1, and what else files call for. Their sound so far: AAC, layers I to III, AC-3, E-AC-3, Opus, PCM, FLAC, ALAC and Vorbis (done) | under way |
+| C15 | Films for a player (owner, 2026-12-26): AV1, MP4, MPEG-1 and 2, H.264, HEVC (done 2026-12-27), then MKV, WebM (done) and Ogg with VP9 and VP8 (done), AVI with MPEG-4 part 2, ASF with VC-1 (done), Theora (done 2026-12-29), and what else files call for. Their sound so far: AAC, layers I to III, AC-3, E-AC-3, Opus, PCM, FLAC, ALAC, Vorbis, DTS with DTS Express, TrueHD, WMA and AMR (done) | under way |
 | C16 | Sound that is not in those yet, and files of sound alone (owner, 2026-12-27), in this order. With MKV: PCM of every kind (discs' and A-law and µ-law too), FLAC, ALAC, Vorbis, DTS and TrueHD (MLP). Then files of sound: WAV (RF64, W64), AIFF, CAF, AU, FLAC, Ogg, and MP3, AAC, AC-3 and DTS by themselves (done). With AVI: ADPCM (Microsoft's, IMA's). With ASF: WMA (1, 2, Pro, Lossless, Voice). Then the rarer ones: AMR (phones; done), Speex, WavPack, Monkey's Audio, Musepack, TTA, DSD, xHE-AAC, GSM, and RealAudio's | under way; each a crate of its own that an app can leave out |
 | C17 | For Mainsheet's EPUB (asked 2026-12-28): what `Levels` and `order` of paranoid-unicode cost at worst; paranoid-svg for a drawing inside a chapter, with pictures from the caller, and entities off if asked. Offered to Mainsheet to write: where lines break (UAX 14) and names compared without case, for paranoid-unicode; WOFF and WOFF2, for paranoid-font | after C16, but for what Mainsheet needs sooner |

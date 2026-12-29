@@ -195,6 +195,11 @@
 #   of them in the same function. The lines of all bands come to what is reserved for the plane, as a band is only made with as many as it has. `Arc::new`,
 #   the clone of an Arc (one for each column of tiles, at most 64), OnceLock's and the threads' own are the kinds that av1 and h264 have. Found and eliminated:
 #   three counters without end.
+#
+# Reviewed 2026-12-29, theora: samples and entries are pushed after a try_reserve for one each; the lists of tables, books and planes, and the rows of a
+#   picture, after a try_reserve_exact for all in the same function; blocks that are told of (`flags`, `read`, `numbers`) are no more than the blocks of a
+#   frame, which Read::begin has room for. And dts with DTS Express: its decoder and its channels are pushed after a try_reserve_exact in the same function.
+#   Found and eliminated on the way: the overflow checks of two enumerates, and rows of a plane taken from the last on.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -433,7 +438,9 @@ paranoid-ccitt: <paranoid_ccitt::Decoder>::begin_row -> alloc::raw_vec::handle_e
 paranoid-ccitt: <paranoid_ccitt::Decoder>::finish -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-dts: <alloc::raw_vec::RawVec<paranoid_dts::book::Books>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-dts: <paranoid_dts::Decoder>::arrange -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-dts: <paranoid_dts::Decoder>::few -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-dts: <paranoid_dts::Decoder>::packet -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-dts: <paranoid_dts::express::Express>::begin -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-dts: paranoid_dts::grow::<paranoid_dts::filter::Filter> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-dts: paranoid_dts::grow::<paranoid_dts::higher::High> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-dts: paranoid_dts::grow::<paranoid_dts::set::Channel> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
@@ -1306,6 +1313,16 @@ paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::cover
 paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::cover::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::open::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::open::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-theora: <alloc::raw_vec::RawVec<paranoid_theora::run::Entry>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-theora: <paranoid_theora::read::Read>::flags -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-theora: <paranoid_theora::read::Read>::numbers -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-theora: <paranoid_theora::read::Read>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-theora: <paranoid_theora::run::Run>::lost -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-theora: <paranoid_theora::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-theora: <paranoid_theora::setup::Setup>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-theora: <paranoid_theora::setup::Setup>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-theora: paranoid_theora::run::shown -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-theora: paranoid_theora::run::shown -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-tiff: paranoid_tiff::convert::palette -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-tiff: paranoid_tiff::joined -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)

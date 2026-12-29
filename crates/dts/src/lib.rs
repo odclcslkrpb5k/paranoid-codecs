@@ -19,6 +19,12 @@ mod book;
 mod codes;
 mod core;
 mod exact;
+mod express;
+mod express_bands;
+mod express_bits;
+mod express_numbers;
+mod express_sound;
+mod express_tones;
 mod factors;
 mod filter;
 mod finer;
@@ -34,6 +40,7 @@ mod vectors;
 mod wide;
 
 use crate::core::Core;
+use crate::express::Express;
 use filter::fit;
 use lossless::{End, Lossless, SETS};
 use std::fmt;
@@ -136,8 +143,7 @@ pub struct Frame<'a> {
     pub samples: &'a [i32],
     /// It is what was recorded, to the last bit.
     pub is_lossless: bool,
-    /// The packet is not what it was. It is silent; if not even its head can be read, it has no samples. (So has a packet of DTS Express,
-    /// which is not read yet.)
+    /// The packet is not what it was. It is silent; if not even its head can be read, it has no samples.
     pub is_damaged: bool,
 }
 
@@ -158,6 +164,10 @@ pub struct Decoder {
     stream: Stream,
     core: Core,
     lossless: Vec<Lossless>,
+    /// Sound of few bytes, once there was some.
+    express: Vec<Express>,
+    /// The last packet that was heard was one of those.
+    is_express: bool,
     /// The packet before had sound without loss; and a core, which the next one's needs.
     was_lossless: bool,
     had_core: bool,
@@ -170,6 +180,18 @@ pub struct Decoder {
     /// Samples a second and bits of a sample.
     rate: u32,
     depth: u32,
+}
+
+/// A sample between -1 and 1 as one of [`DEPTH`] bits.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::as_conversions,
+    reason = "it ends where it does not fit, as is meant"
+)]
+fn whole(own: f32) -> i32 {
+    /// As much as the highest sample and one more.
+    const ONE: f32 = 8_388_608.0;
+    fit((own * ONE).round() as i32)
 }
 
 /// Makes a list as long as it is to be.
@@ -192,6 +214,8 @@ impl Decoder {
             stream: Stream::new(),
             core: Core::new()?,
             lossless: Vec::new(),
+            express: Vec::new(),
+            is_express: false,
             was_lossless: false,
             had_core: false,
             plain: Vec::new(),
@@ -223,11 +247,13 @@ impl Decoder {
     pub fn reset(&mut self) {
         self.stream.reset();
         self.forget();
+        self.is_express = false;
     }
 
     fn forget(&mut self) {
         self.core.reset();
         self.lossless.iter_mut().for_each(Lossless::reset);
+        self.express.iter_mut().for_each(Express::reset);
         (self.was_lossless, self.had_core) = (false, false);
     }
 
@@ -274,8 +300,14 @@ impl Decoder {
         self.places.clear();
         self.count = 0;
         let Some(head) = head::Head::read(&mut bits::Bits::new(packet)) else {
-            (self.rate, self.depth) = (0, DEPTH);
-            return Ok(());
+            // (One of few bytes says nothing of itself outside of what is damaged: it is taken to be as the one before.)
+            let own = self.express.pop_if(|_| self.is_express);
+            (self.rate, self.depth) = (own.as_ref().map_or(0, Express::rate), DEPTH);
+            let Some(own) = own else { return Ok(()) };
+            own.speakers().for_each(|own| self.slot(0, 0, own));
+            let samples = own.samples();
+            self.express.push(own);
+            return self.arrange(samples);
         };
         (self.rate, self.depth) = (head.rate, DEPTH);
         let low = (head.low > 0).then_some(core::LOW);
@@ -360,13 +392,15 @@ impl Decoder {
         }
         self.was_lossless = false;
         if frame.is_none() {
-            return Ok(None);
+            let Some(own) = part(&parts.express) else { return Ok(None) };
+            return self.few(own);
         }
         if !is_lossless {
             self.core.sound(false)?;
             self.had_core = true;
         }
         self.core.part();
+        self.is_express = false;
         self.count = 0;
         for at in 0..32 {
             if self.core.all().any(|own| own == at) {
@@ -380,6 +414,41 @@ impl Decoder {
             let to = self.own.iter_mut().skip(first).step_by(step);
             for (to, own) in to.zip(self.core.of(slot.speaker).unwrap_or_default()) {
                 *to = fit(*own);
+            }
+        }
+        Ok(Some(false))
+    }
+
+    /// Makes the sound of a packet of few bytes. `None` if there is none.
+    fn few(&mut self, data: &[u8]) -> Result<Option<bool>, OutOfMemory> {
+        if self.express.is_empty() {
+            self.express.try_reserve_exact(1).map_err(|_unavailable| OutOfMemory)?;
+            self.express.push(Express::new());
+        }
+        let Some(mut own) = self.express.pop() else { return Ok(None) };
+        let is_there = self.played(&mut own, data);
+        self.express.push(own);
+        is_there
+    }
+
+    fn played(&mut self, own: &mut Express, data: &[u8]) -> Result<Option<bool>, OutOfMemory> {
+        if own.packet(data)?.is_none() {
+            return Ok(None);
+        }
+        self.is_express = true;
+        self.count = 0;
+        for (speaker, channel) in own.speakers().zip(0..usize::MAX) {
+            self.slot(0, channel, speaker);
+        }
+        (self.rate, self.depth) = (own.rate(), DEPTH);
+        self.arrange(own.samples())?;
+        let step = self.count.max(1);
+        let each = own.samples();
+        for (first, slot) in self.slots.iter().enumerate().take(self.count) {
+            let from = slot.channel.wrapping_mul(each);
+            let from = own.sound.get(from..from.wrapping_add(each)).unwrap_or_default();
+            for (to, own) in self.own.iter_mut().skip(first).step_by(step).zip(from) {
+                *to = whole(*own);
             }
         }
         Ok(Some(false))
@@ -409,6 +478,7 @@ impl Decoder {
             return Ok(None);
         }
         let first = all.sets[0];
+        self.is_express = false;
         let double = u32::from(first.halves > 1);
         let samples = all.head.samples.wrapping_shl(double);
         (self.rate, self.depth) = (rate.wrapping_shl(double), first.output());

@@ -184,6 +184,7 @@ dependencies = [
  "paranoid-subtitles",
  "paranoid-svg",
  "paranoid-tga",
+ "paranoid-theora",
  "paranoid-tiff",
  "paranoid-truehd",
  "paranoid-vc1",
@@ -432,6 +433,13 @@ name = "paranoid-tga"
 version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-theora"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
 ]
 
 [[package]]

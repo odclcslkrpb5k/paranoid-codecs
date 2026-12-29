@@ -2071,3 +2071,51 @@ plant_av1_edges_of_a_narrow_transform_left_out() {
   # Along the upper edge of a transform only its first four samples are filtered.
   sed -i 's/^            let wide = if down && is_edge { 1 } else/            let wide = if down \&\& is_edge \&\& x > 0 { 1 } else/' crates/av1/src/edges.rs
 }
+plant_dts_express_packed_again() {
+  # A packed number that is too large for its levels begins again, and is not nothing.
+  sed -i 's/^    if (0\.\.N)\.fold(1u32, |most, _| most\.wrapping_mul(all\.into())) <= own\.into() {$/    if N == 0 {/' crates/dts/src/express_bands.rs
+}
+plant_dts_express_later() {
+  # Tones are heard a thirty-second of a frame too late.
+  sed -i 's/^const LATER: usize = 22;$/const LATER: usize = 23;/' crates/dts/src/express_tones.rs
+}
+plant_dts_express_low_sign() {
+  # The first low sample of a frame is half as much if it is below nothing, and not that.
+  sed -i 's/^    let mut own = if bits\.flag() { -first } else { first };$/    let mut own = if bits.flag() { first * 0.5 } else { first };/' crates/dts/src/express.rs
+}
+plant_dts_express_noise_of_all() {
+  # Noise is as loud as if a mix for two were two channels more.
+  sed -i 's/^        let channels = u32::try_from(mixed)\.unwrap_or(u32::MAX);$/        let channels = u32::try_from(own.channels.max(mixed)).unwrap_or(u32::MAX);/' crates/dts/src/express.rs
+}
+plant_dts_express_damage_untold() {
+  # The sum of a frame is not looked at.
+  sed -i 's/^                if all != u16::from_be_bytes(\*sum) {$/                if all != u16::from_be_bytes(*sum) \&\& own.is_empty() {/' crates/dts/src/express.rs
+}
+plant_dts_part_numbers() {
+  # All parts after the first belong to the frame before them, whatever their number.
+  sed -i 's/ if last\.is_none_or(|last| number > last) => {$/ if last.is_none_or(|last| number >= last) => {/' crates/dts/src/stream.rs
+}
+plant_film_dts_first_number() {
+  # A frame of DTS without a core begins with the number 0 alone.
+  sed -i 's/^        let is_first = self\.number\.is_some() && self\.number == first\.number;$/        let is_first = self.number == Some(0) \&\& self.number == first.number;/' crates/film/src/frames.rs
+}
+plant_theora_doubt() {
+  # A sample that shows a frame again is called sound though something was lost before it.
+  sed -i 's/^        own\.complete &= self\.said(sample)\.sound;$/        own.complete |= self.said(sample).sound;/' crates/theora/src/run.rs
+}
+plant_theora_range_bits() {
+  # How far a range of degrees goes has as many bits as 63 need, and not the most that is left.
+  sed -i 's/bits\.read(long(62u32\.wrapping_sub(from)))/bits.read(long(63u32.wrapping_sub(from)))/' crates/theora/src/setup.rs
+}
+plant_theora_edges_beside() {
+  # The right edge of a block is not smoothed where the next one stays.
+  sed -i 's/^        if column\.wrapping_add(1) < blocks && own\.get(column\.wrapping_add(1)) == Some(&STAYS) {$/        if column > blocks \&\& own.get(column.wrapping_add(1)) == Some(\&STAYS) {/' crates/theora/src/make.rs
+}
+plant_theora_damage_unsaid() {
+  # A sample that ends too early is called whole.
+  sed -i 's/^        self\.is_whole = is_read && !bits\.is_over();$/        self.is_whole = is_read || bits.is_over();/' crates/theora/src/read.rs
+}
+plant_theora_long_run() {
+  # After the longest run the next one is always of the other kind.
+  sed -i 's/^            self\.is_told = self\.left == LONGEST;$/            self.is_told = self.left > LONGEST;/' crates/theora/src/bits.rs
+}

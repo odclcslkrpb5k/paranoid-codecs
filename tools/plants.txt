@@ -566,3 +566,15 @@ av1_upper_bits_alone|tests|FAIL .* filters_in_16_bits_are_those_of_the_standard
 av1_a_sum_beyond_white_goes_round|tests|FAIL .* sums_that_do_not_fit_are_black_or_white_all_the_same
 av1_nothing_is_a_sample|tests|FAIL .* films
 av1_edges_of_a_narrow_transform_left_out|tests|FAIL .* films
+dts_express_packed_again|tests|FAIL .* samples_that_are_one_number
+dts_express_later|tests|FAIL .* few_bytes_sound_as_elsewhere
+dts_express_low_sign|tests|FAIL .* low_sound_begins_where_it_says
+dts_express_noise_of_all|tests|FAIL .* few_bytes_sound_as_elsewhere
+dts_express_damage_untold|tests|FAIL .* a_damaged_packet_of_few_bytes_is_silent
+dts_part_numbers|tests|FAIL .* packets_of_few_bytes_are_frames
+film_dts_first_number|tests|FAIL .* frames_need_not_begin_with_the_first_number
+theora_doubt|tests|FAIL .* a_lost_sample_leaves_doubt_until_the_next_key
+theora_range_bits|tests|FAIL .* tables_are_between_others
+theora_edges_beside|tests|FAIL .* films_by_lot
+theora_damage_unsaid|tests|FAIL .* damage_is_handed_on
+theora_long_run|tests|FAIL .* runs_are_as_long_as_they_say

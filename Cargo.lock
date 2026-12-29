@@ -516,6 +516,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-theora"
+version = "0.1.0"
+dependencies = [
+ "paranoid-film",
+ "paranoid-reel",
+ "proptest",
+]
+
+[[package]]
 name = "paranoid-tiff"
 version = "0.1.0"
 dependencies = [

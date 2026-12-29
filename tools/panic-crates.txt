@@ -55,6 +55,7 @@ paranoid-av1
 paranoid-av1 features=threads
 paranoid-hevc
 paranoid-hevc features=threads
+paranoid-theora
 paranoid-vp8
 paranoid-vp9
 paranoid-vp9 features=threads

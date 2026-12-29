@@ -72,8 +72,8 @@ struct Ways {
     mixes: Option<(usize, [u32; 4])>,
 }
 
-/// How many bytes the substream has that begins here, and whether it is the first of its frame.
-pub(crate) fn size(data: &[u8]) -> Option<(usize, bool)> {
+/// How many bytes the substream has that begins here, and which one of its frame it is.
+pub(crate) fn size(data: &[u8]) -> Option<(usize, u32)> {
     let mut bits = Bits::new(data);
     if bits.read(32) != MARK {
         return None;
@@ -83,7 +83,7 @@ pub(crate) fn size(data: &[u8]) -> Option<(usize, bool)> {
     let is_wide = bits.flag();
     let head = bits.count(if is_wide { 12 } else { 8 });
     let size = bits.count(if is_wide { 20 } else { 16 });
-    (size > head && !bits.is_over()).then_some((size.checked_add(1)?, index == 0))
+    (size > head && !bits.is_over()).then_some((size.checked_add(1)?, index))
 }
 
 /// Reads the head (7.5.2). `None` if it is not what it was, or if it is of a kind of which no stream is known: more than one programme.
