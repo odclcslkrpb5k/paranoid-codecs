@@ -177,6 +177,8 @@ dependencies = [
  "paranoid-mpa",
  "paranoid-mpeg2",
  "paranoid-mpeg4",
+ "paranoid-musepack",
+ "paranoid-nellymoser",
  "paranoid-opus",
  "paranoid-pcm",
  "paranoid-pixels",
@@ -355,6 +357,17 @@ dependencies = [
  "paranoid-dct",
  "paranoid-reel",
 ]
+
+[[package]]
+name = "paranoid-musepack"
+version = "0.1.0"
+dependencies = [
+ "paranoid-mpa",
+]
+
+[[package]]
+name = "paranoid-nellymoser"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-opus"

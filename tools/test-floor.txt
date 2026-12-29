@@ -149,6 +149,7 @@ paranoid-film::mp4 23
 paranoid-film::packets 17
 paranoid-film::subs 4
 paranoid-film::ogg 5
+paranoid-film::pack 3
 paranoid-film::plain 16
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
@@ -185,7 +186,7 @@ paranoid-font::shaping 27
 paranoid-font::truetype 25
 paranoid-unicode::unicode 11
 paranoid-adpcm 0
-paranoid-adpcm::sound 4
+paranoid-adpcm::sound 5
 paranoid-dct 3
 paranoid-dct::formula 3
 paranoid-film::avi 6
@@ -195,7 +196,7 @@ paranoid-gsm::sound 3
 paranoid-amr 0
 paranoid-amr::sound 5
 paranoid-mpeg4 0
-paranoid-mpeg4::conformance 15
+paranoid-mpeg4::conformance 17
 paranoid-mpeg4::meter 1
 paranoid-mpeg4::run 12
 paranoid-vc1 14
@@ -215,6 +216,10 @@ paranoid-woff 0
 paranoid-woff::woff 12
 paranoid-ape 1
 paranoid-ape::sound 8
+paranoid-film::flv 9
+paranoid-musepack 7
+paranoid-nellymoser 1
+paranoid-nellymoser::sound 3
 paranoid-tta 0
 paranoid-tta::sound 4
 paranoid-wavpack 6

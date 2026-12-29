@@ -368,6 +368,17 @@ Speex, for a player: narrow, wide and ultra-wide, for one ear or two, with what 
 the same to the last bit on nearly all streams that were tried, those of its encoder and others by lot. `paranoid-film` reads it in Ogg. Decisions:
 crates/speex/README.md.
 
+### 4.1y Flash: paranoid-nellymoser, and more of three others (C15 and C16, 2026-12-29)
+
+`paranoid-film` reads `.flv`, with H.264, AAC and what RTMP was given later as well; `paranoid-mpeg4` decodes Sorenson's H.263 (`Run::flash`), and
+`paranoid-adpcm` Flash's differences. Nellymoser's sound has a crate of its own; nobody published it, and its bits are given out as in the program that first
+took it apart. On2's VP6 is found in files but not decoded: its only description is marked confidential, which is the owner's to judge. Decisions: the four READMEs.
+
+### 4.1y paranoid-musepack (C16, 2026-12-29)
+
+Musepack, versions 7 and 8, for a player. The same as its own program to 129 dB on all that was tried, of its encoder and by lot. `paranoid-film` reads
+`.mpc`, whose frames may begin anywhere in a byte. The filter and the codes are those of `paranoid-mpa`. Decisions: crates/musepack/README.md.
+
 ### 4.1y paranoid-tta (C16, 2026-12-29)
 
 TTA, True Audio, for a player, as in `.tta` files and Matroska: every sample as it was, of 8 to 24 bits and up to 8 channels. Compared with `FFmpeg`, both
@@ -679,6 +690,6 @@ photo: 50 → 47 (50).
 | C12 | What SVG text and paint still lack: the scripts of India and South-East Asia (done 2026-12-23: §4.1j); then gradients round a point in fonts, feature variations, JPEGs in four inks (done 2026-12-23). CFF2 waits: none of 630 fonts looked at has it | done but for CFF2 (owner's order for C12 to C14, 2026-12-23) |
 | C13 | Smaller formats: the preview in camera raw files (done 2026-12-24: §4.1n), PSD's merged picture (done: §4.1o), XCF (done: §4.1p), Radiance HDR (done: §4.1q), OpenEXR (done: §4.1r), DDS (done: §4.1s) | done |
 | C14 | AVIF (done 2026-12-24: §4.1u), then JPEG XL (done 2026-12-24: §4.1v), then HEIC, each a crate of its own that an app can leave out | after C13. HEVC, inside HEIC, is patented: a crate apart, and last |
-| C15 | Films for a player (owner, 2026-12-26): AV1, MP4, MPEG-1 and 2, H.264, HEVC (done 2026-12-27), then MKV, WebM (done) and Ogg with VP9 and VP8 (done), AVI with MPEG-4 part 2, ASF with VC-1 (done), Theora (done 2026-12-29), and what else files call for. Their sound so far: AAC, layers I to III, AC-3, E-AC-3, Opus, PCM, FLAC, ALAC, Vorbis, DTS with DTS Express, TrueHD, WMA and AMR (done) | under way |
-| C16 | Sound that is not in those yet, and files of sound alone (owner, 2026-12-27), in this order. With MKV: PCM of every kind (discs' and A-law and µ-law too), FLAC, ALAC, Vorbis, DTS and TrueHD (MLP). Then files of sound: WAV (RF64, W64), AIFF, CAF, AU, FLAC, Ogg, and MP3, AAC, AC-3 and DTS by themselves (done). With AVI: ADPCM (Microsoft's, IMA's). With ASF: WMA (1, 2, Pro, Lossless, Voice). Then the rarer ones: AMR (phones; done), WavPack, TTA and Monkey's Audio (done), Speex, Musepack, DSD, xHE-AAC, GSM, and RealAudio's | under way; each a crate of its own that an app can leave out |
+| C15 | Films for a player (owner, 2026-12-26): AV1, MP4, MPEG-1 and 2, H.264, HEVC (done 2026-12-27), then MKV, WebM (done) and Ogg with VP9 and VP8 (done), AVI with MPEG-4 part 2, ASF with VC-1 (done), Theora and Flash (done 2026-12-29), and what else files call for. Their sound so far: AAC, layers I to III, AC-3, E-AC-3, Opus, PCM, FLAC, ALAC, Vorbis, DTS with DTS Express, TrueHD, WMA and AMR (done) | under way |
+| C16 | Sound that is not in those yet, and files of sound alone (owner, 2026-12-27), in this order. With MKV: PCM of every kind (discs' and A-law and µ-law too), FLAC, ALAC, Vorbis, DTS and TrueHD (MLP). Then files of sound: WAV (RF64, W64), AIFF, CAF, AU, FLAC, Ogg, and MP3, AAC, AC-3 and DTS by themselves (done). With AVI: ADPCM (Microsoft's, IMA's). With ASF: WMA (1, 2, Pro, Lossless, Voice). Then the rarer ones: AMR (phones; done), WavPack, TTA and Monkey's Audio (done), Speex, Flash's (Nellymoser and its ADPCM; done), Musepack, DSD, xHE-AAC, GSM, and RealAudio's | under way; each a crate of its own that an app can leave out |
 | C17 | For Mainsheet's EPUB (asked 2026-12-28): what `Levels` and `order` of paranoid-unicode cost at worst; paranoid-svg for a drawing inside a chapter, with pictures from the caller, and entities off if asked. Offered to Mainsheet to write: where lines break (UAX 14) and names compared without case, for paranoid-unicode; WOFF and WOFF2, for paranoid-font | after C16, but for what Mainsheet needs sooner |

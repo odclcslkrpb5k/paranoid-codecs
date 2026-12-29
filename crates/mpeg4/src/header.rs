@@ -45,6 +45,9 @@ pub(crate) struct Sequence {
     pub(crate) is_two_way: bool,
     /// As telephones had it (ITU-T H.263).
     pub(crate) is_short: bool,
+    /// As Flash had it, after that, but without groups of rows; and with a second length for numbers that have no code.
+    pub(crate) is_flash: bool,
+    pub(crate) has_long: bool,
     /// Bits that a moment within a second has.
     pub(crate) time_bits: u32,
 }
@@ -85,6 +88,8 @@ pub(crate) struct Head {
     /// fields. (Of pictures between two.)
     pub(crate) times: [i32; 2],
     pub(crate) fields: [i32; 2],
+    /// Nothing is made of it.
+    pub(crate) is_spare: bool,
 }
 
 /// A picture's head as it is read, with its time: whole seconds since the last that was told, and moments.
@@ -292,6 +297,8 @@ impl Sequence {
             is_apart,
             is_two_way,
             is_short: false,
+            is_flash: false,
+            has_long: false,
             time_bits,
         })
     }
@@ -482,27 +489,73 @@ impl Told {
             return Err(Error::Truncated);
         }
         let head = Head { kind, scale, firsts_until: 0, data_at: bits.at(), ..PLAIN };
-        let film = Sequence {
-            size,
-            pixel: Some((12, 11)),
-            colour: None,
-            // (30000 / 1001 times a second: §5.1.2.)
-            second: 30_000,
-            each: None,
-            has_fields: false,
-            weights: None,
-            is_quarter: false,
-            warp: None,
-            guesses: [0; 3],
-            has_markers: true,
-            is_apart: false,
-            is_two_way: false,
-            is_short: true,
-            time_bits: 8,
+        let film = Sequence { size, pixel: Some((12, 11)), ..SHORT };
+        Ok((Self { head: Some(head), kind, seconds: 0, moment }, film))
+    }
+
+    /// As Flash has it (Adobe SWF File Format Specification 19, "Sorenson H.263"): the data begins with the start code, of 17 bits.
+    pub(crate) fn flash(data: &[u8]) -> Result<(Self, Sequence), Error> {
+        let mut bits = Bits::new(data);
+        if bits.read(17) != 1 {
+            return Err(Error::Corrupt("no picture"));
+        }
+        let version = bits.read(5);
+        if version > 1 {
+            return Err(Error::Unsupported("another version of Flash's H.263"));
+        }
+        let moment = bits.read(8);
+        let size = match bits.read(3) {
+            0 => (bits.read(8), bits.read(8)),
+            1 => (bits.read(16), bits.read(16)),
+            2 => (352, 288),
+            3 => (176, 144),
+            4 => (128, 96),
+            5 => (320, 240),
+            6 => (160, 120),
+            _ => return Err(Error::Corrupt("no picture")),
         };
+        let (kind, is_spare) = match bits.read(2) {
+            0 => (Kind::Intra, false),
+            1 => (Kind::Forward, false),
+            2 => (Kind::Forward, true),
+            _ => return Err(Error::Corrupt("no picture")),
+        };
+        // (Whether whoever shows it had better smooth its blocks: that is not done.)
+        bits.skip(1);
+        let scale = bits.number(5);
+        while bits.flag() {
+            bits.skip(8);
+        }
+        if bits.is_over() || scale == 0 {
+            return Err(Error::Truncated);
+        }
+        let head = Head { kind, scale, firsts_until: 0, data_at: bits.at(), is_spare, ..PLAIN };
+        let has_long = version == 1;
+        let film = Sequence { size, is_flash: true, has_long, has_markers: false, ..SHORT };
         Ok((Self { head: Some(head), kind, seconds: 0, moment }, film))
     }
 }
+
+/// What is not said of the films of telephones: numbers count moments of 30000 / 1001 a second (ITU-T H.263 §5.1.2).
+const SHORT: Sequence = Sequence {
+    size: (0, 0),
+    pixel: None,
+    colour: None,
+    second: 30_000,
+    each: None,
+    has_fields: false,
+    weights: None,
+    is_quarter: false,
+    warp: None,
+    guesses: [0; 3],
+    has_markers: true,
+    is_apart: false,
+    is_two_way: false,
+    is_short: true,
+    is_flash: false,
+    has_long: false,
+    time_bits: 8,
+};
 
 /// A head that says nothing.
 const PLAIN: Head = Head {
@@ -518,4 +571,5 @@ const PLAIN: Head = Head {
     data_at: 0,
     times: [1, 2],
     fields: [1, 2],
+    is_spare: false,
 };

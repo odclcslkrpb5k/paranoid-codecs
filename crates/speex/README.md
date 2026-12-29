@@ -28,7 +28,9 @@ voice comes from, for two ears; what is made up for packets that are missing; an
 
 ## After a jump
 
-Begin anywhere (`reset`), `LEAD` frames before what is to be heard. Half of all places are 40 dB right after 6 frames and 79 dB after 10. Noise where nobody
+Begin anywhere (`reset`), `LEAD` frames before what is to be heard. That is a second, for tones that
+never pause: half of all places are then 28 to 61 dB right, and after 200 ms 10 dB or less. (A player found that, and it was 200 ms before: voices that pause
+are right after that.) Noise where nobody
 speaks is another noise then, as loud as it was.
 
 ## How it was tested

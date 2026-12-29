@@ -9,8 +9,8 @@
     clippy::todo,
     clippy::unimplemented
 )]
-//! Sound of which only differences are stored, four bits each (ADPCM), as WAV, AVI and `QuickTime` files have it: Microsoft's own, and that of the
-//! Interactive Multimedia Association. Held to the Paranoid standard (docs/plan.md): no `unsafe` and no panics.
+//! Sound of which only differences are stored, mostly four bits each (ADPCM), as WAV, AVI, `QuickTime` and Flash files have it: Microsoft's own, that of the
+//! Interactive Multimedia Association, and Flash's, which was made of that. Held to the Paranoid standard (docs/plan.md): no `unsafe` and no panics.
 
 use std::fmt;
 
@@ -33,6 +33,15 @@ const STEPS: [i32; 89] = [
 ];
 /// By how much the place in that table changes after a difference of this size (table 1 there).
 const TURNS: [i32; 8] = [-1, -1, -1, -1, 2, 4, 6, 8];
+/// Flash's: the same for differences of 2 to 5 bits, without their sign (Adobe SWF File Format Specification 19, "ADPCM sound data").
+const FLASH_TURNS: [[i32; 16]; 4] = [
+    [-1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [-1, -1, 2, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    [-1, -1, -1, -1, 2, 4, 6, 8, 0, 0, 0, 0, 0, 0, 0, 0],
+    [-1, -1, -1, -1, -1, -1, -1, -1, 1, 2, 4, 6, 8, 10, 13, 16],
+];
+/// Flash's: so many differences of each channel come after a sample that is stored whole, but at the end.
+const FLASH_LONG: usize = 4095;
 /// Microsoft's: what the step is multiplied with after each difference, 256 for one (Multimedia Data Standards Update, 1994).
 const GROWTH: [i32; 16] =
     [230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230];
@@ -71,6 +80,7 @@ enum Kind {
     Microsoft,
     Ima,
     Apple,
+    Flash,
 }
 
 /// Reads packets of whole blocks.
@@ -132,6 +142,28 @@ impl State {
         self.step = kept(self.step.saturating_add(turn));
         sample
     }
+
+    /// The same by Flash's differences, whose highest bit but for the sign is given.
+    fn flash(&mut self, own: u16, highest: u16, turns: &[i32; 16]) -> i16 {
+        let at = usize::try_from(self.step).unwrap_or(0);
+        let mut step = STEPS.get(at).copied().unwrap_or(0);
+        let mut by = 0i32;
+        let mut bit = highest;
+        while bit > 0 {
+            if own & bit > 0 {
+                by = by.saturating_add(step);
+            }
+            (step, bit) = (step >> 1, bit >> 1);
+        }
+        let by = by.saturating_add(step);
+        let sign = highest.wrapping_shl(1);
+        let by = if own & sign > 0 { by.saturating_neg() } else { by };
+        let sample = short(self.sample.saturating_add(by));
+        self.sample = sample.into();
+        let turn = turns.get(usize::from(own & sign.wrapping_sub(1))).copied().unwrap_or(0);
+        self.step = kept(self.step.saturating_add(turn));
+        sample
+    }
 }
 
 /// Where Microsoft's way is.
@@ -159,6 +191,32 @@ impl Pair {
     }
 }
 
+/// Bits of a packet, the first of a byte being its highest.
+#[derive(Clone, Copy, Debug)]
+struct Bits<'a> {
+    from: &'a [u8],
+    at: usize,
+}
+
+impl Bits<'_> {
+    /// The next bits, 1 to 16 of them; `None` if there are not as many.
+    fn read(&mut self, bits: u32) -> Option<u16> {
+        let rest = self.from.get(self.at >> 3..)?;
+        let mut four = [0u8; 4];
+        for (to, own) in four.iter_mut().zip(rest) {
+            *to = *own;
+        }
+        let past = u32::try_from(self.at & 7).ok()?;
+        let end = self.at.checked_add(usize::try_from(bits).ok()?)?;
+        if end > self.from.len().saturating_mul(8) {
+            return None;
+        }
+        self.at = end;
+        let own = u32::from_be_bytes(four).wrapping_shl(past);
+        u16::try_from(own.wrapping_shr(32u32.wrapping_sub(bits))).ok()
+    }
+}
+
 /// Two bytes at a place, the lowest first, with a sign.
 fn two(from: &[u8], at: usize) -> Option<i16> {
     from.get(at..)?.first_chunk().map(|own| i16::from_le_bytes(*own))
@@ -166,7 +224,7 @@ fn two(from: &[u8], at: usize) -> Option<i16> {
 
 impl Decoder {
     /// Of what a film calls it (`Track::codec`), of so many channels, and of what the film has to set it up with: the head of a WAV
-    /// (`WAVEFORMATEX`); `QuickTime`'s has none.
+    /// (`WAVEFORMATEX`); `QuickTime`'s and Flash's have none.
     ///
     /// # Errors
     /// If it is none of these, or its head is damaged, or there is no memory.
@@ -175,11 +233,16 @@ impl Decoder {
             b"ms\0\x02" => (Kind::Microsoft, 2),
             b"ms\0\x11" => (Kind::Ima, CHANNELS),
             b"ima4" => (Kind::Apple, CHANNELS),
+            b"SWFA" => (Kind::Flash, 2),
             _ => return Err(Error::Unknown),
         };
         let channels = usize::try_from(channels).unwrap_or(usize::MAX);
         if !(1..=most).contains(&channels) {
             return Err(Error::Unknown);
+        }
+        if kind == Kind::Flash {
+            let (last, own) = ([None; CHANNELS], Vec::new());
+            return Ok(Self { kind, channels, block: 0, pairs: Vec::new(), last, own });
         }
         let block = if kind == Kind::Apple {
             APPLES.saturating_mul(channels)
@@ -212,7 +275,7 @@ impl Decoder {
         Ok(Self { kind, channels, block, pairs, last: [None; CHANNELS], own: Vec::new() })
     }
 
-    /// Bytes of a block, all channels together: a packet should have a whole number of them.
+    /// Bytes of a block, all channels together: a packet should have a whole number of them. 0 for Flash's, whose packets are one each.
     #[must_use]
     pub fn block(&self) -> usize {
         self.block
@@ -229,15 +292,18 @@ impl Decoder {
     /// If there is no memory for it.
     pub fn frame(&mut self, packet: &[u8]) -> Result<Frame<'_>, Error> {
         self.own.clear();
-        // Two samples of each byte, and those of `QuickTime` are all there at once.
-        let most = packet.len().saturating_mul(2);
+        // Two samples of each byte, and those of `QuickTime` are all there at once. (Flash's can have four.)
+        let each = if self.kind == Kind::Flash { 4 } else { 2 };
+        let most = packet.len().saturating_mul(each);
         self.own.try_reserve(most).ok().ok_or(Error::OutOfMemory)?;
         let mut is_damaged = false;
-        for block in packet.chunks(self.block.max(1)) {
+        let size = if self.kind == Kind::Flash { packet.len() } else { self.block };
+        for block in packet.chunks(size.max(1)) {
             let is_right = match self.kind {
                 Kind::Microsoft => self.microsoft(block),
                 Kind::Ima => self.ima(block),
                 Kind::Apple => self.apple(block),
+                Kind::Flash => self.flash(block),
             };
             is_damaged |= is_right.is_none();
         }
@@ -338,6 +404,46 @@ impl Decoder {
         }
         self.weave(&sound);
         is_right.then_some(())
+    }
+
+    /// How many bits each difference has; and then of each channel a sample and step, and the differences of all in turns, as often as there are
+    /// more. The bits that are left fill up the last byte.
+    fn flash(&mut self, packet: &[u8]) -> Option<()> {
+        let mut bits = Bits { from: packet, at: 0 };
+        let more = bits.read(2)?;
+        let turns = FLASH_TURNS.get(usize::from(more))?;
+        let long = u32::from(more).saturating_add(2);
+        let highest = 1u16 << more;
+        let mut all = [State::default(); 2];
+        loop {
+            for number in 0..self.channels {
+                let sample = bits.read(16).zip(bits.read(6));
+                // (Hardly any packet ends right after its last difference.)
+                let Some((sample, step)) = sample else {
+                    let is_over =
+                        number == 0 && packet.len().saturating_mul(8).saturating_sub(bits.at) < 16;
+                    return is_over.then_some(());
+                };
+                if let Some(own) = all.get_mut(number) {
+                    *own = State { sample: sample.cast_signed().into(), step: step.into() };
+                }
+            }
+            for own in all.iter().take(self.channels) {
+                self.add(short(own.sample));
+            }
+            for _ in 0..FLASH_LONG {
+                // (Of all channels, or of none.)
+                let mut next = [0u16; 2];
+                for to in next.iter_mut().take(self.channels) {
+                    let Some(own) = bits.read(long) else { return Some(()) };
+                    *to = own;
+                }
+                for (own, next) in all.iter_mut().zip(next).take(self.channels) {
+                    let next = own.flash(next, highest, turns);
+                    self.add(next);
+                }
+            }
+        }
     }
 
     /// Adds what was read of each channel, in turns.

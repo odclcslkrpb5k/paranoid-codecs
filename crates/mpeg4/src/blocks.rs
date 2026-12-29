@@ -147,7 +147,8 @@ impl Reader<'_, '_> {
 
     /// Looks for the next packet that has a macroblock after those that were read.
     fn find(&mut self, at: usize) -> Option<usize> {
-        while self.bits.find(self.marker()) {
+        // (Flash's pictures have none.)
+        while !self.task.film.is_flash && self.bits.find(self.marker()) {
             let from = self.bits;
             if let Ok(next) = self.packet(at) {
                 return Some(next);
@@ -171,6 +172,9 @@ impl Reader<'_, '_> {
     /// Reads the head of a packet, from its zeros on: which macroblock comes next.
     fn packet(&mut self, at: usize) -> Result<usize, Broken> {
         let film = self.task.film;
+        if film.is_flash {
+            return Err(Broken);
+        }
         if film.is_short {
             return self.group(at);
         }
@@ -236,6 +240,9 @@ impl Reader<'_, '_> {
 
     /// Whether a new packet begins here, and what comes before it is read then.
     fn ends(&mut self, at: usize) -> bool {
+        if self.task.film.is_flash {
+            return false;
+        }
         if self.task.film.is_short {
             let every = self.rows().saturating_mul(self.across());
             return at.checked_rem(every) == Some(0) && self.bits.next().leading_zeros() >= MARKER;
@@ -955,8 +962,17 @@ impl Reader<'_, '_> {
             return Err(Broken);
         }
         if self.task.film.is_short {
+            let has_long = self.task.film.has_long;
+            let long = has_long && self.bits.flag();
             let is_last = self.bits.flag();
             let run = usize::try_from(self.bits.read(6)).unwrap_or(0);
+            if has_long {
+                let size: u32 = if long { 11 } else { 7 };
+                let own = self.bits.number(size);
+                let half = 1i32.wrapping_shl(size.wrapping_sub(1));
+                let level = if own >= half { own.wrapping_sub(half.wrapping_mul(2)) } else { own };
+                return if level == 0 { Err(Broken) } else { Ok((run, level, is_last)) };
+            }
             let level = self.bits.number(8);
             let level = if level > 127 { level.wrapping_sub(256) } else { level };
             // (0 and -128 are none.)

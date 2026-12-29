@@ -2,8 +2,8 @@
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
-program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; ASF (`.wmv`, `.wma`); DV; Ogg; and IVF. Of files of
-sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA and Monkey's Audio.
+program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; ASF (`.wmv`, `.wma`); Flash (`.flv`); DV; Ogg; and IVF. Of files of
+sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA, Monkey's Audio and Musepack.
 
 ```rust
 let mut reader = Reader::new(length_of_the_file, Limits::default());
@@ -95,6 +95,29 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **A stream that is locked** (DRM) is counted in `Film::skipped`: nobody could decode it.
 - **Names are those of Windows Media,** `WM/Year` and the like; what is said of a stream is told of its track, though the file may say it before
   that is known. Covers are files with a place, as elsewhere.
+
+### Flash
+
+- **The index is made from the tags themselves,** 15 bytes of each. *Why:* nothing says where they are but each for the next. What a film says of itself can have a list
+  of pictures to begin at; `Reader::near` goes by that, and by halves where there is none.
+- **Pictures have the times when they are shown,** as tags have those of decoding and how much later that is.
+- **A film whose first time is more than a second is one that was cut out of what was sent,** and is counted from there. A time that goes back by more than a second begins
+  another part, which follows the one before; so does a whole film that was put behind another, with a head of its own.
+- **Sorenson's H.263 is `FLV1`, On2's VP6 is `VP6F`, or `VP6A` with transparency, screen video `FSV1` and `FSV2`;** Nellymoser's sound is `NELL`, and Flash's own differences `SWFA`.
+  *Why:* these names are what other programs use, and Flash has only numbers. The first byte of VP6, which says how much of its pictures is cut off, is left in, and `FFmpeg` takes it out.
+- **What RTMP was given later is read as well:** codecs by four letters (HEVC, AV1, VP9, Opus, FLAC, AC-3), and several tracks of a kind, also many in one tag.
+- **Where something is broken, the next tag is looked for** whose length stands after it once more.
+- **What sets a codec up is taken once.** Films joined together out of several with other settings show only the first rightly.
+
+### Musepack
+
+- **Its sound begins 481 samples before 0,** or more if the file says so, as a decoder gives it that much later. What is before 0 is not to be heard, and neither is
+  what is from `Track::ends` on.
+- **Frames of version 7 begin anywhere in a byte,** and bytes lie in groups of four with the last first. `Film::unpack` puts them in order, after a byte that says how many bits
+  are of the frame before. The index is made from what is before each frame, how many bits it has, so the whole file is read for it.
+- **The setup is `priv`:** of version 7 the first 28 bytes, of version 8 what the block `SH` has after the sum of it.
+- **How much louder or quieter to play it** is told in decibels by the names that tags have for it (`replaygain_track_gain`), whichever way the file tells it.
+- **Chapters of version 8 are not read,** and its table for jumps is not needed.
 
 ### DV
 
@@ -253,6 +276,9 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **ASF:** four films that `FFmpeg` writes, whose samples have the bytes, times and marks of `ffprobe`, and any time found without the index; and one written by the
   tests with what `FFmpeg` never writes (`tests/asf.rs`). Against `ffprobe` 8.0.1 (2026-12-28; not part of the tests): of 23 public files all samples are the
   same, but for the last of four files that are cut off, which are not whole.
+- **Flash:** eight films that `FFmpeg` writes, with every codec that it has for them: samples, times and marks are those of `ffprobe`, and any time is found without
+  the index; and by hand what it never writes (`tests/flv.rs`). Against `ffprobe` 8.0.1 (2026-12-29; not part of the tests): the ten files that `FFmpeg` is
+  tested with have the same samples, but for the last of one that is cut off, for the first byte of VP6, and for films put together, whose times go on here.
 - **Files of sound:** 15 of plain sound and 5 of blocks and packets that `FFmpeg` writes, whose samples have the bytes that it hands to its decoders; eight
   of frames, whose places and sizes are those of `ffprobe`; the same cut off at the beginning, and with 70,000 bytes of something else in the middle
   (`tests/plain.rs`).

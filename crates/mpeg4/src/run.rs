@@ -121,6 +121,7 @@ fn cost(data: &[u8]) -> u64 {
 #[derive(Debug)]
 pub struct Run {
     limits: Limits,
+    is_flash: bool,
     work: u64,
     sequence: Option<Sequence>,
     colour: Option<Colour>,
@@ -217,6 +218,7 @@ impl Run {
     pub fn new(limits: Limits) -> Self {
         Self {
             limits,
+            is_flash: false,
             work: 0,
             sequence: None,
             colour: None,
@@ -229,6 +231,12 @@ impl Run {
             samples: Vec::new(),
             reel: Reel::default(),
         }
+    }
+
+    /// Of a Flash film whose codec is called `FLV1`: Sorenson's H.263. (That has to be said, as it begins like that of telephones.)
+    #[must_use]
+    pub fn flash(limits: Limits) -> Self {
+        Self { is_flash: true, ..Self::new(limits) }
     }
 
     /// How much work the last sample or picture was.
@@ -335,6 +343,12 @@ impl Run {
 
     /// Reads the headers of a sample: whether all its pictures could be read, and there was one at least, or it said that there is none.
     fn scan(&mut self, data: &[u8]) -> Result<bool, Error> {
+        if self.is_flash {
+            let (told, film) = Told::flash(data)?;
+            self.sequence = Some(film);
+            self.add(told, 0)?;
+            return Ok(true);
+        }
         if let [0, 0, 0x80..=0x83, ..] = data
             && self.sequence.is_none_or(|own| own.is_short)
         {
@@ -401,7 +415,7 @@ impl Run {
         own.doubt =
             (!own.spares && known.is_doubted(own.past)) || (is_both && known.is_doubted(own.next));
         known.frames.push(own);
-        if !is_both {
+        if !is_both && !head.is_spare {
             self.anchors = [last, Some(Anchor { number, doubt: false })];
             // (It is only said of those right after the first of a group.)
             self.is_closed &= is_apart;

@@ -145,12 +145,30 @@ fn made_of_others() -> Vec<(String, Vec<u8>)> {
 
 #[test]
 fn every_class_of_input_costs_about_the_same_per_unit() {
+    /// Fewer units than so many, some 10 ms, are timed as often as it takes to have them: to look at the clock costs more than a few of them, and not
+    /// always as much.
+    const ENOUGH: u64 = 1 << 22;
     if cfg!(debug_assertions) {
         // Timing means nothing unoptimised: the gate's "work meters" step runs this in release.
         return;
     }
     for (name, data) in cases() {
-        let (mut best, mut units) = (f64::MAX, 0);
+        let mut units = 0;
+        let mut one = || {
+            if name.starts_with("film") {
+                let frames = Frames::new(&data, Way::default(), Limits::default());
+                let mut frames = frames.expect("a film");
+                while std::hint::black_box(frames.next_frame()) != Ok(None) {}
+                units = frames.spent();
+            } else {
+                let image = decode_metered(&data, Way::default(), Limits::default(), &mut units);
+                let _image = std::hint::black_box(image);
+            }
+            units
+        };
+        let mut best = f64::MAX;
+        let units = one();
+        let times = (ENOUGH / units.max(1)).max(1);
         // What is too dear is timed again after a while: the machine may have been busy with something else.
         for round in 0..6 {
             if round > 0 {
@@ -161,17 +179,10 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
             }
             for _ in 0..3 {
                 let start = Clock::now();
-                if name.starts_with("film") {
-                    let frames = Frames::new(&data, Way::default(), Limits::default());
-                    let mut frames = frames.expect("a film");
-                    while std::hint::black_box(frames.next_frame()) != Ok(None) {}
-                    units = frames.spent();
-                } else {
-                    let image =
-                        decode_metered(&data, Way::default(), Limits::default(), &mut units);
-                    let _image = std::hint::black_box(image);
+                for _ in 0..times {
+                    one();
                 }
-                best = best.min(start.elapsed().as_nanos() as f64);
+                best = best.min(start.elapsed().as_nanos() as f64 / times as f64);
             }
         }
         let ns = best / units as f64;

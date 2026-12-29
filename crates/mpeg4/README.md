@@ -1,7 +1,7 @@
 # paranoid-mpeg4
 
 MPEG-4 video, part 2 of the standard (ISO/IEC 14496-2): the films of DivX and Xvid, of cameras and telephones around the year 2000, and
-the simple H.263 of telephones, for untrusted files, held to the Paranoid standard. (H.264 is part 10, and a crate of its own.) The crate
+the simple H.263 of telephones and of Flash, for untrusted files, held to the Paranoid standard. (H.264 is part 10, and a crate of its own.) The crate
 has no `unsafe` code and no panic sites of its own. It charges all work before doing it. It depends on `paranoid-dct` and
 `paranoid-reel` from this workspace.
 
@@ -22,6 +22,9 @@ formats, of which nothing is published.
 
 ## Decisions
 
+- **Flash's H.263 (`FLV1`, Sorenson Spark) is asked for by `Run::flash`.** *Why:* its first bytes can be those of a telephone's picture, and only the container
+  knows. It is what telephones have, with a head of its own, any size, no groups of rows, and pictures that nothing is made of. That a picture had better be
+  smoothed when it is shown is a hint, and not followed; `FFmpeg` does not either.
 - **A picture in any order,** and what is lost, as in `paranoid-mpeg2`, whose [decisions](../mpeg2/README.md) hold here too.
 - **Two pictures in one sample.** AVI cannot store a picture before the one it is seen after, so DivX and Xvid put two into one sample, and later a
   sample that is as good as empty. The second waits here for the next sample: every sample shows a picture, as the file means it.

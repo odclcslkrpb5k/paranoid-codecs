@@ -3,7 +3,7 @@
 use crate::window::{COSINES, WINDOW};
 
 /// How many bands there are, and samples that come of one of each.
-pub(crate) const BANDS: usize = 32;
+pub const BANDS: usize = 32;
 /// How many times bands reach into the sound that comes after them.
 const REACH: usize = 16;
 
@@ -75,6 +75,38 @@ impl Filter {
             }
         }
         sound
+    }
+}
+
+/// The filters of two channels.
+#[derive(Clone, Debug)]
+pub struct Bands {
+    table: Table,
+    filters: [Filter; 2],
+}
+
+impl Default for Bands {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Bands {
+    /// Both begin with nothing.
+    #[must_use]
+    pub fn new() -> Self {
+        Self { table: Table::new(), filters: std::array::from_fn(|_| Filter::new()) }
+    }
+
+    /// Forgets what was before.
+    pub fn reset(&mut self) {
+        self.filters = std::array::from_fn(|_| Filter::new());
+    }
+
+    /// Takes one sample of each band of a channel, 0 or 1, and gives the next 32 of its sound: 481 samples later than they were cut into bands.
+    pub fn sound(&mut self, channel: usize, bands: &[f32; BANDS]) -> [f32; BANDS] {
+        let own = self.filters.get_mut(channel);
+        own.map_or([0.0; BANDS], |own| own.sound(&self.table, bands))
     }
 }
 

@@ -1,5 +1,5 @@
 //! MPEG-4 part 2 on arbitrary bytes, under small limits, cut into samples where headers come after pictures: forwards, and in
-//! another order, which changes none. Never a panic; the planes are as large as the film says.
+//! another order, which changes none. Also as Flash has it, if the first byte is an F. Never a panic; the planes are as large as the film says.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
@@ -18,14 +18,14 @@ fn check(picture: &Picture) {
 }
 
 /// The samples of a film: at most 10.
-fn cut(data: &[u8]) -> Vec<&[u8]> {
+fn cut(data: &[u8], is_flash: bool) -> Vec<&[u8]> {
     let (mut all, mut from, mut had) = (Vec::new(), 0, false);
     for (at, own) in data.windows(4).enumerate() {
-        if own[..3] != [0, 0, 1] {
+        if own[..2] != [0, 0] || (if is_flash { own[2] & 0xF8 != 0x80 } else { own[2] != 1 }) {
             continue;
         }
         // (Now and then two pictures stay together.)
-        let is_picture = own[3] == 0xB6;
+        let is_picture = is_flash || own[3] == 0xB6;
         if had && (!is_picture || at % 4 > 0) {
             all.push(&data[from..at]);
             (from, had) = (at, false);
@@ -41,9 +41,10 @@ fn cut(data: &[u8]) -> Vec<&[u8]> {
 
 fuzz_target!(|data: &[u8]| {
     let limits = Limits { max_side: 2048, max_pixels: 1 << 15, max_work: 1 << 20 };
-    let samples = cut(data);
-    let mut run = Run::new(limits);
-    let mut other = Run::new(limits);
+    let flash = data.strip_prefix(b"F");
+    let samples = cut(flash.unwrap_or(data), flash.is_some());
+    let new = if flash.is_some() { Run::flash } else { Run::new };
+    let (mut run, mut other) = (new(limits), new(limits));
     for sample in &samples {
         let said = run.push(sample);
         assert!(run.spent() <= limits.max_work);

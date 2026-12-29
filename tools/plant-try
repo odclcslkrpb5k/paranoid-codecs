@@ -70,7 +70,7 @@ try() {
     return 1
   fi
   local names
-  names=$(grep -E '^ *FAIL ' try.log | grep -oE '[a-z_0-9]+$' | sort -u | tr '\n' ' ') || true
+  names=$(grep -E '^ *(FAIL|TIMEOUT) ' try.log | grep -oE '[a-z_0-9]+$' | sort -u | tr '\n' ' ') || true
   # (A plant that does not compile, or that crashes all tests, shows nothing of what they see.)
   if [[ -z "$names" ]]; then
     printf 'CRASHED  %s: no test failed by its name, see .cache/plant-try/try.log\n' "$name"

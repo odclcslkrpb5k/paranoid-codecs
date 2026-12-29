@@ -27,10 +27,11 @@ use narrow::{Narrow, Stop};
 use std::fmt;
 use upper::{Lower, Upper};
 
-/// Frames that a decoder must be given before those that are to be heard, where it does not begin at the start: 200 ms. Sound is made from what
-/// came before, so that it is never quite the same: of what libspeex writes, half is 40 dB right after 6 frames, and 79 dB after 10. (Noise where
-/// nobody speaks is another noise after a jump, as loud as it was.)
-pub const LEAD: u32 = 10;
+/// Frames that a decoder must be given before those that are to be heard, where it does not begin at the start: one second. Sound is made from what
+/// came before, so that it is never quite the same, and a tone that never pauses is worst: of a sawtooth and a sine that swell, at 15,000 bits a second,
+/// half of all places are 61 and 28 dB right after 50 frames if narrow, and 37 and 29 dB if wide; after 10 frames it is 10 dB or less. Voices that
+/// pause are right far sooner: half is 79 dB right after 10. (Noise where nobody speaks is another noise after a jump, as loud as it was.)
+pub const LEAD: u32 = 50;
 
 /// Frames of a packet at the most: 8 seconds, of what is half a second at the most in the files that there are.
 pub const MOST: usize = 400;

@@ -40,6 +40,14 @@ mod third;
 mod waves;
 mod window;
 
+/// What Musepack has of this format as well: for `paranoid-musepack`, and nobody else.
+pub mod parts {
+    pub use crate::bits::Bits;
+    pub use crate::book::Book;
+    pub use crate::codes::Codes;
+    pub use crate::filter::{BANDS, Bands};
+}
+
 use filter::{BANDS, Filter, Table};
 use header::{HEADER, Header, Kind, Layer};
 use layers::{Samples, TIMES};

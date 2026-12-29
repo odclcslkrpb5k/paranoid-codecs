@@ -2171,6 +2171,78 @@ plant_film_sets_from_sound() {
   # Subtitles alone are counted from the first of them.
   sed -i 's/for line in self\.lines\.iter()\.filter(|own| own\.gather\.is_none())/for line in \&self.lines/' crates/film/src/packed.rs
 }
+plant_flv_high_byte() {
+  # The highest byte of a time, which comes last, is left out.
+  sed -i 's/number(4)?\.rotate_right(8)/number(4)?.wrapping_shr(8)/' crates/film/src/flv.rs
+}
+plant_flv_head_again() {
+  # Who looks for a time finds the head of a film that was put behind another, and finds it again without an end.
+  sed -i 's/^            if is_one(own) {$/            if is_one(own) \&\& !self.is_near {/' crates/film/src/flv.rs
+}
+plant_flv_later() {
+  # How much later a picture is shown is not looked at.
+  sed -i 's/time\.saturating_add(found\.later\.into())/time/' crates/film/src/flv.rs
+}
+plant_flv_too_late() {
+  # A place that is too late is taken all the same.
+  sed -i 's/^        } else if self\.is_late(false) {$/        } else if self.is_late(false) \&\& way.from == 0 {/' crates/film/src/flv.rs
+}
+plant_flv_past_its_tag() {
+  # A packet among several may go past the end of its tag.
+  sed -i 's/^            end <= several\.end$/            end >= several.begins.into()/' crates/film/src/flv.rs
+}
+plant_flv_seconds() {
+  # How long a film is, is told in seconds, and not in thousandths of one.
+  sed -i 's/let long = whole(own \* 1000\.0)/let long = whole(own)/' crates/film/src/amf.rs
+}
+plant_mpeg4_flash_spare() {
+  # Something is made of a picture that Flash says nothing is made of.
+  sed -i 's/if !is_both \&\& !head\.is_spare {/if !is_both {/' crates/mpeg4/src/run.rs
+}
+plant_mpeg4_flash_long() {
+  # Flash's long numbers are the short ones.
+  sed -i 's/if long { 11 } else { 7 }/if long { 7 } else { 11 }/' crates/mpeg4/src/blocks.rs
+}
+plant_adpcm_flash_turns() {
+  # The steps of Flash's differences of 5 bits grow too slowly.
+  sed -i 's/8, 10, 13, 16\]/8, 10, 12, 16]/' crates/adpcm/src/lib.rs
+}
+plant_musepack_sides_turned() {
+  # Of a sum and a difference the wrong one goes to each ear.
+  sed -i 's/(\*one + \*other, \*one - \*other)/(*one - *other, *one + *other)/' crates/musepack/src/lib.rs
+}
+plant_musepack_table_mended() {
+  # The number that Musepack's own table lacks is there.
+  sed -i 's/const ALL: u32 = 601_080_390;/const ALL: u32 = 601_080_391;/' crates/musepack/src/eight.rs
+}
+plant_musepack_noise_goes_on() {
+  # After a reset noise goes on where it was.
+  sed -i '/^        self\.noise = Noise::new();$/d' crates/musepack/src/lib.rs
+}
+plant_musepack_level_guessed() {
+  # Who lands in version 7 hears bands as loud as if their level had been told.
+  sed -i 's/levels: \[\[UNKNOWN; 3\]; BANDS\]/levels: [[1; 3]; BANDS]/' crates/musepack/src/sound.rs
+}
+plant_musepack_cut_unsaid() {
+  # A packet that is cut off is not said to be damaged.
+  sed -i 's/ || bits\.is_over();/;/' crates/musepack/src/lib.rs
+}
+plant_pack_one_more() {
+  # The frame after the last that is counted begins a bit too early.
+  sed -i 's/next = next\.saturating_add(11);/next = next.saturating_add(10);/' crates/film/src/music.rs
+}
+plant_pack_across_groups() {
+  # How long a frame is, where that goes on in the next group of four bytes.
+  sed -i 's/let low = group(at\.saturating_add(1))/let low = group(at)/' crates/film/src/pack.rs
+}
+plant_nellymoser_mean() {
+  # The level at which bits are given out is a little off.
+  sed -i 's/^const PART: i32 = 4228;/const PART: i32 = 4300;/' crates/nellymoser/src/share.rs
+}
+plant_nellymoser_noise_goes_on() {
+  # After a reset noise goes on where it was.
+  sed -i 's/(self\.last, self\.noise) = (\[0\.0; HALF\], SEED);/self.last = [0.0; HALF];/' crates/nellymoser/src/lib.rs
+}
 plant_speex_exact_cosine() {
   # A number of a cosine as mathematics has it, and not libspeex.
   sed -i 's/own \* (0\.041_487_747 + /own * (0.041_666_667 + /' crates/speex/src/filter.rs

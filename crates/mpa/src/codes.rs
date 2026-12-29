@@ -4,7 +4,7 @@
 
 /// Codes of one kind: how many bits each has, times 256, and what it stands for. Of pairs that is the first times 16 and the second; of four
 /// a bit each, the first highest.
-pub(crate) type Codes = &'static [u16];
+pub type Codes = &'static [u16];
 
 /// Pairs of up to 1: table 1. Codes of up to 3 bits.
 pub(crate) const P1: Codes = &[0x0311, 0x0301, 0x0210, 0x0100];

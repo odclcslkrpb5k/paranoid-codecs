@@ -8,8 +8,9 @@ const QUICK: u8 = 8;
 /// Codes of a kind, at the most: pairs of 0 to 15.
 const MOST: usize = 256;
 
+/// Codes of one kind, ready to be read.
 #[derive(Clone, Debug)]
-pub(crate) struct Book {
+pub struct Book {
     codes: Codes,
     /// For the next bits what [`Codes`] has of their code, or 0 if it is longer.
     quick: [u16; 1 << QUICK],
@@ -18,7 +19,9 @@ pub(crate) struct Book {
 }
 
 impl Book {
-    pub(crate) fn new(codes: Codes) -> Self {
+    /// Of codes that leave nothing over, each of 1 to 16 bits.
+    #[must_use]
+    pub fn new(codes: Codes) -> Self {
         let mut own = Self { codes, quick: [0; 1 << QUICK], starts: [u32::MAX; MOST] };
         let mut start = 0u32;
         for (code, to) in codes.iter().zip(&mut own.starts) {
@@ -36,7 +39,7 @@ impl Book {
 
     /// Reads a code, and returns what it stands for.
     #[inline]
-    pub(crate) fn read(&self, bits: &mut Bits<'_>) -> u8 {
+    pub fn read(&self, bits: &mut Bits<'_>) -> u8 {
         let next = bits.next();
         let first = usize::try_from(next.wrapping_shr(24)).unwrap_or(0);
         let mut code = self.quick.get(first).copied().unwrap_or(0);

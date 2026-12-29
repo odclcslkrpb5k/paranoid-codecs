@@ -116,6 +116,74 @@ fn quicktimes_sounds_as_it_did() {
     }
 }
 
+/// A Flash film with these packets of sound, 22,050 samples a second.
+fn film(channels: u32, packets: &[Vec<u8>]) -> Vec<u8> {
+    let mut all = b"FLV\x01\x04\0\0\0\x09\0\0\0\0".to_vec();
+    let first = if channels == 2 { 0x1B } else { 0x1A };
+    for (own, time) in packets.iter().zip(0u8..) {
+        let size = u32::try_from(own.len() + 1).unwrap().to_be_bytes();
+        all.extend([8, size[1], size[2], size[3], 0, time, 0, 0, 0, 0, 0, first]);
+        all.extend(own);
+        all.extend((u32::try_from(own.len()).unwrap() + 12).to_be_bytes());
+    }
+    all
+}
+
+/// The packets of such a film.
+fn packets(film: &[u8]) -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    let mut rest = &film[13..];
+    while let Some((head, own)) = rest.split_first_chunk::<11>() {
+        let size = u32::from_be_bytes([0, head[1], head[2], head[3]]).try_into().unwrap();
+        if head[0] == 8 {
+            all.push(own[1..size].to_vec());
+        }
+        rest = &own[size + 4..];
+    }
+    all
+}
+
+#[test]
+fn flashs_sounds_as_it_did() {
+    for channels in [1, 2] {
+        let read = |file: &[u8], what: &str| {
+            let mut decoder = Decoder::new(*b"SWFA", channels, &[]).unwrap();
+            let mut all = Vec::new();
+            for own in packets(file) {
+                let own = decoder.frame(&own).unwrap();
+                assert!(!own.is_damaged, "{what}");
+                all.extend_from_slice(own.samples);
+            }
+            assert!(
+                all.len() > 8000 && all == heard(file, &format!("{what}{channels}.flv")),
+                "{what}"
+            );
+        };
+        read(&ffmpeg(&format!("{} -c:a adpcm_swf", source(channels)), "flv"), "made");
+        // Any bytes are sound, and their first two bits say how many each difference has. (Long ones have more than one part.)
+        for bits in 0..4u8 {
+            let mut lot = 0x1234_5678_9ABC_DEF1u64 + u64::from(bits);
+            let mut own = |long: usize| {
+                let mut own: Vec<u8> = (0..long)
+                    .map(|_| {
+                        lot ^= lot << 13;
+                        lot ^= lot >> 7;
+                        lot ^= lot << 17;
+                        lot.to_be_bytes()[0]
+                    })
+                    .collect();
+                own[0] = own[0] & 0x3F | bits << 6;
+                own
+            };
+            read(&film(channels, &[own(6000), own(3001), own(700)]), &format!("lot{bits}"));
+        }
+    }
+    // One that ends within the first sample of the other channel.
+    let mut decoder = Decoder::new(*b"SWFA", 2, &[]).unwrap();
+    assert!(decoder.frame(&[0; 4]).unwrap().is_damaged);
+    assert_eq!(decoder.frame(&[0x80, 0, 0, 0, 0, 0]).unwrap().samples, [0, 0]);
+}
+
 #[test]
 fn what_cannot_be_is_refused_or_said() {
     let head = |block: u16, bits: u8| {

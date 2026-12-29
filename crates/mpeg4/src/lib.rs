@@ -9,7 +9,7 @@
     clippy::todo,
     clippy::unimplemented
 )]
-//! MPEG-4 video, part 2 of the standard (ISO/IEC 14496-2), as `DivX` and Xvid films have it, and the simple H.263 of telephones; held to the
+//! MPEG-4 video, part 2 of the standard (ISO/IEC 14496-2), as `DivX` and Xvid films have it, and the simple H.263 of telephones and of Flash; held to the
 //! Paranoid standard (docs/plan.md): no `unsafe`, no panics, and all work is known before it is done. [`Run`] gives any picture of a
 //! film, and decodes for it only what it is made of.
 

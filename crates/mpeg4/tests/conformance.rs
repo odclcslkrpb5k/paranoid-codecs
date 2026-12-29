@@ -69,8 +69,9 @@ fn samples(film: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// All pictures, in the order in which they are seen.
-fn ours(samples: &[Vec<u8>]) -> Vec<Picture> {
-    let mut run = Run::new(Limits::default());
+fn ours(samples: &[Vec<u8>], name: &str) -> Vec<Picture> {
+    let limits = Limits::default();
+    let mut run = if name == "flv" { Run::flash(limits) } else { Run::new(limits) };
     for (number, own) in samples.iter().enumerate() {
         let said = run.push(own).unwrap();
         assert!(said.sound || number < 3, "{number}");
@@ -120,7 +121,7 @@ fn packets(film: &[u8]) -> Vec<Vec<u8>> {
 
 /// False if the other does not read it.
 fn check_of(film: &[u8], name: &str, what: &str, samples: &[Vec<u8>]) -> bool {
-    let ours = ours(samples);
+    let ours = ours(samples, name);
     let (theirs, words) = theirs(film, name);
     if words.contains("rror at MB") {
         return false;
@@ -164,7 +165,7 @@ fn whole(how: &str) {
 fn fields_between(how: &str) {
     let film = ffmpeg(SOURCE, &[], &format!("-c:v mpeg4 {how} -f m4v"));
     let source = ffmpeg(SOURCE, &[], "-pix_fmt yuv420p -f rawvideo");
-    let (theirs, ours) = (theirs(&film, "m4v").0, ours(&samples(&film)));
+    let (theirs, ours) = (theirs(&film, "m4v").0, ours(&samples(&film), "m4v"));
     let one = source.len() / ours.len();
     let (mut own_error, mut their_error, mut same) = (0u64, 0u64, 0);
     let all = ours.iter().zip(theirs.chunks(one)).zip(source.chunks(one));
@@ -247,6 +248,70 @@ fn of_telephones() {
     of("-g 12 -q:v 4");
     of("-g 12 -q:v 20");
     of("-g 12 -q:v 8 -ps 200");
+}
+
+/// The pictures of a Flash film: tags of 11 bytes, with their length after the first, and 4 bytes after each. The first of a picture's own says what it is.
+fn tags(film: &[u8]) -> Vec<Vec<u8>> {
+    let mut all = Vec::new();
+    let mut rest = &film[13..];
+    while let Some((head, own)) = rest.split_first_chunk::<11>() {
+        let size = u32::from_be_bytes([0, head[1], head[2], head[3]]).try_into().unwrap();
+        if head[0] == 9 {
+            all.push(own[1..size].to_vec());
+        }
+        rest = &own[size + 4..];
+    }
+    all
+}
+
+#[test]
+fn of_flash() {
+    let of = |size: &str, how: &str| {
+        let source = SOURCE.replace("178:138", size);
+        let own = ffmpeg(&source, &[], &format!("-c:v flv {how} -f flv"));
+        assert!(check_of(&own, "flv", how, &tags(&own)), "{how}: not read");
+    };
+    of("176:144", "-g 12 -q:v 4");
+    of("160:120", "-g 12 -q:v 20");
+    of("178:138", "-g 12 -q:v 1");
+    of("178:138", "-g 25 -q:v 6 -flags +mv4 -mbd rd -me_range 300");
+    of("32:138", "-g 1 -q:v 2");
+}
+
+/// The first kind of it, which no encoder at hand writes, has the same data as telephones have after another head.
+#[test]
+fn of_the_first_flash() {
+    let source = SOURCE.replace("178:138", "176:144");
+    let own = ffmpeg(&source, &[], "-c:v h263 -g 12 -q:v 3 -f h263");
+    let phone = samples(&own);
+    let flash: Vec<Vec<u8>> = phone.iter().map(|own| as_flash(own, false)).collect();
+    assert!(
+        ours(&flash, "flv")
+            .iter()
+            .map(|own| &own.planes)
+            .eq(ours(&phone, "h263").iter().map(|own| &own.planes))
+    );
+    // A picture that nothing is made of: the next is as if it were not there.
+    let mut spare = flash.clone();
+    spare[5] = as_flash(&phone[5], true);
+    let mut without = flash.clone();
+    without.remove(5);
+    let (spare, without) = (ours(&spare, "flv"), ours(&without, "flv"));
+    assert!(
+        spare[6..].iter().map(|own| &own.planes).eq(without[5..].iter().map(|own| &own.planes))
+    );
+}
+
+/// A picture of 176 by 144 of telephones, with the head that Flash has: that is a byte shorter.
+fn as_flash(own: &[u8], is_spare: bool) -> Vec<u8> {
+    let first = u64::from_be_bytes(*own.first_chunk().unwrap());
+    let part = |from: u32, long: u32| first << from >> (64 - long);
+    // (22 bits of a start, 8 of time, 5 that are always the same, 3 of size, the kind, 4 that are 0, 5 of scale, and one that is 0.)
+    let kind = if is_spare { 2 } else { part(38, 1) };
+    let head = 1 << 47 | part(22, 8) << 34 | 3 << 31 | kind << 29 | part(43, 5) << 23;
+    // (The rest from its 50th bit on, which is the 42nd here: the head ends with that, and 6 bits of the rest.)
+    let head = head | part(49, 7) << 16;
+    [&head.to_be_bytes()[..6], &own[7..]].concat()
 }
 
 /// As the encoder of most films in AVI files does it: two pictures in one sample, and then one that is empty; and the whole picture turned

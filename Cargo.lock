@@ -422,6 +422,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-musepack"
+version = "0.1.0"
+dependencies = [
+ "paranoid-film",
+ "paranoid-mpa",
+]
+
+[[package]]
+name = "paranoid-nellymoser"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-opus"
 version = "0.1.0"
 

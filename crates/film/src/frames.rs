@@ -2,6 +2,7 @@
 //! layers, AAC with a head of its own (ADTS), AC-3 and what came after it, and DTS. And AMR, whose frames say so little that only the file's first bytes
 //! tell what they are.
 
+use crate::Sound;
 use crate::boxes::four;
 
 /// So many bytes of a frame are looked at.
@@ -36,6 +37,15 @@ const AC3_SPEEDS: [u32; 19] =
     [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512, 576, 640];
 const AC3_RATES: [u32; 3] = [48_000, 44_100, 32_000];
 const AC3_CHANNELS: [u32; 8] = [2, 1, 2, 3, 3, 4, 4, 5];
+/// What sound of AAC is like, by what sets its decoder up (ISO/IEC 14496-3, 1.6.2.1): its kind, and then its samples a second and its channels, if they are
+/// told by a number.
+pub(crate) fn aac(setup: &[u8]) -> Option<Sound> {
+    let own = u16::from_be_bytes(*setup.first_chunk()?);
+    let rate = of(&AAC_RATES, u32::from(own.wrapping_shr(7) & 15))?;
+    let channels = of(&AAC_CHANNELS, u32::from(own.wrapping_shr(3) & 15))?;
+    Some(Sound { channels, rate, bits: 0 })
+}
+
 /// What a core of DTS begins with, and what follows it if there is more (ETSI TS 102 114, 5.3.1 and 7.4.1).
 const DTS: u32 = 0x7FFE_8001;
 const DTS_MORE: u32 = 0x6458_2025;
