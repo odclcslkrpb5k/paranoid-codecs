@@ -115,6 +115,8 @@ let film = reader.film();                      // tracks, samples, and which is 
   end that says where decoding can begin, or by halves where there is none.
 - **Which pictures stand for themselves is read from the pictures,** and so is when they are shown: a few bits of the time are in them. *Why:* what packets say of that is wrong in
   some films, both ways, and a packet has the time of its first piece only.
+- **A film whose first packet has a time of more than a second was cut out of a longer one,** and is counted from there. One whose sound begins at 0 and whose pictures come
+  later is not: in a public file that begins so the sound goes on evenly from 0, and counted from the first picture the two would be out of step. Pictures of a cut film that are shown before its first one have times before 0.
 - **`Film::unpack` makes of a picture's pieces what Matroska stores:** how many there are, where each begins, and then all of them. *Why:* a decoder needs to know one form only.
 - **Woven sound is put in order.** Its frames lie scattered over some packets, so that a lost one is heard less; all that belong together are one sample here, and frames of the codec follow
   each other in it. How is told in the head of the track, but for the 38 pairs of parts that change places in Sipro's, which were measured.

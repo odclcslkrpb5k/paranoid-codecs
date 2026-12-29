@@ -10,7 +10,7 @@
 
 use crate::cook_numbers::STEPS;
 use crate::cook_pairs::{GROUPS, PAIRS_2, PAIRS_3, PAIRS_4, PAIRS_5, PAIRS_6};
-use crate::{Decoder, Format, Frame, SECOND};
+use crate::{Decoder, FIRST, Format, Frame, SECOND, SIPRO};
 use paranoid_film::{Limits, Reader};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -248,6 +248,14 @@ fn heard(film: &[u8]) -> Vec<f32> {
 
 /// What we hear in it, and how the speakers are told.
 fn ours(film: &[u8]) -> (Vec<f32>, u32) {
+    let (sound, speakers, damaged) = ours_with_damage(film);
+    assert_eq!(damaged, 0);
+    (sound, speakers)
+}
+
+/// The same, and how many packets are not what they were.
+fn ours_with_damage(film: &[u8]) -> (Vec<f32>, u32, usize) {
+    let mut damaged = 0;
     let mut reader = Reader::new(film.len() as u64, Limits::default());
     while let Some(wanted) = reader.wants() {
         reader.give(&film[wanted.start as usize..wanted.end as usize]).unwrap();
@@ -260,10 +268,10 @@ fn ours(film: &[u8]) -> (Vec<f32>, u32) {
         let own = all.sample(0, number).unwrap();
         let Frame { samples, is_damaged } =
             decoder.frame(&film[own.at as usize..][..own.size as usize]).unwrap();
-        assert!(!is_damaged, "{number}");
+        damaged += usize::from(is_damaged);
         sound.extend(samples);
     }
-    (sound, decoder.speakers())
+    (sound, decoder.speakers(), damaged)
 }
 
 fn loud(own: impl Iterator<Item = f64>) -> f64 {
@@ -460,12 +468,19 @@ fn heads_are_read_and_wrong_ones_refused() {
 
 /// The head of sound of the second version, "28.8".
 fn second_head() -> Vec<u8> {
-    let mut own = head(&Made::of(1, 256, ONE, (12, 0, 0)), 38, true);
+    plain_head(SECOND, 38, 0)
+}
+
+/// The head of sound that nothing sets up: the codec, bytes of a frame, and the number of its kind.
+fn plain_head(codec: [u8; 4], size: u8, kind: u8) -> Vec<u8> {
+    let mut own = head(&Made::of(1, 256, ONE, (12, 0, 0)), size.into(), true);
     own.truncate(own.len() - 16);
     let at = own.len() - 12;
     assert_eq!(own[at..at + 4], *b"cook");
-    own[at..at + 4].copy_from_slice(b"28_8");
-    own[24..28].copy_from_slice(&[0, 0, 0, 38]);
+    own[at..at + 4].copy_from_slice(&codec);
+    own.truncate(own.len() - 4);
+    own.extend([0; 4]);
+    own[22..28].copy_from_slice(&[0, kind, 0, 0, 0, size]);
     own
 }
 
@@ -515,4 +530,121 @@ fn the_second_version_can_be_cut_and_broken() {
     let all = loud(whole.iter().map(|own| f64::from(*own)));
     let off = loud(later.iter().zip(whole).map(|(a, b)| f64::from(*a) - f64::from(*b)));
     assert!(all > off * 1e4, "{all} {off}");
+}
+
+/// The kinds of Sipro's: bytes of a frame, and samples.
+const KINDS: [(u8, usize); 4] = [(29, 288), (19, 144), (37, 480), (20, 160)];
+
+/// Frames of one size by lot.
+fn any(size: u8, count: usize, seed: u64) -> Vec<Vec<u8>> {
+    let mut lot = Lot(seed);
+    (0..count).map(|_| (0..size).map(|_| lot.below(256) as u8).collect()).collect()
+}
+
+/// How much louder the sound is than what is wrong with it, in decibels.
+fn apart(ours: &[f32], theirs: &[f32]) -> f64 {
+    let all = loud(theirs.iter().map(|own| f64::from(*own)));
+    let off = loud(ours.iter().zip(theirs).map(|(a, b)| f64::from(*a) - f64::from(*b)));
+    10.0 * (all / off).log10()
+}
+
+#[test]
+fn sipro_sounds_as_theirs() {
+    for (kind, (size, long)) in (0u8..).zip(KINDS) {
+        for seed in 0..4 {
+            let film = film_of(&plain_head(SIPRO, size, kind), &any(size, 120, 31 + seed));
+            let (ours, theirs) = (ours(&film).0, heard(&film));
+            assert_eq!((ours.len(), theirs.len()), (120 * long, 120 * long), "{kind}");
+            let apart = apart(&ours, &theirs);
+            assert!(apart > 80.0, "kind {kind}, lot {seed}: {apart}");
+        }
+    }
+}
+
+#[test]
+fn sipro_can_be_cut_and_broken() {
+    for (kind, (size, long)) in (0u8..).zip(KINDS) {
+        let head = plain_head(SIPRO, size, kind);
+        let format = Format::read(&head).unwrap();
+        let wanted =
+            Format { codec: SIPRO, channels: 1, rate: 44_100, size: size.into(), setup: &[] };
+        assert_eq!(format, wanted);
+        assert!(Decoder::new(&Format { channels: 2, ..format }).is_err());
+        assert!(Decoder::new(&Format { size: 30, ..format }).is_err());
+        let mut own = Decoder::new(&format).unwrap();
+        let frames = any(size, 200, 37);
+        let whole = own.frame(&frames.concat()).unwrap().samples.to_vec();
+        own.reset();
+        for (one, whole) in frames.iter().zip(whole.chunks(long)) {
+            assert_eq!(own.frame(one).unwrap().samples, whole);
+        }
+        // One that is too short is silent, and what comes after it is as if it had not been there.
+        let last = own.frame(&frames[0]).unwrap().samples.to_vec();
+        own.reset();
+        own.frame(&frames.concat()).unwrap();
+        let short = own.frame(&frames[0][1..]).unwrap();
+        assert_eq!((short.is_damaged, short.samples), (true, &vec![0.0; long][..]));
+        assert_eq!(own.frame(&frames[0]).unwrap().samples, last);
+        // After a jump it is soon as it was.
+        let from = 199 - own.lead() as usize;
+        own.reset();
+        let later = own.frame(&frames[from..].concat()).unwrap().samples;
+        let apart = apart(&later[later.len() - long..], &whole[199 * long..]);
+        assert!(apart > 40.0, "kind {kind}: {apart}");
+    }
+    assert!(Format::read(&plain_head(SIPRO, 20, 4)).is_none());
+}
+
+/// An echo that is louder each time grows until nothing could hold it: then it is told, and what comes after it is as new.
+#[test]
+fn sipro_does_not_grow_for_ever() {
+    for (kind, (size, _)) in (0u8..).zip(KINDS) {
+        let head = plain_head(SIPRO, size, kind);
+        let mut own = Decoder::new(&Format::read(&head).unwrap()).unwrap();
+        let loudest = vec![0xFF; size.into()];
+        let ended = (0..2000).find(|_| own.frame(&loudest).unwrap().is_damaged);
+        assert!(ended.is_some(), "kind {kind}");
+        let frames = any(size, 5, 41).concat();
+        let after = own.frame(&frames).unwrap().samples.to_vec();
+        own.reset();
+        assert_eq!(own.frame(&frames).unwrap().samples, after, "kind {kind}");
+    }
+}
+
+/// Whole numbers: all is the same to the last bit, and so is what overflows, which loud frames by lot often do.
+#[test]
+fn the_first_version_is_the_same_to_the_last_bit() {
+    for seed in 0..6 {
+        let film = film_of(&plain_head(*b"lpcJ", 20, 0), &any(20, 1500, 43 + seed));
+        let (ours, _, damaged) = ours_with_damage(&film);
+        let theirs = heard(&film);
+        assert_eq!((ours.len(), theirs.len()), (1500 * 160, 1500 * 160));
+        let first = ours.iter().zip(&theirs).position(|(a, b)| a.to_bits() != b.to_bits());
+        assert_eq!(first, None, "lot {seed}");
+        assert!((1..1500).contains(&damaged), "{damaged}");
+    }
+}
+
+#[test]
+fn the_first_version_can_be_cut_and_broken() {
+    let wanted = Format { codec: FIRST, channels: 1, rate: 8000, size: 20, setup: &[] };
+    assert_eq!(Format::read(b".ra\xFD\0\x03\0\x3A"), Some(wanted));
+    let head = plain_head(*b"lpcJ", 20, 0);
+    assert_eq!(Format::read(&head), Some(Format { rate: 44_100, ..wanted }));
+    assert!(Decoder::new(&Format { channels: 2, ..wanted }).is_err());
+    assert!(Decoder::new(&Format { size: 19, ..wanted }).is_err());
+    let mut own = Decoder::new(&wanted).unwrap();
+    let frames = any(20, 200, 53);
+    let whole = own.frame(&frames.concat()).unwrap().samples.to_vec();
+    own.reset();
+    for (one, whole) in frames.iter().zip(whole.chunks(160)) {
+        assert_eq!(own.frame(one).unwrap().samples, whole);
+    }
+    // One that is too short is silent, and what comes after it is as if it had not been there.
+    let last = own.frame(&frames[0]).unwrap().samples.to_vec();
+    own.reset();
+    own.frame(&frames.concat()).unwrap();
+    let short = own.frame(&frames[0][1..]).unwrap();
+    assert_eq!((short.is_damaged, short.samples), (true, &[0.0; 160][..]));
+    assert_eq!(own.frame(&frames[0]).unwrap().samples, last);
 }

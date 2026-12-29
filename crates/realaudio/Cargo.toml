@@ -1,6 +1,6 @@
 [package]
 name = "paranoid-realaudio"
-description = "The sound of RealMedia files: Cook, for untrusted files, held to the Paranoid standard."
+description = "The sound of RealMedia files: Cook, 14.4, 28.8 and Sipro's, for untrusted files, held to the Paranoid standard."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

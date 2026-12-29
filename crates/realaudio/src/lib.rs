@@ -17,11 +17,19 @@ mod book;
 mod cook;
 mod cook_numbers;
 mod cook_pairs;
+mod first;
+mod first_numbers;
+mod sipro;
+mod sipro_numbers;
+mod sipro_wide;
 #[cfg(test)]
 mod tests;
 
 use backward::Backward;
 use cook::Cook;
+use first::First;
+use sipro::Narrow;
+use sipro_wide::Wide;
 use std::fmt;
 
 /// Frames of [`COOK`] that a decoder must be given before those that are to be heard, where it does not begin at the start: each reaches into the next.
@@ -29,10 +37,24 @@ const LEAD: u32 = 1;
 /// Frames of [`SECOND`], whose filters are found from the sound before: measured with a public file, as the README says. They take three seconds,
 /// and a thousandth of one to decode.
 const LEAD_SECOND: u32 = 150;
+/// Frames of [`FIRST`]: measured with public files, as the README says.
+const LEAD_FIRST: u32 = 100;
+/// Packets of Sipro's: measured with public files, as the README says.
+const LEAD_NARROW: u32 = 30;
+/// And of its kind with 16,000 samples a second.
+const LEAD_WIDE: u32 = 60;
 /// How files call the sound of `RealAudio` G2 and later ones.
 pub const COOK: [u8; 4] = *b"cook";
+/// That of the first, "14.4".
+pub const FIRST: [u8; 4] = *b"14_4";
+/// How the head of a track calls that, but for the oldest, which need not say it.
+const FIRST_NAME: [u8; 4] = *b"lpcJ";
 /// And that of `RealAudio` 2, "28.8".
 pub const SECOND: [u8; 4] = *b"28_8";
+/// And Sipro's, "ACELP.net", for speech.
+pub const SIPRO: [u8; 4] = *b"sipr";
+/// Bytes of a frame of Sipro's, by the number of its kind.
+const SIPRO_SIZES: [usize; 4] = [29, 19, 37, 20];
 
 /// What is louder is not what it was: a million times as loud as is meant. It is silent instead, as is what is no number.
 const LOUDEST: f32 = 1e6;
@@ -62,7 +84,7 @@ impl std::error::Error for Error {}
 /// What a file says of its sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Format<'a> {
-    /// How the file calls the codec: [`COOK`] or [`SECOND`].
+    /// How the file calls the codec: [`COOK`], [`FIRST`], [`SECOND`] or [`SIPRO`].
     pub codec: [u8; 4],
     pub channels: usize,
     /// Samples of each channel a second.
@@ -87,7 +109,10 @@ impl<'a> Format<'a> {
     #[must_use]
     pub fn read(own: &'a [u8]) -> Option<Self> {
         own.starts_with(b".ra\xFD").then_some(())?;
+        let first = Self { codec: FIRST, channels: 1, rate: 8000, size: first::SIZE, setup: &[] };
         let at = match two(own, 4)? {
+            // (Files of that time had nothing else.)
+            3 => return Some(first),
             4 => 48usize,
             5 => 54,
             _ => return None,
@@ -103,9 +128,17 @@ impl<'a> Format<'a> {
         };
         let codec = own.get(codec..)?.first_chunk().copied()?;
         let rate = u32::try_from(rate).ok()?;
+        if codec == FIRST_NAME || codec == FIRST {
+            return Some(Self { channels, rate, ..first });
+        }
         if codec == SECOND {
             // (Nothing sets it up. How long a frame is has another place.)
             return Some(Self { codec, channels, rate, size: two(own, 26)?, setup: &[] });
+        }
+        if codec == SIPRO {
+            // (Nor this: its kind has a number.)
+            let size = *SIPRO_SIZES.get(two(own, 22)?)?;
+            return Some(Self { codec, channels, rate, size, setup: &[] });
         }
         let long = own.get(setup..)?.first_chunk().map(|own| u32::from_be_bytes(*own))?;
         let setup = own.get(setup.checked_add(4)?..)?.get(..usize::try_from(long).ok()?)?;
@@ -128,6 +161,9 @@ pub struct Frame<'a> {
 enum Kind {
     Cook(Cook),
     Second(Backward),
+    First(First),
+    Narrow(Narrow),
+    Wide(Wide),
 }
 
 /// Decodes packets.
@@ -148,6 +184,15 @@ impl Decoder {
             SECOND if (format.size, format.channels) == (backward::SIZE, 1) => {
                 Kind::Second(Backward::new())
             }
+            FIRST if (format.size, format.channels) == (first::SIZE, 1) => {
+                Kind::First(First::new())
+            }
+            SIPRO if (format.size, format.channels) == (sipro_wide::SIZE, 1) => {
+                Kind::Wide(Wide::new())
+            }
+            SIPRO if format.channels == 1 => {
+                Kind::Narrow(Narrow::new(format.size).ok_or(Error::Unknown)?)
+            }
             _ => return Err(Error::Unknown),
         };
         Ok(Self { own, size: format.size, channels: format.channels, sound: Vec::new() })
@@ -164,7 +209,7 @@ impl Decoder {
     pub fn speakers(&self) -> u32 {
         match &self.own {
             Kind::Cook(own) => own.speakers(),
-            Kind::Second(_) => 0,
+            Kind::First(_) | Kind::Second(_) | Kind::Narrow(_) | Kind::Wide(_) => 0,
         }
     }
 
@@ -179,7 +224,10 @@ impl Decoder {
     pub fn lead(&self) -> u32 {
         match &self.own {
             Kind::Cook(_) => LEAD,
+            Kind::First(_) => LEAD_FIRST,
             Kind::Second(_) => LEAD_SECOND,
+            Kind::Narrow(_) => LEAD_NARROW,
+            Kind::Wide(_) => LEAD_WIDE,
         }
     }
 
@@ -193,7 +241,10 @@ impl Decoder {
         for frame in packet.chunks(self.size.max(1)) {
             let (own, is_good) = match &mut self.own {
                 Kind::Cook(own) => own.frame(frame),
+                Kind::First(own) => own.frame(frame),
                 Kind::Second(own) => own.frame(frame),
+                Kind::Narrow(own) => own.frame(frame),
+                Kind::Wide(own) => own.frame(frame),
             };
             is_damaged |= !is_good;
             self.sound.try_reserve(own.len()).ok().ok_or(Error::OutOfMemory)?;
@@ -206,7 +257,10 @@ impl Decoder {
     pub fn reset(&mut self) {
         match &mut self.own {
             Kind::Cook(own) => own.reset(),
+            Kind::First(own) => own.reset(),
             Kind::Second(own) => own.reset(),
+            Kind::Narrow(own) => own.reset(),
+            Kind::Wide(own) => own.reset(),
         }
     }
 }

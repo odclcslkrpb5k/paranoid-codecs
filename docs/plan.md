@@ -360,8 +360,8 @@ format's own program and with `FFmpeg`. A frame is as long as 27 seconds, and is
 
 `paranoid-film` reads `.rm`, `.rmvb` and `.ra`: pictures that lie in pieces, sound that is woven over many packets, several forms of a track, and the list of where
 decoding can begin. `paranoid-realaudio` decodes Cook, the sound of most of them: its numbers are those of ITU-T G.722.1, from which it came, and how it tells two channels
-together was measured. It has 28.8 (`RealAudio` 2) too, which is ITU-T G.728 in other frames. `paranoid-mpeg4` decodes the pictures of `RealVideo` 1 and 2 (`Run::real`). Not there yet:
-14.4 and Sipro. Decisions: the READMEs of both.
+together was measured. It has 28.8 (`RealAudio` 2) too, which is ITU-T G.728 in other frames; and 14.4 (`RealAudio` 1) and
+Sipro's sound of speech, all of whose numbers were measured. `paranoid-mpeg4` decodes the pictures of `RealVideo` 1 and 2 (`Run::real`). Decisions: the READMEs of both.
 
 ### 4.1y paranoid-realvideo (C16, 2026-12-29)
 

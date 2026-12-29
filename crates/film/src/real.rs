@@ -14,6 +14,8 @@ use crate::{Error, Kind, Sample, Shown, Track, wide};
 
 /// The most that is wanted at once of a chunk, or to look for a packet in: 128 kB, which is two of the largest packets.
 pub(crate) const MOST: usize = 1 << 17;
+/// A film whose first packet has a later time than this, in milliseconds, was cut out of a longer one: its times are counted from there.
+const LATE: i64 = 1000;
 /// What is wanted at once where a place is only tried.
 const TASTE: usize = 1 << 12;
 /// The most of a packet's own bytes that say what is in it: the head of a piece, and four bytes of the picture; or how long each of 15 frames is.
@@ -141,6 +143,8 @@ pub(crate) struct Real {
     room: usize,
     way: Option<Way>,
     is_near: bool,
+    /// The time of the first packet, if that is late: what all times are counted from. None is known before it.
+    zero: Option<i64>,
     /// It is sound alone.
     is_alone: bool,
     /// There are packets in more than one place.
@@ -502,7 +506,8 @@ impl Real {
         };
         if let Some(way) = self.way.filter(|own| !own.is_reading) {
             self.clear();
-            self.go(way.tried(i64::from(head.time) <= way.time));
+            let time = i64::from(head.time).saturating_sub(self.zero.unwrap_or(0));
+            self.go(way.tried(time <= way.time));
             return;
         }
         let end = self.at.saturating_add(wide(head.size));
@@ -516,10 +521,12 @@ impl Real {
             self.at = end;
             return;
         };
+        let time = i64::from(head.time);
+        let zero = *self.zero.get_or_insert(if time > LATE { time } else { 0 });
         self.stage = Stage::Inner(Within {
             stream,
             end,
-            time: head.time.into(),
+            time: time.saturating_sub(zero),
             begins: head.begins,
             whole: Some(self.at),
         });
@@ -566,7 +573,15 @@ impl Real {
         let What::Pictures { codec, now, key } = &mut stream.what else { return Ok(()) };
         let size = u32::try_from(piece.size).unwrap_or(u32::MAX);
         let (number, all, is_first, is_last, time) = match piece.form {
-            Form::Whole(time) => (0, size, true, true, time.map_or(within.time, i64::from)),
+            Form::Whole(time) => (
+                0,
+                size,
+                true,
+                true,
+                time.map_or(within.time, |own| {
+                    i64::from(own).saturating_sub(self.zero.unwrap_or(0))
+                }),
+            ),
             Form::Part { all, number, is_first, is_last } => {
                 (number, all, is_first, is_last, within.time)
             }
@@ -814,6 +829,8 @@ impl Real {
         room: usize,
     ) -> Option<(Self, (u64, usize))> {
         self.of(track)?;
+        // (Without a packet nobody knows what times are counted from.)
+        let zero = self.zero?;
         // (Where forms of the tracks follow each other, times begin again with each.)
         (self.first > 0 && !self.is_alone && self.next == 0 && !self.has_more).then_some(())?;
         let mut streams = Vec::new();
@@ -831,9 +848,15 @@ impl Real {
             streams.push(Stream { what, line, within: Vec::new(), passed: None, ..*own });
         }
         let end = if self.end > 0 { self.end.min(length) } else { length };
-        let mut own =
-            Self { streams, first: self.first, end: self.end, is_near: true, ..Self::new(room) };
-        let count = self.places.partition_point(|own| own.0 <= time);
+        let mut own = Self {
+            streams,
+            first: self.first,
+            end: self.end,
+            is_near: true,
+            zero: self.zero,
+            ..Self::new(room)
+        };
+        let count = self.places.partition_point(|own| own.0 <= time.saturating_add(zero));
         let place = |back: usize| self.places.get(count.checked_sub(back)?).map(|own| own.1);
         own.go(Way::new((track, time), (self.first, end), (place(1), place(2))));
         let next = (own.at, MOST);

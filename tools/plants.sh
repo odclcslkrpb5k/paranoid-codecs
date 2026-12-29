@@ -2271,6 +2271,54 @@ plant_cook_noise_goes_on() {
   # After a jump the noise is another one.
   sed -i 's/^        self\.noise = SEED;/        self.noise |= SEED;/' crates/realaudio/src/cook.rs
 }
+plant_sipro_never_new() {
+  # After sound that grew beyond all measure the decoder goes on with it.
+  sed -i 's/if !is_good {/if !is_good \&\& !is_whole {/' crates/realaudio/src/sipro.rs
+}
+plant_sipro_other_side() {
+  # Between two samples, those before and those after are a third off.
+  sed -i 's/place\.wrapping_add(1))\.step_by(3)/place.wrapping_add(0)).step_by(3)/' crates/realaudio/src/sipro.rs
+}
+plant_sipro_lag_free() {
+  # The second echo may be further from the first than can be told.
+  sed -i 's/clamp(20, 134)/clamp(20, 135)/' crates/realaudio/src/sipro.rs
+}
+plant_sipro_lines_as_told() {
+  # Lines that lie too close to each other stay there.
+  sed -i 's/max(before + GAP \/ 2\.0)/max(before + GAP \/ 9.0)/' crates/realaudio/src/sipro_wide.rs
+}
+plant_sipro_short_counts() {
+  # A packet that is too short is made sound of.
+  sed -i 's/let is_whole = packet\.len() == self\.size();/let is_whole = packet.len() <= self.size();/' crates/realaudio/src/sipro.rs
+}
+plant_sipro_one_filter() {
+  # A frame of the wide kind is heard through one filter from its start.
+  sed -i 's/self\.after = \[last, /self.after = [older, /' crates/realaudio/src/sipro_wide.rs
+}
+plant_first_filters_whole() {
+  # Filters that do not fit 16 bits are used as they are.
+  sed -i 's/^    own\.map(short)$/    own.map(|own| own)/' crates/realaudio/src/first.rs
+}
+plant_first_signed_gains() {
+  # A product beyond 31 bits is moved down with its sign.
+  sed -i 's/own\.wrapping_mul(size)\.wrapping_shr(moved)\.cast_signed()/own.wrapping_mul(size).cast_signed().wrapping_shr(moved)/' crates/realaudio/src/first.rs
+}
+plant_first_goes_on() {
+  # After an overflow the filter remembers what it had.
+  sed -i 's/if !is_whole {$/if !is_whole \&\& lag > 200 {/' crates/realaudio/src/first.rs
+}
+plant_first_other_filter() {
+  # Where the middle of two filters is none, the older is taken though the frame is louder.
+  sed -i 's/if energy <= old_energy {/if energy >= old_energy {/' crates/realaudio/src/first.rs
+}
+plant_film_real_zero_of_whole() {
+  # A picture that is whole in its packet keeps the longer film's time.
+  sed -i 's/i64::from(own)\.saturating_sub(self\.zero\.unwrap_or(0))/i64::from(own).saturating_sub(self.zero.map_or(0, |_| 0))/' crates/film/src/real.rs
+}
+plant_film_real_zero_of_list() {
+  # The list of places is asked for the time that is counted from the start.
+  sed -i 's/own\.0 <= time\.saturating_add(zero)/own.0 <= time.saturating_add(zero).min(time)/' crates/film/src/real.rs
+}
 plant_cook_last_way() {
   # Of bands that matter as little, the last one is given more bits.
   sed -i 's/(best, \.\.)| worth < \*best)/(best, ..)| worth <= *best)/' crates/realaudio/src/cook.rs

@@ -9,7 +9,7 @@
     reason = "a test: small made films, where a failure is a test failure"
 )]
 
-use paranoid_film::{Container, Error, Film, Kind, Limits, Reader, Shown, Value};
+use paranoid_film::{Container, Error, Film, Kind, Limits, Reader, Sample, Shown, Value};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -136,7 +136,12 @@ struct Made {
 type Packed = (u32, bool, Vec<u8>);
 
 /// A second of pictures.
-fn filmed(codec: [u8; 4], second: usize, told: &mut Vec<(i64, bool, Vec<u8>)>) -> Vec<Packed> {
+fn filmed(
+    codec: [u8; 4],
+    second: usize,
+    told: &mut Vec<(i64, bool, Vec<u8>)>,
+    zero: u32,
+) -> Vec<Packed> {
     let mut packets: Vec<Packed> = Vec::new();
     for turn in (0..10).map(|own| second * 10 + own) {
         // (Every third is shown before the one that is stored before it.)
@@ -154,7 +159,11 @@ fn filmed(codec: [u8; 4], second: usize, told: &mut Vec<(i64, bool, Vec<u8>)>) -
             // (A whole one that says how long it is, and when.)
             table.extend([1, 0, 0, 0, 0, 0, 0, 0]);
             let size = number(own.len() as u32);
-            packets.push((time, false, [&[0xC0][..], &size, &number(time), &[1], &own].concat()));
+            packets.push((
+                time,
+                false,
+                [&[0xC0][..], &size, &number(zero + time), &[1], &own].concat(),
+            ));
         } else {
             let pieces = cut(turn, &own, 700);
             table[0] = pieces.len() as u8 - 1;
@@ -193,6 +202,11 @@ fn made(seconds: usize, has_list: bool) -> Made {
 }
 
 fn made_of(codec: [u8; 4], seconds: usize, has_list: bool) -> Made {
+    made_from(codec, seconds, has_list, 0)
+}
+
+/// The same, cut out of a longer film: all times are so much later.
+fn made_from(codec: [u8; 4], seconds: usize, has_list: bool, zero: u32) -> Made {
     let mut data = [&b".RMF\0\0\0\x12\0\0\0\0\0\0\0\0\0\x05"[..]].concat();
     let place = data.len();
     data.extend(chunk(*b"PROP", &[0; 40]));
@@ -212,24 +226,24 @@ fn made_of(codec: [u8; 4], seconds: usize, has_list: bool) -> Made {
     data.extend(chunk(*b"DATA", &[0; 8]));
     let (mut told, mut sound, mut list) = (Vec::new(), Vec::new(), Vec::new());
     for second in 0..seconds {
-        let packets = filmed(codec, second, &mut told);
+        let packets = filmed(codec, second, &mut told, zero);
         let (all, woven) = woven(second);
         let mut row = 0;
         for (index, own) in (0..).zip(packets) {
             if own.1 && own.2[1] & 0x7F == 1 {
-                list.extend([&[0, 0][..], &own.0.to_be_bytes()].concat());
+                list.extend([&[0, 0][..], &(zero + own.0).to_be_bytes()].concat());
                 list.extend((data.len() as u32).to_be_bytes());
                 list.extend([0; 4]);
             }
-            data.extend(packet(0, own.0, own.1, &own.2));
+            data.extend(packet(0, zero + own.0, own.1, &own.2));
             if index % 2 == 0 && row < ROWS {
-                let time = second as u32 * 1000;
+                let time = zero + second as u32 * 1000;
                 data.extend(packet(1, time + row as u32 * 200, row == 0, &woven[row]));
                 row += 1;
             }
         }
         for (row, woven) in (0u32..).zip(&woven).skip(row) {
-            let time = second as u32 * 1000;
+            let time = zero + second as u32 * 1000;
             data.extend(packet(1, time + row * 200, row == 0, woven));
         }
         sound.push(all);
@@ -386,6 +400,53 @@ fn a_time_is_found_with_the_list_and_without() {
                 sample(film, &data, track, number)
             );
             assert!(bytes < if has_list { 1 << 18 } else { 1 << 21 }, "{time}: {bytes}");
+        }
+    }
+}
+
+/// The picture of a time in a film that was only begun, and how often more of the file was wanted for it.
+fn looked_for(data: &[u8], time: i64) -> (Sample, usize) {
+    let mut begun = Reader::new(data.len() as u64, Limits { range: 1 << 14, ..Limits::default() });
+    while begun.film().count(0) < 3 {
+        let own = begun.wants().unwrap();
+        begun.give(&data[own.start as usize..own.end as usize]).unwrap();
+    }
+    let mut near = begun.near(0, time).unwrap();
+    let mut steps = 0;
+    loop {
+        if let Shown::Sample(own) = near.film().at(0, time) {
+            return (near.film().sample(0, own).unwrap(), steps);
+        }
+        let own = near.wants().unwrap();
+        steps += 1;
+        near.give(&data[own.start as usize..own.end as usize]).unwrap();
+    }
+}
+
+#[test]
+fn what_was_cut_out_of_a_longer_film_begins_at_0() {
+    for has_list in [true, false] {
+        let whole = made(20, has_list).data;
+        // (An hour and more; and less than a second, which is how some films begin.)
+        for (zero, less) in [(3_951_048, 0), (600, 600)] {
+            let data = made_from(*b"RV40", 20, has_list, zero).data;
+            let (reader, wanted) = (read(&data, 1 << 16).0, read(&whole, 1 << 16).0);
+            for track in 0..2 {
+                assert_eq!(reader.film().count(track), wanted.film().count(track));
+                for number in 0..wanted.film().count(track) {
+                    let own = reader.film().sample(track, number).unwrap().shown;
+                    let then = wanted.film().sample(track, number).unwrap().shown;
+                    assert_eq!(own, then + less);
+                    let own = sample(reader.film(), &data, track, number);
+                    assert_eq!(own, sample(wanted.film(), &whole, track, number));
+                }
+            }
+            // A time that is looked for is counted in the same way, and the list helps as much.
+            let (found, steps) = looked_for(&data, 15_000);
+            assert_eq!(steps, looked_for(&whole, 15_000 - less).1);
+            let Shown::Sample(number) = reader.film().at(0, 15_000) else { panic!("{zero}") };
+            let wanted = reader.film().sample(0, number).unwrap();
+            assert_eq!((found.at, found.shown), (wanted.at, wanted.shown));
         }
     }
 }
