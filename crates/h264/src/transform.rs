@@ -1,7 +1,8 @@
 //! From coefficients to what is added to samples (§8.5).
 
+use crate::Error;
 use crate::frame::each;
-use crate::sets::Weights;
+use crate::sets::Parameters;
 use crate::tables::{LARGE, SMALL};
 
 /// What a weight is multiplied by, by the remainder of the quantizer by 6, for the three kinds of places in a square of 4 by 4: where
@@ -22,12 +23,19 @@ const BY_LARGE: [[i32; 6]; 6] = [
 #[derive(Debug)]
 pub(crate) struct Scales {
     small: [[[i32; 16]; 6]; 6],
-    large: [[[i32; 64]; 6]; 6],
+    /// None if there are no transforms of 8 by 8: these are most of it, and would be made for each picture.
+    large: Vec<[[i32; 64]; 6]>,
 }
 
 impl Scales {
-    pub(crate) fn new(weights: &Weights) -> Self {
-        let mut own = Self { small: [[[0; 16]; 6]; 6], large: [[[0; 64]; 6]; 6] };
+    pub(crate) fn new(parameters: &Parameters) -> Result<Self, Error> {
+        let weights = &parameters.weights;
+        let mut own = Self { small: [[[0; 16]; 6]; 6], large: Vec::new() };
+        if parameters.has_large {
+            let count = weights.large.len();
+            own.large.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+            own.large.resize(count, [[0; 64]; 6]);
+        }
         for (to, from) in own.small.iter_mut().zip(&weights.small) {
             for (to, by) in to.iter_mut().zip(BY_SMALL) {
                 for (place, weight) in SMALL[0].iter().zip(from) {
@@ -61,7 +69,7 @@ impl Scales {
                 }
             }
         }
-        own
+        Ok(own)
     }
 
     pub(crate) fn small(&self, list: usize, quantizer: u32) -> &[i32; 16] {

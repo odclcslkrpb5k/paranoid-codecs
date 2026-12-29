@@ -538,7 +538,7 @@ impl Made {
             let which = known.unwrap_or(scales.len());
             if known.is_none() {
                 scales.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
-                scales.push((cut.parameters, Scales::new(&parameters.weights)));
+                scales.push((cut.parameters, Scales::new(parameters)?));
             }
             let slice = &cut.slice;
             let way = edges::Way {
