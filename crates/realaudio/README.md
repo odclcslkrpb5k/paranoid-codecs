@@ -40,7 +40,8 @@ let frame = decoder.frame(packet)?;              // samples of all channels in t
   written is heard. Where no product can wrap, several scales give the same, and the smallest is here.
 - **A part of 14.4 whose filter overflows is silent, and the packet is told as damaged.** No encoder makes one.
 - **After a jump 14.4 begins 100 frames earlier,** two seconds, which take less than a thousandth of one to decode. In a public file of 109 seconds 80 and 120 frames were tried: after both all but the worst hundredth of
-  places are the same to more than 250 dB, and the worst of all, in a pause, to 29.
+  places are the same to more than 250 dB, and the worst of all, in a pause, to 29. In a loud tone that never changes, which speech
+  is not, a difference of a hundredth stays, however many frames come before: each echo is of the last one.
 - **There is no meter and there are no limits.** *Why:* the work and the memory are those of 1,024 samples a channel for each frame, and a frame has the length that the file says.
 - **The transform and the reader of bits are those of [`paranoid-vorbis`](../vorbis/README.md) and [`paranoid-mpa`](../mpa/README.md).**
 

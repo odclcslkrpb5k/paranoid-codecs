@@ -651,6 +651,9 @@ first_goes_on|tests|FAIL .* the_first_version_is_the_same_to_the_last_bit
 first_other_filter|tests|FAIL .* the_first_version_is_the_same_to_the_last_bit
 film_real_zero_of_whole|tests|FAIL .* what_was_cut_out_of_a_longer_film_begins_at_0
 film_real_zero_of_list|tests|FAIL .* what_was_cut_out_of_a_longer_film_begins_at_0
+woven_marks_unasked|tests|FAIL .* woven_sound_is_put_together
+woven_never_waits|tests|FAIL .* woven_sound_is_put_together
+woven_any_track|tests|FAIL .* woven_sound_is_put_together
 cook_last_way|tests|FAIL .* frames_by_lot_sound_as_they_are_meant
 cook_shares_turned|tests|FAIL .* frames_by_lot_sound_as_they_are_meant
 cook_loud_at_once|tests|FAIL .* frames_by_lot_sound_as_they_are_meant

@@ -9,6 +9,7 @@ use crate::line::{Line, One};
 use crate::note::Notes;
 use crate::note_mkv::{Attached, info, tags};
 use crate::way::{Cue, Way};
+use crate::woven::Woven;
 use crate::{Error, Sample, Shown, Track, wide};
 
 /// The most tracks a film may have, as of MP4: each block looks for its own among them.
@@ -68,6 +69,8 @@ struct Block {
     shown: i64,
     /// Where its first sample lies. The sizes of all are in [`Mkv::sizes`].
     at: u64,
+    /// Where it begins and ends itself.
+    around: (u64, u64),
     begins: bool,
 }
 
@@ -253,6 +256,7 @@ impl Mkv {
             own.lace = None;
             let is_cut = is_late && own.entry.is_picture();
             own.starts = if is_cut { Starts::Next } else { Starts::Any };
+            own.entry.woven = own.entry.woven.map(|own| own.again(is_late));
         }
     }
 
@@ -262,8 +266,11 @@ impl Mkv {
         if !way.is_reading() {
             return !is_whole;
         }
-        let shown =
-            self.own.get(way.track).map_or(Shown::Nothing, |own| own.line.at(way.time, is_whole));
+        let shown = self.own.get(way.track).map_or(Shown::Nothing, |own| {
+            let is_after = own.entry.woven.is_some_and(|own| own.is_after(way.time));
+            // (What is not there will not come.)
+            own.line.at(way.time, is_whole || is_after && own.line.count() == 0)
+        });
         match shown {
             Shown::NotYet => true,
             Shown::Nothing if way.back(self.cues.as_deref().unwrap_or_default()) => {
@@ -578,6 +585,9 @@ impl Mkv {
     /// Goes on with the next cluster, wherever it is.
     fn lose(&mut self) -> Step {
         (self.is_lost, self.cluster, self.group) = (true, None, None);
+        for own in &mut self.own {
+            own.entry.woven = own.entry.woven.map(|own| own.again(true));
+        }
         self.at = self.at.saturating_add(1);
         Step::On
     }
@@ -818,7 +828,8 @@ impl Mkv {
             self.is_cut = true;
         }
         let at = begins.saturating_add(wide(own.before)).saturating_add(wide(used));
-        let block = Block { track, shown: clock.saturating_add(after.into()), at, begins: true };
+        let shown = clock.saturating_add(after.into());
+        let block = Block { track, shown, at, around: (begins, end), begins: true };
         if let Some(group) = &mut self.group {
             // (Decoding can begin with it if it is not said to be made of another.)
             group.block = Some(block);
@@ -853,6 +864,14 @@ impl Mkv {
         }
         if let Some(from) = own.lace.take() {
             own.line.spread(from, shown);
+        }
+        if let Some(woven) = &mut own.entry.woven {
+            if block.around.1 <= length
+                && let Some(one) = woven.next(block.around, shown, block.begins)
+            {
+                own.line.push(one, &mut self.room)?;
+            }
+            return Ok(());
         }
         let count = wide(self.sizes.len()).max(1);
         // How long each is: as is said of the block, or of all.
@@ -922,8 +941,15 @@ impl Mkv {
         self.own.get(track).is_some_and(|own| own.entry.is_zlib)
     }
 
+    /// A track's own number, and how its blocks belong together, if they do.
+    pub(crate) fn woven(&self, track: usize) -> Option<(u64, &Woven)> {
+        let entry = &self.own.get(track)?.entry;
+        Some((entry.number, entry.woven.as_ref()?))
+    }
+
     pub(crate) fn is_packed(&self) -> bool {
-        self.own.iter().any(|own| own.entry.is_zlib || !own.entry.lead.is_empty())
+        let is_packed = |own: &Entry| own.is_zlib || !own.lead.is_empty() || own.woven.is_some();
+        self.own.iter().any(|own| is_packed(&own.entry))
     }
 }
 

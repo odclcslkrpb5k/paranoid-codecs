@@ -2319,6 +2319,18 @@ plant_film_real_zero_of_list() {
   # The list of places is asked for the time that is counted from the start.
   sed -i 's/own\.0 <= time\.saturating_add(zero)/own.0 <= time.saturating_add(zero).min(time)/' crates/film/src/real.rs
 }
+plant_woven_marks_unasked() {
+  # A mark is believed though the film marks all blocks.
+  sed -i 's/^        let is_first = is_mark \&\& self\.is_marked == Some(true);/        let is_first = is_mark;/' crates/film/src/woven.rs
+}
+plant_woven_never_waits() {
+  # From elsewhere on, the first block that comes is taken for the first of its set.
+  sed -i 's/is_waiting: is_elsewhere,/is_waiting: is_elsewhere \&\& self.now.is_some(),/' crates/film/src/woven.rs
+}
+plant_woven_any_track() {
+  # Blocks of pictures are taken for rows of the sound.
+  sed -i 's/\&\& number == track$/\&\& number <= track/' crates/film/src/woven.rs
+}
 plant_cook_last_way() {
   # Of bands that matter as little, the last one is given more bits.
   sed -i 's/(best, \.\.)| worth < \*best)/(best, ..)| worth <= *best)/' crates/realaudio/src/cook.rs

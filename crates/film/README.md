@@ -263,6 +263,10 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Attached files are told by where they lie,** and so are covers: `Value::File`. *Why:* a font of 20 MB is read when a subtitle needs it, and not before.
 - **Tags at the film's end are read when the index gets there,** and not looked for before (Eliminate: nothing waits for them).
 - **Not in it:** chapters, editions, more than one film in a file, and the light of HDR's mastering screen.
+- **`RealAudio`'s woven sound is one sample for all blocks that belong together,** from the first on to the last, as in `RealMedia`; `Film::unpack` finds them among the pictures between, and puts them in order. *Why:* a
+  block alone is of no use to a decoder.
+- **Which block is the first is counted from the film's beginning, and by marks from elsewhere.** A film marks some of the first ones, the two public ones each at least every nine seconds. Where one is not found before the time
+  that is looked for, or a film marks all its blocks or none, it is read from further back. After damage sound goes on at the next mark; without marks it ends there. *Why:* counted wrongly it is noise.
 
 ### Files of sound alone
 
@@ -303,6 +307,8 @@ let film = reader.film();                      // tracks, samples, and which is 
   same, but for the last of four files that are cut off, which are not whole.
 - **RealMedia:** 17 public files, with every order of sound and every version of pictures: all bytes and times are those of `ffprobe`, and any time is found. Films that the tests make of pieces, woven sound and several forms are
   read with and without their list, whole, cut, and with other bytes in the middle.
+- **`RealAudio` in Matroska** (2026-12-29; not part of the tests): of the two public films with it, both cut off, the sound is that of `FFmpeg` 8.0.1 to 135 dB, and each of 60 times in each track is found from elsewhere,
+  after half a megabyte in the mean. Films that the tests make mark some of the blocks, all, or none but the first.
 - **Flash:** eight films that `FFmpeg` writes, with every codec that it has for them: samples, times and marks are those of `ffprobe`, and any time is found without
   the index; and by hand what it never writes (`tests/flv.rs`). Against `ffprobe` 8.0.1 (2026-12-29; not part of the tests): the ten files that `FFmpeg` is
   tested with have the same samples, but for the last of one that is cut off, for the first byte of VP6, and for films put together, whose times go on here.

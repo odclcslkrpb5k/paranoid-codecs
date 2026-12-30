@@ -6,6 +6,7 @@ use crate::facts::{Light, Screen};
 use crate::id;
 use crate::line::Line;
 use crate::names::{Named, PRIVATE, of_matroska, of_wave};
+use crate::woven::Woven;
 use crate::{Colour, Crop, Error, Kind, Sound, Track};
 
 /// A second in the units of all that is not counted in the film's own: nanoseconds.
@@ -24,6 +25,8 @@ pub(crate) struct Entry {
     pub(crate) lead: Vec<u8>,
     /// Each sample is stored as a stream of zlib.
     pub(crate) is_zlib: bool,
+    /// So many of its blocks are one sample.
+    pub(crate) woven: Option<Woven>,
     /// (Text is shown as long as is said of each sample, and not until the next.)
     pub(crate) kind: Option<Kind>,
     /// Decoding can begin with every sample, whatever the film says.
@@ -143,6 +146,12 @@ pub(crate) fn entry(
     if !setup.is_empty() {
         put(&mut track, named.setup, setup)?;
     }
+    let woven =
+        if kind == Kind::Sound && id.starts_with(b"A_REAL/") { Woven::new(private) } else { None };
+    if woven.is_some() && !lead.is_empty() {
+        // (No program takes something off them.)
+        return Ok(None);
+    }
     let mut own = Entry {
         number,
         for_life: said.whole(id::TRACK_FOR_LIFE).unwrap_or(0),
@@ -150,6 +159,7 @@ pub(crate) fn entry(
         delay: said.whole(id::DELAY).unwrap_or(0),
         lead: Vec::new(),
         is_zlib,
+        woven,
         kind: Some(kind),
         // (TrueHD can only be begun at some of its frames, which films mark.)
         is_free: kind != Kind::Picture && &named.codec != b"mlpa",

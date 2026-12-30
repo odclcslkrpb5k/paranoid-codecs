@@ -79,6 +79,7 @@ mod real_heads;
 mod tables;
 mod tape;
 mod way;
+mod woven;
 
 pub use facts::{Chroma, Coding, Level, Light, Screen};
 pub use note::{About, Key, Note, Value};
@@ -635,6 +636,11 @@ impl Film {
         {
             film.unpack(own, to)?;
             return if own.len() < size { Err(Error::Truncated) } else { Ok(()) };
+        }
+        if let Source::Mkv(film) = &self.source
+            && let Some((number, woven)) = film.woven(track)
+        {
+            return woven.unpack(number, own, to);
         }
         if let Source::Mkv(film) = &self.source
             && film.is_zlib(track)

@@ -866,3 +866,113 @@ fn a_text_that_is_still_shown_is_found() {
         assert_eq!(whole.film().count(1), 2);
     }
 }
+
+/// Whether the row of this number is marked.
+type Marked = fn(usize) -> bool;
+
+/// Rows of woven sound in a set, and bytes of a row and of a piece of it.
+const WOVEN: (usize, usize, usize) = (4, 12, 3);
+
+/// The head of `RealAudio` for them.
+fn woven_head() -> Vec<u8> {
+    let short = |own: usize| u16::try_from(own).unwrap().to_be_bytes();
+    let mut head = b".ra\xFD\0\x05\0\0.ra5".to_vec();
+    head.resize(40, 0);
+    head.extend([short(WOVEN.0), short(WOVEN.1), short(WOVEN.2)].concat());
+    head.resize(54, 0);
+    head.extend(44_100u16.to_be_bytes());
+    head.extend([0, 0, 0, 0, 0, 1]);
+    head.extend(b"genrcook\x01\x07\0\0\0\0\0\x08\x01\0\0\x01\x04\0\0\x25");
+    head
+}
+
+/// A film of so many sets, a row each 25 ms, and a picture after each; which rows are marked is asked. Also what each set is, put together.
+fn woven_film(
+    sets: usize,
+    is_marked: impl Fn(usize) -> bool,
+    is_grouped: bool,
+) -> (Vec<u8>, Vec<Vec<u8>>) {
+    let (rows, row, piece) = WOVEN;
+    let mut clusters: Vec<(i64, Vec<Block>)> = Vec::new();
+    let mut wanted = vec![vec![0; rows * row]; sets];
+    for number in 0..sets * rows {
+        let time = i64::try_from(number).unwrap() * 25;
+        // (Clusters begin within sets, too.)
+        if number % 7 == 0 {
+            clusters.push((time, Vec::new()));
+        }
+        let blocks = &mut clusters.last_mut().unwrap().1;
+        let long = is_grouped.then_some(25);
+        blocks.push(Block { long, ..block(2, time, is_marked(number), row) });
+        blocks.push(block(1, time, number % 10 == 0, 900));
+        // The pieces of even rows come before those of odd ones.
+        let place = number % rows / 2 + if number % 2 == 1 { rows / 2 } else { 0 };
+        for (at, own) in data(number * 2, row).chunks(piece).enumerate() {
+            let at = (at * rows + place) * piece;
+            wanted[number / rows][at..at + piece].copy_from_slice(own);
+        }
+    }
+    let own = [
+        track(1, 1, "V_REAL/RV40", &[]),
+        track(2, 2, "A_REAL/COOK", &[put(0x63A2, &woven_head())]),
+    ];
+    let how = How { is_live: false, has_cues: true, apart: 5 };
+    (film(&own, &clusters, how), wanted)
+}
+
+#[test]
+fn woven_sound_is_put_together() {
+    let marks: [(&str, Marked); 3] = [
+        ("some sets", |own| own % (3 * WOVEN.0) == 0),
+        ("all blocks", |_| true),
+        ("none but the first", |own| own == 0),
+    ];
+    for ((name, is_marked), is_grouped) in
+        marks.into_iter().flat_map(|own| [(own, true), (own, false)])
+    {
+        let (stored, wanted) = woven_film(60, is_marked, is_grouped);
+        let (reader, result) = read(&stored, 1 << 12);
+        assert_eq!(result, Ok(()));
+        let film = reader.film();
+        assert!(film.is_packed());
+        let times: Vec<_> = samples(film, 1).iter().map(|own| own.shown).collect();
+        assert_eq!(times, (0..60).map(|own| own * 100).collect::<Vec<_>>(), "{name}");
+        for (number, wanted) in wanted.iter().enumerate() {
+            assert_eq!(&bytes(film, &stored, 1, number), wanted, "{name} {number}");
+        }
+        // From elsewhere on no row is taken for another.
+        let read = finds_all(&stored, &reader, 130);
+        if name == "some sets" {
+            assert!(read < 95 * wide(stored.len()) / 2, "{read}");
+        }
+    }
+}
+
+#[test]
+fn woven_sound_goes_on_after_what_is_lost() {
+    let (whole, wanted) = woven_film(12, |own| own % (3 * WOVEN.0) == 0, true);
+    let (reader, _) = read(&whole, 1 << 20);
+    // One row of the second set becomes one of a track that is not there.
+    let sample = reader.film().sample(1, 1).unwrap();
+    let mut stored = whole.clone();
+    let from = usize::try_from(sample.at).unwrap();
+    // (The number of the track is after the head of the block, which is short.)
+    assert_eq!((stored[from], stored[from + 2]), (0xA1, 0x82));
+    stored[from + 2] = 0x85;
+    let (reader, _) = read(&stored, 1 << 20);
+    // The second and the third set are of no use: those from the next mark on are.
+    let times: Vec<_> = samples(reader.film(), 1).iter().map(|own| own.shown).collect();
+    assert_eq!(times[0], 0);
+    assert_eq!(times[times.len() - 9..], (3..12).map(|own| own * 100).collect::<Vec<_>>());
+    let last = reader.film().count(1) - 1;
+    assert_eq!(bytes(reader.film(), &stored, 1, last), wanted[11]);
+    // What is given cut off is told so.
+    let film = reader.film();
+    let own = film.sample(1, 0).unwrap();
+    let (from, size) = (usize::try_from(own.at).unwrap(), usize::try_from(own.size).unwrap());
+    for size in [0, 1, size / 2, size - 1] {
+        let mut to = Vec::new();
+        let result = film.unpack(1, 0, &stored[from..from + size], &mut to);
+        assert_eq!((result, to.len()), (Err(Error::Truncated), 48), "{size}");
+    }
+}
