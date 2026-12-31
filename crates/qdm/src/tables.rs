@@ -421,7 +421,7 @@ pub(crate) const SHAPES: [&[[f32; 6]]; 3] = [
 
 /// Whether every row of bits is one code and no more, and the codes have one [`ESCAPE`]. (One of the longest codes is seldom seen, and easily taken for
 /// another: this finds it.)
-const fn is_whole(mut codes: &[Code]) -> bool {
+pub(crate) const fn is_whole(mut codes: &[Code]) -> bool {
     /// All that 16 bits can be.
     const ALL: u32 = 1 << 16;
     let (mut sum, mut escapes) = (0u32, 0u8);

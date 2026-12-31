@@ -64,6 +64,7 @@ paranoid-gif::meter 1
 paranoid-atrac 3
 paranoid-atrac::sound 6
 paranoid-qdm 0
+paranoid-qdm::first 5
 paranoid-qdm::sound 8
 paranoid-av1 57
 paranoid-hevc 23

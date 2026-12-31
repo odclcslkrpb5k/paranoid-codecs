@@ -58,18 +58,31 @@ impl<'a> Bits<'a> {
 
     /// What a code says. (All codes are whole: some code always fits.)
     pub(crate) fn code(&mut self, codes: &[Code]) -> u8 {
+        match self.plain(codes) {
+            ESCAPE => self.escaped(),
+            own => own,
+        }
+    }
+
+    /// A number that has no code of its own: three bits say how many more bits it has than one.
+    pub(crate) fn escaped(&mut self) -> u8 {
+        let [bits, _] = self.read(3).to_le_bytes();
+        let [own, _] = self.read(bits.wrapping_add(1)).to_le_bytes();
+        own
+    }
+
+    /// The same, where [`ESCAPE`] is told as it is.
+    pub(crate) fn plain(&mut self, codes: &[Code]) -> u8 {
         let next = self.next();
         let mut own = 0;
         for (bits, code, value) in codes {
-            if next & 1u16.wrapping_shl((*bits).into()).wrapping_sub(1) == *code {
+            // (Codes have 1 to 16 bits.)
+            let own_bits = u16::MAX.wrapping_shr(16u32.wrapping_sub((*bits).into()));
+            if next & own_bits == *code {
                 self.skip(*bits);
                 own = *value;
                 break;
             }
-        }
-        if own == ESCAPE {
-            let [bits, _] = self.read(3).to_le_bytes();
-            [own, _] = self.read(bits.wrapping_add(1)).to_le_bytes();
         }
         own
     }

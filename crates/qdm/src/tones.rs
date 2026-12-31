@@ -76,7 +76,7 @@ impl Swell {
 }
 
 /// How far the offset of a tone goes: a number of a code, and as many bits as a quarter of it says.
-fn far(bits: &mut Bits<'_>, own: u8) -> u32 {
+pub(crate) fn far(bits: &mut Bits<'_>, own: u8) -> u32 {
     /// Numbers from here on are none.
     const NONE: u8 = 60;
     let own = if own < NONE { own } else { 0 };

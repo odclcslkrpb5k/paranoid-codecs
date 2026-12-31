@@ -2771,5 +2771,33 @@ plant_film_plain_end_too_soon() {
 }
 plant_film_leads_in_a_circle() {
   # What is not the head of anything is wanted again and again: the reader's own limit ends that, with another error.
-  sed -i 's/if own\.len() < PIECE \&\& wide(own\.len()) < left {/if left >= 24 || wide(own.len()) < left {/' crates/film/src/plain.rs
+  sed -i 's/if own\.len() < PIECE \&\& wide(own\.len()) < left {/if left >= 24 || wide(own.len()) < left {/; s/None if own\.len() < crate::id3::HEAD => return None,/None if own.len() < PIECE => return None,/' crates/film/src/plain.rs
+}
+plant_qdm_first_noise_flat() {
+  # The noise of a line is not in the next one.
+  sed -i 's/to\.0 += real - before\.0;/to.0 += real - before.0 * 0.0;/' crates/qdm/src/first.rs
+}
+plant_qdm_first_ends_at_packet() {
+  # Tones don't go on in the next packet.
+  sed -i 's/let Some(own) = own\.get_mut(at % AHEAD)/let Some(own) = own.get_mut(at)/' crates/qdm/src/first.rs
+}
+plant_qdm_first_long_code() {
+  # A code of 16 bits is never found.
+  sed -i 's/u16::MAX\.wrapping_shr(16u32\.wrapping_sub((\*bits)\.into()))/1u16.wrapping_shl((*bits).into()).wrapping_sub(1)/' crates/qdm/src/bits.rs
+}
+plant_qdm_first_class() {
+  # Two channels share the bits a second as one has them.
+  sed -i 's/let one = if head\.channels == 2 { one\.wrapping_mul(3) \/ 2 }/let one = if head.channels == 3 { one.wrapping_mul(3) \/ 2 }/' crates/qdm/src/first.rs
+}
+plant_qdm_first_sum() {
+  # A wrong sum is no damage.
+  sed -i 's/if u16::from_le_bytes(\[byte(packet, 4), byte(packet, 5)\]) != sum {/if u16::from_le_bytes([byte(packet, 4), byte(packet, 5)]) > sum.saturating_add(9999) {/' crates/qdm/src/first.rs
+}
+plant_qdm_first_goes_on_after_damage() {
+  # What sounded before damage goes on after it.
+  sed -i 's/^                self\.silence();$/                self.tones.clear();/' crates/qdm/src/first.rs
+}
+plant_qdm_first_past_the_end() {
+  # Noise may go on after the packet's end.
+  sed -i 's/if at > 15 {/if at > 90 {/' crates/qdm/src/first.rs
 }

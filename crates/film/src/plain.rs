@@ -261,7 +261,8 @@ impl Plain {
         }
     }
 
-    /// The name of the chunk here, how long its head is, and how long what is in it; and what lies between it and the next.
+    /// The name of the chunk here, how long its head is, and how long what is in it; and what lies between it and the next. `None` says one thing only: there
+    /// are too few bytes to tell. What can never be a head goes on to the end of all.
     fn head(&self, own: &[u8]) -> Option<([u8; 4], u64, u64, u64)> {
         let name = *own.first_chunk()?;
         Some(match self.form {
@@ -286,7 +287,11 @@ impl Plain {
             }
             Form::Aea => (name, 0, sony::HEAD, 0),
             // (A tag as MP3 has it may come first.)
-            Form::Oma if name.starts_with(b"ea3") => (*b"ID3 ", 0, Tag::new(own, 0)?.0.end(), 0),
+            Form::Oma if name.starts_with(b"ea3") => match Tag::new(own, 0) {
+                Some((tag, _)) => (*b"ID3 ", 0, tag.end(), 0),
+                None if own.len() < crate::id3::HEAD => return None,
+                None => (name, 0, u64::MAX, 0),
+            },
             Form::Oma if name.starts_with(b"EA3") => (name, 0, two(own, 4)?.into(), 0),
             // (Nothing that is known: there is no more.)
             Form::Oma => (name, 0, u64::MAX, 0),

@@ -15,18 +15,22 @@
 
 mod bands;
 mod bits;
+mod first;
 mod spectrum;
 mod tables;
 mod tones;
 
 use bands::{BANDS, Lines, Side, TIMES};
 use bits::Bits;
+use first::First;
 use paranoid_mpa::parts;
 use spectrum::{Line, SIZE, Turns};
 use std::fmt;
 use tables::LEVELS;
 use tones::{FIRST, STEPS, Swell, Tones};
 
+/// The first format, of `QuickTime` 3.
+pub const FIRST_FORMAT: [u8; 4] = *b"QDMC";
 /// The second format, of `QuickTime` 4 and later.
 pub const SECOND: [u8; 4] = *b"QDM2";
 
@@ -111,7 +115,8 @@ impl Head {
         };
         let is_known = (1..=MOST_CHANNELS).contains(&own.channels)
             && matches!(own.lines, 64 | 128 | 256)
-            && own.samples == own.lines.wrapping_mul(STEPS.into())
+            // (The second format, or the first.)
+            && [STEPS.into(), first::STEPS].map(|own_steps| own.lines.wrapping_mul(own_steps)).contains(&own.samples)
             && (SHORTEST..=LONGEST).contains(&own.size);
         is_known.then_some(own)
     }
@@ -142,8 +147,10 @@ struct Inner {
 #[derive(Clone, Debug)]
 pub struct Decoder {
     head: Head,
-    /// (There is one. It is large, and so not kept in here.)
+    /// (There is one, or none if the sound is of the first format. It is large, and so not kept in here.)
     inner: Vec<Inner>,
+    /// What decodes the first format: none or one.
+    first: Vec<First>,
     /// One for each channel.
     sides: Vec<Side>,
     tones: Tones,
@@ -242,31 +249,42 @@ impl Decoder {
     /// # Errors
     /// If the format is not known, or there is no memory.
     pub fn new(codec: [u8; 4], setup: &[u8]) -> Result<Self, Error> {
-        let head = Head::of(setup).filter(|_| codec == SECOND).ok_or(Error::Unknown)?;
+        let head = Head::of(setup).ok_or(Error::Unknown)?;
+        let mut own = Self {
+            head,
+            inner: Vec::new(),
+            first: Vec::new(),
+            sides: Vec::new(),
+            tones: Tones::default(),
+            lines: Lines::NEW,
+            has_bands: false,
+            samples: Vec::new(),
+        };
+        let is_second = head.samples == head.lines.wrapping_mul(STEPS.into());
+        match (codec, is_second) {
+            (FIRST_FORMAT, false) => {
+                let first = First::new(&head)?;
+                own.first.try_reserve_exact(1).map_err(|_unavailable| Error::OutOfMemory)?;
+                own.first.push(first);
+                return Ok(own);
+            }
+            (SECOND, true) => {}
+            _ => return Err(Error::Unknown),
+        }
         let bands = head.bands();
-        let mut inner = Vec::new();
+        let Self { inner, sides, .. } = &mut own;
         inner.try_reserve_exact(1).map_err(|_unavailable| Error::OutOfMemory)?;
         inner.push(Inner {
             turns: Turns::new(),
             swell: Swell::new(),
             tables: bands::Tables::new(head.bits, bands, head.channels),
             filter: parts::Bands::new(),
-
             spectra: [[(0.0, 0.0); SIZE]; MOST_CHANNELS],
             last: [[0.0; MOST_LINES]; MOST_CHANNELS],
         });
-        let mut sides = Vec::new();
         sides.try_reserve_exact(head.channels).map_err(|_unavailable| Error::OutOfMemory)?;
         sides.resize(head.channels, Side::NEW);
-        Ok(Self {
-            head,
-            inner,
-            sides,
-            tones: Tones::default(),
-            lines: Lines::NEW,
-            has_bands: false,
-            samples: Vec::new(),
-        })
+        Ok(own)
     }
 
     /// What the film says of the sound.
@@ -285,6 +303,9 @@ impl Decoder {
             inner.last = [[0.0; MOST_LINES]; MOST_CHANNELS];
         }
         self.sides.fill(Side::NEW);
+        for own in &mut self.first {
+            own.reset();
+        }
     }
 
     /// Makes the sound of packets that follow each other, as a film's samples have some of them: always as many samples as each has. One that is cut off at
@@ -299,7 +320,8 @@ impl Decoder {
             is_damaged |= self.packet(packet)?;
         }
         for own in &mut self.samples {
-            *own = soft(*own);
+            *own =
+                if self.first.is_empty() { soft(*own) } else { (*own / 32768.0).clamp(-1.0, 1.0) };
         }
         Ok(Frame { samples: &self.samples, is_damaged })
     }
@@ -311,6 +333,10 @@ impl Decoder {
         let more = samples.saturating_mul(channels);
         self.samples.try_reserve(more).map_err(|_unavailable| Error::OutOfMemory)?;
         self.samples.resize(before.saturating_add(more), 0.0);
+        if let Some(first) = self.first.first_mut() {
+            let to = self.samples.get_mut(before..).unwrap_or_default();
+            return first.packet(packet, &self.head, to);
+        }
         let Some(inner) = self.inner.first_mut() else { return Err(Error::Unknown) };
         let parts = packet.get(..size).and_then(Parts::of);
         let mut is_damaged = parts.is_none();

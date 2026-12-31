@@ -375,8 +375,8 @@ Decisions: crates/atrac/README.md.
 
 ### 4.1y paranoid-qdm (C16, 2026-12-31)
 
-`QDesign` Music 2, the sound of many `QuickTime` films around the year 2000. Nothing is published of it, and all its numbers were measured. The same as `FFmpeg` but for the 16 bits of its samples, on packets by
-lot and on 17 real films. `paranoid-film` reads films of that time whose index is compressed (`cmov`), too. Decisions: crates/qdm/README.md.
+`QDesign` Music, both formats (`QDM2` and `QDMC`), the sound of many `QuickTime` films around the year 2000. Nothing is published of them, and all their numbers were measured. The same as `FFmpeg` but for the 16 bits of its samples, on packets by
+lot and on 19 real films. `paranoid-film` reads films of that time whose index is compressed (`cmov`), too. Decisions: crates/qdm/README.md.
 
 ### 4.1y paranoid-realvideo (C16, 2026-12-29)
 

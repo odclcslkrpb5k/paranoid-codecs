@@ -5,7 +5,7 @@ use crate::note::{About, Head, Letters, Notes, Value, push, text};
 use crate::{Error, wide};
 
 /// Its own head, and that of each entry but in the first version.
-const HEAD: usize = 10;
+pub(crate) const HEAD: usize = 10;
 /// The most of an entry that is read: texts are no longer, and pictures are passed over but for their name.
 const MOST: usize = 1 << 15;
 /// So much is enough for an entry and its head.
