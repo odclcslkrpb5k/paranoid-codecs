@@ -1,11 +1,13 @@
 //! Drawing: the walk through the elements.
 
+use crate::Sources;
 use crate::blend::Blend;
 use crate::canvas::{Area, Canvas, How, Mask};
 use crate::colour::colour;
 use crate::css::{Given, Sheet};
 use crate::document::{Document, Tag};
 use crate::fonts::Fonts;
+use crate::image::NoPictures;
 use crate::keys::{ByKey, Key};
 use crate::missing::Missing;
 use crate::paint::Ink;
@@ -74,7 +76,7 @@ pub(crate) struct Drawing<'s> {
     pub(crate) document: &'s Document<'s>,
     pub(crate) given: Given<'s>,
     pub(crate) limits: Limits,
-    pub(crate) fonts: &'s dyn Fonts,
+    pub(crate) sources: Sources<'s>,
     pub(crate) faces: Faces<'s>,
     pub(crate) meter: Meter,
     pub(crate) side: (usize, usize),
@@ -100,12 +102,16 @@ pub(crate) fn probe(data: &[u8], limits: Limits, work: &mut u64) -> Result<Info,
     let mut meter = Meter::new(limits.max_work);
     let result = (|| {
         let text = read(data, &mut meter)?;
-        let document = Document::read(&text.text, limits, &mut meter)?;
-        let given = Given::new(&document, &Sheet::default(), &mut meter)?;
-        size(&given.of(0, &mut meter)?)
+        info(&Document::read(&text.text, limits, &mut meter)?, &mut meter)
     })();
     *work = work.saturating_add(meter.spent);
-    result.map(|(width, height)| Info { width, height })
+    result
+}
+
+/// A document's own size.
+pub(crate) fn info(document: &Document<'_>, meter: &mut Meter) -> Result<Info, Error> {
+    let given = Given::new(document, &Sheet::default(), meter)?;
+    size(&given.of(0, meter)?).map(|(width, height)| Info { width, height })
 }
 
 /// The outermost element's size.
@@ -144,7 +150,14 @@ pub(crate) fn render_letter(
     work: &mut u64,
 ) -> Result<Image, Error> {
     let mut meter = Meter::new(limits.max_work);
-    let result = render_metered(data, size, fonts, limits, &mut meter, Some(letter));
+    let result = render_metered(
+        data,
+        size,
+        Sources { fonts, pictures: &NoPictures },
+        limits,
+        &mut meter,
+        Some(letter),
+    );
     *work = work.saturating_add(meter.spent);
     result
 }
@@ -152,35 +165,54 @@ pub(crate) fn render_letter(
 pub(crate) fn render(
     data: &[u8],
     size: Size,
-    fonts: &dyn Fonts,
+    sources: Sources<'_>,
     limits: Limits,
     work: &mut u64,
 ) -> Result<Image, Error> {
+    fits(size, limits)?;
+    let mut meter = Meter::new(limits.max_work);
+    let result = render_metered(data, size, sources, limits, &mut meter, None);
+    *work = work.saturating_add(meter.spent);
+    result
+}
+
+/// Whether a picture may be so large.
+pub(crate) fn fits(size: Size, limits: Limits) -> Result<(), Error> {
     let (width, height) = (size.width(), size.height());
     if width.max(height) > limits.max_side || size.pixels() > limits.max_pixels {
         return Err(Error::TooLarge { width, height });
     }
-    let mut meter = Meter::new(limits.max_work);
-    let result = render_metered(data, size, fonts, limits, &mut meter, None);
-    *work = work.saturating_add(meter.spent);
-    result
+    Ok(())
 }
 
 fn render_metered(
     data: &[u8],
     picture: Size,
-    fonts: &dyn Fonts,
+    sources: Sources<'_>,
     limits: Limits,
     meter: &mut Meter,
     letter: Option<&Letter<'_>>,
 ) -> Result<Image, Error> {
     let text = read(data, meter)?;
-    let document = Document::read(&text.text, limits, meter)?;
+    let mut document = Document::read(&text.text, limits, meter)?;
+    document.missing.add(Missing::DAMAGED.when(text.problem.is_some()));
+    paint(&document, picture, sources, limits, meter, letter)
+}
+
+/// Draws a document, or a font's letter in it.
+pub(crate) fn paint(
+    document: &Document<'_>,
+    picture: Size,
+    sources: Sources<'_>,
+    limits: Limits,
+    meter: &mut Meter,
+    letter: Option<&Letter<'_>>,
+) -> Result<Image, Error> {
     let mut sheet = Sheet::default();
     for css in &document.sheets {
         sheet.add(css, meter)?;
     }
-    let given = Given::new(&document, &sheet, meter)?;
+    let given = Given::new(document, &sheet, meter)?;
     let root = given.of(0, meter)?;
     // (A font's letters are in its own units, whatever size its document says it has.)
     let (own_width, own_height) = match letter {
@@ -191,10 +223,10 @@ fn render_metered(
     let side = (whole(picture.width())?, whole(picture.height())?);
     let canvas = Canvas::new(Area::new(side), meter)?;
     let mut drawing = Drawing {
-        document: &document,
+        document,
         given,
         limits,
-        fonts,
+        sources,
         faces: Faces::default(),
         meter: *meter,
         side,
@@ -206,7 +238,6 @@ fn render_metered(
         pictures: VecDeque::new(),
         missing: document.missing,
     };
-    drawing.missing.add(Missing::DAMAGED.when(text.problem.is_some()));
     push(&mut drawing.layers, canvas)?;
     let [left, top, right, bottom] =
         letter.map_or([0.0, 0.0, own_width, own_height], |letter| letter.frame);

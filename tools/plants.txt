@@ -8,6 +8,7 @@ named-in: tests > crates/*.rs
 uncounted: Cargo.lock
 # Those that need more than one edit: the same line for each way through the code, or a check and its second.
 places: shorten_length_unknown > 2
+places: svg_entities_anyway > 2
 places: film_leads_in_a_circle > 2
 places: crate_without_workspace_lints > 2
 places: mpeg2_stop_not_heard > 2
@@ -769,3 +770,10 @@ vp6_fields_alike|tests|FAIL .* films_of_two_fields
 vp6_not_turned|tests|FAIL .* films_in_avi_are_turned
 vp6_frames_unpaid|tests|FAIL .* limits_hold
 film_near_nothing|tests|FAIL .* a_flac_without_frames_has_no_places
+unicode_runs_joined_wrong|tests|FAIL .* (every_case_of_unicodes_bidirectional|any_levels_are_ordered)
+unicode_bracket_holds_what_is_before|tests|FAIL .* every_case_of_unicodes_bidirectional
+unicode_cost_too_low|work meters (release timing)|levels: [0-9.]+ ns.unit
+svg_pictures_in_pictures|tests|FAIL .* a_picture_gets_no_pictures
+svg_entities_anyway|tests|FAIL .* entities_are_expanded_only_if_wanted
+svg_goes_on_after_its_end|tests|FAIL .* elements_end_where_the_drawing_does
+svg_unfinished_unsaid|tests|FAIL .* elements_end_where_the_drawing_does

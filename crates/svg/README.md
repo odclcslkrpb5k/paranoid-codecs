@@ -3,7 +3,7 @@
 SVG to pixels, for untrusted files, held to the Paranoid standard: no `unsafe`, no panic sites of
 its own, no dependencies outside this workspace (paranoid-xml, paranoid-vector,
 paranoid-font, paranoid-pixels, and paranoid-png, -jpeg, -gif and -inflate for pictures it carries);
-every limit is enforced and all work is metered. Nothing is fetched: no file, no address.
+every limit is enforced and all work is metered. Nothing is fetched: no file, no address, but what the caller hands in.
 
 ```rust
 let mut fonts = Library::new();                                         // or your own lookup: `Fonts`
@@ -11,6 +11,10 @@ fonts.add(&file)?;
 let info = probe(data, Limits::default(), &mut work)?;                  // its own size, in CSS pixels
 let image = render(data, size, &fonts, Limits::default(), &mut work)?;  // RGBA, straight alpha
 ```
+
+A drawing in another document, as in a chapter of a book, is handed over by who reads that: `Elements` is told of each element that
+begins and ends, and gives a `Drawing` to be sized and drawn. `render_with` and `Drawing::render` also take `Pictures`: files by the
+addresses a drawing has for them.
 
 `image.complete` is false when something is missing, and `image.missing` says why. More than one may be so:
 
@@ -26,11 +30,14 @@ A file for which only `left_out` is so may well be sound: do not call it damaged
 3000 characters that no font has. Looking through 659 fonts for each took Cartouche a minute. Remember
 which characters each font has, or stop after so many questions a drawing.
 
+**If you write your own `Pictures`:** it is outside the work limit too, but for a fixed sum a question, and the same picture may be asked
+for thousands of times. Have the files at hand, and let it give only what the document may show.
+
 ## What is drawn
 
 | | |
 |---|---|
-| Now | paths and basic shapes, fill, stroke, dashes; gradients; patterns; markers; clip paths, masks, blending; filters; PNG, JPEG, GIF and SVG images in `data:` addresses; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; text in both directions and from top to bottom, along paths too, in variable and coloured fonts; style sheets, `style`, `important`; colours of CSS 3 and 4 |
+| Now | paths and basic shapes, fill, stroke, dashes; gradients; patterns; markers; clip paths, masks, blending; filters; PNG, JPEG, GIF and SVG images in `data:` addresses or from the caller; transforms and their origins; groups with opacity; `use`, `symbol`, `defs`, `switch`; drawings within drawings; text in both directions and from top to bottom, along paths too, in variable and coloured fonts; style sheets, `style`, `important`; colours of CSS 3 and 4 |
 | Next | Phags-pa |
 
 The scoreboard is resvg's own test suite: 1820 small drawings, each with its picture
@@ -51,7 +58,12 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
 - **Layers are as large as what shows of them, eight at once.** A group past that is drawn without one, and
   the picture says it is not complete. *Why:* memory is then bounded by the picture asked for.
 - **Entities a document declares are expanded, those that hold markup refused.** *Why:* Illustrator writes its
-  namespaces so. The caps are paranoid-xml's.
+  namespaces so. The caps are paranoid-xml's, and `Limits::max_entities` at 0 expands none, for formats that forbid them.
+- **A drawing in another document comes as elements, not as text.** *Why:* its namespaces, entities and errors are those of the document
+  around it, and reading it twice could come out differently. A file goes the same way, so that there is one way in.
+- **What a drawing inherits from around it is written on its `svg` by the caller.** *Why:* an attribute already says it; no second way
+  to hand in a style is needed.
+- **A picture that is a drawing gets no pictures by address,** as in browsers. *Why:* two that show each other would have no end.
 - **Without a size or a box a drawing is 100 by 100.** *Why:* measuring what is drawn needs fonts, and
   `probe` has none.
 - **A value that is wrong is as if it were not there**, but in a style it still hides the one below it. *Why:* it

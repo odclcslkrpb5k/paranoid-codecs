@@ -2869,3 +2869,31 @@ plant_film_near_nothing() {
   # A search is begun also where nothing is left to read.
   sed -i 's/(!reader\.wants\.is_empty())\.then_some(reader)/Some(reader)/' crates/film/src/lib.rs
 }
+plant_unicode_runs_joined_wrong() {
+  # What follows a run from right to left is shown on its right.
+  sed -i 's/if self\.level\.is_multiple_of(2) { (self, after) }/if self.level.is_multiple_of(1) { (self, after) }/' crates/unicode/src/bidi.rs
+}
+plant_unicode_bracket_holds_what_is_before() {
+  # A letter before the bracket counts as one in it.
+  sed -i 's/(pair\.with, pair\.against) = (with > from, against > from);/(pair.with, pair.against) = (with.is_some(), against > from);/' crates/unicode/src/bidi.rs
+}
+plant_unicode_cost_too_low() {
+  # A character is said to cost next to nothing.
+  sed -i 's/^pub const LEVELS_WORK: u64 = 64;/pub const LEVELS_WORK: u64 = 4;/' crates/unicode/src/bidi.rs
+}
+plant_svg_pictures_in_pictures() {
+  # A picture that is a drawing gets the caller's pictures too.
+  sed -i 's/match crate::render(data, size, self\.sources\.fonts, limits, &mut work)/match crate::render_with(data, size, self.sources, limits, \&mut work)/' crates/svg/src/image.rs
+}
+plant_svg_entities_anyway() {
+  # Entities are expanded also if none are wanted.
+  sed -i 's/^            internal_entities: limits\.max_entities > 0,/            internal_entities: true,/; s/^                max_entities: limits\.max_entities,/                max_entities: limits.max_entities.max(9),/' crates/svg/src/document.rs
+}
+plant_svg_goes_on_after_its_end() {
+  # What comes after a drawing's end is taken for a part of it.
+  sed -i 's/self\.is_full |= self\.open\.is_none();/self.is_full |= self.elements.is_empty();/' crates/svg/src/document.rs
+}
+plant_svg_unfinished_unsaid() {
+  # A drawing that was not handed over to its end is said to be whole.
+  sed -i 's/^        self\.open\.is_some()$/        self.open.is_some_and(|own| own > 9)/' crates/svg/src/document.rs
+}

@@ -22,7 +22,7 @@ mod sort;
 #[expect(clippy::unreadable_literal, reason = "characters, as they are always written")]
 mod tables;
 
-pub use bidi::{Levels, REMOVED};
+pub use bidi::{LEVELS_WORK, Levels, ORDER_WORK, REMOVED};
 pub use lines::{Break, line_breaks};
 pub use sort::sort;
 

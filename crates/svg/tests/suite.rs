@@ -6,8 +6,6 @@
 //! `RESVG_SHOW=path` writes there what ours look like where they differ.
 #![expect(
     clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::string_slice,
     clippy::arithmetic_side_effects,
     clippy::unwrap_in_result,
     clippy::cast_precision_loss,
@@ -21,7 +19,11 @@
     reason = "a test: files read and compared, where a failure is a test failure"
 )]
 
-use paranoid_svg::{Family, Library, Limits, Size, probe, render};
+use paranoid_svg::{
+    Elements, Family, Library, Limits, Pictures, Size, Sources, probe, render_with,
+};
+use paranoid_xml::{Kind, Namespace, Options, Reader};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -67,29 +69,19 @@ fn drawings(folder: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-/// The pictures a drawing names put into it, since nothing outside a file is ever looked for.
-fn with_pictures(data: Vec<u8>) -> Vec<u8> {
-    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let Ok(mut text) = String::from_utf8(data.clone()) else { return data };
-    let resources = "../../../resources/";
-    while let Some(from) = text.find(&format!("\"{resources}")).map(|i| i + 1) {
-        let to = from + text[from..].find('"').unwrap();
-        let name = text[from..to].trim_start_matches(resources).to_owned();
-        let file = std::fs::read(Path::new("/opt/resvg-resources").join(name)).unwrap_or_default();
-        let digits = |three: &[u8]| {
-            let v = three.iter().fold(0, |v, &b| v << 8 | u32::from(b)) << (8 * (3 - three.len()));
-            let digit = |i: usize| char::from(DIGITS[(v >> (18 - 6 * i) & 63) as usize]);
-            (0..=three.len()).map(digit).collect::<String>()
-        };
-        let inside: String = file.chunks(3).map(digits).collect();
-        text.replace_range(from..to, &format!("data:;base64,{inside}"));
+/// The pictures drawings name.
+struct Files;
+
+impl Pictures for Files {
+    fn find(&self, address: &str) -> Option<Cow<'_, [u8]>> {
+        let name = address.strip_prefix("../../../resources/")?;
+        std::fs::read(Path::new("/opt/resvg-resources").join(name)).ok().map(Cow::Owned)
     }
-    text.into_bytes()
 }
 
 /// How many pixels are not near, in a thousand; or why there is nothing to compare.
 fn difference(svg: &Path) -> Result<f64, String> {
-    let data = with_pictures(std::fs::read(svg).unwrap());
+    let data = std::fs::read(svg).unwrap();
     let png = std::fs::read(svg.with_extension("png")).map_err(|_e| "no picture".to_owned())?;
     let theirs = paranoid_png::decode(&png, paranoid_png::Limits::default()).unwrap().raster;
     let info = probe(&data, Limits::default(), &mut 0).map_err(|e| e.to_string())?;
@@ -97,8 +89,9 @@ fn difference(svg: &Path) -> Result<f64, String> {
     if (size.width(), size.height()) != (theirs.size().width(), theirs.size().height()) {
         return Err(format!("{size:?}, not {:?}", theirs.size()));
     }
+    let sources = Sources { fonts: fonts(), pictures: &Files };
     let ours =
-        render(&data, size, fonts(), Limits::default(), &mut 0).map_err(|e| e.to_string())?;
+        render_with(&data, size, sources, Limits::default(), &mut 0).map_err(|e| e.to_string())?;
     // Both over white and over black: the greatest difference of either.
     let channels = theirs.channels().count();
     let over = |pixel: &[u8], ground: i32| {
@@ -220,4 +213,55 @@ fn resvgs_drawings_look_as_resvg_draws_them() {
     assert!(results.len() > 1800, "only {} drawings", results.len());
     wrong.sort();
     assert!(wrong.is_empty(), "{} not as listed:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Hands a drawing over as another document's reader would, that knows nothing of drawings; whether the file was sound.
+fn handed_over<'a>(text: &'a str, to: &mut Elements<'a>) -> bool {
+    let mut reader = Reader::new(text, Options { internal_entities: true, ..Options::default() });
+    loop {
+        match reader.next_event().map(|event| event.map(|event| event.kind)) {
+            Ok(Some(Kind::Start(start))) => {
+                let space = |own| match own {
+                    Namespace::Uri(uri) => Some(uri),
+                    Namespace::None | Namespace::Undeclared => None,
+                };
+                let all =
+                    start.attributes().filter(|own| own.name.namespace != Namespace::Undeclared);
+                let all =
+                    all.map(|own| (space(own.name.namespace), own.name.local, own.value.clone()));
+                to.begin(space(start.name().namespace), start.name().local, all).unwrap();
+            }
+            Ok(Some(Kind::End(_))) => to.end(),
+            Ok(Some(Kind::Text(own))) => to.text(own).unwrap(),
+            Ok(Some(Kind::Comment(_) | Kind::Instruction { .. } | Kind::Doctype(_))) => {}
+            Ok(None) => return true,
+            Err(_) => return false,
+        }
+    }
+}
+
+/// A drawing given element by element is the same as the file.
+#[test]
+fn a_drawing_handed_over_is_the_same() {
+    let mut files = Vec::new();
+    drawings(Path::new("/opt/resvg-tests"), &mut files);
+    let sources = Sources { fonts: fonts(), pictures: &Files };
+    let size = Size::new(40, 30).unwrap();
+    let mut same = 0;
+    for path in files {
+        let data = std::fs::read(&path).unwrap();
+        let Ok(text) = std::str::from_utf8(&data) else { continue };
+        let mut all = Elements::new(Limits::default());
+        // (What a prefix that is not declared stands for, a file's own reader guesses.)
+        if !handed_over(text, &mut all)
+            || (text.contains("xlink:") && !text.contains("xmlns:xlink"))
+        {
+            continue;
+        }
+        let whole = render_with(&data, size, sources, Limits::default(), &mut 0);
+        let own = all.finish().and_then(|own| own.render(size, sources, &mut 0));
+        assert!(own == whole, "{}", path.display());
+        same += 1;
+    }
+    assert!(same > 1700, "{same}");
 }

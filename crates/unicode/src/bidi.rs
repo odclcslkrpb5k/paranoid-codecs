@@ -14,6 +14,12 @@ const MAX_DEPTH: u8 = 125;
 /// The most brackets open at once (BD16).
 const MAX_BRACKETS: usize = 63;
 
+/// What a character costs [`Levels::new`] at most, in units of work of about a nanosecond, for a caller that counts them: measured,
+/// on texts of every kind that could be slow, and held to it by this crate's meter test.
+pub const LEVELS_WORK: u64 = 64;
+/// The same of [`Levels::order`].
+pub const ORDER_WORK: u64 = 32;
+
 /// The levels of a paragraph: even ones go from left to right, odd ones from right to left.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Levels {
@@ -58,6 +64,15 @@ struct Status {
     isolate: bool,
 }
 
+/// A bracket and the one that closes it, by their places in a sequence; and whether letters the way of the level are
+/// between them, and any the other way.
+struct Pair {
+    from: usize,
+    to: Option<usize>,
+    with: bool,
+    against: bool,
+}
+
 /// What the rules are done to: the classes as they stand, and the levels.
 struct Work<'t> {
     text: &'t [char],
@@ -73,6 +88,7 @@ struct Work<'t> {
 
 impl Levels {
     /// The levels of one paragraph, whose own is `base`, or by the first letter with a direction.
+    /// ([`LEVELS_WORK`] a character.)
     ///
     /// # Errors
     /// [`OutOfMemory`].
@@ -104,34 +120,97 @@ impl Levels {
         Ok(Self { base, of: work.level })
     }
 
-    /// The order characters are shown in, from left to right, those removed left out (L2). The cost is
-    /// their number times the deepest level.
+    /// The order characters are shown in, from left to right, those removed left out (L2). However deep
+    /// the levels are, the text is gone along once ([`ORDER_WORK`] a character).
     ///
     /// # Errors
     /// [`OutOfMemory`].
     pub fn order(&self) -> Result<Vec<usize>, OutOfMemory> {
-        let mut order = filled(self.of.len(), 0usize)?;
-        order.clear();
-        order.extend(
-            (0..self.of.len()).zip(&self.of).filter(|&(_, &l)| l != REMOVED).map(|(i, _)| i),
-        );
-        let level = |i: usize| self.of.get(i).copied().unwrap_or(0);
-        let deepest = order.iter().map(|&i| level(i)).max().unwrap_or(0);
-        for least in (1..=deepest).rev() {
-            let mut from = 0usize;
-            while from < order.len() {
-                let rest = order.get_mut(from..).unwrap_or_default();
-                // As far as levels are this deep, or as far as they are not.
-                let deep = rest.first().is_some_and(|&i| level(i) >= least);
-                let len = rest.iter().position(|&i| (level(i) >= least) != deep);
-                let len = len.unwrap_or(rest.len()).max(1);
-                if deep {
-                    rest.get_mut(..len).unwrap_or_default().reverse();
-                }
-                from = from.saturating_add(len);
+        let shown = || (0..self.of.len()).zip(&self.of).filter(|&(_, &l)| l != REMOVED);
+        // Runs of one level, each with the one that is shown after it, as far as is known.
+        let mut runs: Vec<Run> = Vec::new();
+        let mut len = 0usize;
+        for (i, &level) in shown() {
+            len = len.saturating_add(1);
+            match runs.last_mut() {
+                Some(run) if run.level == level => run.last = i,
+                _ => push(&mut runs, Run { level, first: i, last: i, next: None })?,
             }
         }
+        // Stretches that lie together, each deeper than the one before it. (There are no more than levels.)
+        let mut deep: Vec<Stretch> = Vec::new();
+        for number in 0..runs.len() {
+            let Some(level) = runs.get(number).map(|run| run.level) else { break };
+            // Those deeper than this run are done: each goes into the one before it, down to its level.
+            while let [.., before, last] = deep.as_slice()
+                && last.level > level
+                && before.level >= level
+            {
+                let joined = before.join(*last, &mut runs);
+                deep.pop();
+                if let Some(to) = deep.last_mut() {
+                    *to = joined;
+                }
+            }
+            let own = Stretch { level, first: number, last: number };
+            match deep.last_mut() {
+                Some(last) if last.level >= level => {
+                    *last = Stretch { level, ..*last }.join(own, &mut runs);
+                }
+                _ => push(&mut deep, own)?,
+            }
+        }
+        while let [.., before, last] = deep.as_slice() {
+            let joined = before.join(*last, &mut runs);
+            deep.pop();
+            if let Some(to) = deep.last_mut() {
+                *to = joined;
+            }
+        }
+        let mut order = Vec::new();
+        order.try_reserve_exact(len).map_err(|_e| OutOfMemory)?;
+        let mut next = deep.first().map(|all| all.first);
+        // (Each run is come to once.)
+        for _ in 0..runs.len() {
+            let Some(run) = next.and_then(|at| runs.get(at)) else { break };
+            let own = (run.first..=run.last).filter(|&i| self.of.get(i) != Some(&REMOVED));
+            if run.level.is_multiple_of(2) {
+                order.extend(own);
+            } else {
+                order.extend(own.rev());
+            }
+            next = run.next;
+        }
         Ok(order)
+    }
+}
+
+/// Characters of one level that follow each other, those removed between them left out.
+struct Run {
+    level: u8,
+    first: usize,
+    last: usize,
+    /// The run shown on its right.
+    next: Option<usize>,
+}
+
+/// Runs that are shown side by side: the first and the last of them, from left to right, and the least of their levels.
+#[derive(Clone, Copy)]
+struct Stretch {
+    level: u8,
+    first: usize,
+    last: usize,
+}
+
+impl Stretch {
+    /// This one with what follows it in the text: on its right, or, where its level goes from right to left, on its left.
+    fn join(self, after: Self, runs: &mut [Run]) -> Self {
+        let (left, right) =
+            if self.level.is_multiple_of(2) { (self, after) } else { (after, self) };
+        if let Some(run) = runs.get_mut(left.last) {
+            run.next = Some(right.first);
+        }
+        Self { level: self.level, first: left.first, last: right.last }
     }
 }
 
@@ -457,49 +536,52 @@ impl Work<'_> {
             0x232A => 0x3009,
             c => c,
         };
-        // Those open: what closes each, its place, and what has been seen since it opened: a letter the
-        // way of the level, and one the other way.
+        let own = side(level);
+        // Those open: what closes each, and which of the pairs it is; and the pairs as they open.
         let mut open = [(0u32, 0usize); MAX_BRACKETS];
         let mut depth = 0usize;
-        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        let mut pairs: Vec<Pair> = Vec::new();
+        // The last letters so far that go the way of the level, and the other way.
+        let (mut with, mut against) = (None, None);
         for (k, &i) in (0..sequence.len()).zip(sequence) {
-            if self.class(i) != Bidi::ON {
+            let class = self.class(i);
+            match Self::strength(class) {
+                Some(strong) if strong == own => with = Some(k),
+                Some(_) => against = Some(k),
+                None => {}
+            }
+            if class != Bidi::ON {
                 continue;
             }
             let Some(&c) = self.text.get(i) else { continue };
             let Some((other, opens)) = bracket(c) else { continue };
             if opens {
                 let Some(slot) = open.get_mut(depth) else { break };
-                *slot = (same(other), k);
+                *slot = (same(other), pairs.len());
                 depth = depth.saturating_add(1);
+                push(&mut pairs, Pair { from: k, to: None, with: false, against: false })?;
             } else {
                 let own = same(u32::from(c));
                 let found = open.iter().take(depth).rposition(|slot| slot.0 == own);
                 if let Some((at, slot)) = found.and_then(|at| Some((at, open.get(at)?))) {
-                    push(&mut pairs, (slot.1, k))?;
+                    if let Some(pair) = pairs.get_mut(slot.1) {
+                        // (Pairs in it are set after it, so that what is in it is as it was.)
+                        let from = Some(pair.from);
+                        (pair.with, pair.against) = (with > from, against > from);
+                        pair.to = Some(k);
+                    }
                     depth = at;
                 }
             }
         }
-        crate::sort(&mut pairs, |a, b| a <= b);
-        let (own, mut last, mut seen) = (side(level), before, 0usize);
-        for (from, to) in pairs {
+        let (mut last, mut seen) = (before, 0usize);
+        for Pair { from, to, with, against } in pairs {
+            let Some(to) = to else { continue };
             // The last strong one before the pair, brackets set since among them.
             for &i in sequence.get(seen..from).unwrap_or_default() {
                 last = Self::strength(self.class(i)).unwrap_or(last);
             }
             seen = seen.max(from);
-            let (mut with, mut against) = (false, false);
-            for &i in sequence.get(from.saturating_add(1)..to).unwrap_or_default() {
-                match Self::strength(self.class(i)) {
-                    Some(strong) if strong == own => {
-                        with = true;
-                        break;
-                    }
-                    Some(_) => against = true,
-                    None => {}
-                }
-            }
             let set = if with {
                 own
             } else if against {

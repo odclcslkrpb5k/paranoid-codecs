@@ -12,7 +12,8 @@
 //! SVG to pixels, for untrusted files (docs/plan.md §4.1i).
 //!
 //! [`probe`] gives a drawing's size; [`render`] draws it at any other. Nothing is ever fetched: no
-//! file, no address, no font but those the caller hands in. All work is charged, memory is reserved
+//! file, no address, no font but those the caller hands in. A drawing within another document is handed over
+//! element by element ([`Elements`]). All work is charged, memory is reserved
 //! fallibly and bounded by [`Limits`], and a damaged drawing shows what comes before the damage
 //! ([`Image::complete`] is then false, as it is when it uses something not drawn here yet;
 //! [`Image::missing`] tells which).
@@ -26,6 +27,7 @@ mod css;
 mod document;
 mod draw;
 mod effects;
+mod elements;
 mod filter;
 mod fonts;
 mod gradient;
@@ -41,7 +43,9 @@ mod style;
 mod text;
 mod values;
 
+pub use elements::{Drawing, Elements};
 pub use fonts::{Family, Font, Fonts, Library, NoFonts, Query};
+pub use image::{NoPictures, Pictures};
 pub use missing::Missing;
 pub use paranoid_pixels::{Channels, Raster, Size};
 
@@ -105,6 +109,8 @@ pub struct Limits {
     pub max_work: u64,
     /// Elements read; what comes after them is left out. (Each takes some 200 bytes of memory.)
     pub max_elements: usize,
+    /// Entities a file may declare, as Illustrator does for its namespaces; with 0, none is expanded, and a file ends where one is used.
+    pub max_entities: usize,
     /// Elements within elements while drawing, those `use` brings in included.
     pub max_depth: usize,
     /// Layers at once, for groups that are drawn apart: each as large as the picture.
@@ -118,6 +124,7 @@ impl Default for Limits {
             max_pixels: 1 << 28,
             max_work: 1 << 32,
             max_elements: 1 << 20,
+            max_entities: 256,
             max_depth: 128,
             max_layers: 8,
         }
@@ -162,7 +169,29 @@ pub fn render(
     limits: Limits,
     work: &mut u64,
 ) -> Result<Image, Error> {
-    draw::render(data, size, fonts, limits, work)
+    draw::render(data, size, Sources { fonts, pictures: &NoPictures }, limits, work)
+}
+
+/// What a drawing only names, and the caller has.
+#[derive(Clone, Copy)]
+#[expect(missing_debug_implementations, reason = "the caller's own types, which need not have it")]
+pub struct Sources<'s> {
+    pub fonts: &'s dyn Fonts,
+    pub pictures: &'s dyn Pictures,
+}
+
+/// As [`render`], with pictures the caller has, by their addresses.
+///
+/// # Errors
+/// [`Error`], when there is nothing to show.
+pub fn render_with(
+    data: &[u8],
+    size: Size,
+    sources: Sources<'_>,
+    limits: Limits,
+    work: &mut u64,
+) -> Result<Image, Error> {
+    draw::render(data, size, sources, limits, work)
 }
 
 pub(crate) fn push<T>(v: &mut Vec<T>, item: T) -> Result<(), Error> {

@@ -1,4 +1,4 @@
-//! Pictures in a drawing: those it carries itself, in `data:` addresses. Nothing else is looked for.
+//! Pictures in a drawing: those it carries itself, in `data:` addresses, and those the caller has.
 
 use crate::canvas::{Pattern, part};
 use crate::draw::{Drawing, Place};
@@ -16,12 +16,35 @@ use std::borrow::Cow;
 /// Units a byte of an address decoded, and a sample taken in.
 const BYTE_WORK: u64 = 8;
 const SAMPLE_WORK: u64 = 2;
+/// Units of work a question for a picture: the caller's own work is not known.
+const FIND_WORK: u64 = 1 << 14;
 /// The most pixels of pictures kept, to be drawn again.
 const MAX_KEPT: usize = 1 << 25;
 /// Levels of nesting one drawing within another uses up, beside its own.
 const LEVELS: usize = 16;
 /// The most a compressed drawing may come to.
 const MAX_INFLATED: usize = 1 << 26;
+
+/// Where pictures come from that a drawing only names.
+///
+/// What this does is outside the drawing's work: a fixed sum is charged for a question. Each picture is asked for some times:
+/// for its size, and again each time it is drawn in another one.
+pub trait Pictures {
+    /// The file at `address`, as the drawing has it: PNG, JPEG, GIF, WebP or SVG; `None` if there is none, or it may not be had.
+    /// (Neither `data:` addresses nor parts of the drawing itself are asked for.) A drawing found so gets no pictures by address:
+    /// nothing goes round in a circle.
+    fn find(&self, address: &str) -> Option<Cow<'_, [u8]>>;
+}
+
+/// No pictures but those a drawing carries itself.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoPictures;
+
+impl Pictures for NoPictures {
+    fn find(&self, _address: &str) -> Option<Cow<'_, [u8]>> {
+        None
+    }
+}
 
 /// What a picture belongs to: an element, or a letter of a font, by numbers, in a colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -415,11 +438,18 @@ impl<'s> Drawing<'s> {
         }
     }
 
-    /// The bytes an address holds, inflated if they are compressed, and what of them is missing.
-    fn data(&mut self, href: &str) -> Result<Had<(Vec<u8>, Missing)>, Error> {
+    /// The bytes an address holds or stands for, inflated if they are compressed, and what of them is missing.
+    fn data(&mut self, href: &str) -> Result<Had<Inflated<'s>>, Error> {
         let length = u64::try_from(href.len()).unwrap_or(u64::MAX);
         self.meter.spend(length.saturating_mul(BYTE_WORK))?;
-        let data = match address(href)? {
+        let href = href.trim();
+        let data = if href.starts_with("data:") || href.starts_with('#') || href.is_empty() {
+            address(href)?.map(Cow::Owned)
+        } else {
+            self.meter.spend(FIND_WORK)?;
+            self.sources.pictures.find(href).ok_or(Missing::LEFT_OUT)
+        };
+        let data: Cow<'s, [u8]> = match data {
             Ok(data) => data,
             Err(missing) => return Ok(Err(missing)),
         };
@@ -429,7 +459,7 @@ impl<'s> Drawing<'s> {
             Ok((Cow::Borrowed(_), missing)) => (None, missing),
             Err(missing) => return Ok(Err(missing)),
         };
-        Ok(Ok((inflated.unwrap_or(data), missing)))
+        Ok(Ok((inflated.map_or(data, Cow::Owned), missing)))
     }
 
     /// Bytes as they are, or inflated if they are compressed, and what of them is missing.
@@ -513,11 +543,13 @@ impl<'s> Drawing<'s> {
                 let limits = self.within_limits(place);
                 // (Without a level left it is not drawn.)
                 match Size::new(long(wanted.0), long(wanted.1)).filter(|_| limits.max_depth > 0) {
-                    Some(size) => match crate::render(data, size, self.fonts, limits, &mut work) {
-                        Ok(image) => Ok((image.raster, image.missing)),
-                        Err(Error::OutOfMemory) => return Err(Error::OutOfMemory),
-                        Err(error) => Err(Missing::of_drawing(error, data)),
-                    },
+                    Some(size) => {
+                        match crate::render(data, size, self.sources.fonts, limits, &mut work) {
+                            Ok(image) => Ok((image.raster, image.missing)),
+                            Err(Error::OutOfMemory) => return Err(Error::OutOfMemory),
+                            Err(error) => Err(Missing::of_drawing(error, data)),
+                        }
+                    }
                     None => Err(Missing::LIMITED),
                 }
             }

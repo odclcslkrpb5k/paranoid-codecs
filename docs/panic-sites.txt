@@ -226,6 +226,7 @@
 #   without an end in Upper::copy, and five in stretch.
 # Reviewed 2026-12-31, qdm: Decoder::packet fills its samples, Decoder::new its channels, and tones::read and First::read_tones their lists of tones, each after a try_reserve of all that goes in, on the lines before.
 #   Eliminated: two counters without an end.
+# Reviewed 2026-12-31, unicode's directions: Pair, Run and Stretch go into their lists by push, one at a time, after a try_reserve(1) on the line before.
 # Reviewed 2026-12-31, shorten and vp6: Decoder::new fills its channels, film's short::first the head of a file (with the zeros after it), Sets::push, Run::push and Run::one one thing each (or the changes just counted),
 #   and run::shown a picture's three planes, row by row, each after a try_reserve of all that goes in, on the lines before. Eliminated: a sort, nine counters without an end, and a count.
 # Reviewed 2026-12-31, atrac: Decoder::new, Decoder::frame, Pair::frame, plus::units and Waves::new fill lists after a try_reserve of all that goes in, on the lines before.
@@ -1449,6 +1450,9 @@ paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error 
 paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-truehd: <paranoid_truehd::Decoder>::silence -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-truehd: <paranoid_truehd::Decoder>::write -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-unicode: <alloc::raw_vec::RawVec<paranoid_unicode::bidi::Pair>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-unicode: <alloc::raw_vec::RawVec<paranoid_unicode::bidi::Run>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-unicode: <alloc::raw_vec::RawVec<paranoid_unicode::bidi::Stretch>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-unicode: <paranoid_unicode::bidi::Levels>::order -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-unicode: paranoid_unicode::lines::line_breaks -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vc1: <paranoid_vc1::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

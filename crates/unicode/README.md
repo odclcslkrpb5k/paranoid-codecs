@@ -16,6 +16,9 @@ let one = compose('e', '\u{301}');           // Some('é'); and decompose, joini
   (Unicode 15.0). A test runs it again and compares.
 - **Every rule goes along the text once.** *Why:* the plain reading of the standard goes back over all of it for
   brackets and isolates, which a hostile text makes minutes of.
+- **No text costs more than another of its length** but for a small factor: `LEVELS_WORK` and `ORDER_WORK` say how much a
+  character is, and a meter holds them to the clock. *Why:* the standard turns what is shown once for each level, up to 125
+  times; here runs of a level are put beside each other as they come. What a pair of brackets holds is noted as it is passed.
 - **The whole algorithm, one paragraph at a time,** with explicit marks, isolates and brackets. *Why:* half of it
   puts text in an order no browser does.
 - **Lines end by the standard's rules alone** (UAX 14 of 15.0), numbers kept whole by its expression (8.2,

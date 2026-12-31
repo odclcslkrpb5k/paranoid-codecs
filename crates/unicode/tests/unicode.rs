@@ -182,6 +182,20 @@ fn small_facts_hold() {
     assert!(empty.base == 0 && empty.order().unwrap().is_empty());
 }
 
+/// The order as the standard tells it (L2): from the deepest level on, every stretch that is as deep or deeper is turned.
+fn turned(levels: &[u8]) -> Vec<usize> {
+    let mut order: Vec<(usize, u8)> =
+        (0..).zip(levels.iter().copied()).filter(|own| own.1 != REMOVED).collect();
+    for least in (1..REMOVED).rev() {
+        for part in order.chunk_by_mut(|a, b| (a.1 >= least) == (b.1 >= least)) {
+            if part.iter().any(|own| own.1 >= least) {
+                part.reverse();
+            }
+        }
+    }
+    order.into_iter().map(|own| own.0).collect()
+}
+
 /// Characters of every class, those that nest and pair most of all.
 fn any_text() -> impl Strategy<Value = Vec<char>> {
     let some = "aאا1٠+$,\u{300}\u{AD}\n\t !()[]\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}";
@@ -202,10 +216,15 @@ proptest! {
     fn any_text_has_levels_and_every_character_its_place(text in any_text(), base in prop::option::of(0u8..4)) {
         let levels = Levels::new(&text, base).unwrap();
         prop_assert!(levels.of.len() == text.len() && levels.of.iter().all(|&l| l <= 126 || l == REMOVED));
-        let mut order = levels.order().unwrap();
-        order.sort_unstable();
-        let kept: Vec<usize> = (0..text.len()).filter(|&i| levels.of[i] != REMOVED).collect();
-        prop_assert_eq!(order, kept);
+        prop_assert_eq!(levels.order().unwrap(), turned(&levels.of));
+    }
+
+    #[test]
+    fn any_levels_are_ordered_as_the_standard_tells_it(
+        of in prop::collection::vec(prop_oneof![8 => 0u8..6, 1 => 0u8..=REMOVED, 1 => Just(REMOVED)], 0..60),
+    ) {
+        let order = turned(&of);
+        prop_assert_eq!(Levels { base: 0, of }.order().unwrap(), order);
     }
 }
 

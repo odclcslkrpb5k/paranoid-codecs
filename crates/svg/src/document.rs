@@ -4,11 +4,11 @@ use crate::keys::{Key, key};
 use crate::missing::Missing;
 use crate::{Error, Limits, push};
 use paranoid_vector::Meter;
-use paranoid_xml::{Kind, Namespace, Options, Reader, Start};
+use paranoid_xml::{Kind, Namespace, Options, Reader};
 use std::borrow::Cow;
 
 /// The namespace whose elements are drawn.
-const SVG: &str = "http://www.w3.org/2000/svg";
+pub(crate) const SVG: &str = "http://www.w3.org/2000/svg";
 /// That of the older `href`.
 const XLINK: &str = "http://www.w3.org/1999/xlink";
 /// Units of work an element made, besides what its XML costs.
@@ -120,6 +120,9 @@ impl Tag {
     }
 }
 
+/// An attribute's namespace, or that it has none; `None` if that is not known.
+pub(crate) type Space<'x> = Option<Option<&'x str>>;
+
 /// An attribute as the file has it.
 #[derive(Debug)]
 pub(crate) struct Attribute<'a> {
@@ -156,36 +159,52 @@ pub(crate) struct Document<'a> {
     pub(crate) sheets: Vec<Cow<'a, str>>,
     /// Why the file was not read to its end.
     pub(crate) missing: Missing,
+    /// The element that was begun last, of those that have not ended.
+    open: Option<usize>,
+    /// Nothing more is taken: there were too many elements, or the outermost has ended.
+    is_full: bool,
 }
 
 impl<'a> Document<'a> {
-    pub(crate) fn read(text: &'a str, limits: Limits, meter: &mut Meter) -> Result<Self, Error> {
-        let mut document = Self {
+    pub(crate) fn new() -> Self {
+        Self {
             elements: Vec::new(),
             attributes: Vec::new(),
             ids: Vec::new(),
             texts: Vec::new(),
             sheets: Vec::new(),
             missing: Missing::NOTHING,
-        };
+            open: None,
+            is_full: false,
+        }
+    }
+
+    pub(crate) fn read(text: &'a str, limits: Limits, meter: &mut Meter) -> Result<Self, Error> {
+        let mut document = Self::new();
         let options = Options {
             limits: paranoid_xml::Limits {
                 max_work: meter.max.saturating_sub(meter.spent),
+                max_entities: limits.max_entities,
                 ..paranoid_xml::Limits::default()
             },
             // Drawing programs declare their namespaces so.
-            internal_entities: true,
+            internal_entities: limits.max_entities > 0,
             ..Options::default()
         };
         let mut reader = Reader::new(text, options);
         let result = document.events(&mut reader, limits, meter);
         meter.spend(reader.work())?;
         result?;
-        if document.elements.first().is_none_or(|root| root.tag != Tag::Svg) {
+        document.finish(meter)?;
+        Ok(document)
+    }
+
+    /// When all elements are there.
+    pub(crate) fn finish(&mut self, meter: &mut Meter) -> Result<(), Error> {
+        if self.elements.first().is_none_or(|root| root.tag != Tag::Svg) {
             return Err(Error::NotSvg);
         }
-        document.find_ids(meter)?;
-        Ok(document)
+        self.find_ids(meter)
     }
 
     fn events(
@@ -194,8 +213,7 @@ impl<'a> Document<'a> {
         limits: Limits,
         meter: &mut Meter,
     ) -> Result<(), Error> {
-        let mut open: Option<usize> = None;
-        loop {
+        while !self.is_full {
             let event = match reader.next_event() {
                 Ok(Some(event)) => event,
                 Ok(None) => return Ok(()),
@@ -214,69 +232,121 @@ impl<'a> Document<'a> {
             };
             match event.kind {
                 Kind::Start(start) => {
-                    meter.spend(ELEMENT_WORK)?;
-                    if self.elements.len() >= limits.max_elements {
-                        self.missing.add(Missing::LIMITED);
-                        return Ok(());
-                    }
-                    open = Some(self.element(&start, open)?);
+                    let name = start.name();
+                    let known = matches!(name.namespace, Namespace::None | Namespace::Uri(SVG));
+                    let attributes = start.attributes().map(|own| {
+                        let space = match own.name.namespace {
+                            Namespace::None => Some(None),
+                            Namespace::Uri(uri) => Some(Some(uri)),
+                            Namespace::Undeclared => {
+                                (own.name.prefix == "xlink").then_some(Some(XLINK))
+                            }
+                        };
+                        Ok((space, own.name.local, borrow(own.value)?))
+                    });
+                    self.begin((known, name.local), attributes, limits, meter)?;
                 }
+                // (After the outermost there is still what makes the file whole, or not.)
                 Kind::End(_) => {
-                    open = open.and_then(|i| self.elements.get(i)?.parent);
+                    self.open = self.open.and_then(|i| self.elements.get(i)?.parent);
                 }
-                Kind::Text(text) => {
-                    if open.is_some_and(|i| self.is_sheet(i)) {
-                        push(&mut self.sheets, text)?;
-                    } else if let Some(parent) = open.filter(|&i| self.may_hold_text(i)) {
-                        meter.spend(ELEMENT_WORK)?;
-                        if self.elements.len() >= limits.max_elements {
-                            self.missing.add(Missing::LIMITED);
-                            return Ok(());
-                        }
-                        push(&mut self.texts, text)?;
-                        let which = self.texts.len().checked_sub(1);
-                        let from = self.attributes.len();
-                        self.append(Tag::Characters, "", Some(parent), from, which)?;
-                    }
-                }
+                Kind::Text(text) => self.text(text, limits, meter)?,
                 Kind::Comment(_) | Kind::Instruction { .. } | Kind::Doctype(_) => {}
             }
         }
+        Ok(())
     }
 
-    fn element(&mut self, start: &Start<'_, 'a>, parent: Option<usize>) -> Result<usize, Error> {
-        let name = start.name();
-        let known = matches!(name.namespace, Namespace::None | Namespace::Uri(SVG));
-        let from = self.attributes.len();
-        for attribute in start.attributes() {
-            let href = attribute.name.local == "href"
-                && match attribute.name.namespace {
-                    Namespace::Uri(uri) => uri == XLINK,
-                    Namespace::Undeclared => attribute.name.prefix == "xlink",
-                    Namespace::None => false,
-                };
-            // (`xml:space` is the one of its kind that is used.)
-            let space = attribute.name.is(paranoid_xml::XML, "space");
-            if attribute.name.namespace != Namespace::None && !href && !space {
-                continue;
-            }
-            // A plain `href` goes before the older one.
-            if href && start.attribute(None, "href").is_some() {
-                continue;
-            }
-            let name = attribute.name.local;
-            let found = key(name);
-            push(
-                &mut self.attributes,
-                Attribute {
-                    name,
-                    value: borrow(attribute.value)?,
-                    key: found.map(|(key, _)| key).filter(|&key| space || key != Key::Space),
-                },
-            )?;
+    /// An element begins: whether it is of a namespace that is drawn, its name, and its attributes, each with
+    /// its namespace, if it has one that is known.
+    pub(crate) fn begin<'x>(
+        &mut self,
+        (known, name): (bool, &'a str),
+        attributes: impl Iterator<Item = Result<(Space<'x>, &'a str, Cow<'a, str>), Error>>,
+        limits: Limits,
+        meter: &mut Meter,
+    ) -> Result<(), Error> {
+        if self.is_full {
+            return Ok(());
         }
-        let tag = if known { Tag::of(name.local) } else { Tag::Other };
-        self.append(tag, name.local, parent, from, None)
+        meter.spend(ELEMENT_WORK)?;
+        if self.is_over(limits) {
+            return Ok(());
+        }
+        let from = self.attributes.len();
+        // Where an older `href` is, or a plain one, which goes before it.
+        let (mut older, mut plain) = (None, false);
+        for attribute in attributes {
+            let (space, name, value) = attribute?;
+            let Some(space) = space else { continue };
+            let is_older = space == Some(XLINK) && name == "href";
+            // (`xml:space` is the one of its kind that is used.)
+            let is_space = space == Some(paranoid_xml::XML) && name == "space";
+            if (space.is_some() && !is_older && !is_space) || (is_older && plain) {
+                continue;
+            }
+            let key = key(name).map(|(key, _)| key).filter(|&key| is_space || key != Key::Space);
+            let own = Attribute { name, value, key };
+            if space.is_none() && name == "href" {
+                plain = true;
+                if let Some(slot) = older.and_then(|i: usize| self.attributes.get_mut(i)) {
+                    *slot = own;
+                    continue;
+                }
+            }
+            if is_older {
+                older = Some(self.attributes.len());
+            }
+            push(&mut self.attributes, own)?;
+        }
+        let tag = if known { Tag::of(name) } else { Tag::Other };
+        self.open = Some(self.append(tag, name, self.open, from, None)?);
+        Ok(())
+    }
+
+    /// The element that was begun last ends; with the outermost, the drawing.
+    pub(crate) fn end(&mut self) {
+        self.open = self.open.and_then(|i| self.elements.get(i)?.parent);
+        self.is_full |= self.open.is_none();
+    }
+
+    /// Whether an element was begun that has not ended.
+    pub(crate) fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    /// Characters in the element that was begun last.
+    pub(crate) fn text(
+        &mut self,
+        text: Cow<'a, str>,
+        limits: Limits,
+        meter: &mut Meter,
+    ) -> Result<(), Error> {
+        let Some(parent) = self.open.filter(|_| !self.is_full) else { return Ok(()) };
+        if self.is_sheet(parent) {
+            return push(&mut self.sheets, text);
+        }
+        if self.may_hold_text(parent) {
+            meter.spend(ELEMENT_WORK)?;
+            if self.is_over(limits) {
+                return Ok(());
+            }
+            push(&mut self.texts, text)?;
+            let which = self.texts.len().checked_sub(1);
+            let from = self.attributes.len();
+            self.append(Tag::Characters, "", Some(parent), from, which)?;
+        }
+        Ok(())
+    }
+
+    /// Whether there are as many elements as there may be: then nothing more is taken.
+    fn is_over(&mut self, limits: Limits) -> bool {
+        let is_over = self.elements.len() >= limits.max_elements;
+        if is_over {
+            self.missing.add(Missing::LIMITED);
+            self.is_full = true;
+        }
+        is_over
     }
 
     /// Adds an element after all others, the last of its parent's children.

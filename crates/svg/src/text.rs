@@ -696,7 +696,7 @@ impl<'s> Drawing<'s> {
         self.meter.spend(FIND_WORK)?;
         let (names, len) = families(style.families.unwrap_or_default());
         let query = Self::query(style, names.get(..len).unwrap_or_default());
-        let found = self.fonts.find(&query);
+        let found = self.sources.fonts.find(&query);
         let found = self.opened(found, style)?;
         let varies =
             found.and_then(|i| self.faces.open.get(i)).is_some_and(|open| open.form.is_some());
@@ -780,7 +780,7 @@ impl<'s> Drawing<'s> {
             self.meter.spend(WITH_WORK)?;
             let (names, len) = families(style.families.unwrap_or_default());
             let query = Self::query(style, names.get(..len).unwrap_or_default());
-            let found = self.fonts.with(c, &query);
+            let found = self.sources.fonts.with(c, &query);
             let found = self.opened(found, style)?;
             push(&mut self.faces.others, (c, asked, found))?;
             found
@@ -1479,7 +1479,7 @@ impl<'s> Drawing<'s> {
         let _written = write!(name, "glyph{glyph}");
         let mut work = 0;
         let letter = Alone { name: &name, em, frame };
-        let made = render_letter(&data, &letter, size, self.fonts, limits, &mut work);
+        let made = render_letter(&data, &letter, size, self.sources.fonts, limits, &mut work);
         self.meter.did(work)?;
         match made {
             Ok(image) => {
