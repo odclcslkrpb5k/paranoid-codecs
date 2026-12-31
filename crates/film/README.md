@@ -141,6 +141,10 @@ let film = reader.film();                      // tracks, samples, and which is 
 
 ### AEA and OMA
 
+- **An index that is compressed is unpacked once,** within the same limit of memory, and is then read as any other: old `QuickTime` films have it so (`cmov`). Notes that are told by where they lie in the file
+  are left out of such films, as they lie nowhere in it as they are.
+- **A reader never wants the same bytes for ever:** after 16 times in a row it ends with an error (Engineer; fuzzing fails if any file gets that far). *Why:* each kind of file has steps of its own, and more than once
+  a file was found that led in a circle. A player would have waited without end.
 - **ATRAC is set up as in WAV,** whatever file it was in: the `priv` of the track is a WAV's format, with ATRAC3's 14 bytes after it. *Why:* a player then has one way for all.
 - **Encrypted sound is a track of the codec `enca`** without samples. *Why:* a player can say what is wrong, instead of playing noise or taking the file for a broken one.
 - **MP3, AAC and plain numbers in OMA** are as they are elsewhere. What loses nothing in it (ATRAC Advanced Lossless) is a codec without a name.

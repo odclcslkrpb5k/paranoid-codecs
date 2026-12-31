@@ -703,6 +703,9 @@ impl Film {
 /// The most bytes of a sample that is stored as a stream of zlib: more than the largest picture of a subtitle has, 1920 by 1080 with a byte for each.
 const INFLATED: usize = 1 << 22;
 
+/// So many times in a row a reader can want the same bytes: once or twice happens where it learns what they are, and what is read in several goes moves on.
+const MOST_SAME: u8 = 16;
+
 /// Reads a film's index, from bytes that it is given.
 #[derive(Debug)]
 pub struct Reader {
@@ -710,6 +713,8 @@ pub struct Reader {
     limits: Limits,
     film: Film,
     wants: Range<u64>,
+    /// So many times in a row it wanted the same bytes again.
+    same: u8,
     /// The kind of file is not told by its first few bytes.
     is_odd: bool,
     /// The way to the place that it is to begin at.
@@ -721,7 +726,8 @@ impl Reader {
     #[must_use]
     pub fn new(length: u64, limits: Limits) -> Self {
         let film = Film { whole: length == 0, ..Film::default() };
-        let mut reader = Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
+        let mut reader =
+            Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
         reader.want(0, LEAST_RANGE);
         reader
     }
@@ -748,7 +754,7 @@ impl Reader {
                 let (own, (from, size)) = own.near(track, time, length)?;
                 let film = Film { tracks, whole: length == 0, source: Source::Mkv(own) };
                 let mut reader =
-                    Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
+                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
                 reader.want(from, size);
                 return Some(reader);
             }
@@ -756,7 +762,7 @@ impl Reader {
                 let (own, (from, size)) = own.near(track, time, length, &tracks)?;
                 let film = Film { tracks, whole: length == 0, source: Source::Ogg(own) };
                 let mut reader =
-                    Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
+                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
                 reader.want(from, size);
                 return Some(reader);
             }
@@ -764,7 +770,7 @@ impl Reader {
                 let (own, (from, size)) = own.near((track, time), limits.index)?;
                 let film = Film { tracks, whole: length == 0, source: Source::Asf(own) };
                 let mut reader =
-                    Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
+                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
                 reader.want(from, size);
                 return Some(reader);
             }
@@ -772,7 +778,7 @@ impl Reader {
                 let (own, (from, size)) = own.near((track, time), length, limits.index)?;
                 let film = Film { tracks, whole: length == 0, source: Source::Flv(own) };
                 let mut reader =
-                    Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
+                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
                 reader.want(from, size);
                 return Some(reader);
             }
@@ -780,7 +786,7 @@ impl Reader {
                 let (own, (from, size)) = own.near((track, time), length, limits.index)?;
                 let film = Film { tracks, whole: length == 0, source: Source::Real(own) };
                 let mut reader =
-                    Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
+                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
                 reader.want(from, size);
                 return Some(reader);
             }
@@ -788,7 +794,7 @@ impl Reader {
                 let (own, (from, size)) = own.near(time, length)?;
                 let film = Film { tracks, whole: length == 0, source: Source::Bare(own) };
                 let mut reader =
-                    Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
+                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
                 reader.want(from, size);
                 return Some(reader);
             }
@@ -796,7 +802,7 @@ impl Reader {
                 let (own, (from, size)) = own.near(time, length)?;
                 let film = Film { tracks, whole: length == 0, source: Source::Music(own) };
                 let mut reader =
-                    Self { length, limits, film, wants: 0..0, is_odd: false, near: None };
+                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
                 reader.want(from, size);
                 return Some(reader);
             }
@@ -815,7 +821,8 @@ impl Reader {
         let mut packed = own.again(own.first, true).ok()?;
         let (from, size) = near.start(&mut packed, &mut tracks, next).ok()?;
         let film = Film { tracks, whole: self.length == 0, source: Source::Packed(packed) };
-        let mut reader = Self { length, limits, film, wants: 0..0, is_odd: true, near: Some(near) };
+        let mut reader =
+            Self { length, limits, film, wants: 0..0, same: 0, is_odd: true, near: Some(near) };
         reader.want(from, size);
         Some(reader)
     }
@@ -843,6 +850,12 @@ impl Reader {
             return Ok(());
         }
         let result = self.read(bytes);
+        // (No file is known with which this happens, and none should: but if there is one, whoever plays it does not wait for ever.)
+        let result = if self.same > MOST_SAME {
+            result.and(Err(Error::Invalid("a film that leads in a circle")))
+        } else {
+            result
+        };
         self.film.whole |= result.is_err();
         if let (true, Source::Packed(own)) = (self.film.whole, &mut self.film.source) {
             // (Of a film that is cut off, the last samples are as long as they are.)
@@ -973,7 +986,9 @@ impl Reader {
         };
         let size = size.min(self.limits.range.max(least));
         let end = from.saturating_add(u64::try_from(size).unwrap_or(u64::MAX)).min(self.length);
-        self.wants = from..end;
+        let wants = from..end;
+        self.same = if wants == self.wants { self.same.saturating_add(1) } else { 0 };
+        self.wants = wants;
     }
 }
 

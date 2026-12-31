@@ -61,6 +61,7 @@ paranoid-hdr
 paranoid-exr
 paranoid-dds
 paranoid-atrac
+paranoid-qdm
 paranoid-av1
 paranoid-av1 features=threads
 paranoid-hevc

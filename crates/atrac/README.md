@@ -26,6 +26,8 @@ let frame = decoder.frame(packet)?;              // samples of all channels in t
 - **A frame that makes no sense is silent,** and what comes before it still ends in it. The next is whole again after three frames: `Decoder::LEAD`. (ATRAC3 needs two; a tone
   of `ATRAC3plus` can end by what the frame before it said.) *Why silent, and not guessed:* a guess hides the damage from whoever asks.
 - **One way of telling a pair's sides is not known,** as no file at hand has it: the third of four. It is taken for the last.
+- **Which channel is for which loudspeaker is for the player to know,** as files do not say it. Of four channels of `ATRAC3plus` the last is behind the listener, in the middle, and so is the last of seven; most other
+  files have two there.
 - **The first ATRAC's second copy of sizes is passed over.** Players of discs mended damage with it; a file has been mended when it was copied.
 
 ## How it is tested

@@ -373,6 +373,11 @@ The sound of `MiniDiscs` and of later Walkmans: the first ATRAC, ATRAC3 and `ATR
 as `FFmpeg` to 120 dB and more, but for two faults of its version 8.0.1. `paranoid-film` reads Sony's own files, `.aea` and `.oma`, and says of encrypted ones that they are.
 Decisions: crates/atrac/README.md.
 
+### 4.1y paranoid-qdm (C16, 2026-12-31)
+
+`QDesign` Music 2, the sound of many `QuickTime` films around the year 2000. Nothing is published of it, and all its numbers were measured. The same as `FFmpeg` but for the 16 bits of its samples, on packets by
+lot and on 17 real films. `paranoid-film` reads films of that time whose index is compressed (`cmov`), too. Decisions: crates/qdm/README.md.
+
 ### 4.1y paranoid-realvideo (C16, 2026-12-29)
 
 `RealVideo` 3 and 4, for a player: the films of `.rmvb`. Nothing is published of them, and all their numbers were measured. The same as `FFmpeg` to the last bit on films drawn by

@@ -58,6 +58,7 @@ default-members = [
     "crates/heif",
     "crates/heic",
     "crates/atrac",
+    "crates/qdm",
     "crates/av1",
     "crates/hevc",
     "crates/vp8",
@@ -126,6 +127,7 @@ paranoid-reel = { path = "crates/reel" }
 paranoid-png = { path = "crates/png" }
 paranoid-gif = { path = "crates/gif" }
 paranoid-webp = { path = "crates/webp" }
+paranoid-qdm = { path = "crates/qdm" }
 paranoid-qoi = { path = "crates/qoi" }
 paranoid-pnm = { path = "crates/pnm" }
 paranoid-tga = { path = "crates/tga" }

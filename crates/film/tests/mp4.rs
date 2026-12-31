@@ -296,6 +296,41 @@ fn every_sample_is_where_and_when_it_was_written() {
     compare(whole(&bytes).film(), 0, &alike, &places, 0);
 }
 
+/// A film whose index is compressed, as `QuickTime` could write it: in blocks that are kept as they are. (Any others are for tests of `paranoid-inflate`.)
+fn packed(film: &[u8], kind: &[u8; 4]) -> Vec<u8> {
+    let at = film.windows(4).position(|own| own == b"moov").unwrap() - 4;
+    let (before, index) = film.split_at(at);
+    let mut stream = vec![0x78, 1];
+    let count = index.chunks(60_000).count();
+    for (own, number) in index.chunks(60_000).zip(1..) {
+        let long = u16::try_from(own.len()).unwrap();
+        stream.push(u8::from(number == count));
+        stream.extend([long.to_le_bytes(), (!long).to_le_bytes()].concat());
+        stream.extend(own);
+    }
+    stream.extend(paranoid_inflate::adler32(index).to_be_bytes());
+    let data = pack(b"cmvd", &[&four(index.len()), &stream]);
+    let own = pack(b"moov", &[&pack(b"cmov", &[&pack(b"dcom", &[kind]), &data])]);
+    [before, &own].concat()
+}
+
+#[test]
+fn a_compressed_index_is_read_as_any_other() {
+    let samples = reordered(3000);
+    let (bytes, places) = film(&samples, &How::default());
+    let own = packed(&bytes, b"zlib");
+    compare(whole(&own).film(), 0, &samples, &places, 0);
+    // It has to have room as it is and unpacked, both at once.
+    let index = own.len() - own.windows(4).position(|own| own == b"moov").unwrap();
+    let limits = |index| Limits { index, ..Limits::default() };
+    assert_eq!(read(&own, 0, limits(index * 3)).1, Ok(()));
+    assert_eq!(read(&own, 0, limits(index * 3 / 2)).1, Err(Error::TooLarge));
+    let none = Err(Error::Invalid("a film without tracks"));
+    assert_eq!(read(&packed(&bytes, b"none"), 0, Limits::default()).1, none);
+    // One in another is not unpacked once more.
+    assert_eq!(read(&packed(&own, b"zlib"), 0, Limits::default()).1, none);
+}
+
 #[test]
 fn a_track_says_what_it_is() {
     let boxes = [

@@ -6,6 +6,9 @@
 use libfuzzer_sys::fuzz_target;
 use paranoid_film::{Error, Kind, Limits, Reader, Shown};
 
+/// What a reader says that wants the same again and again: that is a fault of ours.
+const CIRCLE: Error = Error::Invalid("a film that leads in a circle");
+
 fn read(data: &[u8], more: usize, range: usize) -> (Reader, Option<Error>) {
     let length = data.len() as u64;
     let mut reader = Reader::new(length, Limits { range, index: 1 << 20 });
@@ -13,7 +16,7 @@ fn read(data: &[u8], more: usize, range: usize) -> (Reader, Option<Error>) {
         assert!(own.start < own.end && own.end <= length);
         let to = data.len().min(own.end as usize + more);
         if let Err(error) = reader.give(&data[own.start as usize..to]) {
-            assert!(reader.film().is_whole());
+            assert!(reader.film().is_whole() && error != CIRCLE);
             return (reader, Some(error));
         }
     }
@@ -28,7 +31,8 @@ fn look(reader: &Reader, data: &[u8], track: usize, time: i64) {
         assert!(own.start < own.end && own.end <= data.len() as u64);
         bytes += own.end - own.start;
         assert!(bytes < 1_000_000 + 40 * data.len() as u64, "{bytes}");
-        if near.give(&data[own.start as usize..own.end as usize]).is_err() {
+        if let Err(error) = near.give(&data[own.start as usize..own.end as usize]) {
+            assert!(error != CIRCLE);
             break;
         }
     }

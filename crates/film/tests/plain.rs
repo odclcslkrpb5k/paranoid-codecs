@@ -665,6 +665,37 @@ fn a_file_that_points_past_its_end() {
     assert_eq!(reader.film().container(), Some(Container::Ape));
 }
 
+/// Sony's tag has a size that cannot be: then there is no sound, and nothing is wanted for ever.
+#[test]
+fn a_tag_of_no_size() {
+    let mut data = b"ea3\x03\0\0\0\xFF\xFF\xFF".to_vec();
+    data.resize(500, 0);
+    let nothing = Error::Invalid("sound of which nothing is told");
+    assert_eq!(read(&data, 0).1, Err(nothing));
+}
+
+/// A file that ends within the head of a chunk is the same, however few of its bytes are given at once.
+#[test]
+fn a_file_that_ends_in_a_head() {
+    for filled in 0u8..60 {
+        let mut data = b"RIFF\0\x06\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        data.extend_from_slice(&[0xC0, 0x5D, 0, 0, 0x80, 0xBB, 0, 0, 2, 0, 16, 0]);
+        data.extend_from_slice(&[b'n', b'o', b'n', b'e', filled, 0, 0, 0]);
+        data.resize(data.len() + usize::from(filled.next_multiple_of(2)), 0);
+        data.extend_from_slice(b"fmt \x1E\0\0\0 and not all of it");
+        for cut in 0..32 {
+            let data = &data[..data.len().saturating_sub(cut)];
+            // (More than is wanted can be given: here all that there is.)
+            let mut reader = Reader::new(data.len() as u64, Limits::default());
+            let mut told = Ok(());
+            while let (Some(own), Ok(())) = (reader.wants(), &told) {
+                told = reader.give(&data[own.start as usize..]);
+            }
+            assert_eq!(read(data, 0).1, told, "{filled} {cut}");
+        }
+    }
+}
+
 /// A head of Sony's `.oma`: what is said of encryption, the codec, and what sets it up.
 fn sony(secret: u16, codec: u8, setup: u32) -> Vec<u8> {
     let mut own = b"EA3\x01\0\x60".to_vec();

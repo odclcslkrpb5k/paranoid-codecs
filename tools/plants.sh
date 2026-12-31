@@ -2725,3 +2725,51 @@ plant_film_sony_never_ends() {
   # What is not Sony's head is a part without bytes, and so the next is the same.
   sed -i 's/Form::Oma => (name, 0, u64::MAX, 0),/Form::Oma => (name, 0, 0, 0),/' crates/film/src/plain.rs
 }
+plant_qdm_sum_passed_over() {
+  # A packet whose sum is wrong is heard all the same.
+  sed -i 's/\.wrapping_add(low\.wrapping_mul(2)) != sum {/.wrapping_add(low.wrapping_mul(2)) != sum \&\& low > 255 {/' crates/qdm/src/lib.rs
+}
+plant_qdm_levels_stay() {
+  # The levels of the spectrum's parts don't go down from packet to packet.
+  sed -i 's/\*own = own\.saturating_sub(1);/*own = own.saturating_sub(0);/' crates/qdm/src/lib.rs
+}
+plant_qdm_lead_too_short() {
+  # One packet is said to be enough after a jump.
+  sed -i 's/pub const LEAD: usize = 2;/pub const LEAD: usize = 1;/' crates/qdm/src/lib.rs
+}
+plant_qdm_entries_stay() {
+  # Entries that a packet does not tell are as loud as before.
+  sed -i 's/if sum > 0 { sum\.wrapping_sub(1) } else { sum }/if sum > 0 { sum.wrapping_sub(0) } else { sum }/' crates/qdm/src/bands.rs
+}
+plant_qdm_shared_as_own() {
+  # In bands that channels share, one of three is as far from 0 as elsewhere.
+  sed -i 's/const THREE: \[f32; 2\] = \[0\.92, 0\.89\];/const THREE: [f32; 2] = [0.92, 0.92];/' crates/qdm/src/bands.rs
+}
+plant_qdm_corner_not_early() {
+  # The bands just before a corner have some of both entries.
+  sed -i 's/= \[(4, 1), (10, 4)\];/= [(4, 1), (10, 3)];/' crates/qdm/src/bands.rs
+}
+plant_qdm_cut_tone_heard() {
+  # A tone that is not whole is heard, and no damage.
+  sed -i 's/if bits\.is_over() {/if bits.is_over() \&\& line > 255 {/' crates/qdm/src/tones.rs
+}
+plant_qdm_line_not_turned() {
+  # What a tone adds below the first line is not the other way round.
+  sed -i 's/(2usize\.wrapping_sub(at), -1\.0)/(2usize.wrapping_sub(at), 1.0)/' crates/qdm/src/tones.rs
+}
+plant_qdm_one_channel_reset() {
+  # A reset leaves the second half of the last wave.
+  sed -i 's/inner\.last = \[\[0\.0; MOST_LINES\]; MOST_CHANNELS\];/inner.filter.reset();/' crates/qdm/src/lib.rs
+}
+plant_film_index_packed_in_packed() {
+  # As much is unpacked as there is.
+  sed -i 's/if decoded\.data\.len() >= room {/if decoded.data.len() > room {/' crates/film/src/mp4.rs
+}
+plant_film_plain_end_too_soon() {
+  # Few bytes in hand near the end are taken for the end.
+  sed -i 's/if own\.len() < PIECE \&\& wide(own\.len()) < left {/if left >= 24 {/' crates/film/src/plain.rs
+}
+plant_film_leads_in_a_circle() {
+  # What is not the head of anything is wanted again and again: the reader's own limit ends that, with another error.
+  sed -i 's/if own\.len() < PIECE \&\& wide(own\.len()) < left {/if left >= 24 || wide(own.len()) < left {/' crates/film/src/plain.rs
+}

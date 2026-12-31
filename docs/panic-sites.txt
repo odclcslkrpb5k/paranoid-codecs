@@ -224,6 +224,8 @@
 # Reviewed 2026-12-30, aac with high sounds of USAC: Scale::borders was Scale::master (its few numbers are sorted, by an order that is one), Borders has room
 #   for more; Upper::new pushes one thing after a try_reserve_exact(1) on the line before, and grow resizes by just what it reserved. Eliminated: a counter
 #   without an end in Upper::copy, and five in stretch.
+# Reviewed 2026-12-31, qdm: Decoder::packet fills its samples, Decoder::new its channels, and tones::read its list of tones, each after a try_reserve of all that goes in, on the lines before.
+#   Eliminated: a counter without an end.
 # Reviewed 2026-12-31, atrac: Decoder::new, Decoder::frame, Pair::frame, plus::units and Waves::new fill lists after a try_reserve of all that goes in, on the lines before.
 # Reviewed 2026-12-30, aac with two sides of one: High::split_all pushes one thing after a try_reserve_exact(1) on the line before. Eliminated: two counters
 #   without an end, and a copy_within.
@@ -1341,6 +1343,9 @@ paranoid-prores features=threads: paranoid_prores::parallel::run::<bool, paranoi
 paranoid-prores: <paranoid_prores::Plane>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-psd: paranoid_psd::parts::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-psd: paranoid_psd::parts::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-qdm: <alloc::raw_vec::RawVec<paranoid_qdm::Inner>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-qdm: <alloc::raw_vec::RawVec<paranoid_qdm::tones::Tone>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-qdm: <paranoid_qdm::Decoder>::packet -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-raw: <paranoid_raw::Search>::preview -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-realaudio: <alloc::raw_vec::RawVec<paranoid_realaudio::cook::Channel>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-realaudio: <alloc::raw_vec::RawVec<paranoid_realaudio::cook::Part>>::grow_one -> alloc::raw_vec::handle_error

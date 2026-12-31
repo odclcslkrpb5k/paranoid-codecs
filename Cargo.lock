@@ -493,6 +493,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-qdm"
+version = "0.1.0"
+dependencies = [
+ "paranoid-mpa",
+]
+
+[[package]]
 name = "paranoid-qoi"
 version = "0.1.0"
 dependencies = [

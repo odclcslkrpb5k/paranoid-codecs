@@ -4,7 +4,7 @@
 use crate::boxes::{HEADER, SHORT_HEADER, Span, boxes, eight, first, four, header, two};
 use crate::entry::put;
 use crate::facts::{self, Light};
-use crate::note::{About, Notes};
+use crate::note::{About, Notes, Value};
 use crate::note_mp4::{From, read as notes, times};
 use crate::tables::{Begin, Packet, Tables};
 use crate::{Colour, Crop, Error, Kind, Limits, Sample, Shown, Sound, Track, wide as long};
@@ -167,7 +167,15 @@ impl Mp4 {
                             }
                         }
                         Part::Index => {
+                            let is_packed = self.unpack(limits)?;
                             self.known(tracks)?;
+                            if is_packed {
+                                // (Nothing of it lies in the file as it is.)
+                                let is_there = |own: &Value| {
+                                    !matches!(own, Value::File { .. } | Value::Data { .. })
+                                };
+                                self.notes.all.retain(|own| is_there(&own.value));
+                            }
                             if !self.in_fragments {
                                 return Ok(None);
                             }
@@ -220,6 +228,33 @@ impl Mp4 {
     /// How much memory is taken.
     fn taken(&self) -> usize {
         self.index.len().saturating_add(self.records.saturating_mul(size_of::<Record>()))
+    }
+
+    /// Unpacks `moov` if it is compressed, as `QuickTime` could write it (`QuickTime` File Format, "Compressed movie resources"), and tells whether it was.
+    /// In `cmov` there are `dcom`, how it is compressed, and `cmvd`: how long it was, and then a stream of a whole other `moov`.
+    fn unpack(&mut self, limits: Limits) -> Result<bool, Error> {
+        let all = Span { from: 0, to: self.index.len() };
+        let Some(packed) = first(&self.index, all, *b"cmov") else { return Ok(false) };
+        let how =
+            first(&self.index, packed, *b"dcom").and_then(|own| own.of(&self.index).first_chunk());
+        let own = first(&self.index, packed, *b"cmvd").and_then(|own| own.of(&self.index).get(4..));
+        // (Nothing but zlib was ever used.)
+        let (Some(b"zlib"), Some(own)) = (how, own) else {
+            return Err(Error::Invalid("a film without tracks"));
+        };
+        let room = limits.index.saturating_sub(self.taken());
+        let decoded = paranoid_inflate::zlib(own, room);
+        if decoded.data.len() >= room {
+            return Err(Error::TooLarge);
+        }
+        // (Of what is broken, all that came before is of use.)
+        let mut all = decoded.data;
+        let whole = Span { from: 0, to: all.len() };
+        let inner = first(&all, whole, *b"moov").unwrap_or_default();
+        all.truncate(inner.to);
+        all.drain(..inner.from.min(all.len()));
+        self.index = all;
+        Ok(true)
     }
 
     /// Reads `moov`.

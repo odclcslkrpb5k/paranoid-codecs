@@ -731,3 +731,15 @@ film_sony_tag_as_head|tests|FAIL .* sound_of_sony_is_where_it_is
 aac_begins_anywhere|tests|FAIL .* sound_can_begin_where_it_is_said
 film_real_past_the_end|tests|FAIL .* what_goes_on_after_the_end_is_not_wanted
 film_sony_never_ends|tests|(TIMEOUT|TERMINATING|FAIL) .* sound_of_sony_is_where_it_is
+qdm_sum_passed_over|tests|FAIL .* what_is_damaged_is_told
+qdm_levels_stay|tests|FAIL .* tones_are_those_that_ffmpeg_hears
+qdm_lead_too_short|tests|FAIL .* who_begins_later_hears_the_same
+qdm_entries_stay|tests|FAIL .* bands_of_one_channel
+qdm_shared_as_own|tests|FAIL .* bands_of_two_channels
+qdm_corner_not_early|tests|FAIL .* bands_of_one_channel
+qdm_cut_tone_heard|tests|FAIL .* what_is_damaged_is_told
+qdm_line_not_turned|tests|FAIL .* tones_are_those_that_ffmpeg_hears
+qdm_one_channel_reset|tests|FAIL .* who_begins_later_hears_the_same
+film_index_packed_in_packed|tests|FAIL .* a_compressed_index_is_read
+film_plain_end_too_soon|tests|FAIL .* a_file_that_ends_in_a_head
+film_leads_in_a_circle|tests|FAIL .* a_tag_of_no_size

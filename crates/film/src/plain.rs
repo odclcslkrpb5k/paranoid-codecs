@@ -344,12 +344,14 @@ impl Plain {
                 return self.done(tracks);
             }
             let Some((name, head, size, gap)) = self.head(own) else {
-                // (Too few for a head at the end are nothing.)
-                if left < 24 && self.none_told() {
+                // (Once all are here that a head can have, or that are left, there is none.)
+                if own.len() < PIECE && wide(own.len()) < left {
+                    return Ok(Some((self.at, PIECE)));
+                }
+                if self.none_told() {
                     continue;
                 }
-                let most = if left < 24 { return self.done(tracks) } else { PIECE };
-                return Ok(Some((self.at, most)));
+                return self.done(tracks);
             };
             let inside = self.at.saturating_add(head);
             let end = inside.saturating_add(size);

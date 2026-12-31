@@ -192,6 +192,7 @@ dependencies = [
  "paranoid-pnm",
  "paranoid-prores",
  "paranoid-psd",
+ "paranoid-qdm",
  "paranoid-qoi",
  "paranoid-raw",
  "paranoid-realaudio",
@@ -420,6 +421,13 @@ name = "paranoid-psd"
 version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-qdm"
+version = "0.1.0"
+dependencies = [
+ "paranoid-mpa",
 ]
 
 [[package]]
