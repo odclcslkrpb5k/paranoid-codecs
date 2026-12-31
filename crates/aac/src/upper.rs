@@ -120,6 +120,37 @@ impl Far {
     }
 }
 
+/// What a frame is heard of.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Source<'a> {
+    Sound(&'a [f32]),
+    /// Its bands.
+    Rows(&'a [Slot]),
+}
+
+impl Source<'_> {
+    /// Values of a band.
+    fn slots(self, banks: &Banks) -> usize {
+        match self {
+            Self::Sound(own) => own.len().checked_div(banks.low).unwrap_or(0),
+            Self::Rows(own) => own.len(),
+        }
+    }
+
+    /// Hears all of it.
+    fn hear<'b>(self, ear: &mut Ear, banks: &Banks, to: impl Iterator<Item = &'b mut Slot>) {
+        match self {
+            Self::Sound(own) => {
+                for (row, samples) in to.zip(own.chunks_exact(banks.low.max(1))) {
+                    row.fill((0.0, 0.0));
+                    ear.hear(banks, samples, row);
+                }
+            }
+            Self::Rows(own) => to.zip(own).for_each(|(row, own)| *row = *own),
+        }
+    }
+}
+
 /// One channel's sound, all bands of it.
 #[derive(Clone, Debug)]
 pub(crate) struct Upper {
@@ -215,18 +246,26 @@ impl Upper {
         (self.is_new, self.lot) = (true, 0);
     }
 
+    /// Hears a frame's sound for others, whose rows follow those that they have.
+    pub(crate) fn listen(&mut self, banks: &Banks, sound: &[f32], rows: &mut [Slot]) {
+        let sound = Source::Sound(sound);
+        let slots = sound.slots(banks).min(rows.len());
+        rows.copy_within(slots.., 0);
+        let before = rows.len().saturating_sub(slots);
+        sound.hear(&mut self.ear, banks, rows.iter_mut().skip(before));
+    }
+
     /// Hears a frame's sound, and makes its high part if that is told.
     pub(crate) fn hear(
         &mut self,
         banks: &Banks,
-        sound: &[f32],
+        sound: Source<'_>,
         told: Option<(&Header, &Tables, &Told)>,
     ) {
-        let slots = sound.len().checked_div(banks.low).unwrap_or(0);
+        let slots = sound.slots(banks);
         self.slots.copy_within(slots.min(SLOTS).., 0);
         let late = self.late();
         let rows = self.slots.iter_mut().skip(BEFORE.saturating_add(late));
-        let samples = sound.chunks_exact(banks.low.max(1));
         if let Some(far) = self.far.first_mut() {
             if let Some((_, tables, _)) = told
                 && (self.is_new || tables.fine.first() != self.first)
@@ -237,10 +276,7 @@ impl Upper {
             for (row, own) in rows.zip(&far.older) {
                 *row = *own;
             }
-            for (held, samples) in far.held.iter_mut().zip(samples) {
-                held.fill((0.0, 0.0));
-                self.ear.hear(banks, samples, held);
-            }
+            sound.hear(&mut self.ear, banks, far.held.iter_mut());
             far.hear();
             if let Some((_, tables, told)) = told {
                 far.pitch = told.stretch.unwrap_or(0);
@@ -249,10 +285,7 @@ impl Upper {
                 far.stretch.next();
             }
         } else {
-            for (row, samples) in rows.zip(samples) {
-                row.fill((0.0, 0.0));
-                self.ear.hear(banks, samples, row);
-            }
+            sound.hear(&mut self.ear, banks, rows);
         }
         if let Some((header, tables, told)) = told {
             self.copy(header, tables, told, slots);

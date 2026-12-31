@@ -10,6 +10,12 @@ use paranoid_aac::Decoder;
 
 /// How far a sample may be from the reference's, which is rounded to 16 bits: that rounding and a little more. Seen: 0.52 of a step.
 const FAR: f32 = 0.75;
+/// The same for streams whose two channels are made of one: they are quiet, and the reference makes their low sounds of whole numbers,
+/// which is as much again. Seen: 1.09.
+const FAR_OF_SIDES: f32 = 1.25;
+/// How loud a stream is at least, in those steps, for it to show anything; and one of those.
+const LOUD: f32 = 3000.0;
+const LOUD_OF_SIDES: f32 = 1500.0;
 /// What a sample of 1 is there.
 const FULL: f32 = 32_768.0;
 
@@ -32,7 +38,7 @@ fn told(all: &[u8]) -> Told<'_> {
 }
 
 /// Every stream there is, with its sound.
-const ALL: [(&str, &[u8], &[u8]); 9] = [
+const ALL: [(&str, &[u8], &[u8]); 16] = [
     ("768", include_bytes!("speech-768.bin"), include_bytes!("speech-768-sound.bin")),
     ("1024", include_bytes!("speech-1024.bin"), include_bytes!("speech-1024-sound.bin")),
     ("two", include_bytes!("speech-two.bin"), include_bytes!("speech-two-sound.bin")),
@@ -44,6 +50,16 @@ const ALL: [(&str, &[u8], &[u8]); 9] = [
     ("high two", include_bytes!("high-two.bin"), include_bytes!("high-two-sound.bin")),
     ("deep", include_bytes!("high-deep.bin"), include_bytes!("high-deep-sound.bin")),
     ("both", include_bytes!("high-both.bin"), include_bytes!("high-both-sound.bin")),
+    // Two channels made of one, or of one and what it lacks, by lot: noise that follows the sound; sides as loud as told;
+    // the second channel for low bands; no noise where something is sudden; that at a quarter of the rate; and before
+    // the high sounds are made.
+    ("sides one", include_bytes!("sides-one.bin"), include_bytes!("sides-one-sound.bin")),
+    ("sides told", include_bytes!("sides-told.bin"), include_bytes!("sides-told-sound.bin")),
+    ("sides low", include_bytes!("sides-low.bin"), include_bytes!("sides-low-sound.bin")),
+    ("sides sudden", include_bytes!("sides-sudden.bin"), include_bytes!("sides-sudden-sound.bin")),
+    ("sides deep", include_bytes!("sides-deep.bin"), include_bytes!("sides-deep-sound.bin")),
+    ("sides before", include_bytes!("sides-before.bin"), include_bytes!("sides-before-sound.bin")),
+    ("sides rich", include_bytes!("sides-rich.bin"), include_bytes!("sides-rich-sound.bin")),
 ];
 
 /// The sound of some frames.
@@ -71,8 +87,10 @@ fn sound_is_that_of_the_reference() {
             far = far.max((ours * FULL - theirs).abs());
             loud = loud.max(theirs.abs());
         }
-        assert!(loud > 3000.0, "{name}: only {loud}");
-        assert!(far < FAR, "{name}: {far}");
+        let is_sides = name.starts_with("sides");
+        let (most, least) = if is_sides { (FAR_OF_SIDES, LOUD_OF_SIDES) } else { (FAR, LOUD) };
+        assert!(loud > least, "{name}: only {loud}");
+        assert!(far < most, "{name}: {far}");
     }
 }
 
@@ -106,7 +124,9 @@ fn it_goes_on_where_a_frame_stands_alone() {
             let is_lost = next.is_none_or(|next| at < next);
             let frame = decoder.frame(frame);
             assert_eq!(frame.is_damaged, is_lost, "{name} {at}");
-            assert!(!is_lost || at < 5 || frame.samples.iter().all(|own| own.abs() < 1e-9));
+            // (Echoes of two sides become less by and by: they are 100 dB down.)
+            let most = if name.starts_with("sides") { 1e-5 } else { 1e-9 };
+            assert!(!is_lost || at < 5 || frame.samples.iter().all(|own| own.abs() < most));
         }
     }
 }

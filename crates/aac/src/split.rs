@@ -19,8 +19,9 @@ const FINEST: usize = 34;
 /// Spans of a frame that can be told, and the one after them.
 const SPANS: usize = 5;
 /// The lowest bands are split further, into so many.
-const SPLIT: usize = 3;
-const LOWS: usize = 10;
+pub(crate) const SPLIT: usize = 3;
+/// See [`SPLIT`].
+pub(crate) const LOWS: usize = 10;
 /// Lines of sound: those, and all other bands.
 const LINES: usize = LOWS + BANDS - SPLIT;
 /// Those that have echoes; others are only later.
@@ -62,6 +63,15 @@ const FADE: f32 = 0.765_928_3;
 /// How fast averages follow, and by how much a sound may be weaker than its loudest before echoes become so too.
 const FOLLOW: f32 = 0.25;
 const ENDS: f32 = 1.5;
+
+/// Less than this is nothing: 300 dB below a sample of 1.
+const NOTHING: f32 = 1e-15;
+
+/// A value as it is kept to become ever less. Without an end it would come to numbers so little that processors need many
+/// times as long for them, and stay there, as they are rounded up: silence would take longer than sound.
+pub(crate) fn kept(own: f32) -> f32 {
+    if own.abs() < NOTHING { 0.0 } else { own }
+}
 
 /// How much louder one side is, in dB (Table 8.25); and by finer steps (Table 8.26).
 const LOUDER: [f64; 8] = [0.0, 2.0, 4.0, 7.0, 10.0, 14.0, 18.0, 25.0];
@@ -119,6 +129,70 @@ struct Books {
     like: Pairs,
 }
 
+/// The lowest bands, which are split further.
+#[derive(Clone, Debug)]
+pub(crate) struct Lows {
+    /// Their last values.
+    last: [[Pair; SPLIT]; TAPS],
+    /// Turns for the splitting of the lowest band: for each of eight, those of each value around.
+    turns: [[Pair; TAPS]; 8],
+}
+
+impl Lows {
+    pub(crate) fn new() -> Self {
+        Self {
+            last: [[(0.0, 0.0); SPLIT]; TAPS],
+            turns: std::array::from_fn(|of| {
+                std::array::from_fn(|at| turn(-(real(of) + 0.5) / 8.0 * (real(at) - real(AHEAD))))
+            }),
+        }
+    }
+
+    /// Forgets all values.
+    pub(crate) fn reset(&mut self) {
+        self.last = [[(0.0, 0.0); SPLIT]; TAPS];
+    }
+
+    /// Splits the lowest bands, of which the values that come 6 later are given.
+    pub(crate) fn split(&mut self, ahead: &Slot) -> [Pair; LOWS] {
+        let mut lines = [(0.0, 0.0); LOWS];
+        self.last.rotate_left(1);
+        let [one, two, three, ..] = *ahead;
+        self.last[TAPS - 1] = [one, two, three];
+        let by = EIGHT.iter().chain(EIGHT.iter().rev().skip(1));
+        let mut parts = [(0.0f32, 0.0f32); 8];
+        for (to, turns) in parts.iter_mut().zip(&self.turns) {
+            for ((own, by), turn) in self.last.iter().zip(by.clone()).zip(turns) {
+                let more = times(own[0], *turn);
+                *to = (to.0 + more.0 * by, to.1 + more.1 * by);
+            }
+        }
+        let plus = |one: Pair, other: Pair| (one.0 + other.0, one.1 + other.1);
+        lines[0] = parts[0];
+        lines[1] = parts[1];
+        lines[2] = plus(parts[2], parts[5]);
+        lines[3] = plus(parts[3], parts[4]);
+        lines[4] = parts[6];
+        lines[5] = parts[7];
+        for (band, to) in
+            (1..SPLIT).zip(lines.get_mut(6..).unwrap_or_default().as_chunks_mut::<2>().0)
+        {
+            let at = |tap: usize| {
+                self.last.get(tap).and_then(|own| own.get(band)).copied().unwrap_or_default()
+            };
+            let middle = at(AHEAD);
+            let mut around = (0.0, 0.0);
+            for (tap, by) in (1..TAPS).step_by(2).zip(TWO.iter().chain(TWO.iter().rev())) {
+                let own = at(tap);
+                around = (around.0 + own.0 * by, around.1 + own.1 * by);
+            }
+            to[0] = (middle.0 * 0.5 + around.0, middle.1 * 0.5 + around.1);
+            to[1] = (middle.0 * 0.5 - around.0, middle.1 * 0.5 - around.1);
+        }
+        lines
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Split {
     books: Books,
@@ -135,10 +209,7 @@ pub(crate) struct Split {
     likes: Steps,
     are_fine: bool,
     mixes: [Mix; PARTS],
-    /// The lowest bands' last values.
-    lows: [[Pair; SPLIT]; TAPS],
-    /// Turns for the splitting of the lowest band: for each of eight, those of each value around.
-    turns: [[Pair; TAPS]; 8],
+    lows: Lows,
     /// Of each line with echoes how much it is turned before, and in each echo.
     phases: [[Pair; ECHOES]; 4],
     before: [[Pair; ECHOES]; 2],
@@ -260,10 +331,7 @@ impl Split {
             likes: [[0; FINEST]; SPANS],
             are_fine: false,
             mixes: [Mix { left: (1.0, 0.0), right: (1.0, 0.0) }; PARTS],
-            lows: [[zero; SPLIT]; TAPS],
-            turns: std::array::from_fn(|of| {
-                std::array::from_fn(|at| turn(-(real(of) + 0.5) / 8.0 * (real(at) - real(AHEAD))))
-            }),
+            lows: Lows::new(),
             phases: [FIRST, one.2, two.2, three.2]
                 .map(|of| std::array::from_fn(|line| phase(of, line))),
             before: [[zero; ECHOES]; 2],
@@ -281,7 +349,7 @@ impl Split {
     /// Forgets all sound.
     pub(crate) fn reset(&mut self) {
         let zero = (0.0, 0.0);
-        self.lows = [[zero; SPLIT]; TAPS];
+        self.lows.reset();
         self.before = [[zero; ECHOES]; 2];
         self.echoes = [[[zero; ECHOES]; 5]; 3];
         self.later = [[zero; LATER]; LONG];
@@ -443,51 +511,14 @@ impl Split {
             let Some(now) = values.get(at) else { return };
             let ahead = values.get(at.saturating_add(AHEAD)).unwrap_or(now);
             let mut lines = [(0.0, 0.0); LINES];
-            self.split(ahead, &mut lines);
-            for (to, own) in lines.iter_mut().skip(LOWS).zip(now.iter().skip(SPLIT)) {
+            let own = self.lows.split(ahead);
+            for (to, own) in lines.iter_mut().zip(own.iter().chain(now.iter().skip(SPLIT))) {
                 *to = *own;
             }
             self.put(at, &lines);
         }
         self.mixes = goal;
         self.count = 0;
-    }
-
-    /// Splits the lowest bands, of which the values that come 6 later are given.
-    fn split(&mut self, ahead: &Slot, lines: &mut [Pair; LINES]) {
-        self.lows.rotate_left(1);
-        let [one, two, three, ..] = *ahead;
-        self.lows[TAPS - 1] = [one, two, three];
-        let by = EIGHT.iter().chain(EIGHT.iter().rev().skip(1));
-        let mut parts = [(0.0f32, 0.0f32); 8];
-        for (to, turns) in parts.iter_mut().zip(&self.turns) {
-            for ((own, by), turn) in self.lows.iter().zip(by.clone()).zip(turns) {
-                let more = times(own[0], *turn);
-                *to = (to.0 + more.0 * by, to.1 + more.1 * by);
-            }
-        }
-        let plus = |one: Pair, other: Pair| (one.0 + other.0, one.1 + other.1);
-        lines[0] = parts[0];
-        lines[1] = parts[1];
-        lines[2] = plus(parts[2], parts[5]);
-        lines[3] = plus(parts[3], parts[4]);
-        lines[4] = parts[6];
-        lines[5] = parts[7];
-        for (band, to) in
-            (1usize..).zip(lines.get_mut(6..LOWS).unwrap_or_default().as_chunks_mut::<2>().0)
-        {
-            let at = |tap: usize| {
-                self.lows.get(tap).and_then(|own| own.get(band)).copied().unwrap_or_default()
-            };
-            let middle = at(AHEAD);
-            let mut around = (0.0, 0.0);
-            for (tap, by) in (1usize..).step_by(2).zip(TWO.iter().chain(TWO.iter().rev())) {
-                let own = at(tap);
-                around = (around.0 + own.0 * by, around.1 + own.1 * by);
-            }
-            to[0] = (middle.0 * 0.5 + around.0, middle.1 * 0.5 + around.1);
-            to[1] = (middle.0 * 0.5 - around.0, middle.1 * 0.5 - around.1);
-        }
     }
 
     /// How much of the echoes each part has: less while a sound ends, which would be heard on both sides for longer.
@@ -500,9 +531,9 @@ impl Split {
         }
         let all = self.loudest.iter_mut().zip(&mut self.weaker).zip(&mut self.strong);
         for (power, ((loudest, weaker), strong)) in power.iter_mut().zip(all) {
-            *loudest = (*loudest * FADE).max(*power);
-            *weaker += (*loudest - *power - *weaker) * FOLLOW;
-            *strong += (*power - *strong) * FOLLOW;
+            *loudest = kept(*loudest * FADE).max(*power);
+            *weaker = kept(*weaker + (*loudest - *power - *weaker) * FOLLOW);
+            *strong = kept(*strong + (*power - *strong) * FOLLOW);
             let far = *weaker * ENDS;
             *power = if far <= *strong { 1.0 } else { *strong / far };
         }
@@ -528,7 +559,7 @@ impl Split {
                 let left = left * (1.0 - far * WEAKER.1);
                 let was = times(*echo, *phase);
                 let next = (was.0 - left * to.0, was.1 - left * to.1);
-                *echo = (to.0 + left * next.0, to.1 + left * next.1);
+                *echo = (kept(to.0 + left * next.0), kept(to.1 + left * next.1));
                 *to = next;
             }
         }
@@ -568,5 +599,30 @@ impl Split {
                 *to = if band.is_some() { own } else { (to.0 + own.0, to.1 + own.1) };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Silence is nothing in the end: what is left of a sound does not become ever less without coming to its end.
+    #[test]
+    fn echoes_come_to_an_end() {
+        let mut own = Split::new().unwrap();
+        let slots = 32;
+        let of = |loud: f32| vec![[(loud, -loud); BANDS]; slots + AHEAD];
+        own.make(&of(0.5), slots);
+        let was = own.echoes.iter().flatten().flatten().filter(|own| own.0.abs() > 0.01).count();
+        assert!(was > 100, "{was}");
+        let quiet = of(0.0);
+        // (So many frames that an echo of which most is left each time has become less than a billionth of a billionth.)
+        for _ in 0..80 {
+            own.make(&quiet, slots);
+        }
+        let lines = own.echoes.iter().flatten().flatten().chain(own.later.iter().flatten());
+        assert!(lines.clone().all(|own| own.0.to_bits() << 1 == 0 && own.1.to_bits() << 1 == 0));
+        let averages = own.loudest.iter().chain(&own.weaker).chain(&own.strong);
+        assert!(averages.clone().all(|own| own.to_bits() << 1 == 0));
     }
 }

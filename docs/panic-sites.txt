@@ -224,7 +224,10 @@
 # Reviewed 2026-12-30, aac with high sounds of USAC: Scale::borders was Scale::master (its few numbers are sorted, by an order that is one), Borders has room
 #   for more; Upper::new pushes one thing after a try_reserve_exact(1) on the line before, and grow resizes by just what it reserved. Eliminated: a counter
 #   without an end in Upper::copy, and five in stretch.
+# Reviewed 2026-12-30, aac with two sides of one: High::split_all pushes one thing after a try_reserve_exact(1) on the line before. Eliminated: two counters
+#   without an end, and a copy_within.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
+paranoid-aac: <alloc::raw_vec::RawVec<([usize; 2], paranoid_aac::apart::Maker)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-aac: <paranoid_aac::bands::Borders<57>>::new::<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::enumerate::Enumerate<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::iter::adapters::take::Take<core::slice::iter::Iter<u8>>>, <usize as core::convert::From<u8>>::from>>, <paranoid_aac::bands::Tables>::new::{closure#0}>, <paranoid_aac::bands::Tables>::new::{closure#1}>> -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::next)

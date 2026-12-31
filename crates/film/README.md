@@ -29,6 +29,10 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Memory is bounded by `Limits::index`,** reserved fallibly as it fills. There is no meter: reading is linear in the
   bytes given, and a question looks at 16 entries of each table for a sample, and at 1,024 samples at the most.
 
+- **Sound of an MP4 can be begun with where a frame stands alone** (the group `prol`), and not only at its keys. *Why:* xHE-AAC tells most frames from
+  those before, and has keys only for frames that bring the ones before with them: some files have but one, or none. *What it costs:* the first
+  such frame is not all as it is in the whole film, so a player begins one frame early (`paranoid_aac::Decoder::LEAD`). Not read: the group's packed
+  form (`csgp`), and groups within fragments.
 - **What a film says about itself is one list,** `Film::notes`: for each thing what it is about, a key that is the same for all kinds of films, the
   film's own name for it, its language, and a value. *Why not a field for each:* nobody knows all names that programs have made up. What is not
   known here has `Key::Other` and its name; what is no text and no number is `Value::Data`, with where it lies. Nothing is dropped unsaid.

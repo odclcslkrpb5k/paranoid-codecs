@@ -53,7 +53,7 @@ pub(crate) enum Sort {
 pub(crate) struct Element {
     pub(crate) sort: Sort,
     /// The number that it has in frames, if the stream tells.
-    tag: Option<u8>,
+    pub(crate) tag: Option<u8>,
     /// Which of the sound's channels it has.
     pub(crate) slots: [usize; 2],
 }

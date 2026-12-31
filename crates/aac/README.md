@@ -20,7 +20,7 @@ and of 960 samples; up to 7.1 channels and any that a stream lays out itself, wi
 Of USAC (ISO/IEC 23003-3, the sound of xHE-AAC) it has all that is stored as such: waves, with noise in their gaps and one channel foretold from
 the other, and speech, with frames of 1,024 and of 768 samples, and frames that bring those before them. And it has high sounds ("eSBR") from low ones
 of a half, three eighths and a quarter of the rate: copied, or stretched to two to four times their pitch; with their levels told, or foretold from the low
-sounds ("PVC"). Two sides made from one are still to come there.
+sounds ("PVC"). And it makes two sides of one channel, or of one and a second that tells more of low parts ("MPS212"), before the high sounds or after.
 
 ## Decisions
 
@@ -57,8 +57,14 @@ sounds ("PVC"). Two sides made from one are still to come there.
   milliseconds in the high sounds.
 - **A frame of USAC that is louder than 1,000,000 times full loudness is damaged,** and all before it is forgotten. *Why:* a voice that
   repeats itself grows without end in a damaged stream, until it is no number. Fuzzing found one.
+- **What is left of a sound is nothing once it is 300 dB down** (`split::kept`). *Why:* echoes and averages become ever less, down to numbers that
+  processors need many times as long for, and stay there, as they are rounded up: a pause took up to ten times as long as sound. *Not taken:* to have
+  the processor itself drop such numbers, which needs `unsafe`.
+- **How loud a stream says it is, is told (`Decoder::loudness`) and nothing done about it;** and what it says of how to make loud and quiet more even (DRC) is
+  passed over. *Why:* only the player knows how loud it plays other things, and one number for each stream keeps the sound as it was made. *Not
+  taken yet:* the levels that change with time, for quiet rooms: a player that offers that would need it for every other codec as well.
 - **Not in it:** SSR, scalable and error-resilient sound, low-delay AAC; and of USAC sound whose time runs faster and slower (no stream is known
-  that has it) and two sides of one. `Decoder::new` says `Unknown` for them.
+  that has it). `Decoder::new` says `Unknown` for them.
 
 ## How it was tested
 
@@ -80,7 +86,15 @@ sounds ("PVC"). Two sides made from one are still to come there.
   better, but where the reference cuts what is beyond full loudness, takes the first channel's pitch for the second one after a change of bands, or decides
   between two pitches by the last digits of 32 bits. (Its table for the products of two and two bands has half the angle at a quarter of the rate, but not
   at a half; ours has half in both: only then the product of tones is a tone, which a test checks.)
+  Two sides made of one: in the tests seven short streams by lot, no sample further off than the rounding and three quarters of a step. By hand
+  (2026-12-30), on some 110 streams by lot of all three kinds, for the median frame of each: at half the rate 92 to 114 dB before the last
+  filter bank for the first two kinds, and 109 dB for the third, which is 77 to 102 dB once high sounds are made of its sides; at the other rates down
+  to 61 dB, where high sounds are made of bands that are all but silent,
+  which the reference has in whole numbers. For this the reference had to be mended in a dozen places, most of them where a header changes the bands; what Fraunhofer's
+  decoder does was the third opinion.
   For all this the reference's filters were made in 64 bits instead of 32, which costs it more accuracy than any of these differences.
   Waves are also as `FFmpeg` has them, 103 dB and better, on the five streams of its own tests.
+- **Seeking and loudness on real films** (by hand, 2026-12-30), seven of `FFmpeg`'s tests: sound begun one frame early at a place that `paranoid-film` names is that of
+  the whole film to the last bit, wherever it was begun. One that says it is -12.75 LUFS is -12.9 by `FFmpeg`'s measure.
 - **Where the two differ on purpose or by a fault of the reference** the streams avoid it: noise that begins anew (the reference was made to do so for the
   tests), a sign in one of its tables, and streams that break the format's rules, which each decoder takes in its own way.

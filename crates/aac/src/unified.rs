@@ -11,6 +11,7 @@ use crate::high::High;
 use crate::numbers::{Bands, SHORT_BANDS, SHORTS};
 use crate::setup::{Part, Setup, long};
 use crate::shape::{self, Filter, Shared};
+use crate::sides::Way;
 use crate::speech::{self, Speech, Tables, Told as Said};
 use crate::transform::LONG;
 use crate::voice::Voice;
@@ -201,6 +202,25 @@ impl Unified {
                 above(bits)?;
                 voice.name = Some((sort, name, 0));
                 number = next;
+                continue;
+            }
+            // (Of two sides that are made of one, only that is read, and then how.)
+            if usual.is_some_and(|own| own.sides.is_some_and(|own| own.way == Way::One)) {
+                pairs.next()?.forget();
+                let voice = voices.get_mut(first)?;
+                let past = self.pasts.get_mut(first)?;
+                if bits.flag() {
+                    head.speech(bits, (voice, past), 0)?;
+                } else {
+                    head.channel(bits, (voice, past), &Common::default(), is_noisy, 0)?;
+                    voice.shape(bands);
+                }
+                above(bits)?;
+                number = next;
+                voice.name = Some((sort, name, 0));
+                let other = voices.get_mut(second)?;
+                other.channel.silence();
+                other.name = Some((sort, name, 1));
                 continue;
             }
             let [left, right] = two(voices, first, second)?;

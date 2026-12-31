@@ -116,6 +116,7 @@ pub(crate) fn entry(
     track.id = u32::try_from(number).unwrap_or(u32::MAX);
     track.is_default =
         said.whole(id::IS_DEFAULT) != Some(0) && said.whole(id::IS_ENABLED) != Some(0);
+    track.is_forced = said.whole(id::IS_FORCED).is_some_and(|own| own != 0);
     track.language = said.find(id::LANGUAGE).and_then(|own| own.first_chunk()).copied();
     let mut named = of_matroska(id);
     let mut setup = private;

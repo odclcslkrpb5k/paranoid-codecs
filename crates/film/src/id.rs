@@ -30,6 +30,8 @@ pub(crate) const TRACK_KIND: u32 = 0x83;
 pub(crate) const IS_ENABLED: u32 = 0xB9;
 /// `FlagDefault`: 0 if it is not one to be chosen where nobody chooses.
 pub(crate) const IS_DEFAULT: u32 = 0x88;
+/// `FlagForced`: 1 if it is to be shown also to those who want no subtitles.
+pub(crate) const IS_FORCED: u32 = 0x55AA;
 /// `DefaultDuration`: how many nanoseconds a sample is long.
 pub(crate) const EACH: u32 = 0x23_E383;
 /// `CodecID`: the name of the codec.

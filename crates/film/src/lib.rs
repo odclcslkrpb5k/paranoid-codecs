@@ -227,6 +227,9 @@ pub struct Track {
     pub language: Option<[u8; 3]>,
     /// Whether it is one of those meant to be shown when nobody chooses.
     pub is_default: bool,
+    /// Whether it is meant to be shown also to those who want no subtitles, as it has only what the film's own language leaves unsaid: signs, and
+    /// speech in others. Matroska says so of any track, and MP4 of texts (`tx3g`); other files do not.
+    pub is_forced: bool,
     /// How wide a pixel is, and how high: `(1, 1)` where the file does not say. Neither is 0.
     pub pixel: (u32, u32),
     /// The part of each picture that is meant to be seen, before it is turned; `None` for all of it.
@@ -269,6 +272,7 @@ impl Track {
             id: 0,
             language: None,
             is_default: true,
+            is_forced: false,
             pixel: (1, 1),
             crop: None,
             turn: 0,

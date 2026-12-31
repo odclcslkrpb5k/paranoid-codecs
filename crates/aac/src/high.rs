@@ -1,13 +1,17 @@
 //! The high sounds of all channels: what is told of them, and what makes them.
 
+use crate::apart::Maker;
 use crate::bands::{Header, Pitch, Tables};
 use crate::banks::{BANDS, Banks, LOW_BANDS, Mouth};
 use crate::bits::Bits;
-use crate::config::{Config, Element, More, Sort};
+use crate::config::{Config, ELEMENTS, Element, More, Sort};
+use crate::setup::{Part, Setup};
+use crate::sides::{Sides, Way};
 use crate::split::Split;
 use crate::told::{self, Form, LevelBooks, Stretches, Told};
 use crate::transform::LONG;
-use crate::upper::Upper;
+use crate::upper::{Source, Upper};
+use crate::voice::Voice;
 use crate::{OutOfMemory, grow};
 
 /// Samples of a frame at the most, of each channel.
@@ -25,6 +29,8 @@ pub(crate) struct Usual {
     pub(crate) has_ways: bool,
     /// Frames tell whether they are copies of low ones, or low ones stretched.
     pub(crate) can_stretch: bool,
+    /// Two sides are made of one.
+    pub(crate) sides: Option<Sides>,
 }
 
 /// One channel.
@@ -46,6 +52,10 @@ pub(crate) struct High {
     /// What makes two sides of one, if there are any: one at the most.
     split: Vec<(Split, Mouth)>,
     can_split: bool,
+    /// The same of USAC, for the two channels each that have these numbers.
+    makers: Vec<([usize; 2], Maker)>,
+    /// Values of a band in a frame.
+    slots: usize,
     /// The rate that bands are told for.
     pub(crate) pitch: Pitch,
     /// Samples of the sound for each value of a band.
@@ -68,6 +78,8 @@ impl High {
             sides: Vec::new(),
             split: Vec::new(),
             can_split: count == 1 && config.sides != More::Not,
+            makers: Vec::new(),
+            slots: config.samples.checked_div(config.low).unwrap_or(0),
             pitch,
             each: if config.full == config.rate { LOW_BANDS } else { BANDS },
         };
@@ -84,6 +96,21 @@ impl High {
             own.halve()?;
         }
         Ok(own)
+    }
+
+    /// Makes ready for pairs of channels that are made of one, as a setup says.
+    pub(crate) fn split_all(&mut self, setup: &Setup, config: &Config) -> Result<(), OutOfMemory> {
+        let sounds = setup.parts().filter_map(|part| match part {
+            Part::Sound { high, .. } => Some(high),
+            Part::Other { .. } => None,
+        });
+        for (number, usual) in (0..ELEMENTS).zip(sounds) {
+            let Some(sides) = usual.and_then(|own| own.sides) else { continue };
+            let Some(element) = config.layout.and_then(|own| own.at(number)) else { continue };
+            self.makers.try_reserve_exact(1).map_err(|_unavailable| OutOfMemory)?;
+            self.makers.push((element.slots, Maker::new(&sides, self.slots)?));
+        }
+        Ok(())
     }
 
     /// From now on the channel has two sides.
@@ -109,6 +136,7 @@ impl High {
             split.reset();
             *mouth = Mouth::NEW;
         }
+        self.makers.iter_mut().for_each(|own| own.1.reset());
     }
 
     /// Another frame begins.
@@ -147,9 +175,21 @@ impl High {
             has_shapes: usual.has_shapes,
             stretches: if usual.can_stretch { Stretches::Told } else { Stretches::Never },
         };
-        self.levels(bits, (number, element), Some(header), LONG, form)?;
+        // (Of two sides that are made of one, only that has high sounds.)
+        let [first, _] = element.slots;
+        let is_one = usual.sides.is_some_and(|own| !matches!(own.way, Way::Before(_)));
+        let own = if is_one {
+            Element { sort: Sort::One, slots: [first; 2], ..element }
+        } else {
+            element
+        };
+        self.levels(bits, (number, own), Some(header), LONG, form)?;
         // (Its bands have to be known, for what comes after to be found.)
-        (self.is_known(number) && !bits.is_over()).then_some(())
+        if !self.is_known(number) || bits.is_over() {
+            return None;
+        }
+        let maker = self.makers.iter_mut().find(|own| own.0 == element.slots);
+        maker.map_or(Some(()), |own| own.1.read(bits, self.slots, is_alone))
     }
 
     fn is_known(&self, number: usize) -> bool {
@@ -230,8 +270,59 @@ impl High {
         }
     }
 
-    /// Makes all of a channel's sound from the low part of it.
-    pub(crate) fn play(&mut self, slot: usize, sound: &[f32], to: &mut [f32]) {
+    /// Hears the low parts of all channels, and makes the rest of them.
+    pub(crate) fn hear(&mut self, voices: &[Voice], samples: usize) {
+        for (slot, own) in (0..voices.len()).zip(voices) {
+            let mut sound = own.sound;
+            let maker = self.makers.iter_mut().find(|own| own.0.contains(&slot));
+            let mut is_before = false;
+            if let Some(([first, second], maker)) = maker {
+                is_before = maker.is_before();
+                if slot == *second && !maker.has_two() {
+                    continue;
+                }
+                let two = (voices.get(*first), voices.get(*second));
+                if let (true, (Some(one), Some(other))) = (maker.sides.is_apart, two) {
+                    let sign = if slot == *first { 1.0 } else { -1.0 };
+                    let both = one.sound.iter().zip(&other.sound);
+                    for (to, (one, other)) in sound.iter_mut().zip(both) {
+                        *to = (one + sign * other) * std::f32::consts::FRAC_1_SQRT_2;
+                    }
+                }
+                let [left, right] = &mut maker.rows;
+                let rows = if slot == *first { left } else { right };
+                if let (true, Some(side)) = (is_before, self.sides.get_mut(slot)) {
+                    side.upper.listen(&self.banks, sound.get(..samples).unwrap_or_default(), rows);
+                }
+            }
+            if !is_before {
+                self.make(slot, Source::Sound(sound.get(..samples).unwrap_or_default()));
+            }
+        }
+        // (Those that are made of others.)
+        let mut makers = std::mem::take(&mut self.makers);
+        for (slots, maker) in &mut makers {
+            let [first, second] = *slots;
+            if maker.is_before() {
+                let rows = std::mem::take(&mut maker.rows);
+                maker.make(&rows[0], Some(&rows[1]), self.slots, self.banks.low);
+                maker.rows = rows;
+                for (slot, own) in slots.iter().zip(&maker.both) {
+                    self.make(*slot, Source::Rows(own.get(..self.slots).unwrap_or_default()));
+                }
+            } else if let Some(own) = self.sides.get(first) {
+                let known = own.by.and_then(|by| self.tops.get(by)?.as_ref()?.1.as_ref());
+                let end = known.map_or(LOW_BANDS, |own| own.fine.last());
+                let more = self.sides.get(second).filter(|_| maker.has_two());
+                let more = more.map(|own| own.upper.heard());
+                maker.make(own.upper.heard(), more, self.slots, end);
+            }
+        }
+        self.makers = makers;
+    }
+
+    /// Makes all bands of a channel from the low ones.
+    fn make(&mut self, slot: usize, sound: Source<'_>) {
         let Some(own) = self.sides.get_mut(slot) else { return };
         let top = own.by.and_then(|by| self.tops.get(by)?.as_ref());
         let known = top.and_then(|(header, tables)| Some((header, tables.as_ref()?, &own.told)));
@@ -244,8 +335,19 @@ impl High {
         }
         if let Some((split, _)) = self.split.first_mut() {
             split.hush(end);
-            split.make(own.upper.heard(), sound.len() / LOW_BANDS);
+            split.make(own.upper.heard(), self.slots);
+        }
+    }
+
+    /// Makes the sound of a channel of all its bands.
+    pub(crate) fn speak(&mut self, slot: usize, to: &mut [f32]) {
+        let Some(own) = self.sides.get_mut(slot) else { return };
+        let maker = self.makers.iter().find(|own| own.0.contains(&slot));
+        if let Some((split, _)) = self.split.first() {
             own.upper.speak_of(&self.banks, &split.both[0], to, self.each);
+        } else if let Some((slots, maker)) = maker.filter(|own| !own.1.is_before()) {
+            let rows = if slot == slots[0] { &maker.both[0] } else { &maker.both[1] };
+            own.upper.speak_of(&self.banks, rows, to, self.each);
         } else {
             own.upper.speak(&self.banks, to, self.each);
         }

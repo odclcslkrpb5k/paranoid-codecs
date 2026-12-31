@@ -673,6 +673,9 @@ const PHONES: [([u8; 4], u32); 2] = [(*b"samr", 8_000), (*b"sawb", 16_000)];
 /// Bytes of the description of a track of 3GPP's text before the first box in it: 8 that all have, flags, how it is set, the colour behind it, its box,
 /// and the first style.
 const TIMED: usize = 8 + 4 + 2 + 4 + 8 + 12;
+/// The flag among them that says that all its texts are to be shown also to those who want none (`QuickTime` File Format, "Subtitle sample
+/// description").
+const ALL_FORCED: u32 = 0x8000_0000;
 
 /// Reads the first description of a track's samples, in `stsd`. Of sound it returns how many moments there are in a packet
 /// and how many bytes, as far as that is told: sizes of 1 in the tables stand for this.
@@ -728,6 +731,7 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
         Kind::Text if codec == *b"tx3g" => {
             // (How all its texts look is in no box of its own: it is given as one of the codec's name.)
             put(track, codec, all.get(8..TIMED).unwrap_or_default())?;
+            track.is_forced = four(all, 8).unwrap_or(0) & ALL_FORCED != 0;
             TIMED
         }
         Kind::Text | Kind::Other => 8,

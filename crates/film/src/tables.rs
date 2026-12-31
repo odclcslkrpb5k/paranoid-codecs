@@ -48,6 +48,8 @@ enum Of {
     Shifts,
     /// `stsc`: the first chunk, and how many samples each has, up to the next entry's or the last of so many.
     Chunks(u64),
+    /// `sbgp`: how many, and which group they are of, or 0. In place of a time it counts the samples up to the last that is of one.
+    Groups,
 }
 
 /// An entry of a table: which samples it is for, and their first time.
@@ -97,9 +99,14 @@ impl Runs {
     /// Where the entry after this one begins, which begins at `from`.
     fn after(&self, data: &[u8], entry: usize, from: (u64, i64)) -> (u64, i64) {
         let count = self.count(data, entry);
+        if matches!(self.of, Of::Groups) {
+            let to = from.0.saturating_add(count);
+            let is_of_one = count > 0 && self.table.number(data, entry, 4) > 0;
+            return (to, if is_of_one { i64::try_from(to).unwrap_or(i64::MAX) } else { from.1 });
+        }
         let each = match self.of {
             Of::Times => self.table.number(data, entry, 4),
-            Of::Shifts | Of::Chunks(_) => 0,
+            Of::Shifts | Of::Chunks(_) | Of::Groups => 0,
         };
         let long = i64::try_from(count).unwrap_or(i64::MAX).saturating_mul(each.into());
         (from.0.saturating_add(count), from.1.saturating_add(long))
@@ -260,6 +267,8 @@ pub(crate) struct Tables {
     offsets: Table,
     sizes: Sizes,
     keys: Keys,
+    /// Samples that are not among the keys, but can be begun with too: they stand alone, and only their sound is not all there yet.
+    alone: Option<Runs>,
     count: u64,
     /// Of sound whose table counts each moment as a sample: a sample is a whole chunk here, of such packets.
     packet: Option<Packet>,
@@ -304,6 +313,7 @@ impl Tables {
                 if all.is_sorted() { Keys::Some(own) } else { Keys::Unknown }
             }
         };
+        let alone = alone(data, own).map(|own| Runs::new(data, own, Of::Groups)).transpose()?;
         let mut own = Self {
             times,
             shifts,
@@ -311,6 +321,7 @@ impl Tables {
             offsets,
             sizes,
             keys,
+            alone,
             count,
             packet: None,
             spread: (0, 0),
@@ -495,8 +506,31 @@ impl Tables {
             }
         }
         let last = from.checked_sub(1).and_then(|entry| key(entry).checked_sub(1));
-        last.map_or(Begin::Nowhere, Begin::At)
+        last.max(self.alone(data, sample)).map_or(Begin::Nowhere, Begin::At)
     }
+
+    /// The last sample up to this one that stands alone.
+    fn alone(&self, data: &[u8], sample: usize) -> Option<usize> {
+        let runs = self.alone.as_ref()?;
+        let run = runs.of(data, u64::try_from(sample).ok()?);
+        if run.is_some_and(|own| runs.table.number(data, own.entry, 4) > 0) {
+            return Some(sample);
+        }
+        // (Past the last entry they are of no group.)
+        usize::try_from(run.map_or(runs.end.1, |own| own.time)).ok()?.checked_sub(1)
+    }
+}
+
+/// The table of samples that stand alone, if there is one: sound that is told from that of the frame before (xHE-AAC) has them in a group
+/// (ISO/IEC 14496-12, `sbgp` of `prol`), as only a frame that brings those before it is among the keys.
+fn alone(data: &[u8], own: Span) -> Option<Table> {
+    crate::boxes::boxes(data, own).find_map(|(kind, own)| {
+        let head = own.of(data);
+        // (Its later form has four bytes more.)
+        let before = if head.first() == Some(&1) { 12 } else { 8 };
+        let is_it = kind == *b"sbgp" && head.get(4..8) == Some(b"prol");
+        if is_it { Table::new(data, own, before, 8) } else { None }
+    })
 }
 
 /// How much later a sample is shown. (The first version of the table says that it is never less than 0; programs write

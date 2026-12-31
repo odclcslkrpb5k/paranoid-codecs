@@ -42,7 +42,14 @@ for target in "${targets[@]}"; do
   printf -- '-- %s, %s s\n' "$target" "$seconds"
   # -timeout catches a hang on one input; -rss_limit_mb an allocation bomb; -max_len reaches past
   # a 64 KiB stored block, JPEG segment or GIF run.
+  said=$root/.cache/fuzz-artifacts/$target.said
   cargo "+${FUZZ_NIGHTLY:?}" fuzz run "$target" "$root/.cache/fuzz-corpus/$target" "${seeds[@]}" -- \
     -max_total_time="$seconds" -max_len=131072 -timeout=5 -rss_limit_mb=2048 \
-    -artifact_prefix="$root/.cache/fuzz-artifacts/$target/"
+    -artifact_prefix="$root/.cache/fuzz-artifacts/$target/" 2>&1 | tee "$said"
+  # A time too short for the inputs that are there already ends without a new one, and libFuzzer says that all is well.
+  read -r before after < <(awk '$2 == "INITED" { a = $1 } $2 == "DONE" { b = $1 } END { print a + 0, b + 0 }' <(tr -d '#' <"$said") | tr ' ' '\t')
+  if ((after <= before)); then
+    printf 'tools/fuzz: %s s are too short for %s: its %s inputs took all of it, and nothing new was tried\n' "$seconds" "$target" "$before" >&2
+    exit 1
+  fi
 done

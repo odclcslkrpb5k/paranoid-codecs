@@ -462,6 +462,44 @@ plant_opus_order_of_ogg() {
 plant_opus_damage_not_told() {
   sed -i 's/samples: sound, is_damaged }/samples: sound, is_damaged: is_damaged \&\& packet.is_empty() }/' crates/opus/src/lib.rs
 }
+plant_aac_sides_echoes_from_later() {
+  # Echoes begin a line too high.
+  sed -i 's/const ENDS: \[\[usize; 4\]; 3\] = \[\[8,/const ENDS: [[usize; 4]; 3] = [[9,/' crates/aac/src/apart.rs
+}
+plant_aac_sides_echoes_not_louder() {
+  # Echoes that are too weak stay so.
+  sed -i 's/const LOUDEST: f32 = 2\.0;/const LOUDEST: f32 = 1.0;/' crates/aac/src/apart.rs
+}
+plant_aac_sides_sudden_turned() {
+  # What is sudden is turned by twice as much as is told.
+  sed -i 's|turn(f64::from(eighths) / 8\.0)|turn(f64::from(eighths) / 4.0)|' crates/aac/src/apart.rs
+}
+plant_aac_sides_shape_too_new() {
+  # Echoes follow the sound a little too fast.
+  sed -i 's/const SAME_NEW: f32 = 0\.45;/const SAME_NEW: f32 = 0.5;/' crates/aac/src/apart.rs
+}
+plant_aac_sides_told_from_later() {
+  sed -i 's/const TOLD_FROM: usize = 6;/const TOLD_FROM: usize = 7;/' crates/aac/src/apart.rs
+}
+plant_aac_sides_last_gain() {
+  # The last step of loudness is taken as one of the others.
+  sed -i 's/if gain == 7 { 4\.0 }/if gain == 7 { 3.363_586 }/' crates/aac/src/apart.rs
+}
+plant_aac_sides_more_too_far() {
+  # The second channel tells of one part more than it does.
+  sed -i 's/steps\.mix_more(part < more)/steps.mix_more(part <= more)/' crates/aac/src/apart.rs
+}
+plant_aac_sides_told_after_reset() {
+  sed -i 's/self\.makers\.iter_mut()\.for_each(/self.makers.iter_mut().skip(1).for_each(/' crates/aac/src/high.rs
+}
+plant_aac_silence_never_ends() {
+  # What is left of a sound becomes ever less, down to numbers that take processors many times as long.
+  sed -i 's/const NOTHING: f32 = 1e-15;/const NOTHING: f32 = 0.0;/' crates/aac/src/split.rs
+}
+plant_aac_loudness_of_another() {
+  # How loud a stream is once it was made more even is taken for how loud it is.
+  sed -i 's/^    let is_as_it_is = matches!(way, 0 | ANY_WAY) \&\& /    let is_as_it_is = way <= ANY_WAY \&\& /' crates/aac/src/loud.rs
+}
 plant_aac_echoes_go_on() {
   # Where there are no high sounds any longer, those before are still heard.
   sed -i 's/^            split\.hush(end);$/            split.hush(end.max(64));/' crates/aac/src/high.rs
@@ -576,6 +614,14 @@ plant_mpa_wrong_sum_heard() {
 plant_mpa_row_of_steps() {
   # One number of a table is another.
   sed -i 's/^const SMALL: \[u8; 16\] = \[0, 17, 18, 3, 19, 4, 5, 16,/const SMALL: [u8; 16] = [0, 17, 18, 3, 19, 5, 4, 16,/' crates/mpa/src/layers.rs
+}
+plant_film_alone_unsaid() {
+  # Only the keys of sound can be begun with, though more of it stands alone.
+  sed -i 's/^        last.max(self.alone(data, sample)).map_or/        last.min(self.alone(data, sample)).map_or/' crates/film/src/tables.rs
+}
+plant_film_some_forced() {
+  # A film's texts are all taken to be forced where some are.
+  sed -i 's/^const ALL_FORCED: u32 = 0x8000_0000;$/const ALL_FORCED: u32 = 0xC000_0000;/' crates/film/src/mp4.rs
 }
 plant_film_mp3_as_aac() {
   # The number of MP3 within an MP4 is taken for one of AAC's.

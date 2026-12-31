@@ -58,6 +58,8 @@ struct How {
     matrix: [i32; 4],
     handler: [u8; 4],
     form: Vec<u8>,
+    /// Boxes among the tables, after all others.
+    more: Vec<u8>,
     is_last: bool,
 }
 
@@ -81,6 +83,7 @@ impl Default for How {
             matrix: [1, 0, 0, 1],
             handler: *b"vide",
             form: picture(b"av01", &[&pack(b"av1C", &[&[0x81, 5]])]),
+            more: Vec::new(),
             is_last: true,
         }
     }
@@ -140,7 +143,7 @@ fn tables(all: &[One], how: &How, begins: &[usize]) -> Vec<u8> {
         let own: Vec<u32> = begins.iter().map(|own| u32::try_from(*own).unwrap()).collect();
         table(b"stco", 1, &own)
     });
-    pack(b"stbl", &[&parts.concat()])
+    pack(b"stbl", &[&parts.concat(), &how.more])
 }
 
 fn trak(id: u32, all: &[One], how: &How, begins: &[usize]) -> Vec<u8> {
@@ -322,6 +325,46 @@ fn a_track_says_what_it_is() {
     let reader = whole(&film(&reordered(5), &how).0);
     let track = &reader.film().tracks()[0];
     assert_eq!((track.kind, track.codec, reader.film().count(0)), (Kind::Other, *b"zzzz", 5));
+}
+
+#[test]
+fn sound_that_stands_alone_can_be_begun_with() {
+    // Runs of samples with their group, in either form of the table, and another table before it.
+    let table = |kind: &[u8; 4], version: u32, own: &[u32]| {
+        let more = if version == 0 { Vec::new() } else { four(9).to_vec() };
+        let count = four(own.len() / 2);
+        pack(b"sbgp", &[&fours(&[version << 24]), kind, &more, &count, &fours(own)])
+    };
+    // (The key is the 6th: only the group knows of the rest. Many runs are as in a long film.)
+    let few = [0, 1, 3, 0, 0, 2, 1, 1, 3, 0, 2, 2, 4, 0];
+    let long: Vec<u32> = [2, 0, 1, 1].repeat(300);
+    for (version, own) in [(0, &few[..]), (1, &few), (0, &long)] {
+        let all: Vec<One> = (0..1000).map(|at| one(4, 1024, 0, at == 5)).collect();
+        let more = [table(b"roll", 0, &[1000, 1]), table(b"prol", version, own)].concat();
+        let how = How { more, handler: *b"soun", ..How::default() };
+        let reader = whole(&film(&all, &how).0);
+        let groups = own.chunks(2).flat_map(|own| (0..own[0]).map(|_| own[1] > 0));
+        let mut last = None;
+        for (at, is_alone) in groups.chain(std::iter::repeat(false)).take(1000).enumerate() {
+            if is_alone || at == 5 {
+                last = Some(at);
+            }
+            assert_eq!(reader.film().begin(0, at), last, "{version}, {at}");
+        }
+    }
+}
+
+#[test]
+fn texts_say_whether_all_are_to_be_shown() {
+    // (Only some, all but those below others, and neither.)
+    for (flags, is_forced) in [(0xC000_0000, true), (0x4000_0000, false), (0x2000_0000, false)] {
+        let own = [&[0, 0, 0, 0, 0, 0, 0, 1][..], &fours(&[flags]), &[0; 26]].concat();
+        let how = How { form: pack(b"tx3g", &[&own]), handler: *b"sbtl", ..How::default() };
+        let reader = whole(&film(&reordered(5), &how).0);
+        let track = &reader.film().tracks()[0];
+        assert_eq!((track.kind, track.codec, track.is_forced), (Kind::Text, *b"tx3g", is_forced));
+        assert_eq!(track.setup(*b"tx3g").map(<[u8]>::len), Some(30));
+    }
 }
 
 #[test]

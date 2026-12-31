@@ -6,6 +6,7 @@ use crate::bits::Bits;
 use crate::config::{Config, ELEMENTS, Kind, Layout, More, Place, Sort};
 use crate::high::Usual;
 use crate::numbers::RATES;
+use crate::sides::Sides;
 
 /// The rates that are named by the numbers from [`FURTHER`] on.
 const FURTHER_RATES: [u32; 13] = [
@@ -214,9 +215,9 @@ impl Setup {
     fn high(bits: &mut Bits<'_>, sort: Sort) -> Option<Usual> {
         let (can_stretch, has_shapes, has_ways) = (bits.flag(), bits.flag(), bits.flag());
         let header = Header::usual(bits);
-        // (Two sides can be made of one, too.)
-        let is_one = sort == Sort::Pair && bits.read(2) != 0;
-        (!is_one).then_some(Usual { header, has_shapes, has_ways, can_stretch })
+        let kind = if sort == Sort::Pair { bits.read(2) } else { 0 };
+        let sides = if kind == 0 { None } else { Some(Sides::read(bits, kind)?) };
+        Some(Usual { header, has_shapes, has_ways, can_stretch, sides })
     }
 
     /// Reads what is said of a part that is not sound.

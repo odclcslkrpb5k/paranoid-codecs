@@ -13,6 +13,7 @@
 //! and no more work than the bytes pay for.
 
 mod across;
+mod apart;
 mod bands;
 mod banks;
 mod bits;
@@ -29,12 +30,15 @@ mod high;
 mod lattice;
 mod lines;
 mod lots;
+mod loud;
 #[cfg(test)]
 mod made;
 mod numbers;
 mod pulses;
 mod setup;
 mod shape;
+mod sides;
+mod sides_codes;
 mod speech;
 mod speech_numbers;
 mod split;
@@ -63,6 +67,7 @@ use voice::Voice;
 use window::{Ends, Windows};
 
 pub use config::Place;
+pub use loud::Loudness;
 pub use stream::Stream;
 
 /// Why there is no decoder.
@@ -140,6 +145,7 @@ pub struct Decoder {
     high: Option<High>,
     /// What reads frames of USAC, if it is that.
     unified: Option<Unified>,
+    loudness: Option<Loudness>,
     sound: Vec<f32>,
     /// Whether all of the last frame was what it was.
     is_whole: bool,
@@ -167,9 +173,14 @@ impl Decoder {
     /// If the sound is of a kind that is not known, or there is no memory.
     pub fn new(config: &[u8]) -> Result<Self, Error> {
         let config = config::inner(config).unwrap_or(config);
-        if let Some((setup, config)) = Config::unified(&mut Bits::new(config)) {
+        let mut bits = Bits::new(config);
+        if let Some((setup, config)) = Config::unified(&mut bits) {
             let mut own = Self::with(&config)?;
+            own.loudness = loud::read(&mut bits);
             own.bands = [false, true].map(|own| Bands::unified(config.rate, config.samples, own));
+            if let Some(high) = &mut own.high {
+                high.split_all(&setup, &config)?;
+            }
             own.unified =
                 Some(Unified::new(&setup, own.voices.len(), (config.rate, config.samples))?);
             return Ok(own);
@@ -188,6 +199,7 @@ impl Decoder {
             couplers: Vec::new(),
             high: None,
             unified: None,
+            loudness: None,
             sound: Vec::new(),
             is_whole: true,
             given: 0,
@@ -236,6 +248,13 @@ impl Decoder {
         grow(&mut self.sound, all, 0.0)
     }
 
+    /// How loud all of the stream is, if it says so when it begins, as those of USAC do (xHE-AAC). Nothing is done about it here: its samples are
+    /// as loud as they were stored.
+    #[must_use]
+    pub fn loudness(&self) -> Option<Loudness> {
+        self.loudness
+    }
+
     /// Forgets all sound: what comes next is from another place of the same stream.
     pub fn reset(&mut self) {
         for own in self.voices.iter_mut().chain(self.couplers.iter_mut().map(|own| &mut own.voice))
@@ -264,10 +283,13 @@ impl Decoder {
         let samples = self.samples();
         let all = count.saturating_mul(samples);
         let mut full = [0.0; FULL];
+        if let Some(high) = &mut self.high {
+            high.hear(&self.voices, self.config.samples);
+        }
         for (slot, own) in self.voices.iter().enumerate() {
             let mut sound: &[f32] = &own.sound;
             if let (Some(high), Some(to)) = (&mut self.high, full.get_mut(..samples)) {
-                high.play(slot, sound.get(..self.config.samples).unwrap_or_default(), to);
+                high.speak(slot, to);
                 sound = to;
             }
             let to = self.sound.chunks_exact_mut(count.max(1));

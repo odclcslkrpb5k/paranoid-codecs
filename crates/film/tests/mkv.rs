@@ -416,7 +416,7 @@ fn what_is_said_of_tracks_is_told() {
         track(4, 2, "A_PCM/INT/BIG", &[put(0xE1, &number(0x6264, 24))]),
         track(5, 2, "A_MS/ACM", &[wave(0xFF, 16)]),
         track(6, 2, "A_MS/ACM", &[wave(1, 16)]),
-        track(7, 0x11, "S_TEXT/UTF8", &[]),
+        track(7, 0x11, "S_TEXT/UTF8", &[number(0x55AA, 1)]),
         track(8, 2, "A_OPUS", &[number(0x56AA, 6_500_000), put(0x63A2, b"OpusHead")]),
         track(
             9,
@@ -453,6 +453,7 @@ fn what_is_said_of_tracks_is_told() {
     assert_eq!((&all[3].codec, all[3].setup(*b"esds")), (b"mp4a", Some(&[0x12, 0x10][..])));
     assert_eq!((&all[4].codec, all[4].setup(*b"pcmC")), (b"ipcm", Some(&[0, 0, 0, 0, 1, 16][..])));
     assert_eq!((all[5].kind, &all[5].codec), (Kind::Text, b"utf8"));
+    assert!(all.iter().map(|own| own.is_forced).eq((0..9).map(|at| at == 5)));
     assert_eq!((&all[6].codec, all[6].setup(*b"dOps")), (b"Opus", Some(&b"OpusHead"[..])));
     assert_eq!((&all[7].codec, all[7].setup(*b"esds")), (b"mp4v", Some(&b"more"[..])));
     assert_eq!((all[8].kind, &all[8].codec, all[8].id), (Kind::Other, b"????", 300));

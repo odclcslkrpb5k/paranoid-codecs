@@ -172,6 +172,16 @@ aac_foretold_early|tests|FAIL .* sound_is_that_of_the_reference
 aac_told_after_reset|tests|FAIL .* a_decoder_that_was_reset_is_as_new
 aac_stretched_not_repeated|tests|FAIL .* sound_is_that_of_the_reference
 aac_limits_of_copies|tests|FAIL .* sound_is_that_of_the_reference
+aac_sides_echoes_from_later|tests|FAIL .* sound_is_that_of_the_reference
+aac_sides_echoes_not_louder|tests|FAIL .* sound_is_that_of_the_reference
+aac_sides_sudden_turned|tests|FAIL .* sound_is_that_of_the_reference
+aac_sides_shape_too_new|tests|FAIL .* sound_is_that_of_the_reference
+aac_sides_told_from_later|tests|FAIL .* sound_is_that_of_the_reference
+aac_sides_last_gain|tests|FAIL .* sound_is_that_of_the_reference
+aac_sides_more_too_far|tests|FAIL .* sound_is_that_of_the_reference
+aac_sides_told_after_reset|tests|FAIL .* a_decoder_that_was_reset_is_as_new
+aac_loudness_of_another|tests|FAIL .* a_stream_says_how_loud_it_is
+aac_silence_never_ends|tests|FAIL .* echoes_come_to_an_end
 ac3_row_of_strategies|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
 ac3_borders_not_softened|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
 ac3_turned_too_far|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
@@ -186,6 +196,8 @@ mpa_places_of_all_windows|tests|FAIL .* any_mp3_of_mpeg_1_is_as_ffmpeg_has_it
 mpa_places_louder|tests|FAIL .* any_mp3_of_mpeg_2_is_as_ffmpeg_has_it
 mpa_damage_sounds_on|tests|FAIL .* a_wrong_sum_of_mp3_is_silent
 mpa_scales_not_again|tests|FAIL .* any_mp3_of_mpeg_1_is_as_ffmpeg_has_it
+film_alone_unsaid|tests|FAIL .* sound_that_stands_alone_can_be_begun_with
+film_some_forced|tests|FAIL .* texts_say_whether_all_are_to_be_shown
 film_mp3_as_aac|tests|FAIL .* sound_that_ffmpeg_writes_is_named_by_what_it_is
 film_near_too_late|tests|FAIL .* any_time_is_found_without_an_index
 film_near_from_any_picture|tests|FAIL .* any_time_is_found_without_an_index
