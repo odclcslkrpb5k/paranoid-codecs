@@ -397,8 +397,9 @@ lot and on some 40,600 pictures of real ones, but for 100 that it refuses or tha
 ### 4.1aa Subtitles that are pictures (2026-12-29)
 
 For a player: PGS of discs of high definition, and `VobSub` of DVDs. `paranoid-film` lists them as tracks of text in Matroska, transport streams of discs, program
-streams and `.sup` files, each packet with all that is shown at one time; `paranoid_subtitles::pictures` makes numbers and colours of them. Not there: DVB's,
-which broadcasts have, and `.idx` files as a film (a program gives their text to the decoder). Decisions: crates/subtitles/README.md.
+streams and `.sup` files, each packet with all that is shown at one time; `paranoid_subtitles::pictures` makes numbers and colours of them. An `.idx`
+and its `.sub` beside a film are read by `Reader::beside`, which has all at once from the text (2026-12-31). Not there: DVB's, which broadcasts have. Decisions:
+crates/subtitles/README.md and crates/film/README.md.
 
 ### 4.1y paranoid-speex (C16, 2026-12-29)
 

@@ -2257,6 +2257,46 @@ plant_film_dvd_two_times() {
   # A piece of a DVD's subtitle that has a time is always a new one.
   sed -i 's/^const SAME: i64 = 45_000;/const SAME: i64 = 450;/' crates/film/src/packed.rs
 }
+plant_film_pair_delay_kept() {
+  # What is added to the times of one language is added to those of the next as well.
+  sed -i 's/(called, title, later, has_begun) = (language(name), &\[\], 0, true);/(called, title, has_begun) = (language(name), \&[], true);/' crates/film/src/pair.rs
+}
+plant_film_pair_second_half() {
+  # The second half of a subtitle, which the index can have a time for, is one of its own.
+  sed -i 's/^const SAME: u64 = 500;/const SAME: u64 = 5;/' crates/film/src/pair.rs
+}
+plant_film_pair_unsorted() {
+  # Subtitles stay as the index has them, though a search goes by their order.
+  sed -i '/^        self\.all\.sort_unstable();$/d' crates/film/src/pair.rs
+}
+plant_film_pair_reads_on() {
+  # A subtitle is looked for in all that is left of the file.
+  sed -i 's/^const MOST: u64 = 1 << 17;/const MOST: u64 = 1 << 40;/' crates/film/src/pair.rs
+}
+plant_film_pair_first_language() {
+  # Each language after the first gets the pieces of the second.
+  sed -i 's/part: FIRST\.wrapping_add(line\.number)/part: FIRST.wrapping_add(line.number.min(1))/' crates/film/src/pair.rs
+}
+plant_film_fields_forgotten() {
+  # A film of H.264 whose pictures may be fields is said to have none but whole ones.
+  sed -i 's/own\.is_interlaced = Some(!is_whole);/own.is_interlaced = Some(false);/' crates/film/src/facts.rs
+}
+plant_film_index_always_first() {
+  # An MP4 whose index comes last is said to have it first.
+  sed -i 's/self\.is_late |= \&kind == b"mdat"/self.is_late |= \&kind == b"moov"/' crates/film/src/mp4.rs
+}
+plant_film_he_aac_is_lc() {
+  # That there is more than LC is not seen where it is said behind it.
+  sed -i 's/if first == 2 \&\& channels > 0 { more(\&mut bits) }/if first == 0 \&\& channels > 0 { more(\&mut bits) }/' crates/film/src/heard.rs
+}
+plant_film_wave_speakers_moved() {
+  # The loudspeakers of a WAV file are read two bytes too early.
+  sed -i 's/const LONG: (u16, usize) = (0xFFFE, 20);/const LONG: (u16, usize) = (0xFFFE, 18);/' crates/film/src/heard.rs
+}
+plant_dvd_chosen_all_seen() {
+  # Of the colours that someone chose, none lets the film be seen.
+  sed -i "s/if clear\.next() == Some(b'1') { 0 } else { 255 }/if clear.next() == Some(b'2') { 0 } else { 255 }/" crates/subtitles/src/pictures/dvd.rs
+}
 plant_film_sets_from_sound() {
   # Subtitles alone are counted from the first of them.
   sed -i 's/for line in self\.lines\.iter()\.filter(|own| own\.gather\.is_none())/for line in \&self.lines/' crates/film/src/packed.rs

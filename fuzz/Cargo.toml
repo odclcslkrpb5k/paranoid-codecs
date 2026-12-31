@@ -245,6 +245,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "pair"
+path = "fuzz_targets/pair.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "pcm"
 path = "fuzz_targets/pcm.rs"
 test = false

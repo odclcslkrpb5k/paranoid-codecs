@@ -42,8 +42,8 @@ for object in event.objects() { /* object.x, .y, .row(y) of numbers, whose colou
 - **What is damaged is left out, not half shown,** and `is_damaged` says so. That is also so where one begins in the midst.
 - **Colours that no packet told since a set began anew are transparent.** `FFmpeg` keeps older ones there; a decoder that began at that set could not know them.
 - **A DVD's subtitle that comes or goes little by little is shown as it is when it can be seen best,** from its first moment to its last.
-- **Without an `.idx`, a DVD's colours are guessed:** a black border, and white letters. They are in the disc's `.IFO` files, which are not read; nor are the
-  colours of its own that an `.idx` can set (`custom colors`), and those of some lines, which only menus have.
+- **Without an `.idx`, a DVD's colours are guessed:** a black border, and white letters. They are in the disc's `.IFO` files, which are not read; nor are
+  those of some lines, which only menus have. Colours that someone chose for all subtitles in `VobSub` (`custom colors: ON`) are used instead of each one's own.
 - **Pixels are made only of what is shown,** two at the most, however many a packet has, and their size is looked at before there is memory for them.
 
 ## How it was tested

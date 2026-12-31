@@ -81,6 +81,7 @@ fuzz_target!(|data: &[u8]| {
     let (film, same) = (one.film(), other.film());
     assert_eq!(film.tracks(), same.tracks());
     assert_eq!((film.container(), film.brands()), (same.container(), same.brands()));
+    assert_eq!(film.layout(), same.layout());
     // (As text, since a number may be none, which is not equal to itself.)
     assert_eq!(format!("{:?}", film.notes()), format!("{:?}", same.notes()));
     assert!(film.notes().len() <= 4096);
@@ -89,6 +90,8 @@ fuzz_target!(|data: &[u8]| {
         for first in [data, data.get(1..).unwrap_or_default(), &[]] {
             assert!(own.coding(first).is_none_or(|own| (1..=16).contains(&own.depth)));
             let _any = own.light(first);
+            let sound = own.sound_coding(first);
+            assert!(sound.is_none_or(|sound| own.kind == Kind::Sound && sound.speed != Some(0)));
             assert!(
                 own.encoder(first).unwrap().is_none_or(|own| own.is_ascii() && own.len() < 1 << 13)
             );

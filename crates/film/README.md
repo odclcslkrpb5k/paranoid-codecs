@@ -132,6 +132,16 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Where something is broken, the next packet is looked for** after which another one comes.
 - **Woven sound in Matroska is handed on as it is there:** not in order yet.
 
+### Subtitles of a DVD beside a film
+
+- **`Reader::beside` takes all of the `.idx`, and wants nothing of the `.sub`:** that text says when each subtitle is shown and where it lies. *Why:* going through a `.sub` of some
+  megabytes only finds the same, and not the languages. The times are those of the text, which someone may have moved (`delay`), and not those in the stream.
+- **What nobody has published is taken from what programs do.** They do not agree on `delay`: here each adds to the one before, as in `mkvmerge`, and each
+  language begins with none; in `FFmpeg` the last one counts.
+- **Two that begin within half a second of each other are one:** some programs cut a long subtitle in two, and give each half a time. `Film::unpack` finds the halves by how many
+  bytes the subtitle says that it has.
+- **A subtitle is looked for in 128 KiB at the most,** twice what the longest has, or up to the next one of its language.
+
 ### Musepack
 
 - **Its sound begins 481 samples before 0,** or more if the file says so, as a decoder gives it that much later. What is before 0 is not to be heard, and neither is
@@ -192,6 +202,10 @@ let film = reader.film();                      // tracks, samples, and which is 
   screen that a film was made on, and how light it gets) and `Track::encoder` (what `x264` and `x265` write of themselves). They take the bytes of the
   first sample. *Why:* films in packets and many others say it only there, a player has that sample in hand anyway, and one that shows nothing
   of it does not pay for it. What the film's own boxes say goes first.
+- **So can how sound is coded:** `Track::sound_coding` (profile, loudspeakers, bits a second), of AAC, AC-3 and E-AC-3, DTS, MPEG's layers, Vorbis, Opus and FLAC, and whatever
+  WAV, AVI, ASF or MP4 say themselves. Loudspeakers have the bits that WAV files have for them. *Why not of all:* where only decoding tells it, as with DTS-HD, nothing is said here
+  rather than what may be wrong; and an MP3 says for each frame alone how many bits it has.
+- **`Film::layout` says whether an MP4 has its index first, last or in parts.**
 - **A track that makes no sense is left out and counted** (`Film::skipped`), and the others can be played.
 - **A list of places to begin at that is out of order is not believed:** `Sample::begins` is `None`.
 - **Not in it:** more than one description of a track's samples (`Sample::form` says which one it goes by), several

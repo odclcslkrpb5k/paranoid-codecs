@@ -5,6 +5,7 @@
 
 use crate::avi::PIECE;
 use crate::line::{DEEP, Line, One};
+use crate::names::language;
 use crate::note::{About, Head, Letters, Notes, Value};
 use crate::plain::{low_eight, low_four, low_two, wave};
 use crate::{Error, Kind, Sample, Shown, Track, wide};
@@ -288,39 +289,6 @@ fn piece(
     Ok(Some(()))
 }
 
-/// A language as Windows names it (`en-us`), by the three letters of ISO 639-2: of those that films have mostly.
-fn language(own: &str) -> Option<[u8; 3]> {
-    /// Two letters, and the three that mean the same.
-    const ALL: [(&[u8; 2], &[u8; 3]); 24] = [
-        (b"en", b"eng"),
-        (b"de", b"ger"),
-        (b"fr", b"fre"),
-        (b"es", b"spa"),
-        (b"it", b"ita"),
-        (b"pt", b"por"),
-        (b"nl", b"dut"),
-        (b"sv", b"swe"),
-        (b"da", b"dan"),
-        (b"no", b"nor"),
-        (b"nb", b"nob"),
-        (b"fi", b"fin"),
-        (b"pl", b"pol"),
-        (b"cs", b"cze"),
-        (b"hu", b"hun"),
-        (b"ru", b"rus"),
-        (b"uk", b"ukr"),
-        (b"tr", b"tur"),
-        (b"el", b"gre"),
-        (b"he", b"heb"),
-        (b"ar", b"ara"),
-        (b"ja", b"jpn"),
-        (b"ko", b"kor"),
-        (b"zh", b"chi"),
-    ];
-    let two = own.as_bytes().first_chunk::<2>()?;
-    ALL.iter().find(|own| own.0.eq_ignore_ascii_case(two)).map(|own| *own.1)
-}
-
 impl Asf {
     pub(crate) fn new(room: usize) -> Self {
         Self {
@@ -524,7 +492,7 @@ impl Asf {
             let Some(own) = own.one().and_then(|long| own.take(long.into())) else { break };
             let name = crate::note::text(own, Letters::WideLow)?.0;
             self.languages.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
-            self.languages.push(language(&name).unwrap_or(*b"und"));
+            self.languages.push(language(name.as_bytes()).unwrap_or(*b"und"));
         }
         Ok(())
     }

@@ -487,6 +487,26 @@ fn subtitles_of_dvds() {
         ours.push(whole(&event));
     }
     compare("dvd", &ours, &theirs, 0);
+    // By the index, which tells the same places and times.
+    let reader = Reader::beside(
+        text.as_bytes(),
+        file.len().try_into().unwrap(),
+        paranoid_film::Limits::default(),
+    );
+    let reader = reader.unwrap();
+    let (pair, track) = (reader.film(), &reader.film().tracks()[0]);
+    assert_eq!((track.language, pair.count(0)), (Some(*b"eng"), all.len()));
+    let setup = track.setup(*b"priv").unwrap();
+    let mut decoder = Decoder::new(track.codec, setup, Limits::default()).unwrap();
+    for (number, theirs) in ours.iter().enumerate() {
+        let own = pair.sample(0, number).unwrap();
+        assert_eq!(own.shown, 1000 * i64::try_from(number + 1).unwrap());
+        let from = usize::try_from(own.at).unwrap();
+        let mut bytes = Vec::new();
+        let size = usize::try_from(own.size).unwrap();
+        pair.unpack(0, number, &file[from..from + size], &mut bytes).unwrap();
+        assert!(bytes.eq(&all[number]) && whole(&decoder.packet(&bytes).unwrap()).eq(theirs));
+    }
     // Through a film too.
     let mut reader = Reader::new(file.len().try_into().unwrap(), paranoid_film::Limits::default());
     while let Some(own) = reader.wants() {
@@ -563,6 +583,24 @@ fn what_is_done_with_subtitles_of_dvds() {
     let event = decoder.packet(&dvd(&own, (318, 199), steps)).unwrap();
     let object = event.objects().next().unwrap();
     assert_eq!((object.width, object.height, object.row(0)), (2, 1, &[0, 1][..]));
+
+    // Colours that someone chose, or did not; with too few, or without what is not to be seen, they are none.
+    let steps: Steps<'_> = &[(0, &[3, 0x32, 0x10, 4, 0xFF, 0xF0, 1])];
+    let usual =
+        [[0x0D, 0, 0xEE, 0], [0xEE, 0x45, 0x0D, 255], [16, 16, 16, 255], [235, 235, 235, 255]];
+    let chosen = [[1, 2, 3, 0], [0x44, 0x55, 0x66, 255], [0, 0, 0, 0], [0xCC, 0xDD, 0xEE, 255]];
+    for (line, wanted) in [
+        ("ON, tridx: 1010, colors: 010203, 445566, 000000, ccddee", chosen),
+        ("OFF, tridx: 1010, colors: 010203, 445566, 000000, ccddee", usual),
+        ("ON, tridx: 1010, colors: 010203, 445566, 000000", usual),
+        ("ON, colors: 010203, 445566, 000000, ccddee", usual),
+        ("ON", usual),
+    ] {
+        let setup = format!("{SETUP}custom colors: {line}\n");
+        let mut decoder = Decoder::new(*b"mp4s", setup.as_bytes(), Limits::default()).unwrap();
+        let event = decoder.packet(&dvd(&own, (7, 5), steps)).unwrap();
+        assert_eq!(event.palette[..4], wanted, "{line}");
+    }
 
     // Without colours: letters that are white, with a border that is black.
     let mut decoder = Decoder::new(*b"mp4s", &[], Limits::default()).unwrap();

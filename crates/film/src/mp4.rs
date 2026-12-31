@@ -7,7 +7,7 @@ use crate::facts::{self, Light};
 use crate::note::{About, Notes, Value};
 use crate::note_mp4::{From, read as notes, times};
 use crate::tables::{Begin, Packet, Tables};
-use crate::{Colour, Crop, Error, Kind, Limits, Sample, Shown, Sound, Track, wide as long};
+use crate::{Colour, Crop, Error, Kind, Layout, Limits, Sample, Shown, Sound, Track, wide as long};
 
 /// The most tracks a film may have: each is asked by its number, and a fragment looks for its track among them.
 const MOST_TRACKS: usize = 256;
@@ -103,6 +103,8 @@ pub(crate) struct Mp4 {
     brands: Vec<u8>,
     is_known: bool,
     in_fragments: bool,
+    /// Samples come before the index.
+    is_late: bool,
     own: Vec<Own>,
     records: usize,
     /// Where the last of the fragments' samples ends.
@@ -207,6 +209,7 @@ impl Mp4 {
         let is_index = &kind == b"moov" && !self.is_known;
         let is_fragment = &kind == b"moof" && self.in_fragments;
         let has_brands = &kind == b"ftyp" && self.brands.is_empty() && !self.is_known;
+        self.is_late |= &kind == b"mdat" && !self.is_known;
         let part = if is_index {
             Part::Index
         } else if is_fragment {
@@ -223,6 +226,14 @@ impl Mp4 {
         self.state = State::In { part, from: begins, to };
         self.at = inside;
         Ok(())
+    }
+
+    pub(crate) fn layout(&self) -> Option<Layout> {
+        self.is_known.then_some(match (self.in_fragments, self.is_late) {
+            (true, _) => Layout::Fragments,
+            (false, true) => Layout::IndexLast,
+            (false, false) => Layout::IndexFirst,
+        })
     }
 
     /// How much memory is taken.
@@ -806,6 +817,8 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
     } else if MP3.contains(&codec) {
         track.codec = *b"mpga";
     }
+    // (How large what it is read into has to be, and then bits a second at the most and altogether: ISO/IEC 14496-12, 8.5.2.2.)
+    track.speed = track.setup(*b"btrt").and_then(|own| four(own, 8)).unwrap_or(0);
     track.crop = track.setup(*b"clap").and_then(|own| crop(own, track.size));
     Ok(packet)
 }

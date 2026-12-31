@@ -54,6 +54,7 @@ mod facts;
 mod flv;
 mod frames;
 mod halves;
+mod heard;
 mod id;
 mod id3;
 mod ivf;
@@ -72,6 +73,7 @@ mod ogg_heads;
 mod pack;
 mod packed;
 mod packets;
+mod pair;
 mod pictures;
 mod plain;
 mod real;
@@ -84,6 +86,7 @@ mod way;
 mod woven;
 
 pub use facts::{Chroma, Coding, Level, Light, Screen};
+pub use heard::SoundCoding;
 pub use note::{About, Key, Note, Value};
 use std::fmt;
 use std::ops::Range;
@@ -135,6 +138,8 @@ pub enum Container {
     Bare,
     /// Subtitles of discs of high definition alone, which are pictures: `.sup`. Their times are those of the film that they are for.
     Pgs,
+    /// Subtitles of a DVD alone, with an index of text beside them: `.sub` and `.idx`. Their times are those of the film that they are for.
+    VobSub,
     /// Ogg: `.ogg`, `.oga`, `.ogv`, `.opus` and `.spx`.
     Ogg,
     /// AVI, with one index or many.
@@ -180,6 +185,18 @@ pub enum Container {
     /// The frames of a codec for sound, one after the other, with no more than tags around them: `.mp3`, `.aac`, `.ac3`, `.eac3`, `.dts`,
     /// `.amr`.
     Frames,
+}
+
+/// See [`Film::layout`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[expect(clippy::exhaustive_enums, reason = "there is no other way")]
+pub enum Layout {
+    /// Before its pictures and sounds ("fast start").
+    IndexFirst,
+    /// After them, as most cameras write it.
+    IndexLast,
+    /// In parts, each before some pictures and sounds.
+    Fragments,
 }
 
 /// What a film may cost.
@@ -267,6 +284,9 @@ pub struct Track {
     pub is_counted: bool,
     /// What the film says of [`Track::light`].
     light: Option<Light>,
+    /// What the file says itself of [`Track::sound_coding`]: loudspeakers, and bits a second; 0 for either if it does not.
+    speakers: u32,
+    speed: u32,
     setup: Vec<u8>,
 }
 
@@ -295,6 +315,8 @@ impl Track {
             is_edited: false,
             is_counted: false,
             light: None,
+            speakers: 0,
+            speed: 0,
             setup: Vec::new(),
         }
     }
@@ -407,6 +429,7 @@ enum Source {
     Flv(flv::Flv),
     Real(real::Real),
     Dv(dv::Dv),
+    Pair(pair::Pair),
 }
 
 impl Film {
@@ -439,8 +462,16 @@ impl Film {
             Source::Real(own) if own.is_alone() => Container::RealAudio,
             Source::Real(_) => Container::Real,
             Source::Dv(_) => Container::Dv,
+            Source::Pair(_) => Container::VobSub,
             Source::Packed(own) => own.container(),
         })
+    }
+
+    /// Where an MP4 or MOV has its index, once that is known; `None` for other films. A player that has only the beginning of a film can show it at once in
+    /// all but [`Layout::IndexLast`].
+    #[must_use]
+    pub fn layout(&self) -> Option<Layout> {
+        if let Source::Mp4(own) = &self.source { own.layout() } else { None }
     }
 
     /// The kinds that an MP4 says it is, by four letters each (`isom`, `avc1`): the first is what it is above all, and may come again. Empty
@@ -475,6 +506,7 @@ impl Film {
             Source::Asf(own) => Some(&own.notes),
             Source::Flv(own) => Some(&own.notes),
             Source::Real(own) => Some(&own.notes),
+            Source::Pair(own) => Some(&own.notes),
             Source::None | Source::Ivf(_) | Source::Packed(_) | Source::Dv(_) => None,
         }
     }
@@ -498,6 +530,7 @@ impl Film {
             Source::Asf(own) => own.count(track),
             Source::Flv(own) => own.count(track),
             Source::Real(own) => own.count(track),
+            Source::Pair(own) => own.count(track),
             Source::Dv(own) if track < 2 => own.count(),
             Source::Plain(own) if track == 0 => own.count(),
             Source::Bare(own) if track == 0 => own.count(),
@@ -524,6 +557,7 @@ impl Film {
             Source::Asf(own) => own.sample(track, number, self.whole),
             Source::Flv(own) => own.sample(track, number, self.whole),
             Source::Real(own) => own.sample(track, number, self.whole),
+            Source::Pair(own) => own.sample(track, number),
             Source::Dv(own) if track < 2 => own.sample(number),
             Source::Plain(own) if track == 0 => own.sample(number, self.whole),
             Source::Bare(own) if track == 0 => own.sample(number, self.whole),
@@ -551,6 +585,7 @@ impl Film {
             Source::Asf(own) => own.begin(track, number),
             Source::Flv(own) => own.begin(track, number),
             Source::Real(own) => own.begin(track, number),
+            Source::Pair(own) => own.begin(track, number),
             Source::Dv(own) if track < 2 => (number < own.count()).then_some(number),
             Source::Plain(own) if track == 0 => own.begin(number),
             Source::Bare(own) if track == 0 => own.begin(number),
@@ -586,7 +621,8 @@ impl Film {
             | Source::Plain(_)
             | Source::Bare(_)
             | Source::Music(_)
-            | Source::Dv(_) => 0,
+            | Source::Dv(_)
+            | Source::Pair(_) => 0,
         }
     }
 
@@ -595,7 +631,11 @@ impl Film {
     #[must_use]
     pub fn is_packed(&self) -> bool {
         match &self.source {
-            Source::Packed(_) | Source::Ogg(_) | Source::Asf(_) | Source::Real(_) => true,
+            Source::Packed(_)
+            | Source::Ogg(_)
+            | Source::Asf(_)
+            | Source::Real(_)
+            | Source::Pair(_) => true,
             Source::Mkv(own) => own.is_packed(),
             Source::Music(own) => own.is_packed(),
             Source::Plain(own) => own.is_packed(),
@@ -629,6 +669,9 @@ impl Film {
             return own.unpack((track, number), bytes, to);
         }
         if let Source::Real(own) = &self.source {
+            return own.unpack((track, number), bytes, to);
+        }
+        if let Source::Pair(own) = &self.source {
             return own.unpack((track, number), bytes, to);
         }
         if let Source::Ogg(own) = &self.source {
@@ -689,6 +732,7 @@ impl Film {
             Source::Asf(own) => own.at(track, time, self.whole),
             Source::Flv(own) => own.at(track, time, self.whole),
             Source::Real(own) => own.at(track, time, self.whole),
+            Source::Pair(own) => own.at(track, time),
             Source::Dv(own) if track < 2 => own.at(time),
             Source::Plain(own) if track == 0 => own.at(time, self.whole),
             Source::Bare(own) if track == 0 => own.at(time, self.whole),
@@ -733,6 +777,21 @@ impl Reader {
             Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
         reader.want(0, LEAST_RANGE);
         reader
+    }
+
+    /// Of a DVD's subtitles that lie beside a film, in two files: `index` is all of the `.idx`, and the film is the `.sub`, so many bytes long. All is known at
+    /// once, and no bytes are wanted: only those of its samples have to be read. Each language is a track, and its times are those of the film
+    /// beside it.
+    ///
+    /// (A `.sub` alone is read by [`Self::new`], which goes through all of it, and does not say which languages there are.)
+    ///
+    /// # Errors
+    /// [`Error::Unknown`] if this is no such index, [`Error::TooLarge`] and [`Error::OutOfMemory`]. Lines that make no sense are left out.
+    pub fn beside(index: &[u8], length: u64, limits: Limits) -> Result<Self, Error> {
+        let mut tracks = Vec::new();
+        let source = Source::Pair(pair::Pair::read(index, length, limits.index, &mut tracks)?);
+        let film = Film { tracks, whole: true, source };
+        Ok(Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None })
     }
 
     /// Another reader of the same film, that begins near this time of a track: for a film in packets, or a Matroska, whose index is made by
@@ -795,7 +854,8 @@ impl Reader {
             | Source::Dv(_)
             | Source::Plain(_)
             | Source::Music(_)
-            | Source::Bare(_) => return None,
+            | Source::Bare(_)
+            | Source::Pair(_) => return None,
         };
         let film = Film { tracks, whole: false, source };
         let (limits, is_odd) = (self.limits, near.is_some());
@@ -896,7 +956,8 @@ impl Reader {
                 Some(near) => near.read(own, bytes, self.length, &mut self.film.tracks)?,
                 None => own.read(bytes, self.length, &mut self.film.tracks)?,
             },
-            Source::None => None,
+            // (All of the last is known from the beginning.)
+            Source::None | Source::Pair(_) => None,
             Source::Mkv(own) => {
                 let range = self.limits.range.max(LEAST_RANGE);
                 own.read((from, bytes), self.length, range, &mut self.film.tracks)?
@@ -954,6 +1015,7 @@ impl Reader {
             | Source::Mp4(_)
             | Source::Packed(_)
             | Source::Dv(_)
+            | Source::Pair(_)
             | Source::Mkv(_) => {
                 if self.is_odd {
                     PACKETS

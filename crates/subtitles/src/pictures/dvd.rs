@@ -50,6 +50,8 @@ pub(super) struct Dvd {
     canvas: (u32, u32),
     /// The 16 colours, if they are told.
     colours: Option<[[u8; 3]; 16]>,
+    /// The colours of the four kinds of pixels, if someone chose them instead of what each subtitle says; and how much they hide.
+    chosen: Option<[[u8; 4]; 4]>,
     palette: Colours,
     pixels: Vec<u8>,
     /// The beginning of one that was not whole: some programs put the pieces that a DVD has it in each into a packet.
@@ -180,7 +182,7 @@ impl Dvd {
         if setup.len() > MOST {
             return Err(Error::TooLarge);
         }
-        let (mut canvas, mut colours) = (CANVAS, None);
+        let (mut canvas, mut colours, mut own_colours) = (CANVAS, None, None);
         for line in cut::lines(&letters::read(setup, None)?.0) {
             let (name, Some(own)) = cut::cut(line, b':') else { continue };
             match name.trim() {
@@ -190,6 +192,7 @@ impl Dvd {
                     canvas = side(width).zip(height.and_then(side)).unwrap_or(canvas);
                 }
                 "palette" => colours = palette(own),
+                "custom colors" => own_colours = chosen(own),
                 _ => {}
             }
         }
@@ -200,6 +203,7 @@ impl Dvd {
             limits,
             canvas,
             colours,
+            chosen: own_colours,
             palette: [[0; 4]; 256],
             pixels: Vec::new(),
             held: Vec::new(),
@@ -272,6 +276,12 @@ impl Dvd {
 
     /// Finds the colours of the four kinds of pixels.
     fn colour(&mut self, own: &State) {
+        if let Some(chosen) = self.chosen {
+            for (to, own) in self.palette.iter_mut().zip(chosen) {
+                *to = own;
+            }
+            return;
+        }
         let seen = own.alphas.map(|own| own > 0);
         let kinds = seen.iter().fold(0usize, |all, own| all.wrapping_add(usize::from(*own)));
         let mut guessed =
@@ -321,9 +331,22 @@ impl Dvd {
     }
 }
 
-/// 16 colours in numbers of base 16. Fewer are as good as none.
-fn palette(own: &str) -> Option<[[u8; 3]; 16]> {
-    let mut all = [[0; 3]; 16];
+/// What someone chose in `VobSub`: `ON, tridx: 1000, colors: 000000, 444444, 888888, cccccc`. A 1 is for a kind of pixels that is not to be seen, of which
+/// the first is what lies behind the letters. `None` if it is `OFF`.
+fn chosen(own: &str) -> Option<[[u8; 4]; 4]> {
+    let (is_on, rest) = cut::cut(own, b',');
+    let rest = cut::after(rest?.trim(), "tridx:").filter(|_| is_on.trim() == "ON")?;
+    let (clear, rest) = cut::cut(rest, b',');
+    let colours = palette::<4>(cut::after(rest?.trim(), "colors:")?)?;
+    let mut clear = clear.trim().bytes();
+    Some(colours.map(|[red, green, blue]| {
+        [red, green, blue, if clear.next() == Some(b'1') { 0 } else { 255 }]
+    }))
+}
+
+/// So many colours in numbers of base 16. Fewer are as good as none.
+fn palette<const COUNT: usize>(own: &str) -> Option<[[u8; 3]; COUNT]> {
+    let mut all = [[0; 3]; COUNT];
     let mut rest = Some(own);
     for to in &mut all {
         let (first, after) = cut::cut(rest?, b',');

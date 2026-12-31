@@ -777,3 +777,13 @@ svg_pictures_in_pictures|tests|FAIL .* a_picture_gets_no_pictures
 svg_entities_anyway|tests|FAIL .* entities_are_expanded_only_if_wanted
 svg_goes_on_after_its_end|tests|FAIL .* elements_end_where_the_drawing_does
 svg_unfinished_unsaid|tests|FAIL .* elements_end_where_the_drawing_does
+film_pair_delay_kept|tests|FAIL .* times_as_people_leave_them
+film_pair_second_half|tests|FAIL .* times_as_people_leave_them
+film_pair_unsorted|tests|FAIL .* times_as_people_leave_them
+film_pair_reads_on|tests|FAIL .* it_costs_no_more_than_it_may
+film_pair_first_language|tests|FAIL .* languages_beside_each_other
+dvd_chosen_all_seen|tests|FAIL .* what_is_done_with_subtitles_of_dvds
+film_fields_forgotten|tests|FAIL .* fields_and_pictures_that_are_kept_are_told
+film_index_always_first|tests|FAIL .* where_the_index_is_is_told
+film_he_aac_is_lc|tests|FAIL .* kinds_of_aac
+film_wave_speakers_moved|tests|FAIL .* how_sound_is_coded_is_told

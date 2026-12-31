@@ -8,7 +8,7 @@
     reason = "a test: small made films, where a failure is a test failure"
 )]
 
-use paranoid_film::{Chroma, Coding, Film, Level, Limits, Reader};
+use paranoid_film::{Chroma, Coding, Film, Layout, Level, Limits, Reader};
 use std::process::Command;
 
 /// A film that `FFmpeg` writes, of 16 pictures of 64 by 64.
@@ -230,4 +230,115 @@ fn colours_are_told_by_the_codec_too() {
             assert_eq!(own, wanted, "{name} {how}");
         }
     }
+}
+
+/// Whether pictures may be of two fields, and how many others are kept to make one of.
+#[test]
+fn fields_and_pictures_that_are_kept_are_told() {
+    let x265 = "-c:v libx265 -x265-params log-level=error";
+    // (Of fields `x265` keeps two for each picture.)
+    for (name, how, wanted) in [
+        ("mp4", "-c:v libx264 -x264-params ref=3:bframes=0".into(), (Some(false), Some(3))),
+        (
+            "mkv",
+            "-c:v libx264 -x264-params ref=2:bframes=0:interlaced=1".into(),
+            (Some(true), Some(2)),
+        ),
+        ("mkv", format!("{x265}:ref=3:bframes=0"), (Some(false), Some(3))),
+        ("mkv", format!("{x265}:ref=1:bframes=0:interlace=tff"), (Some(true), Some(2))),
+        ("ts", "-c:v mpeg2video".into(), (Some(false), None)),
+        ("ts", "-c:v mpeg2video -flags +ildct+ilme".into(), (Some(true), None)),
+        ("mpg", "-c:v mpeg1video".into(), (Some(false), None)),
+        ("webm", "-c:v libvpx-vp9 -deadline realtime".into(), (Some(false), None)),
+    ] {
+        let (reader, first) = read(&made(&format!("f.{name}"), &how));
+        let own = reader.film().tracks()[0].coding(&first).unwrap();
+        assert_eq!((own.is_interlaced, own.references), wanted, "{name} {how}");
+    }
+}
+
+/// What sound is said to be, as `FFmpeg` was told to make it.
+#[test]
+fn how_sound_is_coded_is_told() {
+    const STEREO: u32 = 3;
+    let six = "-af pan=5.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0";
+    let six_beside = "-af pan=5.1(side)|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0";
+    let eight = "-af pan=7.1|c0=c0|c1=c0|c2=c0|c3=c0|c4=c0|c5=c0|c6=c0|c7=c0";
+    for (names, how, wanted) in [
+        ("mkv ts aac", "-c:a aac -ac 2 -b:a 96k".into(), (Some("LC"), STEREO, None)),
+        ("mkv ts", format!("{six} -c:a aac"), (Some("LC"), 0x3F, None)),
+        (
+            "mp4 mkv ts ac3",
+            format!("{six_beside} -c:a ac3 -b:a 448k"),
+            (None, 0x60F, Some(448_000)),
+        ),
+        ("mkv ac3", "-ar 44100 -ac 1 -c:a ac3 -b:a 96k".into(), (None, 4, Some(96_000))),
+        (
+            "mp4 mkv ts eac3",
+            format!("{six_beside} -c:a eac3 -b:a 384k"),
+            (None, 0x60F, Some(384_000)),
+        ),
+        (
+            "mkv ts dts",
+            format!("{six_beside} -c:a dca -strict -2 -b:a 768k"),
+            (None, 0x60F, Some(768_000)),
+        ),
+        (
+            "mp4 mkv ts mp2",
+            "-ac 2 -ar 44100 -c:a mp2 -b:a 192k".into(),
+            (Some("Layer II"), STEREO, Some(192_000)),
+        ),
+        ("mkv mp3", "-ac 2 -c:a libmp3lame -b:a 128k".into(), (Some("Layer III"), STEREO, None)),
+        (
+            "mkv ogg",
+            "-ac 2 -ar 44100 -c:a libvorbis -b:a 128k".into(),
+            (None, STEREO, Some(128_000)),
+        ),
+        ("mp4 mkv ogg", format!("{six} -c:a libopus"), (None, 0x3F, None)),
+        ("mkv flac mp4", format!("{eight} -c:a flac"), (None, 0x63F, None)),
+        ("wma avi mkv", "-ac 2 -ar 44100 -c:a wmav2 -b:a 128k".into(), (None, 0, Some(128_000))),
+        ("wav avi", format!("{six} -c:a pcm_s16le -ar 48000"), (None, 0x3F, Some(4_608_000))),
+    ] {
+        for name in names.split(' ') {
+            let path =
+                format!("{}/heard-{}-a.{name}", env!("CARGO_TARGET_TMPDIR"), std::process::id());
+            let from = "-v error -y -f lavfi -i sine=r=48000:d=0.5";
+            let all = from.split(' ').chain(how.split(' ')).chain([path.as_str()]);
+            assert!(Command::new("ffmpeg").args(all).status().unwrap().success(), "{name} {how}");
+            let data = std::fs::read(&path).unwrap();
+            std::fs::remove_file(&path).unwrap();
+            let (reader, first) = read(&data);
+            let track = &reader.film().tracks()[0];
+            let own =
+                track.sound_coding(&first).unwrap_or_else(|| panic!("{name} {how} {track:?}"));
+            let (profile, speakers, mut speed) = wanted;
+            // (MP4 says how many bits came of it; and FLAC none that `FFmpeg` tells of.)
+            let is_said = name == "mp4";
+            if is_said {
+                assert!(own.speed.is_some() || speed.is_none(), "{name} {how}");
+                speed = own.speed;
+            }
+            assert_eq!(
+                (own.profile, own.speakers, own.speed),
+                (profile, speakers, speed),
+                "{name} {how}"
+            );
+        }
+    }
+    let (reader, _) = read(&made("g.mp4", "-c:v libx264"));
+    assert_eq!(reader.film().tracks()[0].sound_coding(&[]), None);
+}
+
+#[test]
+fn where_the_index_is_is_told() {
+    for (name, how, wanted) in [
+        ("mp4", "", Some(Layout::IndexLast)),
+        ("mov", " -movflags +faststart", Some(Layout::IndexFirst)),
+        ("mp4", " -movflags +frag_keyframe+empty_moov", Some(Layout::Fragments)),
+        ("mkv", "", None),
+    ] {
+        let (reader, _) = read(&made(&format!("h.{name}"), &format!("-c:v libx264{how}")));
+        assert_eq!(reader.film().layout(), wanted, "{name}{how}");
+    }
+    assert_eq!(Reader::new(9, Limits::default()).film().layout(), None);
 }

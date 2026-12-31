@@ -325,7 +325,7 @@ pub(crate) struct Packed {
 }
 
 /// Makes room for one more, where that is within `room`.
-fn reserve<T>(all: &mut Vec<T>, room: &mut usize) -> Result<(), Error> {
+pub(crate) fn reserve<T>(all: &mut Vec<T>, room: &mut usize) -> Result<(), Error> {
     if all.len() == all.capacity() {
         let more = all.len().max(16);
         let bytes = more.saturating_mul(size_of::<T>());

@@ -117,7 +117,7 @@ fn all(own: &[u8], at: usize) -> Option<u64> {
 }
 
 /// So many bits of these, up to 32, after so many others.
-fn part(own: u64, from: u32, count: u32) -> u32 {
+pub(crate) fn part(own: u64, from: u32, count: u32) -> u32 {
     let own = own.wrapping_shl(from).wrapping_shr(64u32.wrapping_sub(count));
     u32::try_from(own).unwrap_or(0)
 }

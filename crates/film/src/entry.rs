@@ -274,6 +274,7 @@ fn sound(
         // (0xFFFE is that the number comes later.)
         let number = if number == 0xFFFE { two(24).unwrap_or(0) } else { number };
         named.codec = of_wave(number);
+        (track.speakers, track.speed) = crate::heard::of_wave(setup);
         own.bits = two(14).map_or(own.bits, u32::from);
         plain = matches!(&named.codec, b"ipcm" | b"fpcm").then_some((named.codec, 1));
         named.setup = if number == 0xFF { *b"esds" } else { PRIVATE };

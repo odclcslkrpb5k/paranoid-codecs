@@ -113,6 +113,84 @@ pub(crate) fn of_wave(number: u16) -> [u8; 4] {
     found.unwrap_or([b'm', b's', high, low])
 }
 
+/// Two letters of a language (ISO 639-1, as Windows and DVDs have them), and the three of ISO 639-2 that mean the same, of which Matroska has the older
+/// where there are two: those languages that films have mostly. (`iw` and `in` are what Hebrew and Indonesian were before 1989, and still are on DVDs.)
+const LANGUAGES: [(&[u8; 2], &[u8; 3]); 64] = [
+    (b"en", b"eng"),
+    (b"de", b"ger"),
+    (b"fr", b"fre"),
+    (b"es", b"spa"),
+    (b"it", b"ita"),
+    (b"pt", b"por"),
+    (b"nl", b"dut"),
+    (b"sv", b"swe"),
+    (b"da", b"dan"),
+    (b"no", b"nor"),
+    (b"nb", b"nob"),
+    (b"nn", b"nno"),
+    (b"fi", b"fin"),
+    (b"is", b"ice"),
+    (b"pl", b"pol"),
+    (b"cs", b"cze"),
+    (b"sk", b"slo"),
+    (b"sl", b"slv"),
+    (b"hr", b"hrv"),
+    (b"sr", b"srp"),
+    (b"bs", b"bos"),
+    (b"mk", b"mac"),
+    (b"bg", b"bul"),
+    (b"ro", b"rum"),
+    (b"hu", b"hun"),
+    (b"ru", b"rus"),
+    (b"uk", b"ukr"),
+    (b"be", b"bel"),
+    (b"et", b"est"),
+    (b"lv", b"lav"),
+    (b"lt", b"lit"),
+    (b"tr", b"tur"),
+    (b"el", b"gre"),
+    (b"sq", b"alb"),
+    (b"he", b"heb"),
+    (b"iw", b"heb"),
+    (b"ar", b"ara"),
+    (b"fa", b"per"),
+    (b"ur", b"urd"),
+    (b"hi", b"hin"),
+    (b"bn", b"ben"),
+    (b"ta", b"tam"),
+    (b"te", b"tel"),
+    (b"ja", b"jpn"),
+    (b"ko", b"kor"),
+    (b"zh", b"chi"),
+    (b"vi", b"vie"),
+    (b"th", b"tha"),
+    (b"id", b"ind"),
+    (b"in", b"ind"),
+    (b"ms", b"may"),
+    (b"tl", b"tgl"),
+    (b"ca", b"cat"),
+    (b"eu", b"baq"),
+    (b"gl", b"glg"),
+    (b"cy", b"wel"),
+    (b"ga", b"gle"),
+    (b"la", b"lat"),
+    (b"af", b"afr"),
+    (b"ka", b"geo"),
+    (b"hy", b"arm"),
+    (b"az", b"aze"),
+    (b"kk", b"kaz"),
+    (b"mn", b"mon"),
+];
+
+/// A language by the first two letters of a name such as `en` or `en-us`.
+pub(crate) fn language(own: &[u8]) -> Option<[u8; 3]> {
+    let (two, rest) = own.split_first_chunk::<2>()?;
+    if rest.first().is_some_and(u8::is_ascii_alphabetic) {
+        return None;
+    }
+    LANGUAGES.iter().find(|own| own.0.eq_ignore_ascii_case(two)).map(|own| *own.1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

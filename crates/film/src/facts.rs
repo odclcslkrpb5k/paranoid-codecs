@@ -19,6 +19,11 @@ pub struct Coding {
     pub chroma: Chroma,
     /// What the codec's own headers say of its colours, if they do. (A film may say something else: [`crate::Picture`].)
     pub colour: Option<Colour>,
+    /// Whether pictures may be of two fields, one line of each by turns, as television had them: `Some(false)` if none is. `None` if the codec does not
+    /// say, or only of each picture.
+    pub is_interlaced: Option<bool>,
+    /// How many pictures a decoder has to keep at the most, to make others of them: of H.264 and HEVC, where each film says it.
+    pub references: Option<u8>,
 }
 
 /// See [`Coding::level`].
@@ -104,14 +109,18 @@ const NOTE: usize = 1 << 13;
 const FILLED: u8 = 3;
 
 /// Reads bits, the highest of a byte first.
-struct Bits<'a> {
+pub(crate) struct Bits<'a> {
     data: &'a [u8],
     at: usize,
 }
 
-impl Bits<'_> {
+impl<'a> Bits<'a> {
+    pub(crate) fn new(data: &'a [u8]) -> Self {
+        Self { data, at: 0 }
+    }
+
     /// So many, 32 at the most; `None` past the end.
-    fn read(&mut self, count: u32) -> Option<u32> {
+    pub(crate) fn read(&mut self, count: u32) -> Option<u32> {
         let mut own = 0u32;
         for _ in 0..count {
             let byte = self.data.get(self.at.wrapping_shr(3))?;
@@ -122,7 +131,7 @@ impl Bits<'_> {
         Some(own)
     }
 
-    fn skip(&mut self, count: usize) -> Option<()> {
+    pub(crate) fn skip(&mut self, count: usize) -> Option<()> {
         self.at = self.at.checked_add(count)?;
         Some(())
     }
@@ -140,7 +149,7 @@ impl Bits<'_> {
         1u32.checked_shl(zeros)?.wrapping_sub(1).checked_add(self.read(zeros)?)
     }
 
-    fn flag(&mut self) -> Option<bool> {
+    pub(crate) fn flag(&mut self) -> Option<bool> {
         Some(self.read(1)? == 1)
     }
 
@@ -245,8 +254,6 @@ fn avc(data: &[u8]) -> Option<Coding> {
         bits.skip(usize::from(own == 3))?;
         depth = deeper(bits.long()?)?;
     }
-    // (Colours that can't be found are no reason to say nothing.)
-    let colour = avc_colour(&mut bits, HIGH.contains(&number).then_some(stored));
     let is_old = matches!(number, 66 | 77 | 88);
     let is_between = level == 9 || level == 11 && is_old && flags & 0x10 != 0;
     let level = if is_between {
@@ -254,19 +261,24 @@ fn avc(data: &[u8]) -> Option<Coding> {
     } else {
         Level::Number(level.wrapping_div(10), level.wrapping_rem(10))
     };
-    Some(Coding {
+    let mut own = Coding {
         profile: avc_profile(number, flags),
         number,
         level: Some(level),
         is_high_tier: false,
         depth,
         chroma: stored,
-        colour,
-    })
+        colour: None,
+        is_interlaced: None,
+        references: None,
+    };
+    // (That the rest can't be found is no reason to say nothing.)
+    own.colour = avc_colour(&mut bits, HIGH.contains(&number).then_some(stored), &mut own);
+    Some(own)
 }
 
 /// The rest of it, as far as the colours; `stored` if it says how they are stored, from after the depth of light on.
-fn avc_colour(bits: &mut Bits<'_>, stored: Option<Chroma>) -> Option<Colour> {
+fn avc_colour(bits: &mut Bits<'_>, stored: Option<Chroma>, own: &mut Coding) -> Option<Colour> {
     if let Some(stored) = stored {
         bits.long()?;
         bits.skip(1)?;
@@ -290,10 +302,12 @@ fn avc_colour(bits: &mut Bits<'_>, stored: Option<Chroma>) -> Option<Colour> {
         }
         _ => {}
     }
-    bits.longs(1)?;
+    own.references = u8::try_from(bits.long()?).ok();
     bits.skip(1)?;
     bits.longs(2)?;
-    if !bits.flag()? {
+    let is_whole = bits.flag()?;
+    own.is_interlaced = Some(!is_whole);
+    if !is_whole {
         bits.skip(1)?;
     }
     bits.skip(1)?;
@@ -344,6 +358,8 @@ fn hevc(first: u8, level: u8, stored: u32, more: u32) -> Option<Coding> {
         depth: deeper(more)?,
         chroma: chroma(stored)?,
         colour: None,
+        is_interlaced: None,
+        references: None,
     })
 }
 
@@ -353,7 +369,10 @@ fn hevc_sequence(data: &[u8]) -> Option<Coding> {
     let layers = bits.read(3)?;
     bits.skip(1)?;
     let first = bits.small(8)?;
-    bits.skip(80)?;
+    // (Which others it is like; and then whether pictures are whole, or may be fields. Both may be said, or neither: then each picture says it.)
+    bits.skip(32)?;
+    let (is_whole, has_fields) = (bits.flag()?, bits.flag()?);
+    bits.skip(46)?;
     let level = bits.small(8)?;
     let mut skip = 0usize;
     for _ in 0..layers {
@@ -373,21 +392,27 @@ fn hevc_sequence(data: &[u8]) -> Option<Coding> {
             bits.long()?;
         }
     }
-    let own = hevc(first, level, stored, bits.long()?)?;
-    // (Colours that can't be found are no reason to say nothing.)
-    Some(Coding { colour: hevc_colour(&mut bits, layers), ..own })
+    let mut own = hevc(first, level, stored, bits.long()?)?;
+    own.is_interlaced = (is_whole != has_fields).then_some(has_fields);
+    // (That the rest can't be found is no reason to say nothing.)
+    own.colour = hevc_colour(&mut bits, layers, &mut own);
+    Some(own)
 }
 
 /// The rest of it, as far as the colours, from after the depth of light on.
-fn hevc_colour(bits: &mut Bits<'_>, layers: u32) -> Option<Colour> {
+fn hevc_colour(bits: &mut Bits<'_>, layers: u32, own: &mut Coding) -> Option<Colour> {
     /// How many sets, and how many pictures far away, a sequence may have (7.4.3.2.1).
     const MOST: (u32, u32) = (64, 32);
     bits.long()?;
     // The order of pictures has so many bits.
     let order = bits.long()?.checked_add(4)?;
     let sizes = if bits.flag()? { layers.checked_add(1)? } else { 1 };
-    // How many pictures there are to hold, for each layer; and then the sides of blocks and transforms.
-    bits.longs(sizes.checked_mul(3)?.checked_add(6)?)?;
+    // How many pictures there are to hold beside the one that is made, for each layer, of which the last has the most; and then the sides of blocks and transforms.
+    for _ in 0..sizes {
+        own.references = u8::try_from(bits.long()?).ok();
+        bits.longs(2)?;
+    }
+    bits.longs(6)?;
     if bits.flag()? && bits.flag()? {
         hevc_steps(bits)?;
     }
@@ -524,6 +549,8 @@ fn av1(own: &[u8]) -> Option<Coding> {
         chroma: stored,
         // (After four bytes comes the sequence itself, if it is there.)
         colour: own.get(4..).and_then(av1_colour),
+        is_interlaced: Some(false),
+        references: None,
     })
 }
 
@@ -649,6 +676,8 @@ fn vp9(own: &[u8]) -> Option<Coding> {
             let [primaries, transfer, matrix] = own.map(u16::from);
             colour((primaries, transfer, matrix), Some(more & 1 == 1))
         }),
+        is_interlaced: Some(false),
+        references: None,
     })
 }
 
@@ -717,6 +746,8 @@ fn vp9_frame(data: &[u8]) -> Option<Coding> {
         depth,
         chroma: stored,
         colour: Some(colour(said, Some(is_full))),
+        is_interlaced: Some(false),
+        references: None,
     })
 }
 
@@ -730,6 +761,9 @@ fn mpeg(data: &[u8], is_two: bool) -> Option<Coding> {
         depth: 8,
         chroma: Chroma::Quarter,
         colour: None,
+        // (The first MPEG knows none.)
+        is_interlaced: Some(false),
+        references: None,
     };
     if !is_two {
         return Some(own);
@@ -768,6 +802,8 @@ fn mpeg(data: &[u8], is_two: bool) -> Option<Coding> {
     own.chroma =
         chroma(u32::from(second.wrapping_shr(1) & 3)).filter(|own| *own != Chroma::None)?;
     // How it is to be shown (6.2.2.4), if there are colours in it.
+    // (And before that, whether there are none but whole pictures: 6.2.2.3.)
+    own.is_interlaced = Some(second & 8 == 0);
     let shown = data.windows(8).find(|own| {
         own.starts_with(&[0, 0, 1, 0xB5]) && own.get(4).is_some_and(|own| own & 0xF1 == 0x21)
     });
@@ -984,6 +1020,8 @@ fn prores(codec: [u8; 4]) -> Option<Coding> {
         depth,
         chroma,
         colour: None,
+        is_interlaced: None,
+        references: None,
     })
 }
 

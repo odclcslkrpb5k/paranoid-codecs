@@ -989,6 +989,7 @@ pub(crate) fn wave(own: &[u8]) -> Result<Option<(Track, Rows)>, Error> {
     let Some(mut track) = track(codec, (rate, channels, used.unwrap_or(bits))) else {
         return Ok(None);
     };
+    (track.speakers, track.speed) = crate::heard::of_wave(own);
     if matches!(&codec, b"ipcm" | b"fpcm") {
         numbers(&mut track, every, true)?;
     }

@@ -416,7 +416,10 @@ fn key(name: &str) -> Key {
 /// The names of what is known: of `udta` and `ilst` in MP4 (four letters), of Apple's and Android's keys without what they begin with, and
 /// of Matroska's elements and official tags; and what `FFmpeg` calls them when it copies.
 const KEYS: [(Key, &[&str]); 36] = [
-    (Key::Title, &["©nam", "titl", "title", "displayname", "name", "TrackName", "TIT2", "TT2"]),
+    (
+        Key::Title,
+        &["©nam", "titl", "title", "displayname", "name", "alt", "TrackName", "TIT2", "TT2"],
+    ),
     (Key::Subtitle, &["©st3", "SUBTITLE", "TIT3", "TT3"]),
     (Key::Show, &["tvsh", "show"]),
     (Key::Season, &["tvsn", "season_number"]),
