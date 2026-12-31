@@ -47,6 +47,12 @@ paranoid-psd 0
 paranoid-qoi 0
 paranoid-raw 0
 paranoid-speex 0
+paranoid-shorten 0
+paranoid-shorten::sound 6
+paranoid-vp6 4
+paranoid-vp6::lots 5
+paranoid-vp6::meter 1
+paranoid-vp6::run 13
 paranoid-svg 0
 paranoid-tga 0
 paranoid-tiff 0
@@ -158,7 +164,7 @@ paranoid-film::ogg 5
 paranoid-film::disc 3
 paranoid-film::real 9
 paranoid-film::pack 3
-paranoid-film::plain 19
+paranoid-film::plain 20
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
 paranoid-h264::meter 1

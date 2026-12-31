@@ -1,0 +1,15 @@
+[package]
+name = "paranoid-shorten"
+description = "Shorten sound held to the Paranoid standard: every sample as it was, in parts as they arrive, and no panics."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+paranoid-film.workspace = true
+
+[lints]
+workspace = true

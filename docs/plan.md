@@ -261,6 +261,12 @@ VP9 video for a player, as in WebM and much of the web: any picture of a film in
 `FFmpeg`'s own decoder. Frames whose samples nobody needs are read (what comes after them learns from that) but not made. Decisions:
 crates/vp9/README.md.
 
+### 4.1y paranoid-vp6 (C16, 2026-12-31)
+
+VP6 as in Flash and AVI films, built from On2's own description; the owner decided on 2026-12-30 that it may be used. Seven real films of all three versions, one of
+them of two fields, are as `FFmpeg` decodes them, but for one fault of its own. Where the description and `FFmpeg` disagree, films decided: a wrong reading drifts, and the
+next key frame shows by how much. Decisions: crates/vp6/README.md.
+
 ### 4.1y paranoid-vp8 (2026-12-27)
 
 VP8 video for a player, as in the first years of WebM: any picture of a film in any order. Right to the last bit in all 62 of `libvpx`'s test
@@ -378,6 +384,11 @@ Decisions: crates/atrac/README.md.
 `QDesign` Music, both formats (`QDM2` and `QDMC`), the sound of many `QuickTime` films around the year 2000. Nothing is published of them, and all their numbers were measured. The same as `FFmpeg` but for the 16 bits of its samples, on packets by
 lot and on 19 real films. `paranoid-film` reads films of that time whose index is compressed (`cmov`), too. Decisions: crates/qdm/README.md.
 
+### 4.1y paranoid-shorten (C16, 2026-12-31)
+
+Shorten, for a player: every sample as it was, of 8 or 16 bits and up to 8 channels. A file has no packets and no index, so the decoder reads it in parts, and a
+copy of it is a place to go back to; `paranoid-film` tells of the file as one sample. Compared with `FFmpeg` on files by lot. Decisions: crates/shorten/README.md.
+
 ### 4.1y paranoid-realvideo (C16, 2026-12-29)
 
 `RealVideo` 3 and 4, for a player: the films of `.rmvb`. Nothing is published of them, and all their numbers were measured. The same as `FFmpeg` to the last bit on films drawn by
@@ -399,7 +410,7 @@ crates/speex/README.md.
 
 `paranoid-film` reads `.flv`, with H.264, AAC and what RTMP was given later as well; `paranoid-mpeg4` decodes Sorenson's H.263 (`Run::flash`), and
 `paranoid-adpcm` Flash's differences. Nellymoser's sound has a crate of its own; nobody published it, and its bits are given out as in the program that first
-took it apart. On2's VP6 is found in files but not decoded: its only description is marked confidential, which is the owner's to judge. Decisions: the four READMEs.
+took it apart. On2's VP6 came later (paranoid-vp6). Decisions: the four READMEs.
 
 ### 4.1y paranoid-dsd (C16, 2026-12-29)
 

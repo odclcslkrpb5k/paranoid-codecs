@@ -3,7 +3,7 @@
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
 program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; ASF (`.wmv`, `.wma`); Flash (`.flv`); RealMedia (`.rm`, `.rmvb`, `.ra`); DV; Ogg; and IVF. Of files of
-sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA, Monkey's Audio, Musepack, DSDIFF and DSF, and Sony's AEA and OMA.
+sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA, Monkey's Audio, Shorten, Musepack, DSDIFF and DSF, and Sony's AEA and OMA.
 
 ```rust
 let mut reader = Reader::new(length_of_the_file, Limits::default());
@@ -71,6 +71,8 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **Frames of Monkey's Audio have to be put in order,** by `Film::unpack`: of each four bytes in the file the last is the first, counted from the first frame on,
   and a frame may begin within such a group. So a sample's bytes are more than its own, and those of two samples may overlap. Its setup is `priv`: the
   file's head.
+- **All of a Shorten is one sample.** *Why:* nothing in it says where any sound is, and to find out is to decode it. Its decoder reads it in parts, as they come, so
+  a player begins as soon as with any other. What the sound is is read out of the head of the WAV or AIFF file that lies within.
 
 ### AVI
 
@@ -108,7 +110,8 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **A film whose first time is more than a second is one that was cut out of what was sent,** and is counted from there. A time that goes back by more than a second begins
   another part, which follows the one before; so does a whole film that was put behind another, with a head of its own.
 - **Sorenson's H.263 is `FLV1`, On2's VP6 is `VP6F`, or `VP6A` with transparency, screen video `FSV1` and `FSV2`;** Nellymoser's sound is `NELL`, and Flash's own differences `SWFA`.
-  *Why:* these names are what other programs use, and Flash has only numbers. The first byte of VP6, which says how much of its pictures is cut off, is left in, and `FFmpeg` takes it out.
+  *Why:* these names are what other programs use, and Flash has only numbers. The first byte of VP6, which says how much of its pictures is cut off, is left in (`paranoid_vp6::flash` and `split` read what is before a frame),
+  and `FFmpeg` takes it out.
 - **What RTMP was given later is read as well:** codecs by four letters (HEVC, AV1, VP9, Opus, FLAC, AC-3), and several tracks of a kind, also many in one tag.
 - **Where something is broken, the next tag is looked for** whose length stands after it once more.
 - **What sets a codec up is taken once.** Films joined together out of several with other settings show only the first rightly.

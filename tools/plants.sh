@@ -2801,3 +2801,71 @@ plant_qdm_first_past_the_end() {
   # Noise may go on after the packet's end.
   sed -i 's/if at > 15 {/if at > 90 {/' crates/qdm/src/first.rs
 }
+plant_shorten_mean_not_rounded() {
+  # The mean of the last blocks is cut off, as in the first versions.
+  sed -i 's/let half = if block\.version < 2 { 0 } else { count\.wrapping_shr(1) };/let half = if block.version < 9 { 0 } else { count.wrapping_shr(1) };/' crates/shorten/src/channel.rs
+}
+plant_shorten_silence_keeps_mean() {
+  # The oldest mean is taken for a newer one.
+  sed -i 's/self\.oldest = self\.oldest\.wrapping_add(1);/self.oldest = self.oldest.wrapping_add(2);/' crates/shorten/src/channel.rs
+}
+plant_shorten_first_version_low() {
+  # The first version's count of lowest bits is taken as those of the others.
+  sed -i 's/let low = if block\.version == 0 { low\.checked_sub(1)/let low = if block.version == 9 { low.checked_sub(1)/' crates/shorten/src/channel.rs
+}
+plant_shorten_bytes_not_turned() {
+  # What the program took the wrong way round stays so.
+  sed -i 's/if self\.head\.is_swapped {/if self.head.is_swapped \&\& count > 9 {/' crates/shorten/src/lib.rs
+}
+plant_shorten_number_without_end() {
+  # Of zeros for ever more are wanted for ever.
+  sed -i 's/Err(Stop::Short) if !is_all \&\& own\.len() < self\.most() => return Step::More,/Err(Stop::Short) if !is_all => return Step::More,/' crates/shorten/src/lib.rs
+}
+plant_shorten_not_as_loud() {
+  # What is louder than a sample can be goes round.
+  sed -i 's/\*to = own\.clamp(!most, most);/*to = own.max(!most);/' crates/shorten/src/channel.rs
+}
+plant_shorten_length_unknown() {
+  # A length that nobody told is 0.
+  sed -i 's/track\.ends = Some(all)\.filter(|own| \*own > 0);\(.*\)/track.ends = Some(all).filter(|own| *own > 0 || self.is_short || length > 0);\1/' crates/film/src/music.rs
+}
+plant_vp6_smooths_more() {
+  # The degree beside is taken for how much edges are smoothed.
+  sed -i 's/let smooth = if head\.smooths { at(&SMOOTH, degree) }/let smooth = if head.smooths { at(\&SMOOTH, degree ^ 1) }/' crates/vp6/src/make.rs
+}
+plant_vp6_number_kept() {
+  # The number that version 6.0 loses is there.
+  sed -i 's/LEFT_OUT => own\.all\[0\]\[4\] = 0,/LEFT_OUT => own.all[0][4] |= 0,/' crates/vp6/src/make.rs
+}
+plant_vp6_vector_rounded_down() {
+  # A vector goes back by whole samples only: what is between is taken from the wrong side.
+  sed -i 's/if rest != 0 \&\& by < 0 { 1usize }/if rest != 0 \&\& by < -9 { 1usize }/' crates/vp6/src/guess.rs
+}
+plant_vp6_codes_last_first() {
+  # Of codes that are as often, the one made last comes last.
+  sed -i 's/list = put(rest, (sum, made), |other| other < sum);/list = put(rest, (sum, made), |other| other <= sum);/' crates/vp6/src/numbers.rs
+}
+plant_vp6_damage_unsaid() {
+  # What is made of a damaged picture is said to be whole.
+  sed -i 's/is_sound &= from\.is_some_and(|own| own\.is_whole);/is_sound \&= from.is_some();/' crates/vp6/src/make.rs
+}
+plant_vp6_doubt_not_handed_on() {
+  # A picture made of what may be missing is called complete.
+  sed -i 's/own\.complete \&= !entry\.doubt;/own.complete \&= true;/' crates/vp6/src/run.rs
+}
+plant_vp6_fields_alike() {
+  # The second field of a square is taken from where the first is.
+  sed -i 's/let down = if step > 1 { down }/let down = if step > 1 { down.saturating_sub(1) }/' crates/vp6/src/make.rs
+}
+plant_vp6_not_turned() {
+  # A film whose lowest row comes first is shown upside down.
+  sed -i 's/let row = if from_below { rows\.next_back() }/let row = if from_below \&\& high < 9 { rows.next_back() }/' crates/vp6/src/run.rs
+}
+plant_vp6_frames_unpaid() {
+  # Only the frame's own bytes are paid for, not its samples.
+  sed -i 's/spend(&mut self\.work, self\.limits, cost\.saturating_add(FRAME_WORK))?;/spend(\&mut self.work, self.limits, cost.min(FRAME_WORK))?;/' crates/vp6/src/run.rs
+}
+plant_film_near_nothing() {
+  # A search is begun also where nothing is left to read.
+  sed -i 's/(!reader\.wants\.is_empty())\.then_some(reader)/Some(reader)/' crates/film/src/lib.rs
+}

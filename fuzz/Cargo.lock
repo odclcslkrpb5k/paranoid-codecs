@@ -197,6 +197,7 @@ dependencies = [
  "paranoid-raw",
  "paranoid-realaudio",
  "paranoid-realvideo",
+ "paranoid-shorten",
  "paranoid-speex",
  "paranoid-subtitles",
  "paranoid-svg",
@@ -208,6 +209,7 @@ dependencies = [
  "paranoid-vc1",
  "paranoid-vector",
  "paranoid-vorbis",
+ "paranoid-vp6",
  "paranoid-vp8",
  "paranoid-vp9",
  "paranoid-wavpack",
@@ -465,6 +467,10 @@ name = "paranoid-reel"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-shorten"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-speex"
 version = "0.1.0"
 
@@ -542,6 +548,13 @@ dependencies = [
 [[package]]
 name = "paranoid-vorbis"
 version = "0.1.0"
+
+[[package]]
+name = "paranoid-vp6"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+]
 
 [[package]]
 name = "paranoid-vp8"

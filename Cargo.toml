@@ -59,8 +59,10 @@ default-members = [
     "crates/heic",
     "crates/atrac",
     "crates/qdm",
+    "crates/shorten",
     "crates/av1",
     "crates/hevc",
+    "crates/vp6",
     "crates/vp8",
     "crates/vp9",
     "crates/dds",
@@ -128,6 +130,7 @@ paranoid-png = { path = "crates/png" }
 paranoid-gif = { path = "crates/gif" }
 paranoid-webp = { path = "crates/webp" }
 paranoid-qdm = { path = "crates/qdm" }
+paranoid-shorten = { path = "crates/shorten" }
 paranoid-qoi = { path = "crates/qoi" }
 paranoid-pnm = { path = "crates/pnm" }
 paranoid-tga = { path = "crates/tga" }
@@ -142,6 +145,7 @@ paranoid-dds = { path = "crates/dds" }
 paranoid-atrac = { path = "crates/atrac" }
 paranoid-av1 = { path = "crates/av1" }
 paranoid-hevc = { path = "crates/hevc" }
+paranoid-vp6 = { path = "crates/vp6" }
 paranoid-vp8 = { path = "crates/vp8" }
 paranoid-vp9 = { path = "crates/vp9" }
 paranoid-avif = { path = "crates/avif" }

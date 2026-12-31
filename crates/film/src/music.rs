@@ -1,4 +1,4 @@
-//! Files of music that may have a tag at the end: `WavPack`, TTA, Monkey's Audio and Musepack.
+//! Files of music that may have a tag at the end: `WavPack`, TTA, Monkey's Audio and Musepack; and Shorten.
 //!
 //! The first has blocks that say themselves which samples they have. All are gone through by their heads alone, each of which says where the next one
 //! is; and to find a time, places are tried. The others have a table of how long each frame is, or where it begins.
@@ -11,6 +11,7 @@ use crate::line::{Line, One};
 use crate::monkey::{self, End};
 use crate::note::Notes;
 use crate::pack::{self, Pack};
+use crate::short;
 use crate::{Container, Error, Kind, Sample, Shown, Sound, Track, wide};
 
 /// How long a block's head is.
@@ -38,6 +39,7 @@ pub(crate) fn is_one(own: &[u8]) -> bool {
         || own.starts_with(b"TTA1")
         || monkey::is_one(own)
         || pack::is_one(own)
+        || short::is_one(own)
 }
 
 /// What a TTA says of its sound, and how many samples each channel has.
@@ -223,6 +225,8 @@ pub(crate) struct Music {
     long: u32,
     monkey: Option<Monkey>,
     pack: Option<Pack>,
+    /// It is a Shorten, which is one sample.
+    is_short: bool,
     /// Where the first block is, or the table; and where the sound ends.
     first: u64,
     end: Option<u64>,
@@ -248,6 +252,7 @@ impl Music {
             long: 0,
             monkey: None,
             pack: None,
+            is_short: false,
             first: 0,
             end: None,
             all: 0,
@@ -264,6 +269,7 @@ impl Music {
         match (self.monkey, self.pack) {
             (Some(_), _) => Container::Ape,
             (_, Some(_)) => Container::Musepack,
+            _ if self.is_short => Container::Shorten,
             _ if self.long > 0 => Container::Tta,
             _ => Container::WavPack,
         }
@@ -534,6 +540,9 @@ impl Music {
     }
 
     fn start(&mut self, own: &[u8], length: u64, tracks: &mut Vec<Track>) -> Result<(), Error> {
+        if short::is_one(own) {
+            return self.short(own, length, tracks);
+        }
         let (mut begin, mut setup) = (0, 0);
         let (sound, all) = if let Some((sound, all)) = tta(own) {
             setup = TTA;
@@ -592,6 +601,30 @@ impl Music {
         tracks.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
         tracks.push(track);
         (self.stage, self.at) = (Stage::Tail, length.saturating_sub(wide(ape::TAIL)));
+        Ok(())
+    }
+
+    /// There is nothing in a Shorten that says where anything is: all of it is one sample, that its decoder reads in parts.
+    fn short(&mut self, own: &[u8], length: u64, tracks: &mut Vec<Track>) -> Result<(), Error> {
+        let Some((sound, all, notes)) = short::head(own, self.room) else {
+            return Err(Error::Invalid("music without any sound"));
+        };
+        let Ok(size) = u32::try_from(length.saturating_sub(self.at)) else {
+            return Err(Error::Invalid("sound without an end"));
+        };
+        let mut track = Track::new(Kind::Sound, *b"ajkg", (0, 0), (sound.rate, 1));
+        track.sound = Some(sound);
+        track.ends = Some(all).filter(|own| *own > 0);
+        track.long = track.ends;
+        tracks.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
+        tracks.push(track);
+        let long = u32::try_from(all).unwrap_or(0);
+        self.line.push(One { at: self.at, size, shown: 0, long, begins: true }, &mut self.room)?;
+        if self.at == 0 {
+            self.notes = notes;
+        }
+        (self.is_short, self.known, self.all) = (true, all, all);
+        (self.stage, self.at) = (Stage::Blocks, length);
         Ok(())
     }
 
@@ -686,7 +719,7 @@ impl Music {
     /// The same from another place on, to be found: that of a time.
     pub(crate) fn near(&self, time: i64, length: u64) -> Option<(Self, (u64, usize))> {
         // (A table is read soon.)
-        if self.long > 0 || matches!(self.stage, Stage::Begin) {
+        if self.long > 0 || self.is_short || matches!(self.stage, Stage::Begin) {
             return None;
         }
         let mut own = Self::new(self.first, Notes::default(), self.whole);

@@ -53,6 +53,7 @@ paranoid-subtitles = { path = "../crates/subtitles" }
 paranoid-vorbis = { path = "../crates/vorbis" }
 paranoid-atrac = { path = "../crates/atrac" }
 paranoid-qdm = { path = "../crates/qdm" }
+paranoid-shorten = { path = "../crates/shorten" }
 paranoid-av1 = { path = "../crates/av1", features = ["threads"] }
 paranoid-hevc = { path = "../crates/hevc", features = ["threads"] }
 paranoid-theora = { path = "../crates/theora" }
@@ -60,6 +61,7 @@ paranoid-ape = { path = "../crates/ape" }
 paranoid-tta = { path = "../crates/tta" }
 paranoid-speex = { path = "../crates/speex" }
 paranoid-wavpack = { path = "../crates/wavpack" }
+paranoid-vp6 = { path = "../crates/vp6" }
 paranoid-vp8 = { path = "../crates/vp8" }
 paranoid-vp9 = { path = "../crates/vp9", features = ["threads"] }
 paranoid-heic = { path = "../crates/heic", features = ["threads"] }
@@ -224,6 +226,13 @@ bench = false
 [[bin]]
 name = "wavpack"
 path = "fuzz_targets/wavpack.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vp6"
+path = "fuzz_targets/vp6.rs"
 test = false
 doc = false
 bench = false
@@ -563,6 +572,13 @@ bench = false
 [[bin]]
 name = "qdm"
 path = "fuzz_targets/qdm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shorten"
+path = "fuzz_targets/shorten.rs"
 test = false
 doc = false
 bench = false

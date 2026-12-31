@@ -30,6 +30,7 @@ Any picture of a film in any order, decoding only what it needs: made for player
 - **[`paranoid-hevc`](crates/hevc/README.md)**: HEVC video, any picture of a film in any order, and the pictures of HEIC. (Patents: see there.)
 - **[`paranoid-av1`](crates/av1/README.md)**: AV1 video, as in newer films of the web: any picture of a film in any order; and the pictures of AVIF.
 - **[`paranoid-vp9`](crates/vp9/README.md)**: VP9 video, as in WebM: any picture of a film in any order.
+- **[`paranoid-vp6`](crates/vp6/README.md)**: VP6 video, as in Flash films from 2005 on, with transparency too: any picture of a film in any order.
 - **[`paranoid-vp8`](crates/vp8/README.md)**: VP8 video, as in older WebM: any picture of a film in any order.
 - **[`paranoid-theora`](crates/theora/README.md)**: Theora video, as in old Ogg films: any picture of a film in any order.
 - **[`paranoid-mpeg2`](crates/mpeg2/README.md)**: MPEG-1 and MPEG-2 video: any picture of a film, in any order, decoding only what
@@ -68,6 +69,7 @@ Packets, frames or bytes in any pieces go in, samples come out.
 - **[`paranoid-wma`](crates/wma/README.md)**: Windows Media Audio, versions 1 and 2, Professional, Lossless and Voice, of `.wma` and `.wmv` files.
 - **[`paranoid-nellymoser`](crates/nellymoser/README.md)**: the sound that Flash recorded from microphones, and many of its early films have.
 - **[`paranoid-realaudio`](crates/realaudio/README.md)**: the sound of RealMedia files: Cook (RealAudio G2 and after), 14.4 and 28.8, and Sipro's four kinds for speech.
+- **[`paranoid-shorten`](crates/shorten/README.md)**: Shorten, in which concerts were shared around the year 2000, every sample as it was.
 - **[`paranoid-qdm`](crates/qdm/README.md)**: QDesign Music, both formats, the sound of many QuickTime films around the year 2000.
 - **[`paranoid-atrac`](crates/atrac/README.md)**: the sound of MiniDiscs and Walkmans: the first ATRAC, ATRAC3, which some RealMedia films have too, and ATRAC3plus.
 - **[`paranoid-dsd`](crates/dsd/README.md)**: sound of one bit a sample, as of SACDs (`.dsf`, `.dff`), also packed (DST).

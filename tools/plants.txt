@@ -7,6 +7,7 @@ quick-step: format > rustfmt.toml > cargo fmt --all --check
 named-in: tests > crates/*.rs
 uncounted: Cargo.lock
 # Those that need more than one edit: the same line for each way through the code, or a check and its second.
+places: shorten_length_unknown > 2
 places: film_leads_in_a_circle > 2
 places: crate_without_workspace_lints > 2
 places: mpeg2_stop_not_heard > 2
@@ -751,3 +752,20 @@ qdm_first_class|tests|FAIL .* noise_is_that_which
 qdm_first_sum|tests|FAIL .* what_is_damaged_is_silent
 qdm_first_goes_on_after_damage|tests|FAIL .* packets_follow_each_other
 qdm_first_past_the_end|tests|FAIL .* what_is_damaged_is_silent
+shorten_mean_not_rounded|tests|FAIL .* files_by_lot
+shorten_silence_keeps_mean|tests|FAIL .* files_by_lot
+shorten_first_version_low|tests|FAIL .* files_by_lot
+shorten_bytes_not_turned|tests|FAIL .* bytes_the_other_way_round
+shorten_number_without_end|tests|(TIMEOUT|TERMINATING|FAIL) .* where_a_file_is_cut_off
+shorten_not_as_loud|tests|FAIL .* files_by_lot
+shorten_length_unknown|tests|FAIL .* a_file_is_found_as_one_sample
+vp6_smooths_more|tests|FAIL .* films_by_lot
+vp6_number_kept|tests|FAIL .* films_by_lot
+vp6_vector_rounded_down|tests|FAIL .* films_by_lot
+vp6_codes_last_first|tests|FAIL .* films_by_lot
+vp6_damage_unsaid|tests|FAIL .* damage_is_handed_on
+vp6_doubt_not_handed_on|tests|FAIL .* a_lost_sample_leaves_doubt
+vp6_fields_alike|tests|FAIL .* films_of_two_fields
+vp6_not_turned|tests|FAIL .* films_in_avi_are_turned
+vp6_frames_unpaid|tests|FAIL .* limits_hold
+film_near_nothing|tests|FAIL .* a_flac_without_frames_has_no_places

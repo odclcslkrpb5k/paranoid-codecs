@@ -537,6 +537,13 @@ name = "paranoid-reel"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-shorten"
+version = "0.1.0"
+dependencies = [
+ "paranoid-film",
+]
+
+[[package]]
 name = "paranoid-speex"
 version = "0.1.0"
 dependencies = [
@@ -633,6 +640,14 @@ dependencies = [
 name = "paranoid-vorbis"
 version = "0.1.0"
 dependencies = [
+ "proptest",
+]
+
+[[package]]
+name = "paranoid-vp6"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
  "proptest",
 ]
 

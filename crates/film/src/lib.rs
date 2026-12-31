@@ -76,6 +76,7 @@ mod pictures;
 mod plain;
 mod real;
 mod real_heads;
+mod short;
 mod sony;
 mod tables;
 mod tape;
@@ -168,6 +169,8 @@ pub enum Container {
     Tta,
     /// Monkey's Audio: `.ape`.
     Ape,
+    /// Shorten: `.shn`.
+    Shorten,
     /// Musepack: `.mpc`.
     Musepack,
     /// Sound of one bit a sample, as DSDIFF: `.dff`.
@@ -741,70 +744,49 @@ impl Reader {
     ///
     /// Where a file's times jump, this can only go by what they say, and only the index of all of it knows better.
     ///
-    /// `None` if the film needs no such thing or has no times to go by, if none is known yet, and if there is no memory for it.
+    /// `None` if the film needs no such thing, has no times to go by or nothing after its head, if none is known yet, and if there is no memory for it.
     #[must_use]
     pub fn near(&self, track: usize, time: i64) -> Option<Self> {
-        let (length, limits) = (self.length, self.limits);
+        let (length, most) = (self.length, self.limits.index);
         let mut tracks = Vec::new();
         tracks.try_reserve(self.film.tracks.len()).ok()?;
         tracks.extend_from_slice(&self.film.tracks);
-        let own = match &self.film.source {
-            Source::Packed(own) => own,
+        let mut near = None;
+        let (source, next) = match &self.film.source {
+            Source::Packed(own) => {
+                let (mut way, next) = near::Near::new(own, (track, time), length)?;
+                let mut packed = own.again(own.first, true).ok()?;
+                let next = way.start(&mut packed, &mut tracks, next).ok()?;
+                near = Some(way);
+                (Source::Packed(packed), next)
+            }
             Source::Mkv(own) => {
-                let (own, (from, size)) = own.near(track, time, length)?;
-                let film = Film { tracks, whole: length == 0, source: Source::Mkv(own) };
-                let mut reader =
-                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
-                reader.want(from, size);
-                return Some(reader);
+                let (own, next) = own.near(track, time, length)?;
+                (Source::Mkv(own), next)
             }
             Source::Ogg(own) => {
-                let (own, (from, size)) = own.near(track, time, length, &tracks)?;
-                let film = Film { tracks, whole: length == 0, source: Source::Ogg(own) };
-                let mut reader =
-                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
-                reader.want(from, size);
-                return Some(reader);
+                let (own, next) = own.near(track, time, length, &tracks)?;
+                (Source::Ogg(own), next)
             }
             Source::Asf(own) => {
-                let (own, (from, size)) = own.near((track, time), limits.index)?;
-                let film = Film { tracks, whole: length == 0, source: Source::Asf(own) };
-                let mut reader =
-                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
-                reader.want(from, size);
-                return Some(reader);
+                let (own, next) = own.near((track, time), most)?;
+                (Source::Asf(own), next)
             }
             Source::Flv(own) => {
-                let (own, (from, size)) = own.near((track, time), length, limits.index)?;
-                let film = Film { tracks, whole: length == 0, source: Source::Flv(own) };
-                let mut reader =
-                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
-                reader.want(from, size);
-                return Some(reader);
+                let (own, next) = own.near((track, time), length, most)?;
+                (Source::Flv(own), next)
             }
             Source::Real(own) => {
-                let (own, (from, size)) = own.near((track, time), length, limits.index)?;
-                let film = Film { tracks, whole: length == 0, source: Source::Real(own) };
-                let mut reader =
-                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
-                reader.want(from, size);
-                return Some(reader);
+                let (own, next) = own.near((track, time), length, most)?;
+                (Source::Real(own), next)
             }
             Source::Bare(own) if track == 0 => {
-                let (own, (from, size)) = own.near(time, length)?;
-                let film = Film { tracks, whole: length == 0, source: Source::Bare(own) };
-                let mut reader =
-                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
-                reader.want(from, size);
-                return Some(reader);
+                let (own, next) = own.near(time, length)?;
+                (Source::Bare(own), next)
             }
             Source::Music(own) if track == 0 => {
-                let (own, (from, size)) = own.near(time, length)?;
-                let film = Film { tracks, whole: length == 0, source: Source::Music(own) };
-                let mut reader =
-                    Self { length, limits, film, wants: 0..0, same: 0, is_odd: false, near: None };
-                reader.want(from, size);
-                return Some(reader);
+                let (own, next) = own.near(time, length)?;
+                (Source::Music(own), next)
             }
             Source::None
             | Source::Ivf(_)
@@ -813,18 +795,14 @@ impl Reader {
             | Source::Dv(_)
             | Source::Plain(_)
             | Source::Music(_)
-            | Source::Bare(_) => {
-                return None;
-            }
+            | Source::Bare(_) => return None,
         };
-        let (mut near, next) = near::Near::new(own, (track, time), self.length)?;
-        let mut packed = own.again(own.first, true).ok()?;
-        let (from, size) = near.start(&mut packed, &mut tracks, next).ok()?;
-        let film = Film { tracks, whole: self.length == 0, source: Source::Packed(packed) };
-        let mut reader =
-            Self { length, limits, film, wants: 0..0, same: 0, is_odd: true, near: Some(near) };
-        reader.want(from, size);
-        Some(reader)
+        let film = Film { tracks, whole: false, source };
+        let (limits, is_odd) = (self.limits, near.is_some());
+        let mut reader = Self { length, limits, film, wants: 0..0, same: 0, is_odd, near };
+        reader.want(next.0, next.1);
+        // (A film may end where its samples were to begin: then there is nothing to look through.)
+        (!reader.wants.is_empty()).then_some(reader)
     }
 
     /// Which bytes of the file it wants next: never none, and none past the file's end. `None` if it is done.

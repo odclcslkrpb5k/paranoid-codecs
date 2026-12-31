@@ -431,6 +431,19 @@ fn a_place_in_flac_is_found() {
     }
 }
 
+/// A FLAC of which there is only its head has no place to look for: nothing is wanted past its end.
+#[test]
+fn a_flac_without_frames_has_no_places() {
+    // (Its first note, and an empty one, the last.)
+    let mut data = b"fLaC\0\0\0\x22".to_vec();
+    data.extend([0x10, 0, 0x10, 0, 0, 0, 0, 0, 0, 0, 0x0B, 0xB8, 0x01, 0xF0, 0, 0, 0, 0]);
+    data.extend([0; 16]);
+    data.extend([0x84, 0, 0, 0]);
+    let (whole, _) = read(&data, 0);
+    assert_eq!((whole.film().tracks().len(), whole.film().count(0)), (1, 0));
+    assert!(whole.near(0, 0).is_none() && whole.near(0, 1_000_000).is_none());
+}
+
 /// A tag as the oldest programs wrote it, at the end; and one of the first with a head, with letters and a cover in ways that others lack.
 #[test]
 fn old_tags_are_read() {
