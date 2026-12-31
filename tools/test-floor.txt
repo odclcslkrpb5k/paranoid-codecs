@@ -18,6 +18,7 @@ paranoid-brotli 0
 paranoid-film 15
 paranoid-film::facts 4
 paranoid-aac 14
+paranoid-aac::unified 5
 paranoid-ac3 5
 paranoid-mpa 8
 paranoid-opus 10

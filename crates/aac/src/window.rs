@@ -23,7 +23,7 @@ fn bessel(own: f64) -> f64 {
 }
 
 /// The first half of a window, that goes up, of so many samples.
-fn slope(count: usize, alpha: Option<f64>) -> Result<Vec<f32>, OutOfMemory> {
+pub(crate) fn slope(count: usize, alpha: Option<f64>) -> Result<Vec<f32>, OutOfMemory> {
     let mut own = Vec::new();
     grow(&mut own, count, 0.0)?;
     let Some(alpha) = alpha else {
@@ -46,6 +46,15 @@ fn slope(count: usize, alpha: Option<f64>) -> Result<Vec<f32>, OutOfMemory> {
     Ok(own)
 }
 
+/// What there is before a frame, and what is to be kept of it.
+#[derive(Debug, Default)]
+pub(crate) struct Ends<'a> {
+    /// The frame comes after speech: its slope is that of a seam. If `Some(true)` nothing is to be heard of it before the middle of that.
+    pub(crate) speech: Option<bool>,
+    /// Gets what the frame has of the next one, as it is before its last slope, if there is a place for it.
+    pub(crate) bare: &'a mut [f32],
+}
+
 /// The windows and the transforms of frames of one length.
 #[derive(Clone, Debug)]
 pub(crate) struct Windows {
@@ -54,6 +63,8 @@ pub(crate) struct Windows {
     short: Cosines,
     /// The slopes: of long blocks and of short ones, each the round one and the steep one.
     slopes: [[Vec<f32>; 2]; 2],
+    /// The slope after speech.
+    seam: Vec<f32>,
 }
 
 impl Windows {
@@ -68,6 +79,7 @@ impl Windows {
                 [slope(samples, None)?, slope(samples, Some(long_steep))?],
                 [slope(short, None)?, slope(short, Some(short_steep))?],
             ],
+            seam: slope(samples.wrapping_shr(2), None)?,
         })
     }
 
@@ -78,8 +90,7 @@ impl Windows {
     }
 
     /// One half of a long block's window, that goes up. If the block beside it is short, all of it but the middle is 0 or 1.
-    fn half(&self, is_short: bool, is_steep: bool) -> [f32; LONG] {
-        let own = self.slope(is_short, is_steep);
+    fn half(&self, own: &[f32]) -> [f32; LONG] {
         let flat = self.samples.saturating_sub(own.len()).wrapping_shr(1);
         let mut all = [1.0; LONG];
         all.iter_mut().take(flat).for_each(|own| *own = 0.0);
@@ -92,8 +103,15 @@ impl Windows {
     /// Both halves of a long block's window, the second from its end; the frame before ended with a window that `was_steep`.
     fn halves(&self, info: &Info, was_steep: bool) -> [[f32; LONG]; 2] {
         [
-            self.half(info.sequence == Sequence::Stop, was_steep),
-            self.half(info.sequence == Sequence::Start, info.is_steep),
+            self.half(
+                self.slope(matches!(info.sequence, Sequence::Stop | Sequence::Both), was_steep),
+            ),
+            self.half(
+                self.slope(
+                    matches!(info.sequence, Sequence::Start | Sequence::Both),
+                    info.is_steep,
+                ),
+            ),
         ]
     }
 
@@ -105,18 +123,24 @@ impl Windows {
         was_steep: bool,
         rest: &mut [f32; LONG],
         to: &mut [f32; LONG],
+        mut ends: Ends<'_>,
     ) {
         *to = *rest;
         rest.fill(0.0);
         if info.is_short() {
-            self.shorts(waves, info, was_steep, rest, to);
+            self.shorts(waves, info, was_steep, rest, to, &mut ends);
             return;
         }
         let mut own = *waves;
         self.long.turn(&mut own);
         let own = own.get(..self.samples).unwrap_or_default();
         let by = 1.0 / single(real(self.samples)) / LOUDEST;
-        let [up, down] = self.halves(info, was_steep);
+        let [mut up, down] = self.halves(info, was_steep);
+        if let Some(is_cut) = ends.speech {
+            up = self.half(&self.seam);
+            let cut = if is_cut { self.samples.wrapping_shr(1) } else { 0 };
+            up.iter_mut().take(cut).for_each(|own| *own = 0.0);
+        }
         let down = down.get(..self.samples).unwrap_or_default().iter().rev();
         let (first, second) = own.split_at_checked(own.len().wrapping_shr(1)).unwrap_or_default();
         let half = second.iter().copied().chain(second.iter().rev().map(|own| -own));
@@ -124,6 +148,9 @@ impl Windows {
             *to += own * up * by;
         }
         let half = first.iter().rev().chain(first);
+        for (to, own) in ends.bare.iter_mut().zip(half.clone()) {
+            *to = -own * by;
+        }
         for ((to, own), down) in rest.iter_mut().zip(half).zip(down) {
             *to = -own * down * by;
         }
@@ -137,8 +164,10 @@ impl Windows {
         was_steep: bool,
         rest: &mut [f32; LONG],
         to: &mut [f32; LONG],
+        ends: &mut Ends<'_>,
     ) {
         let count = self.samples.wrapping_shr(3);
+        let cut = if ends.speech == Some(true) { count.wrapping_shr(1) } else { 0 };
         let by = 1.0 / single(real(count)) / LOUDEST;
         let before = self.samples.saturating_sub(count).wrapping_shr(1);
         // Both frames' sound, one after the other.
@@ -155,10 +184,17 @@ impl Windows {
             let start = before.saturating_add(block.saturating_mul(count));
             let mut to = all.iter_mut().skip(start);
             let half = second.iter().copied().chain(second.iter().rev().map(|own| -own));
+            let half =
+                half.enumerate().map(|(at, own)| if block > 0 || at >= cut { own } else { 0.0 });
             for ((to, own), up) in to.by_ref().take(count).zip(half).zip(up) {
                 *to += own * up * by;
             }
             let half = first.iter().rev().chain(first);
+            if block.saturating_add(1) == SHORTS {
+                for (to, own) in ends.bare.iter_mut().skip(before).zip(half.clone()) {
+                    *to = -own * by;
+                }
+            }
             for ((to, own), down) in to.zip(half).zip(down.iter().rev()) {
                 *to -= own * down * by;
             }
@@ -166,6 +202,10 @@ impl Windows {
         for (to, own) in both.zip(all) {
             *to += own;
         }
+        for (to, own) in ends.bare.iter_mut().zip(rest).take(before) {
+            *to = *own;
+        }
+        ends.bare.iter_mut().skip(before.saturating_add(count)).for_each(|own| *own = 0.0);
     }
 
     /// The waves that some sound has in a long block, whose window is that of a frame.
@@ -209,7 +249,7 @@ mod tests {
     /// Sound that is cut into waves by any of the windows and made of them again is what it was.
     #[test]
     fn waves_of_sound_are_that_sound() {
-        for samples in [960usize, 1024] {
+        for samples in [768usize, 960, 1024] {
             let windows = Windows::new(samples).unwrap();
             let sound: Vec<f32> =
                 (0..samples * 5).map(|at| single((real(at) * 0.37).sin())).collect();
@@ -232,7 +272,7 @@ mod tests {
                 let mut waves = [0.0; LONG];
                 windows.waves(&own, &info, was_steep, &mut waves);
                 let mut out = [0.0; LONG];
-                windows.sound(&waves, &info, was_steep, &mut rest, &mut out);
+                windows.sound(&waves, &info, was_steep, &mut rest, &mut out, Ends::default());
                 was_steep = is_steep;
                 for (own, exact) in out.iter().zip(own).take(samples).filter(|_| at > 0) {
                     assert!((own - exact).abs() < 1e-5, "{samples} {at}: {own} {exact}");

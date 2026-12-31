@@ -161,6 +161,11 @@ aac_last_mix_kept|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
 aac_old_levels_kept|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
 aac_noise_too_quiet|tests|FAIL .* noise_is_as_loud_as_that_of_ffmpeg
 aac_damage_not_told|tests|FAIL .* damage_is_silent_and_says_so
+aac_endless_sound_told|tests|FAIL .* what_no_sound_can_be_is_damage
+aac_noise_goes_on|tests|FAIL .* sound_is_that_of_the_reference
+aac_lost_goes_on|tests|FAIL .* it_goes_on_where_a_frame_stands_alone
+aac_half_of_last_turned|tests|FAIL .* sound_is_that_of_the_reference
+aac_speech_untilted|tests|FAIL .* sound_is_that_of_the_reference
 ac3_row_of_strategies|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
 ac3_borders_not_softened|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
 ac3_turned_too_far|tests|FAIL .* any_stream_is_as_ffmpeg_has_it

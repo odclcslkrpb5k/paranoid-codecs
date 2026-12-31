@@ -5,7 +5,7 @@ use crate::config::{Kind, Sort};
 use crate::numbers::{Bands, SHORTS};
 use crate::shape::{PASTS, Past};
 use crate::transform::LONG;
-use crate::window::Windows;
+use crate::window::{Ends, Windows};
 use crate::{OutOfMemory, grow};
 
 /// How loud the sound of some time before is, of each number (ISO/IEC 14496-3, Table 4.156).
@@ -17,9 +17,9 @@ const GAINS: [f32; 8] =
 pub(crate) struct Voice {
     pub(crate) channel: Channel,
     /// The frame before ended with a steep window.
-    was_steep: bool,
+    pub(crate) was_steep: bool,
     /// What it has of the next frame's sound.
-    rest: [f32; LONG],
+    pub(crate) rest: [f32; LONG],
     /// What waves are foretold from: of streams that do so.
     pub(crate) pasts: Vec<Past>,
     /// The sound of the last two frames: of streams that need it.
@@ -48,6 +48,7 @@ impl Voice {
 
     /// Forgets all sound.
     pub(crate) fn reset(&mut self) {
+        self.was_steep = false;
         self.rest.fill(0.0);
         self.pasts.fill(Past::NEW);
         self.before.fill(0.0);
@@ -104,9 +105,10 @@ impl Voice {
     }
 
     /// Makes the sound of a frame.
-    pub(crate) fn play(&mut self, windows: &Windows, samples: usize) {
+    pub(crate) fn play(&mut self, windows: &Windows, samples: usize, ends: Ends<'_>) {
         let info = self.channel.info;
-        windows.sound(&self.channel.waves, &info, self.was_steep, &mut self.rest, &mut self.sound);
+        let (rest, to) = (&mut self.rest, &mut self.sound);
+        windows.sound(&self.channel.waves, &info, self.was_steep, rest, to, ends);
         self.was_steep = info.is_steep;
         if !self.before.is_empty() {
             let count = samples.saturating_mul(2);

@@ -10,7 +10,7 @@ type Own = (u64, u32, Vec<Place>, bool, Vec<u32>);
 
 fn own(frame: &Frame<'_>) -> Own {
     assert!(frame.samples.iter().all(|own| own.is_finite()));
-    let samples = [960, 1024, 1920, 2048].map(|own| own * frame.places.len());
+    let samples = [768, 960, 1024, 1920, 2048].map(|own| own * frame.places.len());
     assert!(samples.contains(&frame.samples.len()));
     let bits = frame.samples.iter().map(|own| own.to_bits()).collect();
     (frame.at, frame.rate, frame.places.to_vec(), frame.is_damaged, bits)
@@ -41,17 +41,19 @@ fuzz_target!(|data: &[u8]| {
     // (One frame can have several parts.)
     assert!(all.is_sorted_by(|one, other| one.0 <= other.0));
     assert!(all == read(data, 7));
-    // As a film's: how long what it says of itself is, that, and frames of 64 bytes.
+    // As a film's: how long what it says of itself is, that, and frames: of 64 bytes, or of 256 if that is long,
+    // as it is for USAC, whose frames are.
     let Some((size, rest)) = data.split_first() else { return };
+    let length = if *size > 16 { 256 } else { 64 };
     let (config, rest) = rest.split_at(rest.len().min(usize::from(*size)));
     let Ok(mut decoder) = Decoder::new(config) else { return };
     let mut first = Vec::new();
-    for frame in rest.chunks(64) {
+    for frame in rest.chunks(length) {
         first.push(own(&decoder.frame(frame)));
     }
     // What was reset is as good as new.
     decoder.reset();
-    for frame in rest.chunks(64) {
+    for frame in rest.chunks(length) {
         own(&decoder.frame(frame));
     }
 });

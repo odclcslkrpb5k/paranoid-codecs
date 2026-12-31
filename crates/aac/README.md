@@ -17,6 +17,10 @@ let frame = decoder.frame(bytes);
 It has LC, Main and LTP, with high sounds made from low ones (HE-AAC, "SBR") and two sides made from one (HE-AAC v2, "PS"); frames of 1,024
 and of 960 samples; up to 7.1 channels and any that a stream lays out itself, with channels that are added to others; ADTS, and LOAS (LATM).
 
+Of USAC (ISO/IEC 23003-3, the sound of xHE-AAC) it has all that is stored as such: waves, with noise in their gaps and one channel foretold from
+the other, and speech, with frames of 1,024 and of 768 samples, and frames that bring those before them. High sounds made from low ones, and two sides
+made from one, are still to come there.
+
 ## Decisions
 
 - **A film's frames and a stream's have an entry each,** `Decoder` and `Stream`. *Why:* a film's file says once what the sound is and where
@@ -36,7 +40,18 @@ and of 960 samples; up to 7.1 channels and any that a stream lays out itself, wi
 - **There is no meter and there are no limits.** A frame has no more than 8 KB in a stream and 48 channels, however it is made, and what is
   not stored costs nothing to read. A frame of nothing costs as much as one of sound, and no more than sound of that length takes.
 - **Echoes end where the high sounds do,** as soon as a frame has fewer of them. *Why:* `FFmpeg` and the 3GPP's own decoder (TS 26.410) both do it.
-- **Not in it:** SSR, scalable and error-resilient sound, low-delay AAC, and USAC (xHE-AAC). `Decoder::new` says `Unknown` for them.
+- **A frame of USAC that does not stand alone is damaged until one has come that does.** Then it is as in the whole stream but for what speech
+  still has from before, which fades. A frame that brings others with it (`AudioPreRoll`) has them played first, if those before it are not known.
+  *Why:* its numbers are stored by those of the frame before; and that is how the format wants a film begun in its midst.
+- **The noise of USAC begins anew with each frame that stands alone.** *Why:* the standard has one lot for the whole stream, and a player's sound after a
+  seek would be another each time.
+- **Speech is only there for sound stored at 6,000 to 24,000 samples a second.** *Why:* the format's times after which a voice repeats are for these.
+- **Filters that shape noise in time count in 64 bits.** *Why:* what is stored can ask for filters that make a wave 20,000 times as loud, and in 32 bits
+  as good as nothing of the sound is then right (17 dB; 186 in 64 bits). It costs too little to be measured.
+- **A frame of USAC that is louder than 1,000,000 times full loudness is damaged,** and all before it is forgotten. *Why:* a voice that
+  repeats itself grows without end in a damaged stream, until it is no number. Fuzzing found one.
+- **Not in it:** SSR, scalable and error-resilient sound, low-delay AAC; and of USAC sound whose time runs faster and slower (no stream is known
+  that has it), high sounds, and two sides of one. `Decoder::new` says `Unknown` for them.
 
 ## How it was tested
 
@@ -48,3 +63,12 @@ and of 960 samples; up to 7.1 channels and any that a stream lays out itself, wi
   squares) and 1 at the most. The other 7 are of Main, whose predictions depend on how each step is rounded: `FFmpeg` is as far off there. Streams of nothing but noise
   (48) cannot be compared.
 - **High sounds with frames of 960 samples** (DAB+) are only read by its own rules: `FFmpeg` leaves them out, and there is no other judge here.
+- **USAC against its reference decoder**, Ittiam's libxaac. In the tests are four short streams, three of them made by lot: with waves in every kind of
+  block, speech with every sort of pulses, changes between the two, and pairs of which one is foretold from the other; no sample is further off
+  than the rounding to 16 bits and a quarter of a step. By hand (2026-12-30), on 27 streams by lot with 257 changes between waves and
+  speech: 251 of these are the same to 1 of 5,000 of full loudness, and the other 6 come after a tenth of a 16-bit step of sound or less, which
+  the reference has rounded and which decides there what a voice repeats. In 16 streams of speech that its own encoder made: 94 dB and better, but for the few samples beyond full loudness, which it cuts.
+  For all this the reference's filters were made in 64 bits instead of 32, which costs it more accuracy than any of these differences.
+  Waves are also as `FFmpeg` has them, 103 dB and better, on the five streams of its own tests.
+- **Where the two differ on purpose or by a fault of the reference** the streams avoid it: noise that begins anew (the reference was made to do so for the
+  tests), a sign in one of its tables, and streams that break the format's rules, which each decoder takes in its own way.

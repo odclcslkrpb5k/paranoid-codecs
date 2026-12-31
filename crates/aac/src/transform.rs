@@ -225,7 +225,7 @@ mod tests {
 
     #[test]
     fn it_is_what_its_sum_is() {
-        for count in [32usize, 64, 120, 128, 960, 1024] {
+        for count in [32usize, 64, 96, 120, 128, 768, 960, 1024] {
             let from: Vec<f32> = (0..count)
                 .map(|at| single((real(at) * 1.7).sin() / (1.0 + real(at) / 90.0)))
                 .collect();

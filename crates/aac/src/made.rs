@@ -12,7 +12,7 @@ use crate::channel::{Info, NOISE, SAME, Sequence, UPSIDE};
 use crate::codes;
 use crate::config::Kind;
 use crate::numbers::{Bands, RATES};
-use crate::shape::Filter;
+use crate::shape::{Filter, sizes};
 use crate::told::{LevelBooks, Pairs, Times};
 use std::process::Command;
 
@@ -393,7 +393,7 @@ impl Maker {
             for _ in 0..if info.is_short() { 8 } else { 1 } {
                 pen.some(&mut self.lot, |bits| {
                     let mut own = [Filter::default(); 3];
-                    Filter::read(&mut own, bits, info.is_short(), is_main, long.count)?;
+                    Filter::read(&mut own, bits, sizes(info.is_short(), is_main), long.count)?;
                     // (Not such as make the least difference large: every decoder has other last digits.)
                     let mut waves: [f32; 1024] =
                         std::array::from_fn(|at| if at % 64 == 32 { 1.0 } else { 0.0 });

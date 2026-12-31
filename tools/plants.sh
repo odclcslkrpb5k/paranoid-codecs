@@ -480,6 +480,26 @@ plant_aac_noise_too_quiet() {
 plant_aac_damage_not_told() {
   sed -i 's/^            is_damaged: !self\.is_whole,$/            is_damaged: !self.is_whole \&\& at == u64::MAX,/' crates/aac/src/lib.rs
 }
+plant_aac_noise_goes_on() {
+  # Noise does not begin anew where a frame stands alone: it is another after a jump.
+  sed -i 's/^        if is_alone || self\.lot\.0 == 0 {$/        if self.lot.0 == 0 || is_alone \&\& second > 1 {/' crates/aac/src/unified.rs
+}
+plant_aac_lost_goes_on() {
+  # After a lost frame those are read too that need it.
+  sed -i 's/^        if self\.is_lost && !is_alone {$/        if self.is_lost \&\& !is_alone \&\& bits.is_over() {/' crates/aac/src/unified.rs
+}
+plant_aac_half_of_last_turned() {
+  # What the block before has in the other half of the waves has the wrong sign.
+  sed -i 's/^            around(before, &last, -1\.0, to);$/            around(before, \&last, 1.0, to);/' crates/aac/src/across.rs
+}
+plant_aac_speech_untilted() {
+  # What was tilted before it was stored is tilted back too little where speech is pulses.
+  sed -i 's/^            last = \*own + TILT \* last;$/            last = *own + 0.9 * TILT * last;/' crates/aac/src/speech.rs
+}
+plant_aac_endless_sound_told() {
+  # Sound that is no number is given out as if it were some.
+  sed -i 's/all(|own| own\.abs() <= MOST))/all(|own| own.abs() != MOST))/' crates/aac/src/unified.rs
+}
 plant_mpa_places_of_all_windows() {
   # In mixed blocks all short windows have the border of the first.
   sed -i 's/^                lasts\.get(block)\.is_some_and(|own| band < \*own)$/                lasts.get(block).is_some() \&\& lasts.iter().any(|own| band < *own)/' crates/mpa/src/third.rs

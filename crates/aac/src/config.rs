@@ -2,6 +2,7 @@
 
 use crate::bits::Bits;
 use crate::numbers::RATES;
+use crate::setup::Setup;
 
 /// Where a channel's speaker is. They are in the order in which players and files have them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,7 +72,7 @@ pub(crate) struct Layout {
 
 impl Layout {
     /// That of elements in their order, each with its places.
-    fn new(all: impl Iterator<Item = (Sort, Option<u8>, [Place; 2])>) -> Self {
+    pub(crate) fn new(all: impl Iterator<Item = (Sort, Option<u8>, [Place; 2])>) -> Self {
         let mut own =
             Self { elements: [None; ELEMENTS], places: [Place::Left; CHANNELS], count: 0 };
         let mut names = [[Place::Left; 2]; ELEMENTS];
@@ -205,6 +206,11 @@ impl Layout {
         self.places.get(..self.count).unwrap_or_default()
     }
 
+    /// The element that is so many after the first.
+    pub(crate) fn at(&self, number: usize) -> Option<Element> {
+        self.elements.get(number).copied().flatten()
+    }
+
     /// The element of a frame that has a number, or which comes after so many of its sort. Its own number tells which it is.
     pub(crate) fn find(&self, sort: Sort, tag: u8, before: usize) -> Option<(usize, Element)> {
         let all = || self.elements.iter().flatten().copied().enumerate();
@@ -268,6 +274,17 @@ impl Config {
             sides: More::Untold,
         })
         .filter(|own| own.layout.is_some() || channels == 0)
+    }
+
+    /// Reads the one of USAC, if it is that (1.6.2.1, object 42).
+    pub(crate) fn unified(bits: &mut Bits<'_>) -> Option<(Setup, Self)> {
+        if object(bits) != 42 {
+            return None;
+        }
+        // (The rate and the channels follow once more.)
+        rate(bits)?;
+        bits.skip(4);
+        Setup::read(bits)
     }
 
     fn kind(object: u8) -> Option<Kind> {

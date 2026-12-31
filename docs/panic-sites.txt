@@ -219,6 +219,8 @@
 # Reviewed 2026-12-29, realvideo: two pushes in Run::push, after a try_reserve(1) of both lists at its beginning, and an extend_from_slice in run::shown, after a
 #   try_reserve_exact for all rows in the same function: as in mpeg4, whose code they are.
 # Reviewed 2026-12-29, film's woven::Woven::unpack (RealAudio in Matroska): a resize by just as much as the try_reserve on the line before it asked for.
+# Reviewed 2026-12-30, aac with USAC: one new line, of shape::middle, which counts the groups of a frame's blocks as fill does: 8 at the most.
+#   Eliminated: a counter without an end in the arithmetic coder.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -250,6 +252,7 @@ paranoid-aac: paranoid_aac::bands::widths -> core::slice::sort::shared::smallsor
 paranoid-aac: paranoid_aac::bands::widths -> llvm.trap (through <[usize]>::sort_unstable)
 paranoid-aac: paranoid_aac::grow::<f32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-aac: paranoid_aac::shape::fill -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::zip::Zip as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: paranoid_aac::shape::middle -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::zip::Zip as core::iter::traits::iterator::Iterator>::next)
 paranoid-ac3: <paranoid_ac3::Decoder>::part -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::take::Take as core::iter::traits::iterator::Iterator>::position)
 paranoid-ac3: <paranoid_ac3::Decoder>::part -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::zip::Zip as core::iter::traits::iterator::Iterator>::next)
 paranoid-ac3: <paranoid_ac3::Decoder>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)

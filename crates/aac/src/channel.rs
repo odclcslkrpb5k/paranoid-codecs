@@ -4,19 +4,19 @@ use crate::bits::Bits;
 use crate::books::Books;
 use crate::config::Kind;
 use crate::numbers::{Bands, SHORT_BANDS, SHORTS};
-use crate::shape::Filter;
+use crate::shape::{self, Filter};
 use crate::transform::LONG;
 
 /// Bands of a frame at the most, of all groups of its blocks.
 pub(crate) const ALL_BANDS: usize = SHORTS * SHORT_BANDS;
 /// Filters of a block at the most.
-const FILTERS: usize = 3;
+pub(crate) const FILTERS: usize = 3;
 /// The kinds of bands that have no waves: made of noise, and of the other channel's, upside down or not.
 pub(crate) const NOISE: u8 = 13;
 pub(crate) const UPSIDE: u8 = 14;
 pub(crate) const SAME: u8 = 15;
 /// A factor of so much makes waves as large as they are stored: each one more by the fourth root of 2 (4.6.2.3.3).
-const FACTOR: i32 = 100;
+pub(crate) const FACTOR: i32 = 100;
 /// How much less than the first factor the first noise's is (4.6.13.3), with what makes its 9 bits be of both signs.
 const FIRST_NOISE: i32 = 90 + 256;
 /// The largest number of a wave (4.6.1.3).
@@ -35,6 +35,24 @@ pub(crate) enum Sequence {
     Short,
     /// Long, but the last was short.
     Stop,
+    /// Long, but both the last and the next are short.
+    Both,
+}
+
+impl Sequence {
+    fn read(bits: &mut Bits<'_>) -> Self {
+        match bits.read(2) {
+            0 => Self::Long,
+            1 => Self::Start,
+            2 => Self::Short,
+            _ => Self::Stop,
+        }
+    }
+
+    /// What it is after a frame that ended with a short window, or not: only USAC has [`Self::Both`], and stores it like [`Self::Start`].
+    pub(crate) fn after(self, was_short: bool) -> Self {
+        if was_short && self == Self::Start { Self::Both } else { self }
+    }
 }
 
 /// Which bands are foretold from the frames before.
@@ -69,7 +87,7 @@ pub(crate) struct Info {
 }
 
 /// A number whose lowest bits say whether bands have something, the first band's being the lowest.
-fn flags(bits: &mut Bits<'_>, count: usize) -> u64 {
+pub(crate) fn flags(bits: &mut Bits<'_>, count: usize) -> u64 {
     (0..count).fold(0, |all, at| {
         let one = u64::from(bits.flag());
         all | one.wrapping_shl(u32::try_from(at).unwrap_or(0))
@@ -85,6 +103,37 @@ impl Info {
         self.sequence == Sequence::Short
     }
 
+    /// Reads that of USAC, where nothing is foretold so.
+    pub(crate) fn plain(bits: &mut Bits<'_>, bands: &[Bands; 2]) -> Option<Self> {
+        let mut own = Self::default();
+        own.read_blocks(bits, bands)?;
+        Some(own)
+    }
+
+    /// Reads which blocks there are, and how many bands of them have waves.
+    fn read_blocks(&mut self, bits: &mut Bits<'_>, [long, short]: &[Bands; 2]) -> Option<()> {
+        self.sequence = Sequence::read(bits);
+        self.is_steep = bits.flag();
+        if !self.is_short() {
+            self.bands = bits.count(6);
+            if let Some(first) = self.groups.first_mut() {
+                *first = 1;
+            }
+            return (self.bands <= long.count).then_some(());
+        }
+        self.bands = bits.count(4);
+        let mut group = 0usize;
+        for at in 0..SHORTS {
+            if at > 0 && !bits.flag() {
+                group = group.saturating_add(1);
+            }
+            if let Some(own) = self.groups.get_mut(group) {
+                *own = own.saturating_add(1);
+            }
+        }
+        (self.bands <= short.count).then_some(())
+    }
+
     /// Reads it; for both channels of a pair if `is_common`.
     pub(crate) fn read(
         bits: &mut Bits<'_>,
@@ -92,37 +141,11 @@ impl Info {
         bands: &[Bands; 2],
         is_common: bool,
     ) -> Option<Self> {
-        let [long, short] = bands;
+        let [long, _] = bands;
         let mut own = Self::default();
         bits.skip(1);
-        own.sequence = match bits.read(2) {
-            0 => Sequence::Long,
-            1 => Sequence::Start,
-            2 => Sequence::Short,
-            _ => Sequence::Stop,
-        };
-        own.is_steep = bits.flag();
-        if own.is_short() {
-            own.bands = bits.count(4);
-            let mut group = 0usize;
-            for at in 0..SHORTS {
-                if at > 0 && !bits.flag() {
-                    group = group.saturating_add(1);
-                }
-                if let Some(own) = own.groups.get_mut(group) {
-                    *own = own.saturating_add(1);
-                }
-            }
-            return (own.bands <= short.count).then_some(own);
-        }
-        own.bands = bits.count(6);
-        if let Some(first) = own.groups.first_mut() {
-            *first = 1;
-        }
-        if own.bands > long.count {
-            return None;
-        }
-        if bits.flag() {
+        own.read_blocks(bits, bands)?;
+        if !own.is_short() && bits.flag() {
             match kind {
                 Kind::Plain => return None,
                 Kind::Main => {
@@ -240,8 +263,9 @@ impl Channel {
         if bits.flag() {
             let is_short = self.info.is_short();
             let blocks = if is_short { SHORTS } else { 1 };
+            let sizes = shape::sizes(is_short, kind == Kind::Main);
             for filters in self.filters.iter_mut().take(blocks) {
-                Filter::read(filters, bits, is_short, kind == Kind::Main, own.count)?;
+                Filter::read(filters, bits, sizes, own.count)?;
             }
         }
         // (Only streams of a kind that nobody has are cut into four bands of sound.)

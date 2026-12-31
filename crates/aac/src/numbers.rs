@@ -113,6 +113,20 @@ impl Bands {
         Self { starts, waves, count: count.sum(), shaped, foretold: row.foretold }
     }
 
+    /// Those of USAC: noise can be shaped in all of low rates, where AAC leaves out the last.
+    pub(crate) fn unified(rate: u32, samples: usize, is_short: bool) -> Self {
+        /// Rates from this one on have the numbers of 32,000 samples a second and more.
+        const HIGH: u32 = 27_713;
+        // (A wave of a shorter frame is as high as one of a longer one at a higher rate.)
+        let rate = if samples < LONG {
+            rate.saturating_mul(4).checked_div(3).unwrap_or(rate)
+        } else {
+            rate
+        };
+        let own = Self::new(rate, samples, is_short);
+        Self { shaped: if rate < HIGH { own.count } else { own.shaped }, ..own }
+    }
+
     /// The first wave of a band, or where the last band ends.
     pub(crate) fn start(&self, band: usize) -> usize {
         self.starts.get(band).map_or(self.waves, |own| usize::from(*own).min(self.waves))

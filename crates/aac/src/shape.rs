@@ -10,6 +10,16 @@ use std::f64::consts::PI;
 /// Numbers of a filter at the most: for [`crate::config::Kind::Main`]. All others have up to 12, and those of short blocks 7 (4.6.9.4).
 const ORDER: usize = 20;
 
+/// What a block's filters are stored in: the bits of their count, of the bands of each and of its order, and the largest order.
+pub(crate) type Sizes = (u8, u8, u8, usize);
+/// Those of short blocks, and of long ones of USAC.
+pub(crate) const SHORT_SIZES: Sizes = (1, 4, 3, 7);
+pub(crate) const UNIFIED_SIZES: Sizes = (2, 6, 4, 15);
+
+pub(crate) fn sizes(is_short: bool, is_main: bool) -> Sizes {
+    if is_short { SHORT_SIZES } else { (2, 6, 5, if is_main { ORDER } else { 12 }) }
+}
+
 /// A filter that shapes the noise in a block's time, by filtering its waves.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Filter {
@@ -19,7 +29,7 @@ pub(crate) struct Filter {
     /// It goes from the last wave to the first.
     is_down: bool,
     order: usize,
-    numbers: [f32; ORDER],
+    numbers: [f64; ORDER],
 }
 
 impl Filter {
@@ -27,11 +37,9 @@ impl Filter {
     pub(crate) fn read(
         filters: &mut [Self],
         bits: &mut Bits<'_>,
-        is_short: bool,
-        is_main: bool,
+        sizes: Sizes,
         bands: usize,
     ) -> Option<()> {
-        let sizes = if is_short { (1, 4, 3, 7) } else { (2, 6, 5, if is_main { 20 } else { 12 }) };
         let count = bits.count(sizes.0);
         if count == 0 {
             return Some(());
@@ -55,13 +63,13 @@ impl Filter {
             let stored = size.saturating_sub(u8::from(is_less));
             // (What a number of so many bits of both signs is the sine of: half a turn has all that are not stored smaller.)
             let steps = f64::from(1u8.wrapping_shl(u32::from(size).wrapping_sub(1)));
-            let mut turns = [0.0; ORDER];
+            let mut turns = [0.0f64; ORDER];
             for turn in turns.iter_mut().take(own.order) {
                 let number = bits.number(stored);
                 let half = 1i32.wrapping_shl(u32::from(stored).wrapping_sub(1));
                 let number = (number ^ half).wrapping_sub(half);
                 let all = if number < 0 { steps + 0.5 } else { steps - 0.5 };
-                *turn = single((f64::from(number) * PI / 2.0 / all).sin());
+                *turn = (f64::from(number) * PI / 2.0 / all).sin();
             }
             own.numbers = straight(&turns, own.order);
         }
@@ -77,16 +85,15 @@ impl Filter {
         if self.is_down {
             waves.reverse();
         }
-        let mut last = [0.0f32; ORDER];
+        let mut last = [0.0f64; ORDER];
         for wave in waves.iter_mut() {
-            let sum: f32 = last.iter().zip(numbers).map(|(last, by)| last * by).sum();
-            let new = if is_back { *wave + sum } else { *wave - sum };
-            let kept = if is_back { *wave } else { new };
+            let sum: f64 = last.iter().zip(numbers).map(|(last, by)| last * by).sum();
+            let now = f64::from(*wave);
+            let new = if is_back { now + sum } else { now - sum };
+            let kept = if is_back { now } else { new };
             last.copy_within(..ORDER - 1, 1);
-            if let Some(first) = last.first_mut() {
-                *first = kept;
-            }
-            *wave = new;
+            last[0] = kept;
+            *wave = single(new);
         }
         if self.is_down {
             waves.reverse();
@@ -95,8 +102,8 @@ impl Filter {
 }
 
 /// The numbers of a filter whose steps' numbers are these (4.6.9.3).
-fn straight(turns: &[f32; ORDER], order: usize) -> [f32; ORDER] {
-    let mut own = [0.0f32; ORDER];
+fn straight(turns: &[f64; ORDER], order: usize) -> [f64; ORDER] {
+    let mut own = [0.0f64; ORDER];
     for (count, turn) in turns.iter().enumerate().take(order) {
         let last = own;
         let back = last.iter().take(count).rev();

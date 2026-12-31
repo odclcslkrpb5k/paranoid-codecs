@@ -12,26 +12,36 @@
 //! A decoder of AAC sound, as of films, broadcasts and music files, held to the Paranoid standard (docs/plan.md): no `unsafe`, no panics,
 //! and no more work than the bytes pay for.
 
+mod across;
 mod bands;
 mod banks;
 mod bits;
 mod books;
 mod channel;
+mod coder;
+mod coder_numbers;
 mod codes;
 mod config;
 mod coupling;
 mod high;
+mod lattice;
+mod lines;
 mod lots;
 #[cfg(test)]
 mod made;
 mod numbers;
+mod pulses;
+mod setup;
 mod shape;
+mod speech;
+mod speech_numbers;
 mod split;
 mod stream;
 #[cfg(test)]
 mod tests;
 mod told;
 mod transform;
+mod unified;
 mod upper;
 mod voice;
 mod window;
@@ -46,8 +56,9 @@ use high::{FULL, High};
 use numbers::Bands;
 use shape::{Noise, Shared};
 use std::fmt;
+use unified::Unified;
 use voice::Voice;
-use window::Windows;
+use window::{Ends, Windows};
 
 pub use config::Place;
 pub use stream::Stream;
@@ -125,6 +136,8 @@ pub struct Decoder {
     couplers: Vec<Coupler>,
     /// What makes high sounds of low ones, if the stream is known to have them.
     high: Option<High>,
+    /// What reads frames of USAC, if it is that.
+    unified: Option<Unified>,
     sound: Vec<f32>,
     /// Whether all of the last frame was what it was.
     is_whole: bool,
@@ -152,6 +165,13 @@ impl Decoder {
     /// If the sound is of a kind that is not known, or there is no memory.
     pub fn new(config: &[u8]) -> Result<Self, Error> {
         let config = config::inner(config).unwrap_or(config);
+        if let Some((setup, config)) = Config::unified(&mut Bits::new(config)) {
+            let mut own = Self::with(&config)?;
+            own.bands = [false, true].map(|own| Bands::unified(config.rate, config.samples, own));
+            own.unified =
+                Some(Unified::new(&setup, own.voices.len(), (config.rate, config.samples))?);
+            return Ok(own);
+        }
         let config = Config::read(&mut Bits::new(config), true).ok_or(Error::Unknown)?;
         Ok(Self::with(&config)?)
     }
@@ -165,6 +185,7 @@ impl Decoder {
             voices: Vec::new(),
             couplers: Vec::new(),
             high: None,
+            unified: None,
             sound: Vec::new(),
             is_whole: true,
             given: 0,
@@ -219,6 +240,9 @@ impl Decoder {
         }
         if let Some(high) = &mut self.high {
             high.reset();
+        }
+        if let Some(unified) = &mut self.unified {
+            unified.reset();
         }
     }
 
@@ -283,6 +307,12 @@ impl Decoder {
         if let Some(high) = &mut self.high {
             high.begin();
         }
+        if let Some(unified) = &self.unified {
+            for mut own in unified.before(bits).into_iter().flatten() {
+                self.unified(&mut own);
+            }
+            return self.unified(bits);
+        }
         let read = self.elements(bits);
         for own in self.voices.iter_mut().filter(|own| own.name.is_none()) {
             own.channel.silence();
@@ -291,7 +321,7 @@ impl Decoder {
         for own in self.couplers.iter_mut().filter(|own| own.voice.name.is_some()) {
             own.voice.shape(&self.bands);
             if own.when == When::Sound {
-                own.voice.play(&self.windows, samples);
+                own.voice.play(&self.windows, samples, Ends::default());
             } else {
                 own.voice.skip();
             }
@@ -305,13 +335,27 @@ impl Decoder {
             for own in couplers().filter(|own| own.when == When::Shaped) {
                 own.add(voice, &self.bands);
             }
-            voice.play(&self.windows, samples);
+            voice.play(&self.windows, samples, Ends::default());
             for own in couplers().filter(|own| own.when == When::Sound) {
                 own.add_sound(voice);
             }
         }
         self.is_whole = read.is_some() && self.voices.iter().all(|own| own.name.is_some());
         self.is_whole
+    }
+
+    /// The same of a frame of USAC.
+    fn unified(&mut self, bits: &mut Bits<'_>) -> bool {
+        let read =
+            self.unified.as_mut().zip(self.config.layout.as_ref()).and_then(|two| {
+                two.0.frame(bits, two.1, &mut self.voices, &self.books, &self.bands)
+            });
+        let mut is_whole = read.is_some();
+        if let Some(own) = &mut self.unified {
+            is_whole &= own.play(&mut self.voices, &self.windows, self.config.samples);
+        }
+        self.is_whole = is_whole;
+        is_whole
     }
 
     /// Reads the elements of a frame.
