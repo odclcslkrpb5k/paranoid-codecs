@@ -232,6 +232,11 @@ paranoid-oldvideo 3
 paranoid-oldvideo::drawn 11
 paranoid-oldvideo::meter 1
 paranoid-oldvideo::run 6
+paranoid-oldvideo::screen 4
+paranoid-lossless 1
+paranoid-lossless::ffv1 7
+paranoid-lossless::huffyuv 5
+paranoid-lossless::meter 1
 paranoid-prores 1
 paranoid-prores::conformance 9
 paranoid-prores::meter 1

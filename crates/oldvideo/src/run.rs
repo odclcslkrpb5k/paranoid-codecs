@@ -2,6 +2,7 @@
 
 use crate::cinepak::{self, Books};
 use crate::paper::{Count, Paper, SIDE, Sheet, whole};
+use crate::screen::{self, Look};
 use crate::setup::{Codec, Palette, Setup, packed};
 use crate::{
     Error, Limits, OPAQUE, PICTURE_WORK, PIXEL_WORK, Picture, animation, apple, bytes, size, spend,
@@ -43,12 +44,16 @@ struct Entry {
     said: Said,
     /// Which palette it has.
     palette: usize,
+    /// The last key picture, if it needs that besides the one before.
+    key: Option<usize>,
 }
 
 impl Film for Known {
     fn uses(&self, number: usize) -> impl Iterator<Item = Option<usize>> {
         let is_alone = self.all.get(number).is_none_or(|own| own.said.begins);
-        number.checked_sub(1).filter(|_| !is_alone).into_iter().map(Some)
+        let before = number.checked_sub(1).filter(|_| !is_alone);
+        let key = self.all.get(number).and_then(|own| own.key).filter(|own| Some(*own) != before);
+        before.into_iter().chain(key).map(Some)
     }
 
     fn pixels(&self, number: usize) -> Option<u64> {
@@ -62,6 +67,8 @@ pub struct Run {
     setup: Setup,
     work: u64,
     palettes: Vec<[u32; 256]>,
+    /// The last key picture of all that were given.
+    key: Option<usize>,
     known: Known,
     reel: Reel<Frame>,
 }
@@ -116,6 +123,7 @@ impl Run {
             setup: *setup,
             work: 0,
             palettes,
+            key: None,
             known: Known { all: Vec::new(), pixels },
             reel: Reel::default(),
         })
@@ -163,6 +171,15 @@ impl Run {
     /// [`Error::WorkLimit`], [`Error::OutOfMemory`], and [`Error::Unsupported`] for too many: [`Run::len`] says whether the sample counts all the same. What
     /// is damaged is no error: it is drawn as far as it goes, and [`Said::sound`] is false.
     pub fn push(&mut self, data: &[u8]) -> Result<Said, Error> {
+        self.push_told(data, None)
+    }
+
+    /// The same, told whether the film says that this is a key picture. Flash Screen Video's second version goes by that: pictures are made of the last one that was
+    /// said to be. (If it is not said, a sample is one that has all in it.)
+    ///
+    /// # Errors
+    /// As [`Self::push`].
+    pub fn push_told(&mut self, data: &[u8], is_key: Option<bool>) -> Result<Said, Error> {
         self.work = 0;
         if self.known.all.len() >= PICTURES {
             return Err(Error::Unsupported("films of so many pictures"));
@@ -171,18 +188,26 @@ impl Run {
         let read = self.look(data);
         let palette = self.palettes.len().saturating_sub(1);
         let mut said = Said { shows: true, sound: false, begins: self.known.all.is_empty() };
-        if let Ok((is_whole, is_alone)) = read {
+        let mut key = None;
+        if let Ok(Look { is_whole, is_alone, leans }) = read {
             let is_sound = self.known.all.last().is_none_or(|own| own.said.sound);
+            key = self.key.filter(|_| leans);
+            if is_key.unwrap_or(is_alone) {
+                self.key = Some(self.known.all.len());
+            }
             said.begins |= is_alone;
-            said.sound = is_whole && (said.begins || is_sound);
+            said.sound = is_whole && (said.begins || is_sound) && key.is_some() == leans;
         }
-        self.known.all.push(Entry { said, palette });
+        self.known.all.push(Entry { said, palette, key });
         read.map(|_| said)
     }
 
     /// Whether a sample can be read to its end, and whether it draws all of the picture.
-    fn look(&mut self, data: &[u8]) -> Result<(bool, bool), Error> {
+    fn look(&mut self, data: &[u8]) -> Result<Look, Error> {
         spend(&mut self.work, self.limits, bytes(data).saturating_add(PICTURE_WORK))?;
+        if let (Some(is_second), [_, ..]) = (self.setup.screen(), data) {
+            return Ok(screen::look(data, &self.setup, is_second));
+        }
         let (mut width, mut height) = self.sides();
         if self.setup.codec == Codec::Video1 {
             // (What is left over at its right edge and its lower one is never drawn.)
@@ -191,7 +216,8 @@ impl Run {
         let mut count = Count::new(width, height);
         let mut is_alone = true;
         let is_whole = self.draw(data, &mut Books::default(), (&mut count, &mut is_alone))?;
-        Ok((is_whole, is_whole && is_alone && count.is_all()))
+        let is_alone = is_whole && is_alone && count.is_all();
+        Ok(Look { is_whole, is_alone, leans: false })
     }
 
     fn sides(&self) -> (usize, usize) {
@@ -227,6 +253,8 @@ impl Run {
             }
             Codec::Video => apple::video(data, sides, paper),
             Codec::Graphics => apple::graphics(data, sides, paper),
+            // (These have a drawing of their own: they need more than the paper.)
+            Codec::Screen | Codec::Screen2 => None,
         };
         Ok(drawn.is_some())
     }
@@ -388,10 +416,20 @@ impl Run {
             spend(&mut self.work, self.limits, cost.saturating_add(PICTURE_WORK))?;
             let before = self.known.uses(number).flatten().next();
             let mut frame = self.start(before, spare.take())?;
-            let mut books = std::mem::take(&mut frame.books);
-            let is_whole = self.draw(own, &mut books, (&mut frame.sheet, &mut true))?;
+            let is_whole = if let (Some(is_second), [_, ..]) = (self.setup.screen(), own) {
+                let key = self.known.all.get(number).and_then(|own| own.key);
+                let picture = key.and_then(|key| Some((key, self.reel.get(key)?)));
+                frame.is_whole &= picture.is_none_or(|own| own.1.is_whole);
+                let key = picture.map(|(key, own)| (&own.sheet, data(key)));
+                let paid = (&mut self.work, self.limits.max_work);
+                screen::draw(own, (&self.setup, is_second), (&mut frame.sheet, key), paid)?
+            } else {
+                let mut books = std::mem::take(&mut frame.books);
+                let is_whole = self.draw(own, &mut books, (&mut frame.sheet, &mut true))?;
+                frame.books = books;
+                is_whole
+            };
             frame.is_whole &= is_whole;
-            frame.books = books;
             spare = self.room(number, &plan, worth)?;
             self.reel.put(&self.known, number, frame);
         }
@@ -509,7 +547,7 @@ mod tests {
                     let at = draw(own.len());
                     own[at] = u8::try_from([draw(256), draw(4)][draw(2)]).unwrap();
                 }
-                let (is_whole, is_alone) = run.look(&own).unwrap();
+                let Look { is_whole, is_alone, .. } = run.look(&own).unwrap();
                 assert!(is_whole && is_alone || time > 0, "{codec:?} {bits}");
                 if !is_alone {
                     continue;

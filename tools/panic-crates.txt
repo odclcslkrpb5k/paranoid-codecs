@@ -35,6 +35,8 @@ paranoid-realvideo
 paranoid-vc1
 paranoid-dv
 paranoid-mjpeg
+paranoid-lossless
+paranoid-lossless features=threads
 paranoid-oldvideo
 paranoid-prores
 paranoid-prores features=threads

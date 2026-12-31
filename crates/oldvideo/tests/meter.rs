@@ -45,7 +45,29 @@ fn animation(line: &[u8]) -> Vec<u8> {
     [&[0, 0, 0, 0, 0, 8, 0, 0, 0, 0, high, low, 0, 0][..], &line.repeat(SIDE.into())].concat()
 }
 
+/// One of Flash Screen Video, whose squares of 16 by 16 pixels have these bytes each, stored as they are; or are not sent.
+fn screen(form: &[u8], square: &[u8]) -> Vec<u8> {
+    let long = u16::try_from(square.len()).unwrap();
+    let mut sums = (1u32, 0u32);
+    for byte in square {
+        sums.0 = (sums.0 + u32::from(*byte)) % 65_521;
+        sums.1 = (sums.1 + sums.0) % 65_521;
+    }
+    let sum = (sums.1 << 16 | sums.0).to_be_bytes();
+    let head = [&[0x78, 1, 1][..], &long.to_le_bytes(), &(!long).to_le_bytes()].concat();
+    let mut own = [form, &head, square, &sum].concat();
+    if square.is_empty() {
+        own.clear();
+    }
+    let own = [&u16::try_from(own.len()).unwrap().to_be_bytes()[..], &own].concat();
+    let [high, low] = SIDE.to_be_bytes();
+    let head = [high, low, high, low, 0];
+    let head = if form.is_empty() { &head[..4] } else { &head[..] };
+    [head, &own.repeat(usize::from(SIDE / 16).pow(2))].concat()
+}
+
 #[test]
+
 fn every_class_of_input_costs_about_the_same_per_unit() {
     if cfg!(debug_assertions) {
         // Timing means nothing unoptimised: the gate's "work meters" step runs this in release.
@@ -115,8 +137,14 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
             [&head[..], &[0x60, 1, 0x60, 2], &[0x5F, 255].repeat(squares / 512)].concat(),
         ),
     ];
+    let more = [
+        ("screen, nothing sent", Codec::Screen, 24, screen(&[], &[])),
+        ("screen, as it is", Codec::Screen, 24, screen(&[], &[7; 768])),
+        ("screen 2, two bytes each", Codec::Screen2, 24, screen(&[0x10], &[0x85; 512])),
+        ("screen 2, one", Codec::Screen2, 24, screen(&[0x10], &[5; 256])),
+    ];
     let go = AtomicBool::new(false);
-    for (name, codec, bits, own) in all {
+    for (name, codec, bits, own) in all.into_iter().chain(more) {
         let palette = (bits <= 8).then_some([[7; 3]; 256]);
         let (width, height) = (SIDE.into(), SIDE.into());
         let setup = Setup { codec, width, height, bits, palette };

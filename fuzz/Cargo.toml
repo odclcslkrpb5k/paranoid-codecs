@@ -26,6 +26,7 @@ paranoid-ac3 = { path = "../crates/ac3" }
 paranoid-mpa = { path = "../crates/mpa" }
 paranoid-opus = { path = "../crates/opus" }
 paranoid-mjpeg = { path = "../crates/mjpeg" }
+paranoid-lossless = { path = "../crates/lossless", features = ["threads"] }
 paranoid-oldvideo = { path = "../crates/oldvideo" }
 paranoid-mpeg2 = { path = "../crates/mpeg2", features = ["threads"] }
 paranoid-h264 = { path = "../crates/h264", features = ["threads"] }
@@ -88,6 +89,13 @@ paranoid-font = { path = "../crates/font" }
 paranoid-tiff = { path = "../crates/tiff" }
 # The inflate target's reference (as in paranoid-inflate's tests).
 miniz_oxide = { version = "=0.9.1", default-features = false, features = ["with-alloc"] }
+
+[[bin]]
+name = "lossless"
+path = "fuzz_targets/lossless.rs"
+test = false
+doc = false
+bench = false
 
 [[bin]]
 name = "oldvideo"

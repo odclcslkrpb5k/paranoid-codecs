@@ -1910,6 +1910,58 @@ plant_mjpeg_lone_field_is_whole() {
   # That a field is not there is not said.
   sed -i 's/complete \&= second.as_ref().is_some_and(/complete \&= second.as_ref().is_none_or(/' crates/mjpeg/src/lib.rs
 }
+plant_ffv1_run_goes_on() {
+  # Runs of a plane go on from those of the plane before.
+  sed -i '/^            self\.run = 0;$/d' crates/lossless/src/ffv1/slice.rs
+}
+plant_ffv1_green_is_blue() {
+  # That green and blue have changed places in films of 9 to 15 bits is not known.
+  sed -i 's/(9..=15).contains(&depth)/(9..=9).contains(\&depth)/' crates/lossless/src/ffv1/slice.rs
+}
+plant_ffv1_16_bits_unsigned() {
+  # Samples of 16 bits are guessed as others are.
+  sed -i 's/let is_signed = info.depth == 16/let is_signed = info.depth == 17/' crates/lossless/src/ffv1/slice.rs
+}
+plant_ffv1_sum_unread() {
+  # A slice with a wrong sum is taken for whole.
+  sed -i 's/crc::sum(whole) == 0;/crc::sum(whole) < u32::MAX;/' crates/lossless/src/ffv1/mod.rs
+}
+plant_ffv1_damage_forgotten() {
+  # A picture that goes on from a damaged one is taken for whole.
+  sed -i 's/is_whole: before.is_none_or(|own| own.is_whole),/is_whole: true,/' crates/lossless/src/ffv1/mod.rs
+}
+plant_ffv1_slices_over_each_other() {
+  # Slices that cover each other count as if each had its own place.
+  sed -i 's/is_free.then_some((own, less))/(is_free || less < usize::MAX).then_some((own, less))/' crates/lossless/src/ffv1/mod.rs
+}
+plant_ffv1_empty_one_is_before() {
+  # A picture after an empty sample goes on from that.
+  sed -i 's/Some(own) if !own.said.shows => own.before,/Some(own) if !own.said.shows \&\& own.pixels > 0 => own.before,/' crates/lossless/src/ffv1/mod.rs
+}
+plant_huffyuv_corner_whole() {
+  # The median of more than 8 bits begins as it should, and not as films are stored.
+  sed -i 's/plane.rows.first().copied().unwrap_or(0) & 0xFF;/plane.rows.first().copied().unwrap_or(0);/' crates/lossless/src/huffyuv.rs
+}
+plant_huffyuv_fields_unseen() {
+  # Lines of two fields are guessed from those of the other one.
+  sed -i 's/^const LINES_OF_A_FIELD: u32 = 288;/const LINES_OF_A_FIELD: u32 = 576;/' crates/lossless/src/huffyuv.rs
+}
+plant_huffyuv_first_codes() {
+  # Colours of the first versions have the codes of light, and red and blue those of colours.
+  sed -i 's/if is_rgb { &LIGHT } else { &COLOUR }/if is_rgb { \&COLOUR } else { \&LIGHT }/' crates/lossless/src/classic.rs
+}
+plant_screen_goes_by_the_last() {
+  # What needs the last key picture is made of the one before it.
+  sed -i 's/if is_key.unwrap_or(is_alone) {/if is_key.is_some() || is_alone {/' crates/oldvideo/src/run.rs
+}
+plant_screen_sum_unread() {
+  # A square whose sum is wrong is taken for whole.
+  sed -i 's/reserve: 0, verify: true, accept_raw/reserve: 0, verify: false, accept_raw/' crates/oldvideo/src/screen.rs
+}
+plant_screen_colours_turned() {
+  # Of colours of two bytes, red and blue change places.
+  sed -i 's/part(own >> 10), part(own >> 5), part(own)\]/part(own), part(own >> 5), part(own >> 10)]/' crates/oldvideo/src/screen.rs
+}
 plant_mjpeg_b_not_stuffed() {
   # A byte of 255 in format B is taken for the beginning of a marker.
   sed -i 's/^        put(&\[0\])?;$/        put(\&[])?;/' crates/mjpeg/src/stored.rs
@@ -1940,11 +1992,11 @@ plant_oldvideo_steps_back_unsaid() {
 }
 plant_oldvideo_new_colours_for_all() {
   # A picture before the first new palette is given that one.
-  sed -i 's/Entry { said, palette });/Entry { said, palette: palette | 1 });/' crates/oldvideo/src/run.rs
+  sed -i 's/Entry { said, palette, key });/Entry { said, palette: palette | 1, key });/' crates/oldvideo/src/run.rs
 }
 plant_oldvideo_damage_forgotten() {
   # A picture made of a damaged one is said to be whole.
-  sed -i 's/said.sound = is_whole \&\& (said.begins || is_sound);/said.sound = is_whole \&\& (said.shows || is_sound);/' crates/oldvideo/src/run.rs
+  sed -i 's/said.sound = is_whole \&\& (said.begins || is_sound) && key.is_some() == leans;/said.sound = is_whole \&\& (said.shows || is_sound) \&\& key.is_some() == leans;/' crates/oldvideo/src/run.rs
 }
 plant_oldvideo_books_begin_empty() {
   # A strip does not get the books of the one above it.

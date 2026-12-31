@@ -179,6 +179,7 @@ dependencies = [
  "paranoid-inflate",
  "paranoid-jpeg",
  "paranoid-jxl",
+ "paranoid-lossless",
  "paranoid-lzw",
  "paranoid-mjpeg",
  "paranoid-mpa",
@@ -352,6 +353,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-lossless"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+]
+
+[[package]]
 name = "paranoid-lzw"
 version = "0.1.0"
 
@@ -397,6 +405,7 @@ version = "0.1.0"
 name = "paranoid-oldvideo"
 version = "0.1.0"
 dependencies = [
+ "paranoid-inflate",
  "paranoid-reel",
 ]
 

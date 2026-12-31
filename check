@@ -118,7 +118,7 @@ shell_scripts() {
 }
 
 # The crates with the `threads` feature.
-threaded=(paranoid-jpeg paranoid-xcf paranoid-heif paranoid-av1 paranoid-avif paranoid-heic paranoid-mpeg2 paranoid-h264 paranoid-hevc paranoid-vp9 paranoid-prores)
+threaded=(paranoid-jpeg paranoid-xcf paranoid-heif paranoid-av1 paranoid-avif paranoid-heic paranoid-mpeg2 paranoid-h264 paranoid-hevc paranoid-vp9 paranoid-prores paranoid-lossless)
 # Those with the features `h264` and `hevc`, which are off as their patents are for each who distributes a program to think of:
 # with one, the other, and both.
 patented=("paranoid-film h264" "paranoid-film hevc" "paranoid-film h264,hevc")

@@ -176,7 +176,7 @@ fn is_whole(codec: [u8; 4], own: &[u8]) -> bool {
         b"mpgv" => units.any(|own| matches!(own, [_, _, _, 0xB3, _])),
         b"avc3" => units.any(|own| matches!(own, [_, _, _, kind, _] if matches!(kind & 31, 5 | 7))),
         b"MP43" | b"MP42" => first < 0x40,
-        b"jpeg" | b"raw " | b"dvc " => true,
+        b"jpeg" | b"raw " | b"dvc " | b"HFYU" | b"FFVH" => true,
         _ => false,
     }
 }
@@ -197,8 +197,8 @@ pub(crate) fn named(name: [u8; 4], more: &[u8]) -> ([u8; 4], [u8; 4]) {
     match &codec {
         b"mp4v" => (codec, *b"esds"),
         b"avc3" if more.first() == Some(&1) => (*b"avc1", *b"avcC"),
-        // (These go by how many bits a pixel has, and by the palette: all of Windows' description says that.)
-        b"cvid" | b"CRAM" | b"mrle" | b"rpza" | b"smc " => (codec, WINDOWS),
+        // (These go by how many bits a pixel has, and by the palette or tables of codes: all of Windows' description says that.)
+        b"cvid" | b"CRAM" | b"mrle" | b"rpza" | b"smc " | b"HFYU" | b"FFVH" => (codec, WINDOWS),
         _ => (codec, *b"priv"),
     }
 }

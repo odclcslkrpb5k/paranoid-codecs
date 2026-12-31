@@ -808,3 +808,16 @@ oldvideo_unpacked_unseen|tests|FAIL .* microsoft_rle
 film_palette_is_a_box|tests|FAIL .* a_palette_lies_before_the_boxes
 film_repaint_late|tests|FAIL .* pictures_that_go_by_a_palette
 oldvideo_runs_past_the_edge|work meters (release timing)|rle, 4 bits: [0-9.]+ and [0-9.]+ ns.unit
+ffv1_run_goes_on|tests|FAIL .* the_first_versions
+ffv1_green_is_blue|tests|FAIL .* more_than_8_bits
+ffv1_16_bits_unsigned|tests|FAIL .* more_than_8_bits
+ffv1_sum_unread|tests|FAIL .* damage_is_said
+ffv1_damage_forgotten|tests|FAIL .* damage_is_said
+ffv1_slices_over_each_other|tests|FAIL .* damage_is_said
+ffv1_empty_one_is_before|tests|FAIL .* an_empty_sample_changes_nothing
+huffyuv_corner_whole|tests|FAIL .* the_kinds_that_others_added
+huffyuv_fields_unseen|tests|FAIL .* every_way_to_guess
+huffyuv_first_codes|tests|FAIL .* the_first_versions_have_codes_of_their_own
+screen_goes_by_the_last|tests|FAIL .* what_is_made_of_the_key_picture
+screen_sum_unread|tests|FAIL .* damage_is_told
+screen_colours_turned|tests|FAIL .* colours_of_one_byte_or_two

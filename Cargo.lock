@@ -406,6 +406,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-lossless"
+version = "0.1.0"
+dependencies = [
+ "paranoid-film",
+ "paranoid-reel",
+]
+
+[[package]]
 name = "paranoid-lzw"
 version = "0.1.0"
 dependencies = [
@@ -456,6 +464,7 @@ name = "paranoid-oldvideo"
 version = "0.1.0"
 dependencies = [
  "paranoid-film",
+ "paranoid-inflate",
  "paranoid-reel",
 ]
 

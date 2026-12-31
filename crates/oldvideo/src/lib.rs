@@ -9,7 +9,7 @@
     clippy::todo,
     clippy::unimplemented
 )]
-//! Codecs of the first films on home computers: Cinepak, Microsoft Video 1 and RLE, and `QuickTime`'s Animation, Video and Graphics. Each picture says what is
+//! Codecs of the first films on home computers: Cinepak, Microsoft Video 1 and RLE, and `QuickTime`'s Animation, Video and Graphics, and Flash Screen Video. Each picture says what is
 //! other than in the one before. A [`Run`] finds out where one needs nothing before it, and gives any picture, in any order.
 
 mod animation;
@@ -18,6 +18,7 @@ mod cinepak;
 mod input;
 mod paper;
 mod run;
+mod screen;
 mod setup;
 mod windows;
 

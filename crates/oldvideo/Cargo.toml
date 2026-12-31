@@ -10,6 +10,8 @@ publish.workspace = true
 
 
 [dependencies]
+paranoid-inflate.workspace = true
+
 paranoid-reel.workspace = true
 
 [dev-dependencies]

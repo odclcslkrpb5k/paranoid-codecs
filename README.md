@@ -41,7 +41,8 @@ Any picture of a film in any order, decoding only what it needs: made for player
 - **[`paranoid-vc1`](crates/vc1/README.md)**: VC-1 video, as in WMV films and early Blu-ray discs: any picture of a film in any order. (Patents: see there.)
 - **[`paranoid-dct`](crates/dct/README.md)**: the transform that MPEG-1, MPEG-2 and MPEG-4 Part 2 share, and the finer one of ProRes and DV.
 - **[`paranoid-mjpeg`](crates/mjpeg/README.md)**: Motion JPEG of cameras, television cards, QuickTime (formats A and B) and Avid, with fields and alpha.
-- **[`paranoid-oldvideo`](crates/oldvideo/README.md)**: Cinepak, Microsoft Video 1 and RLE, and QuickTime Animation, Video and Graphics.
+- **[`paranoid-oldvideo`](crates/oldvideo/README.md)**: Cinepak, Microsoft Video 1 and RLE, QuickTime Animation, Video and Graphics, and Flash Screen Video.
+- **[`paranoid-lossless`](crates/lossless/README.md)**: `HuffYUV` of capture cards and FFV1 of archives, which lose nothing, up to 16 bits a sample.
 - **[`paranoid-prores`](crates/prores/README.md)**: Apple ProRes, 422 Proxy to 4444 XQ, with alpha, on several threads if asked.
 - **[`paranoid-dv`](crates/dv/README.md)**: DV of camcorders, DVCAM, DVCPRO and DVCPRO50: picture, sound, time code and when it was recorded.
 - **[`paranoid-reel`](crates/reel/README.md)**: which frames of a film a picture is made of and which to keep, for codecs of films.

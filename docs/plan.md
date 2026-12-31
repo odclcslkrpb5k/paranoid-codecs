@@ -344,7 +344,12 @@ crate's README.
 ### 4.1x3 paranoid-oldvideo (2026-12-31)
 
 Six codecs in one crate: each is a page or two, and they share what they draw on, palettes and the film (`Run`, on `paranoid-reel`). `paranoid-film` gives for them all
-that a film says of its pictures (`strf`, `stsd`), and where the palette changes (`Film::repaints`). Decisions are in the crate's README.
+that a film says of its pictures (`strf`, `stsd`), and where the palette changes (`Film::repaints`). Decisions are in the crate's README. Flash Screen Video came later on the same day; it unpacks its squares with paranoid-inflate.
+
+### 4.1x4 paranoid-lossless (2026-12-31)
+
+`HuffYUV` and FFV1 in one crate: both guess each sample from those around it and store what is left, and give planes of one kind. FFV1 is a film (`Run`, on
+`paranoid-reel`), as its coder may go on from picture to picture; `HuffYUV` is not. Decisions are in the crate's README.
 
 ### 4.1y paranoid-prores and paranoid-dv (2026-12-28)
 

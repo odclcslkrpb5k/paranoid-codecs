@@ -16,6 +16,10 @@ pub enum Codec {
     Video,
     /// `QuickTime` Graphics.
     Graphics,
+    /// Flash Screen Video, `FSV1`.
+    Screen,
+    /// Its second version, `FSV2`.
+    Screen2,
 }
 
 /// Red, green and blue of 256 colours.
@@ -115,11 +119,33 @@ impl Setup {
         Some(Self { codec, width: side(24)?, height: side(26)?, bits, palette })
     }
 
+    /// Of Flash Screen Video, by any sample of a film: each says how large the pictures are. None, if it is too short.
+    #[must_use]
+    pub fn of_screen(sample: &[u8], is_second: bool) -> Option<Self> {
+        let (width, height) = crate::screen::sides_of(sample)?;
+        let codec = if is_second { Codec::Screen2 } else { Codec::Screen };
+        Some(Self { codec, width, height, bits: 24, palette: None })
+    }
+
+    /// Whether it is Flash Screen Video; and if so, whether it is the second version.
+    pub(crate) fn screen(&self) -> Option<bool> {
+        match self.codec {
+            Codec::Screen => Some(false),
+            Codec::Screen2 => Some(true),
+            Codec::Cinepak
+            | Codec::Video1
+            | Codec::Rle
+            | Codec::Animation
+            | Codec::Video
+            | Codec::Graphics => None,
+        }
+    }
+
     /// Whether pictures can be of so many bits.
     pub(crate) fn check(&self) -> Result<(), Error> {
         let is_known = match self.codec {
             // (Other numbers than 8 mean nothing: AVI files say 24, and some 12, 16 or 32.)
-            Codec::Cinepak | Codec::Video => true,
+            Codec::Cinepak | Codec::Video | Codec::Screen | Codec::Screen2 => true,
             Codec::Video1 => matches!(self.bits, 8 | 16),
             Codec::Rle => matches!(self.bits, 4 | 8),
             Codec::Animation => matches!(self.bits, 1 | 2 | 4 | 8 | 16 | 24 | 32),
@@ -132,7 +158,7 @@ impl Setup {
     pub(crate) fn has_palette(&self) -> bool {
         match self.codec {
             Codec::Cinepak => self.bits == 8 && self.palette.is_some(),
-            Codec::Video => false,
+            Codec::Video | Codec::Screen | Codec::Screen2 => false,
             Codec::Video1 | Codec::Rle | Codec::Animation | Codec::Graphics => self.bits <= 8,
         }
     }
