@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_atrac::{Decoder, Format, ONE, REAL, THREE};
+use paranoid_atrac::{Decoder, Format, ONE, PLUS, REAL, THREE};
 
 /// The first byte says what it is, and the second how many channels there are.
 const HEAD: usize = 2;
@@ -16,7 +16,7 @@ fuzz_target!(|data: &[u8]| {
     let Some((&[kind, channels], packet)) = data.split_first_chunk::<HEAD>() else { return };
     let channels = usize::from(channels & 15);
     // (Two bits for the codec, one for channels in pairs, and the rest for the size.)
-    let (codec, is_pair) = ([ONE, THREE, REAL, THREE][usize::from(kind & 3)], kind & 4 != 0);
+    let (codec, is_pair) = ([ONE, THREE, REAL, PLUS][usize::from(kind & 3)], kind & 4 != 0);
     let share = if codec == ONE { 212 } else { (usize::from(kind >> 3) + 1) * STEP };
     let mut setup = [0u8; 14];
     setup[6] = u8::from(is_pair);

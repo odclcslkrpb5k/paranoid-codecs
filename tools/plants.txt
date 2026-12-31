@@ -714,6 +714,16 @@ atrac_long_as_short|tests|FAIL .* the_first_atrac_sounds_as_it_should
 atrac_high_too_soon|tests|FAIL .* the_first_atrac_sounds_as_it_should
 atrac_real_as_it_is|tests|FAIL .* packets_can_be_cut_and_mixed
 atrac_past_the_end|tests|FAIL .* damage_is_silent_and_does_no_harm
+atrac_plus_noise_alike|tests|FAIL .* frames_by_lot
+atrac_plus_noise_own_side|tests|FAIL .* frames_by_lot
+atrac_plus_slope_too_soon|tests|FAIL .* frames_by_lot
+atrac_plus_low_elsewhere|tests|FAIL .* many_channels
+atrac_plus_tones_of_no_band|tests|FAIL .* frames_by_lot
+atrac_plus_lines_not_as_first|tests|FAIL .* frames_by_lot
+atrac_plus_weights_swapped|tests|FAIL .* frames_by_lot
+atrac_plus_gain_steps|tests|FAIL .* frames_by_lot
+atrac_plus_tone_ends_early|tests|FAIL .* frames_by_lot
+atrac_plus_lead_too_short|tests|FAIL .* who_begins_later
 film_mini_disc_mono|tests|FAIL .* sound_of_sony_is_where_it_is
 film_sony_secret_heard|tests|FAIL .* sound_of_sony_is_where_it_is
 film_sony_no_pair|tests|FAIL .* sound_of_sony_is_where_it_is

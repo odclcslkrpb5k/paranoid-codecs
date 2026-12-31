@@ -7,6 +7,7 @@
 
 use paranoid_atrac::{Decoder, Error, Format, ONE, REAL, THREE};
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Numbers by lot, and the bits they are put in.
 struct Lot {
@@ -54,9 +55,15 @@ fn nth(all: &[u32], number: u32) -> u32 {
     all[usize::try_from(number).unwrap()]
 }
 
+/// How many files were made.
+static FILES: AtomicU32 = AtomicU32::new(0);
+
 /// What `FFmpeg` hears in a file.
 fn heard(file: &[u8], name: &str) -> Vec<f32> {
-    let path = format!("{}/atrac-{}-{name}", env!("CARGO_TARGET_TMPDIR"), std::process::id());
+    // (No two tests have the same file.)
+    let number = FILES.fetch_add(1, Ordering::Relaxed);
+    let own = std::process::id();
+    let path = format!("{}/atrac-{own}-{number}-{name}", env!("CARGO_TARGET_TMPDIR"));
     std::fs::write(&path, file).unwrap();
     let kind = if name.ends_with("aea") { "aea" } else { "wav" };
     let args = [

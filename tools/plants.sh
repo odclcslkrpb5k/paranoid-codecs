@@ -2657,6 +2657,46 @@ plant_atrac_past_the_end() {
   # A frame that does not begin as one is played nevertheless.
   sed -i 's/if bits\.read(begins\.0) != begins\.1 {/if bits.read(begins.0) == 1 {/' crates/atrac/src/three.rs
 }
+plant_atrac_plus_noise_alike() {
+  # Every band has the same noise.
+  sed -i 's/begins\.wrapping_add(band\.wrapping_mul(BAND))/begins.wrapping_add(band.wrapping_mul(SAMPLES))/' crates/atrac/src/plus.rs
+}
+plant_atrac_plus_noise_own_side() {
+  # Noise is as loud as the unit's number says, not the band's sides.
+  sed -i 's/is_swapped\.get(band)/is_swapped.get(unit)/' crates/atrac/src/plus.rs
+}
+plant_atrac_plus_slope_too_soon() {
+  # A band begins with the slope that its own frame ends with.
+  sed -i 's/\.zip(slope(before))/.zip(slope(now))/' crates/atrac/src/plus.rs
+}
+plant_atrac_plus_low_elsewhere() {
+  # The channel for low sounds comes a place too late.
+  sed -i 's/const LOW: usize = 3;/const LOW: usize = 4;/' crates/atrac/src/plus.rs
+}
+plant_atrac_plus_tones_of_no_band() {
+  # Tones of bands that are not there fade in the next frame.
+  sed -i 's/now\.tones\.silence(channel, band);/now.tones.silence(channel, band ^ 1);/' crates/atrac/src/plus.rs
+}
+plant_atrac_plus_lines_not_as_first() {
+  # What the second channel has of the first is where it says it is silent.
+  sed -i 's/\.filter(|_| code == 0)/.filter(|_| code != 0)/' crates/atrac/src/plus/read.rs
+}
+plant_atrac_plus_weights_swapped() {
+  # The weights of words are those of the other channel.
+  sed -i 's/WORD_WEIGHTS\.get(usize::from(first\.is_some()))/WORD_WEIGHTS.get(usize::from(first.is_none()))/' crates/atrac/src/plus/read.rs
+}
+plant_atrac_plus_gain_steps() {
+  # Gains reach the next level a sample too soon.
+  sed -i 's/f32::from(quarter) \/ 4\.0/f32::from(quarter) \/ 3.0/' crates/atrac/src/plus/gains.rs
+}
+plant_atrac_plus_tone_ends_early() {
+  # Tones end four samples too soon.
+  sed -i 's/ends\.and_then(|own| past(own\.wrapping_add(1)))/ends.and_then(past)/' crates/atrac/src/plus/tones.rs
+}
+plant_atrac_plus_lead_too_short() {
+  # Two frames are taken to be enough before one that is to be heard.
+  sed -i 's/pub const LEAD: usize = 3;/pub const LEAD: usize = 2;/' crates/atrac/src/lib.rs
+}
 plant_film_mini_disc_mono() {
   # All that MiniDiscs have is taken for one channel.
   sed -i 's/        size: channels\.wrapping_mul(FIRST),/        size: FIRST,/' crates/film/src/sony.rs

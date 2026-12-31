@@ -60,6 +60,35 @@ impl<'a> Bits<'a> {
         None
     }
 
+    /// One of codes that are told by how many there are of 1 bit, of 2 and so on: its number, in rising order.
+    pub(crate) fn counted(&mut self, counts: &[u8]) -> Option<usize> {
+        let mut left = u32::from(self.next());
+        let mut number = 0u32;
+        for (count, length) in counts.iter().zip(1u32..=16) {
+            let past = 16u32.saturating_sub(length);
+            let all = u32::from(*count).wrapping_shl(past);
+            if left < all {
+                self.skip(usize::try_from(length).unwrap_or(0));
+                return usize::try_from(number.wrapping_add(left.wrapping_shr(past))).ok();
+            }
+            left = left.wrapping_sub(all);
+            number = number.wrapping_add((*count).into());
+        }
+        None
+    }
+
+    /// Goes on so many bits later.
+    #[cfg(test)]
+    pub(crate) fn pass(&mut self, bits: usize) {
+        self.skip(bits);
+    }
+
+    /// How many bits were read.
+    #[cfg(test)]
+    pub(crate) fn place(&self) -> usize {
+        self.at
+    }
+
     fn skip(&mut self, bits: usize) {
         self.at = self.at.saturating_add(bits);
     }

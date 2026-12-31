@@ -11,11 +11,12 @@
 )]
 //! ATRAC, Sony's sound of `MiniDiscs`, Walkmans and `PlayStations`, held to the Paranoid standard (docs/plan.md): no `unsafe` and no panics.
 //!
-//! [`Decoder::frame`] makes samples of packets that a file's reader has cut. It knows the first ATRAC ([`ONE`]) and ATRAC3 ([`THREE`], and [`REAL`] of
-//! `RealMedia`).
+//! [`Decoder::frame`] makes samples of packets that a file's reader has cut. It knows the first ATRAC ([`ONE`]), ATRAC3 ([`THREE`], and [`REAL`] of
+//! `RealMedia`), and `ATRAC3plus` ([`PLUS`]).
 
 mod bits;
 mod one;
+mod plus;
 mod three;
 mod wave;
 
@@ -27,11 +28,13 @@ pub const ONE: [u8; 4] = *b"atr1";
 pub const THREE: [u8; 4] = *b"atr3";
 /// ATRAC3, as `RealMedia` has it.
 pub const REAL: [u8; 4] = *b"atrc";
+/// `ATRAC3plus`, of WAV and Sony's own files.
+pub const PLUS: [u8; 4] = *b"at3p";
 
 /// The most channels.
 const MOST_CHANNELS: usize = 8;
-/// Bytes of a frame at the most: as many as `FFmpeg` takes, and ten times as many as any known file has.
-const LONGEST: usize = 4096;
+/// Bytes of a frame at the most: as many as Sony's files can say, and four times as many as any known file has.
+const LONGEST: usize = 8192;
 /// What the bytes of ATRAC3 are mixed with in `RealMedia`, four after four.
 const MIXED: [u8; 4] = [0x53, 0x7F, 0x61, 0x03];
 /// What the setup of `RealMedia` says where two channels are stored together.
@@ -72,12 +75,13 @@ impl From<OutOfMemory> for Error {
 /// What a file says of its sound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Format<'a> {
-    /// [`ONE`], [`THREE`] or [`REAL`].
+    /// [`ONE`], [`THREE`], [`REAL`] or [`PLUS`].
     pub codec: [u8; 4],
     pub channels: usize,
     /// Bytes of a frame of all channels.
     pub size: usize,
-    /// What sets up the codec: the 14 bytes that follow a WAV's format, or the 10 or 12 of `RealMedia`. The first ATRAC has nothing.
+    /// What sets up the codec: the 14 bytes that follow a WAV's format, or the 10 or 12 of `RealMedia`. The first ATRAC and
+    /// `ATRAC3plus` need nothing.
     pub setup: &'a [u8],
 }
 
@@ -93,9 +97,24 @@ pub struct Frame<'a> {
 /// The kinds that there are.
 #[derive(Clone, Debug)]
 enum Kind {
-    One { tables: one::Tables, channels: Vec<one::Channel> },
-    Apart { tables: three::Tables, channels: Vec<three::Channel> },
-    Together { tables: three::Tables, pairs: Vec<three::Pair>, turned: Vec<u8> },
+    One {
+        tables: one::Tables,
+        channels: Vec<one::Channel>,
+    },
+    Apart {
+        tables: three::Tables,
+        channels: Vec<three::Channel>,
+    },
+    Together {
+        tables: three::Tables,
+        pairs: Vec<three::Pair>,
+        turned: Vec<u8>,
+    },
+    /// (There is one of the tables. They are many, and so not kept in here.)
+    Plus {
+        tables: Vec<plus::Tables>,
+        units: Vec<plus::Unit>,
+    },
 }
 
 /// Decodes packets.
@@ -126,9 +145,9 @@ fn put<const N: usize>(all: &mut [f32], channels: usize, first: usize, own: &[f3
 }
 
 impl Decoder {
-    /// Frames that a decoder must be given before those that are to be heard, where it does not begin at the start: each lies over the next, and the filters go
-    /// back a little further.
-    pub const LEAD: usize = 2;
+    /// Frames that a decoder must be given before those that are to be heard, where it does not begin at the start: each lies over the next, the filters go
+    /// back a little further, and how a tone of `ATRAC3plus` ends can hang on the frame before it began.
+    pub const LEAD: usize = 3;
 
     /// # Errors
     /// If the format is not known, or there is no memory.
@@ -145,6 +164,13 @@ impl Decoder {
                     channels: many(channels, &one::Channel::NEW)?,
                 };
                 return Ok(Self::with(own, format));
+            }
+            PLUS => {
+                let units = plus::units(channels)?.ok_or(Error::Unknown)?;
+                let mut tables = Vec::new();
+                tables.try_reserve_exact(1).map_err(|_unavailable| Error::OutOfMemory)?;
+                tables.push(plus::Tables::new()?);
+                return Ok(Self::with(Kind::Plus { tables, units }, format));
             }
             // (Bytes 6 and 7 of the one, 8 and 9 of the other.)
             THREE => setup.get(6..8).ok_or(Error::Unknown)? != [0, 0],
@@ -190,6 +216,7 @@ impl Decoder {
         match self.own {
             Kind::One { .. } => one::SAMPLES,
             Kind::Apart { .. } | Kind::Together { .. } => three::SAMPLES,
+            Kind::Plus { .. } => plus::SAMPLES,
         }
     }
 
@@ -199,6 +226,7 @@ impl Decoder {
             Kind::One { channels, .. } => channels.fill(one::Channel::NEW),
             Kind::Apart { channels, .. } => channels.fill(three::Channel::NEW),
             Kind::Together { pairs, .. } => pairs.fill(three::Pair::NEW),
+            Kind::Plus { units, .. } => units.iter_mut().for_each(plus::Unit::reset),
         }
     }
 
@@ -270,6 +298,11 @@ impl Kind {
                         put(sound, count, at.saturating_mul(2).saturating_add(side), own);
                     }
                 }
+            }
+            Self::Plus { tables, units } => {
+                is_good = tables
+                    .first()
+                    .is_some_and(|tables| plus::frame(tables, units, frame, count, sound));
             }
         }
         Ok(is_good)
