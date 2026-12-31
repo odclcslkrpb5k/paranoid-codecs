@@ -286,8 +286,9 @@ stream (ADTS, LOAS). Held to `FFmpeg` 8.0.1 on streams that the tests make by lo
 that a table that is wrong is read otherwise by `FFmpeg`; the ISO's streams were compared by hand, as they come without a licence to pass them on. That
 comparison and 3GPP's text found what `FFmpeg` does otherwise. Decisions: crates/aac/README.md.
 
-USAC, the sound of xHE-AAC (C16, 2026-12-30), is in the same crate: waves and speech, as the format's reference decoder (libxaac) has them. High sounds
-made from low ones and two sides made from one come next; until then sound with them is said to be unknown.
+USAC, the sound of xHE-AAC (C16, 2026-12-30), is in the same crate: waves and speech, as the format's reference decoder (libxaac) has them, and
+high sounds made from low ones: copied or stretched, with levels told or foretold. Two sides made from one come next; until then sound with them is said to be
+unknown.
 
 ### 4.1y paranoid-opus (2026-12-27)
 

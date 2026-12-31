@@ -4,6 +4,7 @@ use crate::bands::{HIGH_BANDS, Header, NOISE_BANDS, Tables};
 use crate::bits::Bits;
 use crate::books::Book;
 use crate::codes;
+use crate::foretold::{TIMES, Ways};
 use crate::transform::single;
 
 /// Spans of a frame, each of which has its levels.
@@ -168,6 +169,21 @@ impl Times {
         Some(own)
     }
 
+    /// Those of a frame that has no levels: when its noise changes, and how long after its end that goes on.
+    fn foretold(bits: &mut Bits<'_>) -> Option<Self> {
+        let noise = bits.count(4);
+        let after = if bits.flag() { bits.count(2).saturating_add(1) } else { 0 };
+        let mut own = Self { count: 1, ..Self::NEW };
+        own.borders[1] = TIMES.saturating_add(after);
+        own.noise = if noise > 0 { noise } else { NEVER };
+        (after <= LATE).then_some(own)
+    }
+
+    /// Which of the noise's levels a time has.
+    pub(crate) fn noise_at(&self, time: usize) -> usize {
+        usize::from(time >= self.noise)
+    }
+
     pub(crate) fn first(&self) -> usize {
         self.borders[0]
     }
@@ -184,7 +200,7 @@ impl Times {
     }
 
     pub(crate) fn noises(&self) -> usize {
-        if self.count > 1 { 2 } else { 1 }
+        if self.noise == NEVER { 1 } else { 2 }
     }
 }
 
@@ -198,8 +214,17 @@ pub(crate) struct Told {
     pub(crate) levels: [[f32; HIGH_BANDS]; SPANS],
     /// How strong its noise is to be next to the rest of it.
     pub(crate) noises: [[f32; NOISE_BANDS]; 2],
+    /// How closely each span follows how loud the low sounds are from moment to moment: a number.
+    pub(crate) shapes: [u8; SPANS],
     /// Fine bands with a tone, as bits, the last band's being the lowest.
-    pub(crate) tones: u64,
+    pub(crate) tones: Option<u64>,
+    /// High sounds are low ones stretched, by a tone of this pitch if it is not 0; else they are copies of them.
+    pub(crate) stretch: Option<u8>,
+    /// In which way high sounds follow from low ones, if that is all that is told; and the time from which on tones are there then.
+    pub(crate) ways: Option<Ways>,
+    pub(crate) tones_from: usize,
+    /// The way of the last time, if there was one in the frame before.
+    last_way: u8,
     /// The levels as numbers, and those of the last span of the frame before: of all fine bands.
     numbers: [[i32; HIGH_BANDS]; SPANS],
     noise_numbers: [[i32; NOISE_BANDS]; 2],
@@ -220,7 +245,12 @@ impl Told {
         modes: [0; NOISE_BANDS],
         levels: [[0.0; HIGH_BANDS]; SPANS],
         noises: [[0.0; NOISE_BANDS]; 2],
-        tones: 0,
+        shapes: [0; SPANS],
+        tones: None,
+        ways: None,
+        stretch: None,
+        tones_from: 0,
+        last_way: 0,
         numbers: [[0; HIGH_BANDS]; SPANS],
         noise_numbers: [[0; NOISE_BANDS]; 2],
         last: [0; HIGH_BANDS],
@@ -233,8 +263,7 @@ impl Told {
 
     /// What follows is not what comes after this.
     pub(crate) fn forget(&mut self) {
-        (self.is_known, self.is_noise_known) = (false, false);
-        self.pass();
+        *self = Self::NEW;
     }
 
     /// A frame tells nothing.
@@ -256,8 +285,9 @@ impl Told {
         tables: &Tables,
         start: u8,
         by: i32,
-        are_steps: u32,
+        (are_steps, form): (u32, Form),
     ) {
+        self.shapes = [0; SPANS];
         for (at, own) in self.numbers.iter_mut().enumerate().take(self.times.count) {
             let is_fine = self.times.is_fine.get(at).copied().unwrap_or(false);
             let bands = tables.steps(is_fine);
@@ -295,6 +325,12 @@ impl Told {
                 before = before.saturating_add(step.saturating_mul(by));
                 *to = before;
                 self.last.iter_mut().skip(from).take(count).for_each(|own| *own = before);
+            }
+            if form.has_shapes
+                && bits.flag()
+                && let Some(to) = self.shapes.get_mut(at)
+            {
+                *to = bits.small(2);
             }
         }
     }
@@ -357,12 +393,35 @@ impl Told {
     }
 
     fn read_tones(&mut self, bits: &mut Bits<'_>, tables: &Tables) {
-        self.tones = 0;
-        if bits.flag() {
-            for _ in 0..tables.fine.count {
-                self.tones = self.tones.wrapping_shl(1) | u64::from(bits.flag());
-            }
+        self.tones = bits.flag().then(|| {
+            (0..tables.fine.count)
+                .fold(0, |all, _| u64::wrapping_shl(all, 1) | u64::from(bits.flag()))
+        });
+    }
+
+    /// Reads a frame that has no levels.
+    fn foretold(
+        &mut self,
+        bits: &mut Bits<'_>,
+        books: &LevelBooks,
+        (header, tables, form): (&Header, &Tables, Form),
+    ) -> Option<bool> {
+        self.times = Times::foretold(bits)?;
+        let steps = form.steps(bits, self.times.noises());
+        self.read_modes(bits, tables);
+        let ways = Ways::read(bits, header.ways, self.last_way, form.is_alone)?;
+        (self.ways, self.last_way) = (Some(ways), ways.last());
+        self.is_whole = true;
+        self.read_noise(bits, &books.noise[0], tables, 1, steps);
+        self.read_tones(bits, tables);
+        // (They begin at a time that is told, or in the next frame.)
+        self.tones_from = NEVER;
+        if self.tones.is_some() && bits.flag() {
+            self.tones_from = Some(bits.count(5)).filter(|own| *own < 31).unwrap_or(NEVER);
         }
+        self.set_levels(1);
+        self.close(TIMES);
+        Some(self.is_whole)
     }
 
     /// What one channel's numbers stand for.
@@ -436,29 +495,79 @@ fn flags(bits: &mut Bits<'_>, count: usize) -> u32 {
     })
 }
 
+/// What differs between AAC and USAC in how it is told.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Form {
+    /// It is USAC, which has no room for more at the beginning.
+    pub(crate) is_unified: bool,
+    /// The frame stands alone: nothing says that its first levels are told by those before, as they are not.
+    pub(crate) is_alone: bool,
+    /// Each span has something to say of its [`Told::shapes`].
+    pub(crate) has_shapes: bool,
+    pub(crate) stretches: Stretches,
+}
+
+/// Whether it is told if high sounds are low ones stretched.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Stretches {
+    #[default]
+    Never,
+    Told,
+}
+
+impl Form {
+    /// Whether high sounds are low ones stretched, and if so, the pitch of a tone whose multiples they are, or 0.
+    fn stretch(self, bits: &mut Bits<'_>) -> Option<u8> {
+        if self.stretches == Stretches::Never || bits.flag() {
+            return None;
+        }
+        // (Whether to do it with a finer spectrum is for a decoder that has one.)
+        bits.skip(1);
+        Some(if bits.flag() { bits.small(7) } else { 0 })
+    }
+
+    /// Which spans' levels are told by those before, as the bits of a number.
+    fn steps(self, bits: &mut Bits<'_>, count: usize) -> u32 {
+        if self.is_alone {
+            flags(bits, count.saturating_sub(1)).wrapping_shl(1)
+        } else {
+            flags(bits, count)
+        }
+    }
+
+    /// The same of a channel's levels and of its noise.
+    fn both(self, bits: &mut Bits<'_>, times: &Times) -> (u32, u32) {
+        (self.steps(bits, times.count), self.steps(bits, times.noises()))
+    }
+}
+
 /// Reads what a frame tells of one channel or two, whose sound has so many `times`; and returns whether it can be used, or nothing if
 /// it is not what it was.
 pub(crate) fn read(
     bits: &mut Bits<'_>,
     books: &LevelBooks,
-    (header, tables): (&Header, &Tables),
+    (header, tables, form): (&Header, &Tables, Form),
     times: usize,
     one: &mut Told,
     other: Option<&mut Told>,
 ) -> Option<bool> {
-    let has_more = bits.flag();
-    if has_more {
+    if !form.is_unified && bits.flag() {
         bits.skip(if other.is_some() { 8 } else { 4 });
     }
     let steps = |times: &Times| if header.is_coarse && !times.is_one { 1 } else { 2 };
     let pairs = |steps: i32| if steps == 1 { &books.coarse } else { &books.fine };
     let start = |steps: i32, by: u8| if steps == 1 { 6 } else { 7u8 }.saturating_sub(by);
     let Some(two) = other else {
+        one.stretch = form.stretch(bits);
+        if form.is_unified && header.ways > 0 {
+            return one.foretold(bits, books, (header, tables, form));
+        }
+        (one.ways, one.last_way) = (None, 0);
         one.times = Times::read(bits, times)?;
-        let (levels, noise) = (flags(bits, one.times.count), flags(bits, one.times.noises()));
+        let (levels, noise) = form.both(bits, &one.times);
         one.read_modes(bits, tables);
         let steps = steps(&one.times);
-        one.read_levels(bits, &pairs(steps)[0], tables, start(steps, 0), 1, levels);
+        one.read_levels(bits, &pairs(steps)[0], tables, start(steps, 0), 1, (levels, form));
         one.read_noise(bits, &books.noise[0], tables, 1, noise);
         one.read_tones(bits, tables);
         let is_known = one.check(steps)?;
@@ -467,10 +576,12 @@ pub(crate) fn read(
         return Some(is_known);
     };
     let is_both = bits.flag();
+    one.stretch = form.stretch(bits);
+    two.stretch = if is_both { one.stretch } else { form.stretch(bits) };
     one.times = Times::read(bits, times)?;
     two.times = if is_both { one.times } else { Times::read(bits, times)? };
-    let first = (flags(bits, one.times.count), flags(bits, one.times.noises()));
-    let second = (flags(bits, two.times.count), flags(bits, two.times.noises()));
+    let first = form.both(bits, &one.times);
+    let second = form.both(bits, &two.times);
     let (one_steps, two_steps) = (steps(&one.times), steps(&two.times));
     one.read_modes(bits, tables);
     if is_both {
@@ -482,11 +593,11 @@ pub(crate) fn read(
     let by = if is_both { 2 } else { 1 };
     let less = u8::from(is_both);
     let two_books = (&pairs(two_steps).get(kind)?, &books.noise.get(kind)?);
-    one.read_levels(bits, &pairs(one_steps)[0], tables, start(one_steps, 0), 1, first.0);
+    one.read_levels(bits, &pairs(one_steps)[0], tables, start(one_steps, 0), 1, (first.0, form));
     if is_both {
         one.read_noise(bits, &books.noise[0], tables, 1, first.1);
     }
-    two.read_levels(bits, two_books.0, tables, start(two_steps, less), by, second.0);
+    two.read_levels(bits, two_books.0, tables, start(two_steps, less), by, (second.0, form));
     if !is_both {
         one.read_noise(bits, &books.noise[0], tables, 1, first.1);
     }

@@ -5,7 +5,7 @@
     reason = "a test: small made streams, where a failure is a test failure"
 )]
 
-use crate::bands::{HIGH_BANDS, Header, NOISE_BANDS, Tables};
+use crate::bands::{HIGH_BANDS, Header, NOISE_BANDS, Pitch, Tables};
 use crate::bits::Bits;
 use crate::books::{Book, Books};
 use crate::channel::{Info, NOISE, SAME, Sequence, UPSIDE};
@@ -512,7 +512,7 @@ impl Maker {
             let mut own = Pen::default();
             let (header, tables) = own.some(&mut self.lot, |bits| {
                 let header = Header::read(bits);
-                let tables = Tables::new(&header, rate)?;
+                let tables = Tables::new(&header, Pitch { rate, ..Pitch::default() })?;
                 // (Where low bands are too few to make the last two high ones of, `FFmpeg` has some more of them silent, and the
                 // standard's own decoder does not.)
                 let mut ends = tables.patches.iter().filter(|own| own.count > 0);

@@ -1,7 +1,10 @@
 //! What a USAC stream (xHE-AAC) says of itself (ISO/IEC 23003-3, 5.2 and 6.1).
 
+use crate::bands::Header;
+use crate::banks::LOW_BANDS;
 use crate::bits::Bits;
 use crate::config::{Config, ELEMENTS, Kind, Layout, More, Place, Sort};
+use crate::high::Usual;
 use crate::numbers::RATES;
 
 /// The rates that are named by the numbers from [`FURTHER`] on.
@@ -19,7 +22,7 @@ const BEFORE: usize = 3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
     /// Channels. Waves of theirs that are 0 are filled with noise, if it `is_noisy`.
-    Sound { sort: Sort, is_noisy: bool },
+    Sound { sort: Sort, is_noisy: bool, high: Option<Usual> },
     /// Something else, which has so many bytes if a frame does not say how many. It can be frames that come before this one, for those who
     /// begin here.
     Other { usual: usize, is_cut: bool, is_before: bool },
@@ -139,12 +142,16 @@ impl Setup {
                 .or_else(|| FURTHER_RATES.get(number.checked_sub(FURTHER)?))
                 .copied(),
         }?;
-        // (Others have high sounds that are made of low ones.)
-        let samples = match bits.read(3) {
-            0 => 768,
-            1 => 1024,
+        // (The last ones make high sounds of low ones, that are 24, 32 or 16 bands of the 64 there are then.)
+        let (samples, low) = match bits.read(3) {
+            0 => (768, None),
+            1 => (1024, None),
+            2 => (768, Some(24u8)),
+            3 => (1024, Some(32)),
+            4 => (1024, Some(16)),
             _ => return None,
         };
+        let is_high = low.is_some();
         let places = Places::read(bits)?;
         let mut left = places.all.get(..places.count)?;
         let mut own = Self { parts: [None; ELEMENTS] };
@@ -169,7 +176,9 @@ impl Setup {
                 }
                 is_noisy = bits.flag();
             }
-            *part = Some(Part::Sound { sort, is_noisy });
+            let high =
+                if is_high && sort != Sort::Low { Some(Self::high(bits, sort)?) } else { None };
+            *part = Some(Part::Sound { sort, is_noisy, high });
             let (first, rest) = left.split_first()?;
             let (second, rest) =
                 if sort == Sort::Pair { rest.split_first()? } else { (first, rest) };
@@ -181,17 +190,33 @@ impl Setup {
         if bits.is_over() || !left.is_empty() {
             return None;
         }
+        let can_stretch = own.parts().any(|part| match part {
+            Part::Sound { high: Some(usual), .. } => usual.can_stretch,
+            Part::Sound { .. } | Part::Other { .. } => false,
+        });
         // (What follows says how loud it is, and names the stream.)
         let config = Config {
             kind: Kind::Plain,
-            rate,
+            rate: low.map_or(rate, |own| rate.saturating_mul(own.into()).wrapping_shr(6)),
             samples,
             layout: Some(Layout::new(sounds.into_iter().flatten())),
-            high: More::Not,
+            high: if is_high { More::Has } else { More::Not },
             full: rate,
+            low: low.map_or(LOW_BANDS, usize::from),
             sides: More::Not,
+            is_unified: true,
+            can_stretch,
         };
         Some((own, config))
+    }
+
+    /// Reads what is said of an element's high sounds, if they are of a kind that is known here.
+    fn high(bits: &mut Bits<'_>, sort: Sort) -> Option<Usual> {
+        let (can_stretch, has_shapes, has_ways) = (bits.flag(), bits.flag(), bits.flag());
+        let header = Header::usual(bits);
+        // (Two sides can be made of one, too.)
+        let is_one = sort == Sort::Pair && bits.read(2) != 0;
+        (!is_one).then_some(Usual { header, has_shapes, has_ways, can_stretch })
     }
 
     /// Reads what is said of a part that is not sound.

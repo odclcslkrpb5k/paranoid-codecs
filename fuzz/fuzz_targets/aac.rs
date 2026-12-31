@@ -10,10 +10,21 @@ type Own = (u64, u32, Vec<Place>, bool, Vec<u32>);
 
 fn own(frame: &Frame<'_>) -> Own {
     assert!(frame.samples.iter().all(|own| own.is_finite()));
-    let samples = [768, 960, 1024, 1920, 2048].map(|own| own * frame.places.len());
+    let samples = [768, 960, 1024, 1920, 2048, 4096].map(|own| own * frame.places.len());
     assert!(samples.contains(&frame.samples.len()));
     let bits = frame.samples.iter().map(|own| own.to_bits()).collect();
     (frame.at, frame.rate, frame.places.to_vec(), frame.is_damaged, bits)
+}
+
+/// Frames that each have their size before them, in two bytes.
+fn sized(mut rest: &[u8]) -> Vec<&[u8]> {
+    let mut all = Vec::new();
+    while let Some((size, more)) = rest.split_first_chunk::<2>() {
+        let (own, more) = more.split_at(more.len().min(usize::from(u16::from_le_bytes(*size))));
+        all.push(own);
+        rest = more;
+    }
+    all
 }
 
 fn read(data: &[u8], piece: usize) -> Vec<Own> {
@@ -41,19 +52,20 @@ fuzz_target!(|data: &[u8]| {
     // (One frame can have several parts.)
     assert!(all.is_sorted_by(|one, other| one.0 <= other.0));
     assert!(all == read(data, 7));
-    // As a film's: how long what it says of itself is, that, and frames: of 64 bytes, or of 256 if that is long,
-    // as it is for USAC, whose frames are.
+    // As a film's: how long what it says of itself is, that, and frames: of 64 bytes; or, if that is long as it is for USAC,
+    // each after its own size, as in the tests' streams.
     let Some((size, rest)) = data.split_first() else { return };
-    let length = if *size > 16 { 256 } else { 64 };
     let (config, rest) = rest.split_at(rest.len().min(usize::from(*size)));
     let Ok(mut decoder) = Decoder::new(config) else { return };
-    let mut first = Vec::new();
-    for frame in rest.chunks(length) {
-        first.push(own(&decoder.frame(frame)));
-    }
+    let frames = if *size > 16 { sized(rest) } else { rest.chunks(64).collect() };
+    let first: Vec<Own> = frames.iter().map(|frame| own(&decoder.frame(frame))).collect();
     // What was reset is as good as new.
     decoder.reset();
-    for frame in rest.chunks(length) {
-        own(&decoder.frame(frame));
+    let again: Vec<Own> = frames.iter().map(|frame| own(&decoder.frame(frame))).collect();
+    // (Of USAC, whose frames that stand alone say all there is to say; others keep what headers said.)
+    if config.first() == Some(&0xf9) {
+        assert!(
+            first.iter().zip(&again).all(|(one, other)| (one.3, &one.4) == (other.3, &other.4))
+        );
     }
 });

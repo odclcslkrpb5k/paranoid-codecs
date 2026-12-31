@@ -49,7 +49,7 @@ pub(crate) type Seam = [f32; SEAM];
 /// Transforms and slopes of the blocks of speech.
 #[derive(Clone, Debug)]
 pub(crate) struct Tables {
-    samples: usize,
+    pub(crate) samples: usize,
     /// Samples a second.
     rate: u32,
     /// Of blocks of four quarters, two and one, and of the seams, the longer first.

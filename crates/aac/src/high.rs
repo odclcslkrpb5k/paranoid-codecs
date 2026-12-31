@@ -1,20 +1,31 @@
 //! The high sounds of all channels: what is told of them, and what makes them.
 
-use crate::bands::{Header, Tables};
+use crate::bands::{Header, Pitch, Tables};
 use crate::banks::{BANDS, Banks, LOW_BANDS, Mouth};
 use crate::bits::Bits;
 use crate::config::{Config, Element, More, Sort};
 use crate::split::Split;
-use crate::told::{self, LevelBooks, Told};
+use crate::told::{self, Form, LevelBooks, Stretches, Told};
 use crate::transform::LONG;
 use crate::upper::Upper;
 use crate::{OutOfMemory, grow};
 
 /// Samples of a frame at the most, of each channel.
-pub(crate) const FULL: usize = 2 * LONG;
+pub(crate) const FULL: usize = 4 * LONG;
 
 /// What is told of all channels of an element.
 type Top = Option<(Header, Option<Tables>)>;
+
+/// What a stream of USAC says of an element's high sounds, for all its frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Usual {
+    pub(crate) header: Header,
+    pub(crate) has_shapes: bool,
+    /// Frames may tell only in which way high sounds follow from low ones.
+    pub(crate) has_ways: bool,
+    /// Frames tell whether they are copies of low ones, or low ones stretched.
+    pub(crate) can_stretch: bool,
+}
 
 /// One channel.
 #[derive(Clone, Debug)]
@@ -35,28 +46,39 @@ pub(crate) struct High {
     /// What makes two sides of one, if there are any: one at the most.
     split: Vec<(Split, Mouth)>,
     can_split: bool,
-    /// The rate that bands are told for: twice that of the low sounds.
-    rate: u32,
-    /// Samples of the sound for each 32 of the low sounds.
+    /// The rate that bands are told for.
+    pub(crate) pitch: Pitch,
+    /// Samples of the sound for each value of a band.
     pub(crate) each: usize,
 }
 
 impl High {
     pub(crate) fn new(config: &Config, count: usize) -> Result<Self, OutOfMemory> {
+        // (What the setup says is the rate of all, where it is known from the beginning; else it is twice that of the low sounds.)
+        let is_unified = config.high == More::Has && config.is_unified;
+        let pitch = Pitch {
+            rate: if is_unified { config.full } else { config.rate.saturating_mul(2) },
+            is_unified,
+            is_deep: config.low < LOW_BANDS / 2 + 1,
+        };
         let mut own = Self {
-            banks: Banks::new()?,
+            banks: Banks::new(config.low)?,
             books: LevelBooks::new(),
             tops: Vec::new(),
             sides: Vec::new(),
             split: Vec::new(),
             can_split: count == 1 && config.sides != More::Not,
-            rate: config.rate.saturating_mul(2),
+            pitch,
             each: if config.full == config.rate { LOW_BANDS } else { BANDS },
         };
         grow(&mut own.tops, count, None)?;
         own.sides.try_reserve_exact(count).map_err(|_unavailable| OutOfMemory)?;
         for _ in 0..count {
-            own.sides.push(Side { upper: Upper::new()?, told: Told::NEW, by: None });
+            own.sides.push(Side {
+                upper: Upper::new(config.low, config.can_stretch)?,
+                told: Told::NEW,
+                by: None,
+            });
         }
         if config.sides == More::Has {
             own.halve()?;
@@ -101,25 +123,65 @@ impl High {
         (number, element): (usize, Element),
         samples: usize,
     ) -> Option<()> {
+        let header = if bits.flag() { Some(Header::read(bits)) } else { None };
+        self.levels(bits, (number, element), header, samples, Form::default())?;
+        if element.sort == Sort::One && self.is_known(number) && bits.flag() {
+            return self.more(bits, samples.wrapping_shr(5));
+        }
+        Some(())
+    }
+
+    /// The same of USAC.
+    pub(crate) fn read_unified(
+        &mut self,
+        bits: &mut Bits<'_>,
+        (number, element): (usize, Element),
+        usual: &Usual,
+        is_alone: bool,
+    ) -> Option<()> {
+        let last = self.tops.get(number)?.as_ref().map(|own| &own.0);
+        let header = Header::next(bits, &usual.header, last, (is_alone, usual.has_ways))?;
+        let form = Form {
+            is_unified: true,
+            is_alone,
+            has_shapes: usual.has_shapes,
+            stretches: if usual.can_stretch { Stretches::Told } else { Stretches::Never },
+        };
+        self.levels(bits, (number, element), Some(header), LONG, form)?;
+        // (Its bands have to be known, for what comes after to be found.)
+        (self.is_known(number) && !bits.is_over()).then_some(())
+    }
+
+    fn is_known(&self, number: usize) -> bool {
+        matches!(self.tops.get(number), Some(Some((_, Some(_)))))
+    }
+
+    /// Reads the levels of an element, by a new header or the one there is.
+    fn levels(
+        &mut self,
+        bits: &mut Bits<'_>,
+        (number, element): (usize, Element),
+        header: Option<Header>,
+        samples: usize,
+        form: Form,
+    ) -> Option<()> {
         let top = self.tops.get_mut(number)?;
         let [first, second] = element.slots;
         let second = if element.sort == Sort::Pair { second } else { first };
-        let is_changed = bits.flag();
-        if is_changed {
-            let header = Header::read(bits);
-            if top.as_ref().is_none_or(|own| own.0 != header) {
-                let is_new = top.as_ref().is_none_or(|own| own.0.scale != header.scale);
-                *top = Some((header, Tables::new(&header, self.rate)));
-                if is_new {
-                    for own in [first, second] {
-                        self.sides.get_mut(own)?.upper.start();
-                    }
+        if let Some(header) = header
+            && top.as_ref().is_none_or(|own| own.0 != header)
+        {
+            let is_new = top.as_ref().is_none_or(|own| own.0.scale != header.scale);
+            *top = Some((header, Tables::new(&header, self.pitch)));
+            if is_new {
+                for own in [first, second] {
+                    self.sides.get_mut(own)?.upper.start();
                 }
             }
         }
         // (Nothing is known yet: another frame will tell.)
         let Some((header, tables)) = top else { return Some(()) };
-        let known = (&*header, tables.as_ref()?);
+        let known = (&*header, tables.as_ref()?, form);
         let times = samples.wrapping_shr(6);
         let is_told = if first == second {
             let own = self.sides.get_mut(first)?;
@@ -140,9 +202,6 @@ impl High {
             for own in [first, second] {
                 self.sides.get_mut(own)?.by = Some(number);
             }
-        }
-        if element.sort == Sort::One && bits.flag() {
-            return self.more(bits, samples.wrapping_shr(5));
         }
         Some(())
     }

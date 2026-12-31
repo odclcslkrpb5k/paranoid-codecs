@@ -221,12 +221,15 @@
 # Reviewed 2026-12-29, film's woven::Woven::unpack (RealAudio in Matroska): a resize by just as much as the try_reserve on the line before it asked for.
 # Reviewed 2026-12-30, aac with USAC: one new line, of shape::middle, which counts the groups of a frame's blocks as fill does: 8 at the most.
 #   Eliminated: a counter without an end in the arithmetic coder.
+# Reviewed 2026-12-30, aac with high sounds of USAC: Scale::borders was Scale::master (its few numbers are sorted, by an order that is one), Borders has room
+#   for more; Upper::new pushes one thing after a try_reserve_exact(1) on the line before, and grow resizes by just what it reserved. Eliminated: a counter
+#   without an end in Upper::copy, and five in stretch.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <paranoid_aac::Decoder>::set_layout -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-aac: <paranoid_aac::bands::Borders<49>>::new::<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::enumerate::Enumerate<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::iter::adapters::take::Take<core::slice::iter::Iter<u8>>>, <usize as core::convert::From<u8>>::from>>, <paranoid_aac::bands::Tables>::new::{closure#0}>, <paranoid_aac::bands::Tables>::new::{closure#1}>> -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::next)
-paranoid-aac: <paranoid_aac::bands::Scale>::master -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[usize]>::sort_unstable)
-paranoid-aac: <paranoid_aac::bands::Scale>::master -> llvm.trap (through <[usize]>::sort_unstable)
+paranoid-aac: <paranoid_aac::bands::Borders<57>>::new::<core::iter::adapters::map::Map<core::iter::adapters::filter::Filter<core::iter::adapters::enumerate::Enumerate<core::iter::adapters::map::Map<core::iter::adapters::copied::Copied<core::iter::adapters::take::Take<core::slice::iter::Iter<u8>>>, <usize as core::convert::From<u8>>::from>>, <paranoid_aac::bands::Tables>::new::{closure#0}>, <paranoid_aac::bands::Tables>::new::{closure#1}>> -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::map::Map as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: <paranoid_aac::bands::Scale>::borders -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[usize]>::sort_unstable)
+paranoid-aac: <paranoid_aac::bands::Scale>::borders -> llvm.trap (through <[usize]>::sort_unstable)
 paranoid-aac: <paranoid_aac::bands::Tables>::limits -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[usize]>::sort_unstable)
 paranoid-aac: <paranoid_aac::bands::Tables>::limits -> llvm.trap (through <[usize]>::sort_unstable)
 paranoid-aac: <paranoid_aac::books::Book>::new -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::zip::Zip as core::iter::traits::iterator::Iterator>::next)
@@ -244,12 +247,14 @@ paranoid-aac: <paranoid_aac::stream::Stream>::push -> alloc::raw_vec::handle_err
 paranoid-aac: <paranoid_aac::told::Told>::read_noise -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::take::Take as core::iter::traits::iterator::Iterator>::next)
 paranoid-aac: <paranoid_aac::transform::Cosines>::turn -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
 paranoid-aac: <paranoid_aac::upper::Upper>::apply -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
-paranoid-aac: <paranoid_aac::upper::Upper>::copy -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::skip::Skip as core::iter::traits::iterator::Iterator>::next)
+paranoid-aac: <paranoid_aac::upper::Upper>::copy -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::enumerate::Enumerate as core::iter::traits::iterator::Iterator>::next)
 paranoid-aac: <paranoid_aac::upper::Upper>::hear -> core::slice::index::slice_index_fail (through <[[(f32, f32); 64]]>::copy_within)
+paranoid-aac: <paranoid_aac::upper::Upper>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-aac: <paranoid_aac::voice::Voice>::play -> core::slice::index::slice_index_fail (through <[f32]>::copy_within)
 paranoid-aac: <paranoid_aac::window::Windows>::shorts -> core::slice::copy_from_slice_impl::len_mismatch_fail (through <[f32]>::copy_from_slice)
 paranoid-aac: paranoid_aac::bands::widths -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[usize]>::sort_unstable)
 paranoid-aac: paranoid_aac::bands::widths -> llvm.trap (through <[usize]>::sort_unstable)
+paranoid-aac: paranoid_aac::grow::<[(f32, f32); 64]> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-aac: paranoid_aac::grow::<f32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-aac: paranoid_aac::shape::fill -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::zip::Zip as core::iter::traits::iterator::Iterator>::next)
 paranoid-aac: paranoid_aac::shape::middle -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::zip::Zip as core::iter::traits::iterator::Iterator>::next)

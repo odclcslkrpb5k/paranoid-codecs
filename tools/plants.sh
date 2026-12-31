@@ -500,6 +500,30 @@ plant_aac_endless_sound_told() {
   # Sound that is no number is given out as if it were some.
   sed -i 's/all(|own| own\.abs() <= MOST))/all(|own| own.abs() != MOST))/' crates/aac/src/unified.rs
 }
+plant_aac_tones_stretched_apart() {
+  # The products of two bands turn too little from one time to the next.
+  sed -i 's/^        let angle = if part <= rest { angle } else { -angle };$/        let angle = if part <= rest { 0.9 * angle } else { -angle };/' crates/aac/src/stretch.rs
+}
+plant_aac_not_stretched_again() {
+  # Where other bands follow only the last frame is stretched for them, not the one before it.
+  sed -i 's/^        if self\.held\.len() < SLOTS {$/        if self.held.len() < 2 {/' crates/aac/src/upper.rs
+}
+plant_aac_foretold_early() {
+  # Levels follow from how loud low sounds are a time later.
+  sed -i 's/^            for (own, by) in louds\.iter()\.take(end)\.rev()/            for (own, by) in louds.iter().skip(1).take(end).rev()/' crates/aac/src/foretold.rs
+}
+plant_aac_told_after_reset() {
+  # After a reset it is still known how much was left of tones.
+  sed -i 's/^        \*self = Self::NEW;$/        let (modes, tones, last) = (self.modes, self.tones, self.last);\n        *self = Self { modes, tones, last, ..Self::NEW };/' crates/aac/src/told.rs
+}
+plant_aac_stretched_not_repeated() {
+  # At a quarter of the rate there is nothing above what is stretched four times.
+  sed -i 's/^        if is_deep {$/        if is_deep \&\& crosses.most > 4 {/' crates/aac/src/upper.rs
+}
+plant_aac_limits_of_copies() {
+  # Stretched bands are kept from being too loud in the parts that copies have.
+  sed -i 's/^    if told\.stretch\.is_some() { &tables\.other_limits }/    if told.stretch.is_none() { \&tables.other_limits }/' crates/aac/src/upper.rs
+}
 plant_mpa_places_of_all_windows() {
   # In mixed blocks all short windows have the border of the first.
   sed -i 's/^                lasts\.get(block)\.is_some_and(|own| band < \*own)$/                lasts.get(block).is_some() \&\& lasts.iter().any(|own| band < *own)/' crates/mpa/src/third.rs

@@ -23,6 +23,8 @@ mod coder_numbers;
 mod codes;
 mod config;
 mod coupling;
+mod foretold;
+mod foretold_numbers;
 mod high;
 mod lattice;
 mod lines;
@@ -37,6 +39,7 @@ mod speech;
 mod speech_numbers;
 mod split;
 mod stream;
+mod stretch;
 #[cfg(test)]
 mod tests;
 mod told;
@@ -46,7 +49,6 @@ mod upper;
 mod voice;
 mod window;
 
-use banks::BANDS;
 use bits::Bits;
 use books::Books;
 use channel::Info;
@@ -214,8 +216,10 @@ impl Decoder {
 
     /// Samples of a frame, of each channel.
     fn samples(&self) -> usize {
-        let twice = self.high.as_ref().is_some_and(|own| own.each == BANDS);
-        if twice { self.config.samples.saturating_mul(2) } else { self.config.samples }
+        let own = &self.config;
+        self.high.as_ref().map_or(own.samples, |high| {
+            own.samples.checked_div(own.low).unwrap_or(0).saturating_mul(high.each)
+        })
     }
 
     fn is_split(&self) -> bool {
@@ -283,10 +287,9 @@ impl Decoder {
         }
         Frame {
             at,
-            rate: if samples > self.config.samples {
-                self.config.rate.saturating_mul(2)
-            } else {
-                self.config.rate
+            rate: match &self.high {
+                Some(high) if samples > self.config.samples => high.pitch.rate,
+                _ => self.config.rate,
             },
             places: if self.is_split() {
                 &[Place::Left, Place::Right]
@@ -310,6 +313,10 @@ impl Decoder {
         if let Some(unified) = &self.unified {
             for mut own in unified.before(bits).into_iter().flatten() {
                 self.unified(&mut own);
+                // (High sounds are made of what was heard before.)
+                if self.high.is_some() {
+                    self.mix(0);
+                }
             }
             return self.unified(bits);
         }
@@ -346,10 +353,10 @@ impl Decoder {
 
     /// The same of a frame of USAC.
     fn unified(&mut self, bits: &mut Bits<'_>) -> bool {
-        let read =
-            self.unified.as_mut().zip(self.config.layout.as_ref()).and_then(|two| {
-                two.0.frame(bits, two.1, &mut self.voices, &self.books, &self.bands)
-            });
+        let read = self.unified.as_mut().zip(self.config.layout.as_ref()).and_then(|two| {
+            let all = (&mut *self.voices, self.high.as_mut());
+            two.0.frame(bits, two.1, all, &self.books, &self.bands)
+        });
         let mut is_whole = read.is_some();
         if let Some(own) = &mut self.unified {
             is_whole &= own.play(&mut self.voices, &self.windows, self.config.samples);

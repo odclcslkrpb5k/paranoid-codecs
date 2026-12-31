@@ -1,5 +1,6 @@
 //! What a stream says of itself: its kind, rate and speakers (ISO/IEC 14496-3, 1.6.2 and 4.4.1).
 
+use crate::banks::LOW_BANDS;
 use crate::bits::Bits;
 use crate::numbers::RATES;
 use crate::setup::Setup;
@@ -240,8 +241,13 @@ pub(crate) struct Config {
     /// High sounds are made from low ones (SBR), and which rate it all has then.
     pub(crate) high: More,
     pub(crate) full: u32,
+    /// How many bands low sounds are parted into for that, of the 64 that there are then.
+    pub(crate) low: usize,
     /// Two sides are made of one (PS).
     pub(crate) sides: More,
+    pub(crate) is_unified: bool,
+    /// High sounds may be low ones stretched, which takes a frame longer.
+    pub(crate) can_stretch: bool,
 }
 
 /// The rate that follows: a number, or itself.
@@ -272,6 +278,9 @@ impl Config {
             high: More::Untold,
             full: rate.saturating_mul(2),
             sides: More::Untold,
+            low: LOW_BANDS,
+            is_unified: false,
+            can_stretch: false,
         })
         .filter(|own| own.layout.is_some() || channels == 0)
     }
@@ -333,7 +342,18 @@ impl Config {
         }
         // (All of it has the rate that it is made with, or twice that.)
         full = if full <= low { low } else { low.saturating_mul(2) };
-        let own = Self { kind, rate: low, samples, layout, high, full, sides };
+        let own = Self {
+            kind,
+            rate: low,
+            samples,
+            layout,
+            high,
+            full,
+            low: LOW_BANDS,
+            sides,
+            is_unified: false,
+            can_stretch: false,
+        };
         (layout.is_some() && !bits.is_over()).then_some(own)
     }
 }

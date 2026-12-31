@@ -47,7 +47,7 @@ Any picture of a film in any order, decoding only what it needs: made for player
 
 Packets, frames or bytes in any pieces go in, samples come out.
 
-- **[`paranoid-aac`](crates/aac/README.md)**: AAC sound of films, broadcasts and music, with HE-AAC of both kinds and what xHE-AAC stores as waves and speech: streams in any pieces, or
+- **[`paranoid-aac`](crates/aac/README.md)**: AAC sound of films, broadcasts and music, with HE-AAC of both kinds and of xHE-AAC waves, speech and high sounds: streams in any pieces, or
   frames that a film's file has cut; samples out.
 - **[`paranoid-opus`](crates/opus/README.md)**: Opus sound of web films, calls and music, speech and music and both at once, with what fills
   in for packets that are missing.

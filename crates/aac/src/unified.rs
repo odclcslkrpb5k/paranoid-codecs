@@ -7,6 +7,7 @@ use crate::books::Books;
 use crate::channel::{Channel, FACTOR, FILTERS, Info, Sequence, quarters};
 use crate::coder::{Coder, Two};
 use crate::config::{ELEMENTS, Layout, Sort};
+use crate::high::High;
 use crate::numbers::{Bands, SHORT_BANDS, SHORTS};
 use crate::setup::{Part, Setup, long};
 use crate::shape::{self, Filter, Shared};
@@ -59,6 +60,17 @@ impl Lot {
 }
 
 impl Past {
+    /// Before any frame.
+    const NEW: Self = Self {
+        coder: Coder::NEW,
+        lot: Lot(0),
+        was_short: false,
+        speech: Speech::NEW,
+        bare: [0.0; LONG],
+        half: 0,
+        now: Now::Waves(None),
+    };
+
     /// Begins a frame: with one that stands alone the lot begins anew, so that noise is the same wherever decoding began.
     fn begin(&mut self, is_alone: bool, second: usize) {
         if is_alone || self.lot.0 == 0 {
@@ -100,16 +112,7 @@ impl Unified {
             tables: Tables::new(samples, rate)?,
             is_lost: true,
         };
-        let past = Past {
-            coder: Coder::NEW,
-            lot: Lot(0),
-            was_short: false,
-            speech: Speech::NEW,
-            bare: [0.0; LONG],
-            half: samples.wrapping_shr(3),
-            now: Now::Waves(None),
-        };
-        crate::grow(&mut own.pasts, channels, past)?;
+        crate::grow(&mut own.pasts, channels, Past::NEW)?;
         let sound = |own: &Part| matches!(own, Part::Sound { sort: Sort::Pair, .. });
         let pairs = setup.parts().filter(sound).fold(0usize, |all, _| all.saturating_add(1));
         crate::grow(&mut own.pairs, pairs, Across::NEW)?;
@@ -121,14 +124,9 @@ impl Unified {
     pub(crate) fn reset(&mut self) {
         self.is_lost = true;
         for own in &mut self.pasts {
-            own.was_short = false;
-            own.speech.is_on = false;
-            own.bare.fill(0.0);
-            own.now = Now::Waves(None);
+            *own = Past { half: self.tables.samples.wrapping_shr(3), ..Past::NEW };
         }
-        for own in &mut self.pairs {
-            own.forget();
-        }
+        self.pairs.fill(Across::NEW);
     }
 
     /// The frames that have to be read before one, if it brings any and those before it are not known.
@@ -156,7 +154,7 @@ impl Unified {
         &mut self,
         bits: &mut Bits<'_>,
         layout: &Layout,
-        voices: &mut [Voice],
+        (voices, mut high): (&mut [Voice], Option<&mut High>),
         books: &Books,
         bands: &[Bands; 2],
     ) -> Option<()> {
@@ -170,36 +168,46 @@ impl Unified {
         let mut number = 0usize;
         let head = Head { books, bands, tables: &self.tables, is_alone };
         for part in self.setup.parts() {
-            let (sort, is_noisy) = match part {
-                Part::Sound { sort, is_noisy } => (sort, is_noisy),
+            let (sort, is_noisy, usual) = match part {
+                Part::Sound { sort, is_noisy, high } => (sort, is_noisy, high),
                 Part::Other { usual, is_cut, .. } => {
                     other(bits, usual, is_cut);
                     continue;
                 }
             };
-            let [first, second] = layout.at(number)?.slots;
-            number = number.saturating_add(1);
-            let name = u8::try_from(number.min(ELEMENTS)).unwrap_or(0);
+            let element = layout.at(number)?;
+            let [first, second] = element.slots;
+            let mut above = |bits: &mut Bits<'_>| match (high.as_deref_mut(), usual.as_ref()) {
+                (Some(high), Some(usual)) => {
+                    high.read_unified(bits, (number, element), usual, is_alone)
+                }
+                _ => Some(()),
+            };
+            let next = number.saturating_add(1);
+            let name = u8::try_from(next.min(ELEMENTS)).unwrap_or(0);
             if sort != Sort::Pair {
                 let voice = voices.get_mut(first)?;
                 let past = self.pasts.get_mut(first)?;
                 if sort != Sort::Low && bits.flag() {
                     head.speech(bits, (voice, past), 0)?;
-                    voice.name = Some((sort, name, 0));
-                    continue;
+                } else {
+                    let common = Common {
+                        has_filters: (sort == Sort::Low).then_some(false),
+                        ..Common::default()
+                    };
+                    head.channel(bits, (voice, past), &common, is_noisy, 0)?;
+                    voice.shape(bands);
                 }
-                let common = Common {
-                    has_filters: (sort == Sort::Low).then_some(false),
-                    ..Common::default()
-                };
-                head.channel(bits, (voice, past), &common, is_noisy, 0)?;
-                voice.shape(bands);
+                above(bits)?;
                 voice.name = Some((sort, name, 0));
+                number = next;
                 continue;
             }
             let [left, right] = two(voices, first, second)?;
             let pasts = two(&mut self.pasts, first, second)?;
             head.pair(bits, [left, right], pasts, pairs.next()?, is_noisy)?;
+            above(bits)?;
+            number = next;
             left.name = Some((sort, name, 0));
             right.name = Some((sort, name, 1));
         }

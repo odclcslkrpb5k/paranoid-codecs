@@ -18,8 +18,9 @@ It has LC, Main and LTP, with high sounds made from low ones (HE-AAC, "SBR") and
 and of 960 samples; up to 7.1 channels and any that a stream lays out itself, with channels that are added to others; ADTS, and LOAS (LATM).
 
 Of USAC (ISO/IEC 23003-3, the sound of xHE-AAC) it has all that is stored as such: waves, with noise in their gaps and one channel foretold from
-the other, and speech, with frames of 1,024 and of 768 samples, and frames that bring those before them. High sounds made from low ones, and two sides
-made from one, are still to come there.
+the other, and speech, with frames of 1,024 and of 768 samples, and frames that bring those before them. And it has high sounds ("eSBR") from low ones
+of a half, three eighths and a quarter of the rate: copied, or stretched to two to four times their pitch; with their levels told, or foretold from the low
+sounds ("PVC"). Two sides made from one are still to come there.
 
 ## Decisions
 
@@ -48,10 +49,16 @@ made from one, are still to come there.
 - **Speech is only there for sound stored at 6,000 to 24,000 samples a second.** *Why:* the format's times after which a voice repeats are for these.
 - **Filters that shape noise in time count in 64 bits.** *Why:* what is stored can ask for filters that make a wave 20,000 times as loud, and in 32 bits
   as good as nothing of the sound is then right (17 dB; 186 in 64 bits). It costs too little to be measured.
+- **Sound of USAC that may be stretched comes a frame later,** also where frames have copies instead. *Why:* stretching needs the low sounds that follow, and
+  the format's reference has that delay too, so that a film's times are right with it.
+- **Where high sounds begin at another band, the last two frames are stretched again for it** (at a quarter of the rate one of twice the length). *Why:* the
+  reference does it, and else a gap would be heard.
+- **After levels that were foretold and end late, those go on until the next frame's begin.** *Why:* the reference is silent there, which is a gap of some
+  milliseconds in the high sounds.
 - **A frame of USAC that is louder than 1,000,000 times full loudness is damaged,** and all before it is forgotten. *Why:* a voice that
   repeats itself grows without end in a damaged stream, until it is no number. Fuzzing found one.
 - **Not in it:** SSR, scalable and error-resilient sound, low-delay AAC; and of USAC sound whose time runs faster and slower (no stream is known
-  that has it), high sounds, and two sides of one. `Decoder::new` says `Unknown` for them.
+  that has it) and two sides of one. `Decoder::new` says `Unknown` for them.
 
 ## How it was tested
 
@@ -63,11 +70,16 @@ made from one, are still to come there.
   squares) and 1 at the most. The other 7 are of Main, whose predictions depend on how each step is rounded: `FFmpeg` is as far off there. Streams of nothing but noise
   (48) cannot be compared.
 - **High sounds with frames of 960 samples** (DAB+) are only read by its own rules: `FFmpeg` leaves them out, and there is no other judge here.
-- **USAC against its reference decoder**, Ittiam's libxaac. In the tests are four short streams, three of them made by lot: with waves in every kind of
+- **USAC against its reference decoder**, Ittiam's libxaac. In the tests are four short streams of low sounds, three of them made by lot: with waves in every kind of
   block, speech with every sort of pulses, changes between the two, and pairs of which one is foretold from the other; no sample is further off
   than the rounding to 16 bits and a quarter of a step. By hand (2026-12-30), on 27 streams by lot with 257 changes between waves and
   speech: 251 of these are the same to 1 of 5,000 of full loudness, and the other 6 come after a tenth of a 16-bit step of sound or less, which
   the reference has rounded and which decides there what a voice repeats. In 16 streams of speech that its own encoder made: 94 dB and better, but for the few samples beyond full loudness, which it cuts.
+  High sounds: in the tests five short streams by lot, as close as the others. By hand (2026-12-30), on streams that its encoder made of a voice, tones
+  and noise, 90 to 114 dB in all but a few frames, and on some 40 by lot, in which bands, levels, tones and pitches change at any time, 70 dB below the sound and
+  better, but where the reference cuts what is beyond full loudness, takes the first channel's pitch for the second one after a change of bands, or decides
+  between two pitches by the last digits of 32 bits. (Its table for the products of two and two bands has half the angle at a quarter of the rate, but not
+  at a half; ours has half in both: only then the product of tones is a tone, which a test checks.)
   For all this the reference's filters were made in 64 bits instead of 32, which costs it more accuracy than any of these differences.
   Waves are also as `FFmpeg` has them, 103 dB and better, on the five streams of its own tests.
 - **Where the two differ on purpose or by a fault of the reference** the streams avoid it: noise that begins anew (the reference was made to do so for the

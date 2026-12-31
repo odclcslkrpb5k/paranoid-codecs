@@ -5,11 +5,13 @@ use crate::bits::Bits;
 use crate::transform::real;
 
 /// Bands of high sound at the most.
-pub(crate) const HIGH_BANDS: usize = 48;
+pub(crate) const HIGH_BANDS: usize = 56;
 /// Bands of its noise.
 pub(crate) const NOISE_BANDS: usize = 5;
 /// Times that low bands are used.
-pub(crate) const PATCHES: usize = 5;
+pub(crate) const PATCHES: usize = 6;
+/// Borders between sounds that are stretched twice, three times and so on.
+pub(crate) const CROSSES: usize = 6;
 /// Parts in which it is seen to it that none is much too loud: all borders of coarse bands, and those of the patches.
 pub(crate) const LIMITS: usize = HIGH_BANDS / 2 + PATCHES;
 
@@ -26,6 +28,16 @@ pub(crate) struct Header {
     pub(crate) is_single: bool,
     /// Levels change at once.
     pub(crate) is_sudden: bool,
+    pub(crate) copies: Copies,
+    /// Frames tell only in which way high sounds follow from low ones: of two kinds, 1 or 2; 0 if they tell their levels.
+    pub(crate) ways: u8,
+}
+
+/// How low bands are copied: USAC can have them made as loud as each other first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Copies {
+    AsTheyAre,
+    Even,
 }
 
 /// What its bands are made of: all begins anew if any changes.
@@ -44,14 +56,54 @@ impl Header {
         let is_coarse = bits.flag();
         let (start, stop, over) = (bits.count(4), bits.count(4), bits.count(3));
         bits.skip(2);
+        Self { is_coarse, ..Self::rest(bits, start, stop).over(over) }
+    }
+
+    /// The same of USAC, as far as it is said for the whole stream (`SbrDfltHeader`).
+    pub(crate) fn usual(bits: &mut Bits<'_>) -> Self {
+        let (start, stop) = (bits.count(4), bits.count(4));
+        Self::rest(bits, start, stop)
+    }
+
+    /// What a frame of USAC changes of the last header (`SbrInfo` and `SbrHeader`), one that stands alone saying all of it anew.
+    pub(crate) fn next(
+        bits: &mut Bits<'_>,
+        usual: &Self,
+        last: Option<&Self>,
+        (is_alone, has_ways): (bool, bool),
+    ) -> Option<Self> {
+        let mut own = *last.unwrap_or(usual);
+        if is_alone || bits.flag() {
+            let is_other = is_alone || bits.flag();
+            let (is_coarse, over) = (bits.flag(), bits.count(4));
+            let copies = if bits.flag() { Copies::Even } else { Copies::AsTheyAre };
+            let ways = if has_ways { bits.small(2) } else { 0 };
+            if is_other {
+                own = if bits.flag() { *usual } else { Self::usual(bits) };
+            }
+            own = Self { is_coarse, copies, ways, ..own.over(over) };
+        } else if last.is_none() {
+            return None;
+        }
+        Some(own)
+    }
+
+    /// The same, but for so many bands at its beginning.
+    fn over(self, over: usize) -> Self {
+        Self { scale: Scale { over, ..self.scale }, ..self }
+    }
+
+    fn rest(bits: &mut Bits<'_>, start: usize, stop: usize) -> Self {
         let (has_scale, has_limits) = (bits.flag(), bits.flag());
         let mut own = Self {
-            is_coarse,
-            scale: Scale { start, stop, over, octave: 2, is_wide: true, noise: 2 },
+            is_coarse: false,
+            scale: Scale { start, stop, over: 0, octave: 2, is_wide: true, noise: 2 },
             limiter_bands: 2,
             limiter_gains: 2,
             is_single: true,
             is_sudden: true,
+            copies: Copies::AsTheyAre,
+            ways: 0,
         };
         if has_scale {
             own.scale.octave = bits.small(2);
@@ -129,6 +181,60 @@ pub(crate) struct Patch {
     pub(crate) count: usize,
 }
 
+/// Which high bands are low ones stretched twice, three times and so on, if they are not copies.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Crosses {
+    /// Where each begins, from those of twice on; 0 where there is none.
+    pub(crate) all: [u8; CROSSES],
+    /// How often they are stretched at the most.
+    pub(crate) most: usize,
+}
+
+impl Crosses {
+    /// Those of some bands: each is at a border of them, if there is one near where low bands so many times as high end.
+    fn new(
+        coarse: &Borders<{ HIGH_BANDS + 1 }>,
+        fine: &Borders<{ HIGH_BANDS + 1 }>,
+        is_deep: bool,
+    ) -> Self {
+        let mut own = Self { all: [0; CROSSES], most: 4 };
+        let below = |all: &Borders<{ HIGH_BANDS + 1 }>, high: usize| {
+            all.borders().take_while(|own| *own <= high).last().unwrap_or(0)
+        };
+        let count = if is_deep { CROSSES } else { 4 };
+        for (to, times) in own.all.iter_mut().zip(1usize..).take(count) {
+            let high = coarse.first().saturating_mul(times);
+            let border = below(coarse, high);
+            let border = if high >= coarse.last() {
+                own.most = times.min(4);
+                coarse.last()
+            } else if high.saturating_sub(border) <= 3 {
+                border
+            } else {
+                below(fine, high)
+            };
+            *to = u8::try_from(border).unwrap_or(0);
+            if high >= coarse.last() {
+                break;
+            }
+        }
+        own
+    }
+
+    /// The same as [`Patch`]es: of the last one it is not told where it begins, but where all end.
+    fn patches(&self, is_deep: bool) -> [Patch; PATCHES] {
+        let count = if is_deep { CROSSES } else { 4 };
+        let mut own = [Patch::default(); PATCHES];
+        let ends = self.all.iter().skip(1).take(count.saturating_sub(1));
+        for (to, (from, _)) in
+            own.iter_mut().zip(self.all.iter().zip(ends).filter(|own| *own.1 != 0))
+        {
+            *to = Patch { from: 0, to: usize::from(*from), count: 1 };
+        }
+        own
+    }
+}
+
 /// All bands of a stream's high sound.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Tables {
@@ -137,6 +243,11 @@ pub(crate) struct Tables {
     pub(crate) fine: Borders<{ HIGH_BANDS + 1 }>,
     pub(crate) noise: Borders<{ NOISE_BANDS + 1 }>,
     pub(crate) limits: Borders<{ LIMITS + 1 }>,
+    /// The same where high sounds are not copied but stretched.
+    pub(crate) other_limits: Borders<{ LIMITS + 1 }>,
+    pub(crate) crosses: Crosses,
+    /// How many low bands there are to copy.
+    pub(crate) low: usize,
     pub(crate) patches: [Patch; PATCHES],
 }
 
@@ -181,6 +292,34 @@ fn sums(from: usize, widths: &[usize]) -> impl Iterator<Item = usize> + '_ {
     }))
 }
 
+/// What the bands of a stream's high sound depend on.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Pitch {
+    /// Samples a second in the end.
+    pub(crate) rate: u32,
+    /// It is a stream of USAC, whose rates count as the nearest of some that are usual.
+    pub(crate) is_unified: bool,
+    /// There are four times as many samples in the end, of 16 low bands.
+    pub(crate) is_deep: bool,
+}
+
+/// The usual rates, each with the first that is too high for it (ISO/IEC 23003-3, 7.5.1).
+const USUAL: [(u32, u32); 10] = [
+    (18_783, 16_000),
+    (23_004, 22_050),
+    (27_713, 24_000),
+    (35_777, 32_000),
+    (42_000, 40_000),
+    (46_009, 44_100),
+    (55_426, 48_000),
+    (75_132, 64_000),
+    (92_017, 88_200),
+    (u32::MAX, 96_000),
+];
+
+/// The starts of 40,000 samples a second, which only USAC has of its own.
+const STARTS_OF_40: [i8; 16] = [-1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 13, 15, 17, 19];
+
 /// How far each start that can be told is from the first, for each group of rates (4.6.18.3.2.1).
 const STARTS: [(u32, [i8; 16]); 6] = [
     (16_000, [-8, -7, -6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6, 7]),
@@ -193,26 +332,33 @@ const STARTS: [(u32, [i8; 16]); 6] = [
 
 impl Scale {
     /// The first band and the one after the last, before some are left out at the beginning.
-    fn ends(&self, rate: u32) -> Option<(usize, usize)> {
-        let (_, starts) = STARTS.iter().find(|own| rate <= own.0)?;
-        let (start, stop) = match rate {
-            0..32_000 => (3000.0, 6000.0),
-            32_000..64_000 => (4000.0, 8000.0),
-            _ => (5000.0, 10_000.0),
+    fn ends(&self, pitch: Pitch) -> Option<(usize, usize)> {
+        let rate = if pitch.is_deep { pitch.rate.wrapping_shr(1) } else { pitch.rate };
+        let near = if pitch.is_unified { USUAL.iter().find(|own| rate < own.0)?.1 } else { rate };
+        let (_, starts) = STARTS.iter().find(|own| near <= own.0)?;
+        let starts = if pitch.is_unified && near == 40_000 { &STARTS_OF_40 } else { starts };
+        // (Half of this is where high sounds begin at the least.)
+        let lowest = |rate: u32| match rate {
+            0..32_000 => 6000.0,
+            32_000..64_000 => 8000.0,
+            _ => 10_000.0,
         };
-        let band = |own: f64| round(own * 128.0 / f64::from(rate));
-        let first = band(start).checked_add_signed((*starts.get(self.start)?).into())?;
+        let bands = if pitch.is_deep { 64.0 } else { 128.0 };
+        let band = |own: f64, rate: u32| round(own * bands / f64::from(rate.max(1)));
+        let first =
+            band(lowest(near) / 2.0, near).checked_add_signed((*starts.get(self.start)?).into())?;
         let last = match self.stop {
             14 => first.saturating_mul(2),
             15 => first.saturating_mul(3),
             count => {
-                let from = band(stop);
+                let from = band(lowest(rate), rate);
                 let own = widths(from, BANDS, STOPS)?;
                 sums(from, own.get(..count)?).last()?
             }
         };
         let last = last.min(BANDS);
         let most = match rate {
+            _ if pitch.is_deep => 56,
             0..=32_000 => 48,
             32_001..48_000 => 35,
             _ => 32,
@@ -221,8 +367,18 @@ impl Scale {
     }
 
     /// The finest borders of all (4.6.18.3.2.1).
-    fn master(&self, rate: u32) -> Option<Borders<{ HIGH_BANDS + 1 }>> {
-        let (first, last) = self.ends(rate)?;
+    fn master(&self, pitch: Pitch) -> Option<Borders<{ HIGH_BANDS + 1 }>> {
+        let own = self.borders(pitch)?;
+        // (None but the last may be too wide to be copied from low bands, where those are few.)
+        let most = own.first().saturating_sub(2);
+        let is_wide = |(at, band): (usize, std::ops::Range<usize>)| {
+            band.len() > most && at.saturating_add(1) < own.count
+        };
+        (!pitch.is_deep || !own.bands().any(is_wide)).then_some(own)
+    }
+
+    fn borders(&self, pitch: Pitch) -> Option<Borders<{ HIGH_BANDS + 1 }>> {
+        let (first, last) = self.ends(pitch)?;
         if self.octave == 0 {
             let step = if self.is_wide { 2 } else { 1 };
             let count = last.saturating_sub(first);
@@ -241,10 +397,13 @@ impl Scale {
             return Borders::new(sums(first, all));
         }
         let octave = match self.octave {
-            1 => 12.0,
-            2 => 10.0,
-            _ => 8.0,
+            1 => 12u8,
+            2 => 10,
+            _ => 8,
         };
+        // (No more in the lowest octave than it has bands.)
+        let few = u8::try_from(first & !1).unwrap_or(octave);
+        let octave = f64::from(if pitch.is_deep { octave.min(few) } else { octave });
         // (More than 2.2449 times as high: then the part that is more than an octave above has wider bands.)
         let is_far = last.saturating_mul(10_000) > first.saturating_mul(22_449);
         let middle = if is_far { first.saturating_mul(2) } else { last };
@@ -279,11 +438,12 @@ impl Scale {
 const STOPS: usize = 13;
 
 impl Tables {
-    /// Those that a header asks for, of sound of a rate.
-    pub(crate) fn new(header: &Header, rate: u32) -> Option<Self> {
-        let master = header.scale.master(rate)?;
+    /// Those that a header asks for.
+    pub(crate) fn new(header: &Header, pitch: Pitch) -> Option<Self> {
+        let master = header.scale.master(pitch)?;
+        let most = if pitch.is_deep { LOW_BANDS / 2 } else { LOW_BANDS };
         let fine = Borders::new(master.borders().skip(header.scale.over))?;
-        if fine.count == 0 || fine.first() > LOW_BANDS {
+        if fine.count == 0 || fine.first() > most {
             return None;
         }
         // (Every other border from the last on, and the first.)
@@ -308,9 +468,13 @@ impl Tables {
             coarse.at(at)
         });
         let noise = Borders::new(noise)?;
-        let patches = Self::patches(&master, first, last, rate)?;
+        let patches = Self::patches(&master, first, last, pitch.rate)?;
         let limits = Self::limits(header.limiter_bands, &coarse, &patches)?;
-        Some(Self { coarse, fine, noise, limits, patches })
+        let crosses = Crosses::new(&coarse, &fine, pitch.is_deep);
+        let borders = crosses.patches(pitch.is_deep);
+        let other_limits = Self::limits(header.limiter_bands, &coarse, &borders)?;
+        let low = master.first();
+        Some(Self { coarse, fine, noise, limits, other_limits, crosses, low, patches })
     }
 
     pub(crate) fn steps(&self, is_fine: bool) -> &Borders<{ HIGH_BANDS + 1 }> {
@@ -427,7 +591,7 @@ mod tests {
         let rates = [
             14_700, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000, 64_000, 88_200, 96_000, 192_000,
         ];
-        for rate in rates {
+        for (rate, is_deep) in rates.iter().flat_map(|own| [(*own, false), (*own, true)]) {
             for all in 0u32..1 << 16 {
                 let four = |shift: u32| usize::try_from(all >> shift & 15).unwrap_or(0);
                 let small = |shift: u32| u8::try_from(all >> shift & 3).unwrap_or(0);
@@ -447,8 +611,11 @@ mod tests {
                         limiter_gains: 0,
                         is_single: true,
                         is_sudden: true,
+                        copies: Copies::AsTheyAre,
+                        ways: 0,
                     };
-                    let Some(own) = Tables::new(&header, rate) else { continue };
+                    let pitch = Pitch { rate, is_unified: is_deep, is_deep };
+                    let Some(own) = Tables::new(&header, pitch) else { continue };
                     count += 1;
                     let (first, last) = (own.fine.first(), own.fine.last());
                     assert!(first < last && last <= BANDS && first <= LOW_BANDS, "{header:?}");

@@ -32,11 +32,18 @@ fn told(all: &[u8]) -> Told<'_> {
 }
 
 /// Every stream there is, with its sound.
-const ALL: [(&str, &[u8], &[u8]); 4] = [
+const ALL: [(&str, &[u8], &[u8]); 9] = [
     ("768", include_bytes!("speech-768.bin"), include_bytes!("speech-768-sound.bin")),
     ("1024", include_bytes!("speech-1024.bin"), include_bytes!("speech-1024-sound.bin")),
     ("two", include_bytes!("speech-two.bin"), include_bytes!("speech-two-sound.bin")),
     ("across", include_bytes!("across.bin"), include_bytes!("across-sound.bin")),
+    // High sounds by lot: levels foretold; low ones stretched, for bands that change; the same of two channels; of a
+    // quarter of the rate; and foretold and stretched.
+    ("told", include_bytes!("high-told.bin"), include_bytes!("high-told-sound.bin")),
+    ("far", include_bytes!("high-far.bin"), include_bytes!("high-far-sound.bin")),
+    ("high two", include_bytes!("high-two.bin"), include_bytes!("high-two-sound.bin")),
+    ("deep", include_bytes!("high-deep.bin"), include_bytes!("high-deep-sound.bin")),
+    ("both", include_bytes!("high-both.bin"), include_bytes!("high-both-sound.bin")),
 ];
 
 /// The sound of some frames.

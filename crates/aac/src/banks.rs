@@ -1,4 +1,4 @@
-//! Sound to 32 bands of it and 64 bands to sound (ISO/IEC 14496-3, 4.6.18.4): each value of a band stands for as many samples as there
+//! Sound to 32 bands of it (or 24, or 16) and 64 bands to sound (ISO/IEC 14496-3, 4.6.18.4): each value of a band stands for as many samples as there
 //! are bands.
 
 use crate::OutOfMemory;
@@ -7,12 +7,14 @@ use crate::transform::{Cosines, Pair, real, single, times, turn};
 
 /// Bands of the sound that is made; the sound that it is made of has half as many.
 pub(crate) const BANDS: usize = 64;
-/// Bands of the sound before.
+/// Bands of the sound before, at the most: of USAC there are streams with 24 or 16.
 pub(crate) const LOW_BANDS: usize = 32;
 /// Numbers of the window.
 const NUMBERS: usize = 640;
 /// What is kept of the values that sound is made of.
 const KEPT: usize = 2 * NUMBERS;
+/// Parts of the window, each of two samples for a band, that are added up.
+const PARTS: usize = 5;
 /// The loudest sound of 16 bits: levels are told for sound of such numbers, while the sound around has 1 for it.
 const LOUDEST: f32 = 32_768.0;
 
@@ -27,13 +29,30 @@ pub(crate) struct Banks {
     half: [f32; NUMBERS / 2],
     wide: Cosines,
     narrow: Cosines,
+    /// How many bands the sound before has; their window, transform and turns.
+    pub(crate) low: usize,
+    before: [f32; NUMBERS / 2],
+    first: Cosines,
     turns: [Pair; LOW_BANDS],
     /// What puts sound of half as many bands where that of all is: a quarter of a sample.
     quarters: [Pair; LOW_BANDS],
 }
 
+/// So many numbers of a window that has others.
+fn between(whole: &[f32; NUMBERS], count: usize, to: &mut [f32]) {
+    for (at, to) in (0..count).zip(to) {
+        let place = at.saturating_mul(NUMBERS);
+        let own = place.checked_div(count).unwrap_or(0);
+        let part = place.checked_rem(count).unwrap_or(0);
+        let get = |at: usize| whole.get(at).copied().map_or(0.0, f64::from);
+        let next = get(own.saturating_add(1)) - get(own);
+        *to = single(get(own) + next * real(part) / real(count));
+    }
+}
+
 impl Banks {
-    pub(crate) fn new() -> Result<Self, OutOfMemory> {
+    /// Those for sound of so many bands before.
+    pub(crate) fn new(low: usize) -> Result<Self, OutOfMemory> {
         let back = WINDOW.iter().rev().skip(1);
         let mut whole = [0.0; NUMBERS];
         for (to, own) in whole.iter_mut().zip(WINDOW.iter().chain(back)) {
@@ -46,24 +65,30 @@ impl Banks {
         for (to, own) in half.iter_mut().zip(whole.iter().step_by(2)) {
             *to = *own;
         }
+        // (Where the window has no number, it is between two of them.)
+        let mut before = [0.0; NUMBERS / 2];
+        between(&whole, low.saturating_mul(10), &mut before);
+        let wide = 1.0 / (4.0 * real(low.max(1))) + 1.0 / 256.0;
         Ok(Self {
             whole,
             half,
             wide: Cosines::new(BANDS)?,
             narrow: Cosines::new(LOW_BANDS)?,
-            turns: std::array::from_fn(|at| turn(-3.0 * (real(at) + 0.5) / 256.0)),
+            low,
+            before,
+            first: Cosines::new(low)?,
+            turns: std::array::from_fn(|at| turn(-(real(at) + 0.5) * wide)),
             quarters: std::array::from_fn(|at| turn(-(real(at) + 0.5) / 256.0)),
         })
     }
 
-    /// The bank for so many bands.
-    fn cosines(&self, count: usize) -> &Cosines {
-        if count == BANDS { &self.wide } else { &self.narrow }
+    /// The window of so many numbers.
+    pub(crate) fn window(&self, count: usize, to: &mut [f32]) {
+        between(&self.whole, count, to);
     }
 
     /// The sums of values with cosines, and those with sines, of the angles `pi / count * (n + 1/2) * (k + 1/2)`.
-    fn both(&self, cosines: &mut [f32], sines: &mut [f32]) {
-        let own = self.cosines(cosines.len());
+    fn both(own: &Cosines, cosines: &mut [f32], sines: &mut [f32]) {
         own.turn(cosines);
         // (The sine is the cosine of what is as far from the other end, up and down in turns.)
         sines.reverse();
@@ -85,36 +110,50 @@ pub(crate) struct Ear {
 impl Ear {
     pub(crate) const NEW: Self = Self { last: [0.0; NUMBERS], from: 0 };
 
-    /// The bands of the next 32 samples.
-    pub(crate) fn hear(&mut self, banks: &Banks, samples: &[f32; LOW_BANDS]) -> [Pair; LOW_BANDS] {
+    /// The bands of the next samples, of which there are as many.
+    pub(crate) fn hear(&mut self, banks: &Banks, samples: &[f32], to: &mut [Pair]) {
+        match banks.low {
+            16 => self.sums::<32>(banks, samples, to),
+            24 => self.sums::<48>(banks, samples, to),
+            _ => self.sums::<64>(banks, samples, to),
+        }
+    }
+
+    /// The same for half of `TWO` bands.
+    fn sums<const TWO: usize>(&mut self, banks: &Banks, samples: &[f32], to: &mut [Pair]) {
+        let count = TWO / 2;
+        let half = count.saturating_mul(10);
         // (From the newest to the oldest.)
-        self.from = self.from.checked_sub(LOW_BANDS).unwrap_or(NUMBERS / 2 - LOW_BANDS);
-        for start in [self.from, self.from.wrapping_add(NUMBERS / 2)] {
+        self.from = self.from.checked_sub(count).unwrap_or(half.saturating_sub(count));
+        for start in [self.from, self.from.wrapping_add(half)] {
             let to = self.last.iter_mut().skip(start);
-            for (to, own) in to.zip(samples.iter().rev()) {
+            for (to, own) in to.zip(samples.iter().take(count).rev()) {
                 *to = *own;
             }
         }
-        let mut sums = [0.0f32; 2 * LOW_BANDS];
+        let mut sums = [0.0f32; TWO];
         let all = self.last.get(self.from..).unwrap_or_default();
-        for (own, window) in all.as_chunks::<64>().0.iter().zip(banks.half.as_chunks::<64>().0) {
+        let windows = banks.before.as_chunks::<TWO>().0.iter().take(PARTS);
+        for (own, window) in all.as_chunks::<TWO>().0.iter().zip(windows) {
             for ((to, own), by) in sums.iter_mut().zip(own).zip(window) {
                 *to += own * by;
             }
         }
         let (mut cosines, mut sines) = ([0.0; LOW_BANDS], [0.0; LOW_BANDS]);
-        let ends = sums.iter().zip(sums.iter().rev());
+        // (Fewer samples have to be as strong as more of them.)
+        let by = 2.0 * LOUDEST * single(real(LOW_BANDS) / real(count.max(1)));
+        let ends = sums.iter().zip(sums.iter().rev()).take(count);
         for ((cosine, sine), (one, other)) in cosines.iter_mut().zip(&mut sines).zip(ends) {
-            *cosine = (one - other) * 2.0 * LOUDEST;
-            *sine = (one + other) * 2.0 * LOUDEST;
+            *cosine = (one - other) * by;
+            *sine = (one + other) * by;
         }
-        banks.both(&mut cosines, &mut sines);
-        let mut all = [(0.0, 0.0); LOW_BANDS];
-        for ((to, own), by) in all.iter_mut().zip(cosines.into_iter().zip(sines)).zip(&banks.turns)
-        {
-            *to = times(own, *by);
+        let two = (cosines.get_mut(..count), sines.get_mut(..count));
+        let (Some(cosines), Some(sines)) = two else { return };
+        Banks::both(&banks.first, cosines, sines);
+        let all = cosines.iter().zip(sines.iter()).zip(&banks.turns);
+        for (to, ((cosine, sine), by)) in to.iter_mut().zip(all) {
+            *to = times((*cosine, *sine), *by);
         }
-        all
     }
 }
 
@@ -142,7 +181,8 @@ impl Mouth {
         }
         let two = (cosines.get_mut(..count), sines.get_mut(..count));
         let (Some(cosines), Some(sines)) = two else { return };
-        banks.both(cosines, sines);
+        let bank = if count == BANDS { &banks.wide } else { &banks.narrow };
+        Banks::both(bank, cosines, sines);
         let all = count.saturating_mul(20);
         let span = count.saturating_mul(2);
         self.from = self.from.checked_sub(span).unwrap_or(all.saturating_sub(span));
@@ -186,18 +226,17 @@ mod tests {
     /// What goes through both banks is what it was, some time later.
     #[test]
     fn sound_of_bands_is_the_sound_they_were_made_of() {
-        let banks = Banks::new().unwrap();
+        let banks = Banks::new(LOW_BANDS).unwrap();
         for count in [LOW_BANDS, BANDS] {
             let (mut ear, mut mouth) = (Ear::NEW, Mouth::NEW);
             let step = count / LOW_BANDS;
             let wave = |at: f64| single((at * 0.2).sin() * 0.5);
             let mut far = 0.0f32;
             for slot in 0..60usize {
-                let samples = std::array::from_fn(|at| wave(real(slot * LOW_BANDS + at)));
+                let samples: [f32; LOW_BANDS] =
+                    std::array::from_fn(|at| wave(real(slot * LOW_BANDS + at)));
                 let mut values = [(0.0, 0.0); BANDS];
-                for (to, own) in values.iter_mut().zip(ear.hear(&banks, &samples)) {
-                    *to = own;
-                }
+                ear.hear(&banks, &samples, &mut values);
                 let mut to = [0.0; BANDS];
                 let Some(to) = to.get_mut(..count) else { return };
                 mouth.speak(&banks, &values, to);

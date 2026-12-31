@@ -52,7 +52,7 @@ impl Voice {
         self.rest.fill(0.0);
         self.pasts.fill(Past::NEW);
         self.before.fill(0.0);
-        self.channel.silence();
+        self.channel = Channel::new();
     }
 
     /// Adds to the waves of a frame what they have of the sound before (4.6.7), for the first or the second channel of an element.

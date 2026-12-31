@@ -166,6 +166,12 @@ aac_noise_goes_on|tests|FAIL .* sound_is_that_of_the_reference
 aac_lost_goes_on|tests|FAIL .* it_goes_on_where_a_frame_stands_alone
 aac_half_of_last_turned|tests|FAIL .* sound_is_that_of_the_reference
 aac_speech_untilted|tests|FAIL .* sound_is_that_of_the_reference
+aac_tones_stretched_apart|tests|FAIL .* sound_is_that_of_the_reference
+aac_not_stretched_again|tests|FAIL .* sound_is_that_of_the_reference
+aac_foretold_early|tests|FAIL .* sound_is_that_of_the_reference
+aac_told_after_reset|tests|FAIL .* a_decoder_that_was_reset_is_as_new
+aac_stretched_not_repeated|tests|FAIL .* sound_is_that_of_the_reference
+aac_limits_of_copies|tests|FAIL .* sound_is_that_of_the_reference
 ac3_row_of_strategies|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
 ac3_borders_not_softened|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
 ac3_turned_too_far|tests|FAIL .* any_stream_is_as_ffmpeg_has_it
