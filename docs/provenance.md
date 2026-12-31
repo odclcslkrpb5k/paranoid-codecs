@@ -43,6 +43,8 @@ tools/check-structure rule 9 checks that each file with a "Copied from" header i
 | crates/vc1/src (the rest) | Written after SMPTE ST 421:2013; what it leaves open as `FFmpeg` 8.0.1 decodes it, and what older films do otherwise found by trying | Our own code | No text is copied |
 | crates/dct/src/lib.rs | The factors are those of `FFmpeg`'s plain transform, as that of crates/mpeg2 was, whose code this is | Our own code | Moved here, 2026-12-27 |
 | crates/dct/src/fine.rs | Written after the formula of SMPTE RDD 36:2022, §7.4, and its annex A | Our own code | No text is copied |
+| crates/mjpeg/src, crates/jpeg/src/usual.rs | Written after ITU-T T.81, the QuickTime File Format and what sample films hold; the tables of codes are those of T.81, K.3.3, taken from what libjpeg-turbo's `cjpeg` writes | Our own code; the tables are the format's own numbers | No text is copied |
+| crates/oldvideo/src | Written after public descriptions (Dr. Tim Ferguson on Cinepak; Mike Melanson and Roberto Togni on the others) and the QuickTime File Format; the Macintosh's 16 and 256 colours are those of Apple's documentation | Our own code; the colours are the system's own numbers | No text is copied |
 | crates/prores/src | Written after SMPTE RDD 36:2022, whose tables it has | Our own code; the tables are the format's own numbers | No text is copied |
 | crates/dv/src/tables.rs | SMPTE 314M-2005, tables 17 to 25; the weights by its formulas | The format's own numbers | Taken from its text by a program; the four codes that are misprinted there are told in crates/dv/README.md |
 | crates/dv/src (the rest) | Written after SMPTE 314M-2005; what camcorders for the home do otherwise (IEC 61834) as `FFmpeg` 8.0.1 reads it | Our own code | No text is copied |

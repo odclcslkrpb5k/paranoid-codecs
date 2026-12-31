@@ -36,6 +36,8 @@ default-members = [
     "crates/mpeg4",
     "crates/vc1",
     "crates/dct",
+    "crates/mjpeg",
+    "crates/oldvideo",
     "crates/prores",
     "crates/dv",
     "crates/adpcm",
@@ -114,6 +116,8 @@ paranoid-mpeg2 = { path = "crates/mpeg2" }
 paranoid-mpeg4 = { path = "crates/mpeg4" }
 paranoid-vc1 = { path = "crates/vc1" }
 paranoid-dct = { path = "crates/dct" }
+paranoid-mjpeg = { path = "crates/mjpeg" }
+paranoid-oldvideo = { path = "crates/oldvideo" }
 paranoid-prores = { path = "crates/prores" }
 paranoid-dv = { path = "crates/dv" }
 paranoid-adpcm = { path = "crates/adpcm" }

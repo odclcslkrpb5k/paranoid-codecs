@@ -1,0 +1,15 @@
+[package]
+name = "paranoid-mjpeg"
+description = "Motion JPEG video for untrusted files, held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paranoid-jpeg.workspace = true
+
+[lints]
+workspace = true

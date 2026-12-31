@@ -1890,6 +1890,90 @@ plant_dct_fine_rounds_down() {
   # Samples of the finer transform are cut off, and not taken to the nearest.
   sed -i 's/^const HALF: i32 = 1 << (FIRST - 1);/const HALF: i32 = 0 << (FIRST - 1);/' crates/dct/src/fine.rs
 }
+plant_mjpeg_fields_change_places() {
+  # The lines of the two fields are taken for each other's.
+  sed -i 's/let is_top = found.info.first != Some(First::Bottom);/let is_top = found.info.first == Some(First::Bottom);/' crates/mjpeg/src/lib.rs
+}
+plant_mjpeg_field_ignored() {
+  # Which field a sample says that it begins with is not heard.
+  sed -i 's/which @ (1 | 2), \.\.\]) => field = Some(\*which)/which @ (1 | 2), ..]) => field = Some(*which \& 1)/' crates/mjpeg/src/stored.rs
+}
+plant_mjpeg_alpha_as_stored() {
+  # How much is seen of what is behind is taken for how opaque a pixel is.
+  sed -i 's/\*own = !\*own;/*own = own.rotate_left(8);/' crates/mjpeg/src/lib.rs
+}
+plant_mjpeg_lines_above_seen() {
+  # What Avid stores above the picture is shown, and the lowest lines are not.
+  sed -i 's/let from = lines(self.above).saturating_mul(own.stride);/let from = lines(self.above \& 1).saturating_mul(own.stride);/' crates/mjpeg/src/lib.rs
+}
+plant_mjpeg_lone_field_is_whole() {
+  # That a field is not there is not said.
+  sed -i 's/complete \&= second.as_ref().is_some_and(/complete \&= second.as_ref().is_none_or(/' crates/mjpeg/src/lib.rs
+}
+plant_mjpeg_b_not_stuffed() {
+  # A byte of 255 in format B is taken for the beginning of a marker.
+  sed -i 's/^        put(&\[0\])?;$/        put(\&[])?;/' crates/mjpeg/src/stored.rs
+}
+plant_jpeg_usual_tables_swapped() {
+  # Of the tables that are left out, that of the other components is taken.
+  sed -i 's/usual::AC.get(ac)/usual::AC.get(ac ^ 1)/' crates/jpeg/src/decoder.rs
+}
+plant_jpeg_planes_not_stopped() {
+  # Nobody hears that an image is wanted no more until it is there.
+  sed -i 's/^        if cx == 0 {$/        if cx == usize::MAX {/' crates/jpeg/src/decoder.rs
+}
+plant_film_fields_backwards() {
+  # What is stored first is taken for what is shown first.
+  sed -i 's/is_upper_shown_first: matches!(order, 1 | 14)/is_upper_shown_first: matches!(order, 1 | 9)/' crates/film/src/mp4.rs
+}
+plant_oldvideo_half_drawn_begins() {
+  # A picture is taken for whole when a line of it is drawn.
+  sed -i 's/self.drawn >= self.width.saturating_mul(self.height)/self.drawn >= self.width/' crates/oldvideo/src/paper.rs
+}
+plant_oldvideo_old_book_unsaid() {
+  # Entries that the picture before left are taken for its own.
+  sed -i 's/\*is_known \&= number < self.known;/*is_known \&= number < 256;/' crates/oldvideo/src/cinepak.rs
+}
+plant_oldvideo_steps_back_unsaid() {
+  # Pixels that are drawn twice count for others that are not drawn.
+  sed -i 's/\*is_back |= own == 0;/*is_back |= own == 255;/' crates/oldvideo/src/animation.rs
+}
+plant_oldvideo_new_colours_for_all() {
+  # A picture before the first new palette is given that one.
+  sed -i 's/Entry { said, palette });/Entry { said, palette: palette | 1 });/' crates/oldvideo/src/run.rs
+}
+plant_oldvideo_damage_forgotten() {
+  # A picture made of a damaged one is said to be whole.
+  sed -i 's/said.sound = is_whole \&\& (said.begins || is_sound);/said.sound = is_whole \&\& (said.shows || is_sound);/' crates/oldvideo/src/run.rs
+}
+plant_oldvideo_books_begin_empty() {
+  # A strip does not get the books of the one above it.
+  sed -i 's/if flags \& 1 == 0$/if flags \& 1 == 1/' crates/oldvideo/src/cinepak.rs
+}
+plant_oldvideo_graphics_last_line() {
+  # What is left over of three pairs of bytes is put together wrongly.
+  sed -i 's/last = last.wrapping_shl(4)/last = last.wrapping_shl(3)/' crates/oldvideo/src/apple.rs
+}
+plant_oldvideo_mix_turned() {
+  # The two colours between two others change places.
+  sed -i 's/\[mix(a, b), mix(b, a)\]/[mix(b, a), mix(a, b)]/' crates/oldvideo/src/apple.rs
+}
+plant_oldvideo_unpacked_unseen() {
+  # A picture that is not packed is read as if it were.
+  sed -i 's/if data.len() == stride.saturating_mul(height) {/if data.len() == stride.saturating_mul(height).saturating_add(1) {/' crates/oldvideo/src/windows.rs
+}
+plant_film_palette_is_a_box() {
+  # The palette before the boxes of a description is taken for a box.
+  sed -i 's/two(all, 76) == Some(0);/two(all, 76) == Some(1);/' crates/film/src/mp4.rs
+}
+plant_film_repaint_late() {
+  # New colours are said to begin a sample too late.
+  sed -i 's/Repaint { before: own.line.count(), at, size }/Repaint { before: own.line.count().saturating_add(1), at, size }/' crates/film/src/avi.rs
+}
+plant_oldvideo_runs_past_the_edge() {
+  # A run is followed as far as it says, though nothing of it can be seen: 255 steps for two bytes.
+  sed -i 's/\.zip(x\.\.x\.saturating_add(count)\.min(paper\.wide()))$/.zip(x..x.saturating_add(count).max(paper.wide()))/' crates/oldvideo/src/windows.rs
+}
 plant_prores_fields_change_places() {
   # The lines of the two fields are taken for each other's.
   sed -i 's/if top_first { \[upper, lower\] } else { \[lower, upper\] }/if top_first { [lower, upper] } else { [upper, lower] }/' crates/prores/src/frame.rs

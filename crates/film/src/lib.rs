@@ -263,6 +263,9 @@ pub struct Track {
     pub turn: u8,
     pub is_mirrored: bool,
     pub colour: Option<Colour>,
+    /// How pictures are made of two fields, one of every other line: `None` if they are not, or if nothing says so. MOV and Matroska may say it, and
+    /// the codec's own data may contradict.
+    pub fields: Option<Fields>,
     pub sound: Option<Sound>,
     /// When it begins, and when it ends if the file says: samples or parts of them that are shown outside of this are
     /// there to decode others, and not to be seen or heard.
@@ -306,6 +309,7 @@ impl Track {
             turn: 0,
             is_mirrored: false,
             colour: None,
+            fields: None,
             sound: None,
             starts: 0,
             ends: None,
@@ -330,6 +334,11 @@ impl Track {
     /// Of Matroska it is what the film calls `CodecPrivate`, under the name that MP4 has for that codec: `esds` is then an
     /// `AudioSpecificConfig` alone, and `dOps` an `OpusHead`; of plain sound `pcmC`; and `priv` for codecs that MP4 has no name for. The
     /// codec's whole name is `name`.
+    ///
+    /// Of codecs that go by a palette, or by how many bits a pixel has (`cvid`, `rle `, `rpza`, `smc `, `CRAM` and `mrle`), there is all that the film says
+    /// of its pictures. In AVI, and in Matroska with names of Windows, that is `strf`: a `BITMAPINFOHEADER`, and the palette. In MOV it is `stsd`: all
+    /// descriptions, one after the other, each with its length and the codec's name. ([`Sample::form`] says which.) Matroska with `QuickTime`'s names
+    /// has one such description, in `priv`.
     #[must_use]
     pub fn setup(&self, name: [u8; 4]) -> Option<&[u8]> {
         let all = boxes::Span { from: 0, to: self.setup.len() };
@@ -361,6 +370,15 @@ pub struct Colour {
     pub is_full: Option<bool>,
 }
 
+/// Of pictures made of two fields, which is which: the upper field has the first of all lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[expect(clippy::exhaustive_structs, reason = "there is no more to say of two")]
+pub struct Fields {
+    pub is_upper_stored_first: bool,
+    /// It is of an earlier time.
+    pub is_upper_shown_first: bool,
+}
+
 /// What sound is, as the file has it; a codec's own headers may contradict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -381,7 +399,7 @@ pub struct Sample {
     /// file's end.
     pub at: u64,
     pub size: u32,
-    /// Which description it goes by: 0 is the one that [`Track`] tells of. Others are not told yet.
+    /// Which description it goes by: 0 is the one that [`Track`] tells of. Of others only `stsd` tells: see [`Track::setup`].
     pub form: usize,
     /// When it is shown, in the track's units. Below 0 it is not: it is there to decode others.
     pub shown: i64,
@@ -389,6 +407,18 @@ pub struct Sample {
     pub until: Option<i64>,
     /// Whether decoding can begin with it: `None` where the file does not say.
     pub begins: Option<bool>,
+}
+
+/// New colours for pictures that go by a palette, in AVI: a chunk of the first number that changes, how many do (0 for 256), two bytes that mean nothing,
+/// and red, green, blue and a fourth byte for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Repaint {
+    /// The first sample that has them.
+    pub before: usize,
+    /// Where they are in the file, and how many bytes.
+    pub at: u64,
+    pub size: u32,
 }
 
 /// What is shown at some time.
@@ -542,6 +572,13 @@ impl Film {
             | Source::Music(_)
             | Source::Dv(_) => 0,
         }
+    }
+
+    /// Where the palette of a track changes, in the order of its samples: in AVI, as far as its index says. (In MOV, each [`Sample::form`] can have its
+    /// own.)
+    #[must_use]
+    pub fn repaints(&self, track: usize) -> &[Repaint] {
+        if let Source::Avi(own) = &self.source { own.repaints(track) } else { &[] }
     }
 
     /// The sample of this number, in the order of decoding.

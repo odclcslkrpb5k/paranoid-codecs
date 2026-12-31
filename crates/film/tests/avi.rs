@@ -315,3 +315,42 @@ fn what_sets_a_codec_up_comes_from_the_first_sample() {
     let (reader, _) = read(&data, 0);
     assert_eq!(reader.film().tracks()[0].setup(*b"avcC"), None);
 }
+
+#[test]
+fn pictures_that_go_by_a_palette() {
+    for (how, name) in [
+        ("-c:v msrle -pix_fmt pal8 -c:a pcm_s16le", *b"mrle"),
+        ("-c:v msvideo1 -c:a pcm_s16le", *b"CRAM"),
+        ("-c:v cinepak -frames:v 4 -c:a pcm_s16le", *b"cvid"),
+    ] {
+        let data = made(how);
+        let (reader, result) = read(&data, 0);
+        assert_eq!((result, reader.film().tracks()[0].codec), (Ok(()), name), "{how}");
+        // All of Windows' description, as it is in the file.
+        let own = reader.film().tracks()[0].setup(*b"strf").unwrap();
+        let at = data.windows(4).position(|own| own == b"strf").unwrap() + 8;
+        assert!(own.len() >= 40 && data[at..].starts_with(own), "{how}");
+        assert!(name != *b"mrle" || own.len() == 40 + 1024);
+        assert_eq!(reader.film().repaints(0), []);
+    }
+    // A sample that is made a palette of, in the index and where it is; and with the index away.
+    let mut data = made("-c:v msvideo1 -c:a pcm_s16le");
+    let (reader, _) = read(&data, 0);
+    let (count, own) = (reader.film().count(0), reader.film().sample(0, 3).unwrap());
+    let at = usize::try_from(own.at).unwrap();
+    let index = data.windows(4).rposition(|own| own == b"idx1").unwrap();
+    let of_pictures =
+        data[index + 8..].chunks(16).enumerate().filter(|own| own.1.starts_with(b"00dc"));
+    let entry = index + 8 + of_pictures.map(|own| own.0).nth(3).unwrap() * 16;
+    for at in [at - 8, entry] {
+        assert_eq!(data[at..at + 4], *b"00dc");
+        data[at + 2] = b'p';
+    }
+    for data in [&data[..], &data[..index]] {
+        let (reader, _) = read(data, 0);
+        assert_eq!(reader.film().count(0), count - 1);
+        let [one] = reader.film().repaints(0) else { panic!("not one") };
+        assert_eq!((one.before, one.at, one.size), (3, own.at, own.size));
+        assert_eq!((reader.film().repaints(1), reader.film().repaints(9)), (&[][..], &[][..]));
+    }
+}

@@ -15,10 +15,11 @@
 
 use paranoid_jpeg::{
     ColorSpace, Component, Density, Error, Info, Limits, Scale, Transform, decode, decode_metered,
-    probe,
+    planes, probe,
 };
 use std::io::Write as _;
 use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
 
 fn cjpeg(width: u32, height: u32, args: &[&str]) -> Vec<u8> {
     let mut ppm = format!("P6\n{width} {height}\n255\n").into_bytes();
@@ -674,4 +675,38 @@ fn a_density_is_told_as_it_is_stated() {
     bare.drain(2..20);
     let info = probe(&bare, Limits::default()).unwrap();
     assert_eq!((info.jfif, info.density), (false, None));
+}
+
+#[test]
+fn tables_that_are_left_out_are_the_usual_ones() {
+    // `cjpeg` uses them unless it is told otherwise: so without them it is the same image.
+    let own = cjpeg(70, 50, &["-quality", "95"]);
+    let whole = full(&own).unwrap();
+    let mut bare = own[..2].to_vec();
+    let mut at = 2;
+    while own[at + 1] != 0xDA {
+        let long = usize::from(u16::from_be_bytes([own[at + 2], own[at + 3]])) + 2;
+        if own[at + 1] != 0xC4 {
+            bare.extend_from_slice(&own[at..at + long]);
+        }
+        at += long;
+    }
+    bare.extend_from_slice(&own[at..]);
+    assert!(bare.len() + 400 < own.len());
+    assert_eq!(full(&bare), Ok(whole));
+}
+
+#[test]
+fn planes_stop_when_nobody_wants_them() {
+    // It is heard within a scan: those after it are not begun.
+    let own = cjpeg(640, 480, &["-sample", "2x2", "-progressive"]);
+    let limits = Limits::default();
+    let (mut whole, mut stopped) = (0, 0);
+    let made = planes(&own, limits, &mut whole, &AtomicBool::new(false), Vec::new());
+    let made = made.unwrap().unwrap();
+    let sizes: Vec<_> = made.planes.iter().map(|own| (own.width, own.height)).collect();
+    assert_eq!((made.complete, sizes), (true, vec![(640, 480), (320, 240), (320, 240)]));
+    let made = planes(&own, limits, &mut stopped, &AtomicBool::new(true), Vec::new());
+    assert_eq!(made, Ok(None));
+    assert!(stopped * 4 < whole, "{stopped} of {whole}");
 }

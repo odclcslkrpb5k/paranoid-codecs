@@ -8,7 +8,8 @@
 )]
 
 use paranoid_film::{
-    About, Colour, Container, Crop, Error, Film, Key, Kind, Limits, Reader, Sample, Shown, Value,
+    About, Colour, Container, Crop, Error, Fields, Film, Key, Kind, Limits, Reader, Sample, Shown,
+    Value,
 };
 use proptest::prelude::*;
 use std::process::Command;
@@ -376,6 +377,7 @@ fn what_is_said_of_tracks_is_told() {
         &[
             number(0xB0, 720),
             number(0xBA, 576),
+            number(0x9D, 6),
             number(0x54BB, 2),
             number(0x54AA, 6),
             number(0x54B0, 1024),
@@ -442,6 +444,8 @@ fn what_is_said_of_tracks_is_told() {
     assert_eq!(own.crop, Some(Crop { x: 0, y: 2, width: 720, height: 568 }));
     // (1024 by 568 of what is 720 by 568.)
     assert_eq!((own.pixel, own.turn, own.long), ((64, 45), 1, Some(5000)));
+    let fields = Fields { is_upper_stored_first: false, is_upper_shown_first: false };
+    assert_eq!(own.fields, Some(fields));
     let Colour { primaries, transfer, matrix, is_full, .. } = own.colour.unwrap();
     assert_eq!((primaries, transfer, matrix, is_full), (9, 16, 9, Some(false)));
     assert_eq!(

@@ -413,6 +413,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-mjpeg"
+version = "0.1.0"
+dependencies = [
+ "paranoid-jpeg",
+]
+
+[[package]]
 name = "paranoid-mpa"
 version = "0.1.0"
 
@@ -443,6 +450,14 @@ dependencies = [
 [[package]]
 name = "paranoid-nellymoser"
 version = "0.1.0"
+
+[[package]]
+name = "paranoid-oldvideo"
+version = "0.1.0"
+dependencies = [
+ "paranoid-film",
+ "paranoid-reel",
+]
 
 [[package]]
 name = "paranoid-opus"

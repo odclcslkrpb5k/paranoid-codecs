@@ -10,7 +10,9 @@
 use crate::huffman::{Bits, Table};
 use crate::idct;
 use crate::markers::{Reader, Segment, code, u16_at};
+use crate::usual;
 use crate::{Error, Info, Limits, Scale, probe, push, repeated};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The zigzag order (T.81 Figure A.6): the natural-order index of each coefficient as coded.
 const ZIGZAG: [u8; 64] = [
@@ -699,6 +701,22 @@ fn latch(scan: &Scan, tables: &Tables, planes: &mut [Plane]) -> Result<(), Error
     Ok(())
 }
 
+/// Puts the usual tables in place of those that a sequential scan names and the file never gave. (Of progressive ones there are none that fit.)
+fn complement(scan: &Scan, tables: &mut Tables, meter: &mut Meter<'_>) -> Result<(), Error> {
+    for &(_, dc, ac) in &scan.components {
+        let slots = [
+            (tables.dc.get_mut(dc), usual::DC.get(dc)),
+            (tables.ac.get_mut(ac), usual::AC.get(ac)),
+        ];
+        for (slot, usual) in slots {
+            let (Some(slot @ None), Some((counts, values))) = (slot, usual) else { continue };
+            meter.spend(TABLE_WORK)?;
+            *slot = Some(Table::new(counts, values)?);
+        }
+    }
+    Ok(())
+}
+
 /// The scan `payload` heads, once nothing about it is refused; its components' quantisation tables
 /// latched.
 ///
@@ -709,10 +727,14 @@ fn latch(scan: &Scan, tables: &Tables, planes: &mut [Plane]) -> Result<(), Error
 fn begin(
     payload: &[u8],
     info: &Info,
-    tables: &Tables,
+    tables: &mut Tables,
     planes: &mut [Plane],
+    meter: &mut Meter<'_>,
 ) -> Result<Scan, Error> {
     let scan = read_scan(payload, info, info.progressive)?;
+    if !info.progressive {
+        complement(&scan, tables, meter)?;
+    }
     let (first_dc, bands) =
         if info.progressive { (scan.ss == 0 && scan.ah == 0, scan.ss > 0) } else { (true, true) };
     for &(index, dc, ac) in &scan.components {
@@ -738,7 +760,7 @@ fn begin(
 /// restart marker.
 ///
 /// # Errors
-/// [`Error::OutOfMemory`].
+/// [`Error::OutOfMemory`], and [`Error::WorkLimit`] when it is stopped.
 fn decode_scan(
     data: &[u8],
     scan: &Scan,
@@ -746,6 +768,7 @@ fn decode_scan(
     planes: &mut [Plane],
     mcus: (usize, usize),
     progressive: bool,
+    meter: &Meter<'_>,
 ) -> Result<bool, Error> {
     let (mcus_x, mcus_y) = mcus;
     let total = mcu_count(scan, planes, mcus_x, mcus_y);
@@ -784,6 +807,10 @@ fn decode_scan(
     // The number of the restart marker due next (F.1.1.5.2: 0 to 7, in turn).
     let mut due = 0u8;
     for mcu in 0..total {
+        if cx == 0 {
+            meter.go_on()?;
+        }
+
         if mcu > 0 && mcu.checked_rem(interval) == Some(0) {
             bits.restart(due);
             due = due.wrapping_add(1) & 7;
@@ -880,11 +907,26 @@ fn decode_block(
 pub(crate) struct Meter<'w> {
     spent: &'w mut u64,
     max: u64,
+    /// Set by another thread when the image is wanted no more.
+    stop: Option<&'w AtomicBool>,
 }
 
 impl<'w> Meter<'w> {
     pub(crate) fn new(spent: &'w mut u64, max: u64) -> Self {
-        Self { spent, max }
+        Self { spent, max, stop: None }
+    }
+
+    /// The same, that also ends once `stop` is set.
+    pub(crate) fn until(spent: &'w mut u64, max: u64, stop: &'w AtomicBool) -> Self {
+        Self { spent, max, stop: Some(stop) }
+    }
+
+    /// Whether to go on; [`Error::WorkLimit`] if nobody wants the image any more.
+    fn go_on(&self) -> Result<(), Error> {
+        if self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            return Err(Error::WorkLimit);
+        }
+        Ok(())
     }
 
     /// Counts `units`; past the allowance, [`Error::WorkLimit`].
@@ -999,7 +1041,7 @@ fn read_segment(
         }
         code::SOS => {
             let entropy = reader.skip_entropy();
-            let scan = begin(payload, info, tables, planes)?;
+            let scan = begin(payload, info, tables, planes, meter)?;
             // An AC scan whose components are all decoded 1×1 (eighth scale) cannot change the
             // output: the 1×1 IDCT reads the DC coefficient alone. Skipped, unread (its markers
             // were already checked).
@@ -1013,7 +1055,7 @@ fn read_segment(
                 return Ok(Read::Scan { whole: true });
             }
             meter.spend(scan_work(&scan, planes, mcus, info.progressive))?;
-            let whole = decode_scan(entropy, &scan, tables, planes, mcus, info.progressive)?;
+            let whole = decode_scan(entropy, &scan, tables, planes, mcus, info.progressive, meter)?;
             return Ok(Read::Scan { whole });
         }
         _ => {}
@@ -1021,24 +1063,34 @@ fn read_segment(
     Ok(Read::Other)
 }
 
-/// Decodes every scan of `data` into planes at `scale`, counting its work on `meter`.
+/// Decodes every scan of `data` into planes at `scale`, counting its work on `meter`; in the memory of `room` where that is enough.
 pub(crate) fn decode(
     data: &[u8],
     scale: Scale,
     limits: Limits,
     meter: &mut Meter<'_>,
     threads: usize,
+    room: Vec<Vec<u8>>,
 ) -> Result<Decoded, Error> {
     let walked = u64::try_from(data.len()).unwrap_or(u64::MAX).saturating_mul(2);
     meter.spend(walked.saturating_mul(BYTE_WORK))?;
     let info = probe(data, limits)?;
     let (mut planes, max_h, max_v, min_size) = planes(&info, scale, limits)?;
     let progressive = info.progressive;
+    let mut room = room.into_iter();
     for p in &mut planes {
         let len = p.stride.saturating_mul(p.blocks_y.saturating_mul(p.block_size));
         // Zeroed: every block is then written, by the IDCT, or mid-grey where no scan reached
         // it (`grey_block`).
-        p.samples = filled(len, 0, meter)?;
+        p.samples = match room.next() {
+            Some(mut own) if own.capacity() >= len => {
+                meter.spend(u64::try_from(len).unwrap_or(u64::MAX) / BYTES_PER_WORK)?;
+                own.clear();
+                own.resize(len, 0);
+                own
+            }
+            _ => filled(len, 0, meter)?,
+        };
         if progressive {
             p.coefficients = filled(p.blocks_x.saturating_mul(p.blocks_y), [0i16; 64], meter)?;
         }

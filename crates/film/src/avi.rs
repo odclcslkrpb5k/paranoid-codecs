@@ -2,6 +2,7 @@
 //!
 //! No sample has a time of its own: pictures count, and so does what sound there was before.
 
+use crate::Repaint;
 use crate::entry::put;
 use crate::line::{Line, One};
 use crate::note::{About, Head, Letters, Notes};
@@ -26,7 +27,7 @@ const KEY: u32 = 0x10;
 const NO_KEY: u32 = 1 << 31;
 
 /// Names that pictures of the same kind have, and what they are called here.
-const NAMES: [(&[&[u8; 4]], [u8; 4]); 13] = [
+const NAMES: [(&[&[u8; 4]], [u8; 4]); 18] = [
     (
         &[
             b"XVID", b"DIVX", b"DX50", b"FMP4", b"MP4V", b"M4S2", b"MP4S", b"3IV2", b"RMP4",
@@ -45,8 +46,17 @@ const NAMES: [(&[&[u8; 4]], [u8; 4]); 13] = [
     (&[b"VP90"], *b"vp09"),
     (&[b"AV01"], *b"av01"),
     (&[b"WVC1"], *b"vc-1"),
+    (&[b"CVID"], *b"cvid"),
+    (&[b"CRAM", b"MSVC", b"WHAM"], *b"CRAM"),
+    // (Numbers of Windows' own, in the place of a name: packed pixels of 8 bits, and of 4.)
+    (&[&[1, 0, 0, 0], &[2, 0, 0, 0], b"MRLE", b"RLE "], *b"mrle"),
+    (&[b"RPZA", b"AZPR"], *b"rpza"),
+    (&[b"SMC "], *b"smc "),
     (&[b"DVSD", b"DV25", b"DVC ", b"DVCS", b"CDVC"], *b"dvc "),
 ];
+
+/// What all of Windows' description of pictures is called, as a box: as the chunk that it is in AVI.
+pub(crate) const WINDOWS: [u8; 4] = *b"strf";
 
 /// What a stream's samples are counted by.
 #[derive(Debug, Clone, Copy, Default)]
@@ -75,6 +85,7 @@ struct Stream {
     all: u64,
     /// Where the parts of its index are.
     parts: Vec<(u64, u32)>,
+    palettes: Vec<Repaint>,
 }
 
 /// What is read next.
@@ -141,6 +152,11 @@ fn number(name: [u8; 4]) -> Option<usize> {
     is_sample.then_some(digit(high)?.saturating_mul(10).saturating_add(digit(low)?))
 }
 
+/// Which stream's palette a chunk of this name changes.
+fn repaints([high, low, kind @ ..]: [u8; 4]) -> Option<usize> {
+    if kind == *b"pc" { number([high, low, b'd', b'c']) } else { None }
+}
+
 /// With its chunk's end, that of the byte that makes it even.
 fn after(at: u64, size: u32) -> u64 {
     at.saturating_add(8).saturating_add(size.into()).saturating_add(u64::from(size & 1))
@@ -181,6 +197,8 @@ pub(crate) fn named(name: [u8; 4], more: &[u8]) -> ([u8; 4], [u8; 4]) {
     match &codec {
         b"mp4v" => (codec, *b"esds"),
         b"avc3" if more.first() == Some(&1) => (*b"avc1", *b"avcC"),
+        // (These go by how many bits a pixel has, and by the palette: all of Windows' description says that.)
+        b"cvid" | b"CRAM" | b"mrle" | b"rpza" | b"smc " => (codec, WINDOWS),
         _ => (codec, *b"priv"),
     }
 }
@@ -214,14 +232,16 @@ pub(crate) fn picture(own: &[u8], second: (u32, u32)) -> Result<Option<Track>, E
     // (Without a name it is plain: 0, and 3 for one whose colours are told by masks.)
     let is_plain = name.iter().skip(1).all(|own| *own == 0);
     let more = own.get(40..).unwrap_or_default();
-    let (codec, setup) = if is_plain { (*b"raw ", *b"priv") } else { named(name, more) };
+    let (codec, setup) = named(name, more);
+    let is_plain = is_plain && codec == name;
+    let codec = if is_plain { *b"raw " } else { codec };
     let size = (read(4), read(8).cast_signed().unsigned_abs());
     if second.0 == 0 || second.1 == 0 {
         return Ok(None);
     }
     let mut track = Track::new(Kind::Picture, codec, size, second);
     track.is_counted = true;
-    if is_plain {
+    if is_plain || setup == WINDOWS {
         put(&mut track, setup, own)?;
     } else if !more.is_empty() {
         put(&mut track, setup, more)?;
@@ -317,6 +337,7 @@ impl Avi {
         for own in &mut self.streams {
             own.line.clear();
             own.all = 0;
+            own.palettes.clear();
         }
         self.at = self.samples.map_or(0, |own| own.0);
         self.stage = Stage::Walk;
@@ -465,6 +486,14 @@ impl Avi {
         own.line.push(One { at, size, shown, long: 0, begins }, &mut self.room)
     }
 
+    fn repaint(&mut self, which: usize, at: u64, size: u32) -> Result<(), Error> {
+        let Some(own) = self.streams.get_mut(which) else { return Ok(()) };
+        self.room = self.room.checked_sub(size_of::<Repaint>()).ok_or(Error::TooLarge)?;
+        own.palettes.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
+        own.palettes.push(Repaint { before: own.line.count(), at, size });
+        Ok(())
+    }
+
     /// Reads entries of the old index: whether that is all.
     fn index(&mut self, own: &[u8], (end, base): (u64, Option<u64>)) -> Result<bool, Error> {
         let (first, _) = self.samples.unwrap_or_default();
@@ -475,13 +504,17 @@ impl Avi {
             let read = |at| low_four(own, at).unwrap_or(0);
             let (flags, at, size) = (read(4), read(8), read(12));
             self.at = self.at.saturating_add(16);
-            let Some(which) = own.first_chunk().and_then(|own| number(*own)) else { continue };
+            let name = own.first_chunk().copied().unwrap_or_default();
             // (By the name of the list of samples, as is meant, or by the file's beginning, as many are.)
             let from = *base.get_or_insert_with(|| {
                 if u64::from(at) >= first { 0 } else { first.saturating_sub(4) }
             });
             let at = from.saturating_add(at.into()).saturating_add(8);
-            self.add(which, at, size, flags & KEY > 0)?;
+            if let Some(which) = number(name) {
+                self.add(which, at, size, flags & KEY > 0)?;
+            } else if let Some(which) = repaints(name) {
+                self.repaint(which, at, size)?;
+            }
         }
         self.stage = Stage::Index { end, base };
         if left >= 16 && !all.is_empty() {
@@ -585,6 +618,8 @@ impl Avi {
             let begins =
                 track.is_some_and(|track| is_whole(track.codec, own.get(8..).unwrap_or_default()));
             self.add(which, at, size, begins)?;
+        } else if let Some(which) = repaints(name) {
+            self.repaint(which, at, size)?;
         }
         self.at = next;
         Ok(false)
@@ -610,6 +645,10 @@ impl Avi {
             until,
             begins: Some(own.begins),
         })
+    }
+
+    pub(crate) fn repaints(&self, track: usize) -> &[Repaint] {
+        self.of(track).map_or(&[], |own| &own.palettes)
     }
 
     pub(crate) fn at(&self, track: usize, time: i64, is_whole: bool) -> Shown {

@@ -149,7 +149,7 @@ paranoid-inflate::generated 2
 paranoid-inflate::inflate 33
 paranoid-jpeg::conformance 9
 paranoid-jpeg::decode 9
-paranoid-jpeg::headers 19
+paranoid-jpeg::headers 21
 paranoid-jpeg::memory 1
 paranoid-jpeg::meter 1
 paranoid-lzw::model 3
@@ -158,7 +158,7 @@ paranoid-brotli::brotli 22
 paranoid-brotli::meter 1
 paranoid-film::ivf 7
 paranoid-film::mkv 14
-paranoid-film::mp4 26
+paranoid-film::mp4 27
 paranoid-film::packets 17
 paranoid-film::pair 3
 paranoid-film::subs 4
@@ -206,7 +206,7 @@ paranoid-adpcm 0
 paranoid-adpcm::sound 5
 paranoid-dct 3
 paranoid-dct::formula 3
-paranoid-film::avi 6
+paranoid-film::avi 7
 paranoid-film::asf 6
 paranoid-gsm 0
 paranoid-gsm::sound 3
@@ -225,6 +225,13 @@ paranoid-vc1::meter 1
 paranoid-vc1::run 12
 paranoid-dv 0
 paranoid-dv::conformance 7
+paranoid-mjpeg 1
+paranoid-mjpeg::meter 1
+paranoid-mjpeg::pictures 6
+paranoid-oldvideo 3
+paranoid-oldvideo::drawn 11
+paranoid-oldvideo::meter 1
+paranoid-oldvideo::run 6
 paranoid-prores 1
 paranoid-prores::conformance 9
 paranoid-prores::meter 1

@@ -48,6 +48,8 @@ pub(crate) const PICTURE: u32 = 0xE0;
 pub(crate) const WIDTH: u32 = 0xB0;
 /// `PixelHeight`.
 pub(crate) const HEIGHT: u32 = 0xBA;
+/// `FieldOrder`: which of two fields comes first.
+pub(crate) const FIELD_ORDER: u32 = 0x9D;
 /// `PixelCropBottom`: how many rows are not to be seen at the lower edge.
 pub(crate) const CROP_BOTTOM: u32 = 0x54AA;
 /// `PixelCropTop`: the same at the upper one.

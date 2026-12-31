@@ -7,7 +7,7 @@ use crate::id;
 use crate::line::Line;
 use crate::names::{Named, PRIVATE, of_matroska, of_wave};
 use crate::woven::Woven;
-use crate::{Colour, Crop, Error, Kind, Sound, Track};
+use crate::{Colour, Crop, Error, Fields, Kind, Sound, Track};
 
 /// A second in the units of all that is not counted in the film's own: nanoseconds.
 pub(crate) const SECOND: u64 = 1_000_000_000;
@@ -128,6 +128,9 @@ pub(crate) fn entry(
                 setup = private.get(40..).unwrap_or_default();
                 if let Some(own) = private.get(16..).and_then(<[u8]>::first_chunk) {
                     (named.codec, named.setup) = crate::avi::named(*own, setup);
+                    if named.setup == crate::avi::WINDOWS {
+                        setup = private;
+                    }
                 }
             } else if id == b"V_QUICKTIME" {
                 // (Its description begins with its length, which some leave out.)
@@ -237,6 +240,12 @@ fn picture(track: &mut Track, said: &Said<'_>) {
     let is_said = own.is_full.is_some() || [own.primaries, own.transfer, own.matrix] != [2; 3];
     track.colour = is_said.then_some(own);
     track.light = light(&colour);
+    // (1 and 9 are for the upper field first, 6 and 14 for the lower one; what else they tell is of how whole pictures are stored.)
+    track.fields = match said.whole(id::FIELD_ORDER) {
+        Some(1 | 9) => Some(Fields { is_upper_stored_first: true, is_upper_shown_first: true }),
+        Some(6 | 14) => Some(Fields { is_upper_stored_first: false, is_upper_shown_first: false }),
+        _ => None,
+    };
     // Degrees against the clock.
     let turned = said.within(id::PROJECTION).find(id::ROLL).and_then(broken).unwrap_or(0.0);
     let turns = floor(turned.abs() / 90.0).unwrap_or(0) & 3;

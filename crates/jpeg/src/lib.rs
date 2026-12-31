@@ -28,10 +28,12 @@ mod markers;
 mod output;
 #[cfg(feature = "threads")]
 mod parallel;
+mod usual;
 
 use markers::{Reader, code, u16_at};
 pub use paranoid_pixels::{Channels, Raster, Size};
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Why a JPEG could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -376,6 +378,61 @@ pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
     })
 }
 
+/// A component as it is stored: neither made as large as the others nor turned into other colours.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Plane {
+    /// The samples that are of the image, across and down.
+    pub width: usize,
+    pub height: usize,
+    /// From one line of `samples` to the next: what goes past `width` there, and lines past `height`, are filling.
+    pub stride: usize,
+    pub samples: Vec<u8>,
+}
+
+/// What [`planes`] gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Planes {
+    pub info: Info,
+    /// One for each of [`Info::components`].
+    pub planes: Vec<Plane>,
+    /// As [`Image::complete`].
+    pub complete: bool,
+}
+
+/// Decodes `data` into its components as they are stored, for a player of films, whose screen makes one picture of them. The work is added to `work`
+/// as by [`decode_metered`]. `stop` may be set by another thread: it is heard within a row of blocks, and there is no image then. `room` is memory
+/// that is wanted no more, to be used again; what is in it makes no difference.
+///
+/// # Errors
+/// As [`decode`].
+pub fn planes(
+    data: &[u8],
+    limits: Limits,
+    work: &mut u64,
+    stop: &AtomicBool,
+    room: Vec<Vec<u8>>,
+) -> Result<Option<Planes>, Error> {
+    let mut spent = 0u64;
+    let mut meter = decoder::Meter::until(&mut spent, limits.max_work, stop);
+    let result = decoder::decode(data, Scale::Full, limits, &mut meter, 1, room);
+    *work = work.saturating_add(spent);
+    if stop.load(Ordering::Relaxed) {
+        return Ok(None);
+    }
+    let decoder::Decoded { info, planes: all, max_h, max_v, complete, .. } = result?;
+    let mut planes = Vec::new();
+    // (A.1.1: a component's own size, rounded up.)
+    let side = |own: u32, factor: usize, most: usize| {
+        let own = usize::try_from(own).unwrap_or(0);
+        decoder::ceil_div(own.saturating_mul(factor), most)
+    };
+    for own in all {
+        let (width, height) = (side(info.width, own.h, max_h), side(info.height, own.v, max_v));
+        push(&mut planes, Plane { width, height, stride: own.stride, samples: own.samples })?;
+    }
+    Ok(Some(Planes { info, planes, complete }))
+}
+
 /// The DCT scale a JPEG is decoded at: its output is `ceil(side × eighths / 8)` on each axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Scale {
@@ -491,7 +548,7 @@ fn metered(
     threads: usize,
 ) -> Result<Image, Error> {
     let mut meter = decoder::Meter::new(spent, limits.max_work);
-    let mut decoded = decoder::decode(data, scale, limits, &mut meter, threads)?;
+    let mut decoded = decoder::decode(data, scale, limits, &mut meter, threads, Vec::new())?;
     // Upsampling and colour conversion: about four units an output sample.
     let (w, h) = scale.output_size(decoded.info.width, decoded.info.height);
     let channels = u64::try_from(decoded.info.components.len()).unwrap_or(u64::MAX);

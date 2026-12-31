@@ -22,7 +22,7 @@ places: ac3_changes_of_its_own_bands > 2
 places: disallowed_license_in_dev_dependency > 2
 places: jpeg_fill_read_again > 2
 places: png_failing_data_dropped > 2
-places: late_failure_unreported > 2
+places: late_failure_unreported > 3
 places: inflate_limit_ignored > 2
 places: png_sequence_unchecked > 2
 places: inflate_fast_room_short > 2
@@ -523,6 +523,15 @@ film_avi_empty_takes_no_time|tests|FAIL .* samples_are_where_the_index_says
 film_avi_walk_begins_late|tests|FAIL .* samples_are_where_the_index_says
 film_dts_on_discs_alone|tests|FAIL .* (films_that_ffmpeg_writes|sounds_of_a_disc_of_high_definition)
 dct_fine_rounds_down|tests|FAIL .* (it_is_as_near|a_block_of_one_number|of_ten_bits|of_every_kind)
+mjpeg_fields_change_places|tests|FAIL .* two_fields_are_one_picture
+mjpeg_field_ignored|tests|FAIL .* two_fields_are_one_picture
+mjpeg_alpha_as_stored|tests|FAIL .* avids_films
+mjpeg_lines_above_seen|tests|FAIL .* avids_films
+mjpeg_lone_field_is_whole|tests|FAIL .* a_field_without_the_other
+mjpeg_b_not_stuffed|tests|FAIL .* quicktimes_format
+jpeg_usual_tables_swapped|tests|FAIL .* tables_that_are_left_out
+jpeg_planes_not_stopped|tests|FAIL .* planes_stop
+film_fields_backwards|tests|FAIL .* a_track_says_what_it_is
 prores_fields_change_places|tests|FAIL .* of_fields
 prores_alpha_from_nothing|tests|FAIL .* of_twelve_bits
 prores_shows_what_was_there|tests|FAIL .* what_was_in_its_memory_makes_no_difference
@@ -787,3 +796,15 @@ film_fields_forgotten|tests|FAIL .* fields_and_pictures_that_are_kept_are_told
 film_index_always_first|tests|FAIL .* where_the_index_is_is_told
 film_he_aac_is_lc|tests|FAIL .* kinds_of_aac
 film_wave_speakers_moved|tests|FAIL .* how_sound_is_coded_is_told
+oldvideo_half_drawn_begins|tests|FAIL .* it_begins_where_nothing_is_left_of_the_one_before
+oldvideo_old_book_unsaid|tests|FAIL .* cinepak_of_a_palette
+oldvideo_steps_back_unsaid|tests|FAIL .* what_begins_shows_nothing_of_what_was_before
+oldvideo_new_colours_for_all|tests|FAIL .* colours_can_change
+oldvideo_damage_forgotten|tests|FAIL .* damage_is_told_until_it_is_over
+oldvideo_books_begin_empty|tests|FAIL .* cinepak_of_a_palette
+oldvideo_graphics_last_line|tests|FAIL .* quicktime_graphics
+oldvideo_mix_turned|tests|FAIL .* quicktime_video
+oldvideo_unpacked_unseen|tests|FAIL .* microsoft_rle
+film_palette_is_a_box|tests|FAIL .* a_palette_lies_before_the_boxes
+film_repaint_late|tests|FAIL .* pictures_that_go_by_a_palette
+oldvideo_runs_past_the_edge|work meters (release timing)|rle, 4 bits: [0-9.]+ and [0-9.]+ ns.unit

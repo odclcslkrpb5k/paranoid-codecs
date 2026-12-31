@@ -723,6 +723,18 @@ const TIMED: usize = 8 + 4 + 2 + 4 + 8 + 12;
 /// description").
 const ALL_FORCED: u32 = 0x8000_0000;
 
+/// `QuickTime`'s codecs whose pictures go by how many bits a pixel has, and by a palette. (Of these, all descriptions are given: the palette may change from
+/// one to the next.)
+const PAINTED: [[u8; 4]; 6] = [*b"cvid", *b"rle ", *b"rpza", *b"smc ", *b"CRAM", *b"msvc"];
+
+/// How long the palette is that a description of pictures has before its boxes, if it has one: only one of few colours does, and it says so with a 0 where
+/// others have the number of a palette that all know, or -1 (`QuickTime` File Format, "Video sample description").
+fn palette(all: &[u8]) -> Option<usize> {
+    let has_one = matches!(two(all, 74), Some(1 | 2 | 4 | 8)) && two(all, 76) == Some(0);
+    let count = usize::from(two(all, 84).filter(|_| has_one)?).saturating_add(1);
+    Some(count.saturating_mul(8).saturating_add(8))
+}
+
 /// Reads the first description of a track's samples, in `stsd`. Of sound it returns how many moments there are in a packet
 /// and how many bytes, as far as that is told: sizes of 1 in the tables stand for this.
 fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>, Error> {
@@ -737,7 +749,10 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
     let before = match track.kind {
         Kind::Picture => {
             track.size = (two(all, 24).unwrap_or(0).into(), two(all, 26).unwrap_or(0).into());
-            78
+            if PAINTED.contains(&codec) {
+                put(track, *b"stsd", own.past(SHORT_HEADER).unwrap_or_default().of(data))?;
+            }
+            78usize.saturating_add(palette(all).unwrap_or(0))
         }
         Kind::Sound => {
             let rate = four(all, 24).unwrap_or(0).wrapping_shr(16);
@@ -796,6 +811,7 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
         numbers(track, all)?;
     }
     track.colour = track.setup(*b"colr").and_then(colour);
+    track.fields = track.setup(*b"fiel").and_then(fields);
     let screen = track.setup(*b"mdcv").and_then(facts::screen);
     let screen = screen.or_else(|| track.setup(*b"SmDm").and_then(facts::screen_of_web));
     let mut light = Light { screen, ..Light::default() };
@@ -821,6 +837,13 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
     track.speed = track.setup(*b"btrt").and_then(|own| four(own, 8)).unwrap_or(0);
     track.crop = track.setup(*b"clap").and_then(|own| crop(own, track.size));
     Ok(packet)
+}
+
+/// What `fiel` says (`QuickTime` File Format, "Field/Frame Information"): how many fields there are, and their order.
+fn fields(own: &[u8]) -> Option<crate::Fields> {
+    let [2, order @ (1 | 6 | 9 | 14), ..] = own else { return None };
+    let is_upper_stored_first = matches!(order, 1 | 9);
+    Some(crate::Fields { is_upper_stored_first, is_upper_shown_first: matches!(order, 1 | 14) })
 }
 
 /// Of plain sound that says itself how its numbers are, as the second version of a description of sound does: calls it by the name that MP4 has for

@@ -180,11 +180,13 @@ dependencies = [
  "paranoid-jpeg",
  "paranoid-jxl",
  "paranoid-lzw",
+ "paranoid-mjpeg",
  "paranoid-mpa",
  "paranoid-mpeg2",
  "paranoid-mpeg4",
  "paranoid-musepack",
  "paranoid-nellymoser",
+ "paranoid-oldvideo",
  "paranoid-opus",
  "paranoid-pcm",
  "paranoid-pixels",
@@ -354,6 +356,13 @@ name = "paranoid-lzw"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-mjpeg"
+version = "0.1.0"
+dependencies = [
+ "paranoid-jpeg",
+]
+
+[[package]]
 name = "paranoid-mpa"
 version = "0.1.0"
 
@@ -383,6 +392,13 @@ dependencies = [
 [[package]]
 name = "paranoid-nellymoser"
 version = "0.1.0"
+
+[[package]]
+name = "paranoid-oldvideo"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+]
 
 [[package]]
 name = "paranoid-opus"

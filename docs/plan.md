@@ -335,6 +335,17 @@ Films of the years of DivX and Xvid. MPEG-4 Part 2 of the Simple and Advanced Si
 transform it shares with MPEG-2 is a crate of its own. AVI is read by paranoid-film. ADPCM and GSM are the sounds of such films that were not
 there yet. Not there: Microsoft's own MPEG-4 (DIV3, MP42), which nobody published. Decisions: the READMEs of these crates.
 
+### 4.1x2 paranoid-mjpeg (2026-12-31)
+
+A thin crate over `paranoid-jpeg`: which JPEGs a sample holds, which lines they are, and what of them is the picture. `paranoid-jpeg` got `planes`, which gives
+components as they are stored, and the usual tables of codes for files that have none. `paranoid-film` got `Track::fields`. Decisions are in the
+crate's README.
+
+### 4.1x3 paranoid-oldvideo (2026-12-31)
+
+Six codecs in one crate: each is a page or two, and they share what they draw on, palettes and the film (`Run`, on `paranoid-reel`). `paranoid-film` gives for them all
+that a film says of its pictures (`strf`, `stsd`), and where the palette changes (`Film::repaints`). Decisions are in the crate's README.
+
 ### 4.1y paranoid-prores and paranoid-dv (2026-12-28)
 
 What cameras record and editors work with, and the tapes of camcorders. In both every picture stands for itself, so there is no `Run`. Both use the finer

@@ -11,7 +11,8 @@
 )]
 
 use paranoid_film::{
-    About, Colour, Container, Crop, Error, Film, Key, Kind, Limits, Reader, Sample, Shown, Value,
+    About, Colour, Container, Crop, Error, Fields, Film, Key, Kind, Limits, Reader, Sample, Shown,
+    Value,
 };
 use proptest::prelude::*;
 use std::process::Command;
@@ -337,6 +338,7 @@ fn a_track_says_what_it_is() {
         pack(b"av1C", &[&[0x81, 5]]),
         pack(b"pasp", &[&fours(&[4, 3])]),
         pack(b"colr", &[b"nclx", &[0, 9, 0, 16, 0, 9, 0x80]]),
+        pack(b"fiel", &[&[2, 14]]),
         pack(b"clap", &[&fours(&[1270, 1, 700, 1, 1, 1, (-4i32).cast_unsigned(), 1])]),
     ];
     let boxes: Vec<&[u8]> = boxes.iter().map(|own| &own[..]).collect();
@@ -353,6 +355,8 @@ fn a_track_says_what_it_is() {
     else {
         panic!("{:?}", track.colour)
     };
+    let fields = Fields { is_upper_stored_first: false, is_upper_shown_first: true };
+    assert_eq!(track.fields, Some(fields));
     assert_eq!(track.setup(*b"av1C"), Some(&[0x81, 5][..]));
     assert_eq!(track.setup(*b"hvcC"), None);
     // One that nobody here knows is named.
@@ -360,6 +364,33 @@ fn a_track_says_what_it_is() {
     let reader = whole(&film(&reordered(5), &how).0);
     let track = &reader.film().tracks()[0];
     assert_eq!((track.kind, track.codec, reader.film().count(0)), (Kind::Other, *b"zzzz", 5));
+}
+
+#[test]
+fn a_palette_lies_before_the_boxes() {
+    let table = [&[0; 4][..], &[0, 0, 0, 1], &[7; 16]].concat();
+    let box_after = pack(b"pasp", &[&fours(&[4, 3])]);
+    // (How many bits; and the number of the palette, where 0 is one of its own.)
+    for (codec, depth, which, has_one) in [
+        (b"rle ", 8, 0u16, true),
+        (b"smc ", 2, 0, true),
+        (b"rle ", 8, 0xFFFF, false),
+        (b"rle ", 24, 0, false),
+        (b"rle ", 40, 40, false),
+        (b"av01", 24, 0, false),
+    ] {
+        let more = if has_one { &table[..] } else { &[] };
+        let mut own = picture(codec, &[more, &box_after]);
+        own[83] = depth;
+        own[84..86].copy_from_slice(&which.to_be_bytes());
+        let how = How { form: own.clone(), ..How::default() };
+        let reader = whole(&film(&reordered(5), &how).0);
+        let track = &reader.film().tracks()[0];
+        assert_eq!((track.codec, track.pixel), (*codec, (4, 3)), "{depth} {which}");
+        // All that is said, for those that need it.
+        let wanted = (codec != b"av01").then_some(&own[..]);
+        assert_eq!(track.setup(*b"stsd"), wanted);
+    }
 }
 
 #[test]
