@@ -18,7 +18,7 @@ paranoid-brotli 0
 paranoid-film 15
 paranoid-film::facts 4
 paranoid-aac 18
-paranoid-aac::unified 5
+paranoid-aac::unified 6
 paranoid-ac3 5
 paranoid-mpa 8
 paranoid-opus 10
@@ -61,6 +61,8 @@ paranoid-ccitt::meter 1
 paranoid-gif::conformance 2
 paranoid-gif::decode 15
 paranoid-gif::meter 1
+paranoid-atrac 0
+paranoid-atrac::sound 6
 paranoid-av1 57
 paranoid-hevc 23
 paranoid-vp8 5
@@ -151,9 +153,9 @@ paranoid-film::packets 17
 paranoid-film::subs 4
 paranoid-film::ogg 5
 paranoid-film::disc 3
-paranoid-film::real 8
+paranoid-film::real 9
 paranoid-film::pack 3
-paranoid-film::plain 16
+paranoid-film::plain 17
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
 paranoid-h264::meter 1

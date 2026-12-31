@@ -664,3 +664,76 @@ fn a_file_that_points_past_its_end() {
     }
     assert_eq!(reader.film().container(), Some(Container::Ape));
 }
+
+/// A head of Sony's `.oma`: what is said of encryption, the codec, and what sets it up.
+fn sony(secret: u16, codec: u8, setup: u32) -> Vec<u8> {
+    let mut own = b"EA3\x01\0\x60".to_vec();
+    own.extend(secret.to_be_bytes());
+    own.resize(32, 0);
+    own.push(codec);
+    own.extend(&setup.to_be_bytes()[1..]);
+    own.resize(96, 0);
+    own
+}
+
+/// Files that Sony's recorders and players had, against what `FFmpeg` reads in them.
+#[test]
+fn sound_of_sony_is_where_it_is() {
+    let sound = |count: usize| (0..count).map(|own| (own * 7 % 251) as u8);
+    // (Of a `MiniDisc`: a title, and channels at 264.)
+    let mut disc = vec![0, 8, 0, 0];
+    disc.extend(b"A song");
+    disc.resize(2048, 0);
+    disc[264] = 2;
+    disc.extend(sound(424 * 50));
+    let mut three = sony(0xFFFF, 0, 1 << 17 | 1 << 13 | 0x18);
+    three.extend(sound(192 * 50));
+    // (With a tag before it: a title in two bytes a letter.)
+    let mut plus = b"ea3\x03\0\0\0\0\x07\x76TIT2\0\0\0\x05\0\0\x02\0H\0i".to_vec();
+    plus.resize(1024, 0);
+    plus.extend(sony(0xFF80, 1, 2 << 13 | 5 << 10 | 0x2F));
+    plus.extend(sound(384 * 50));
+    let mut numbers = sony(0xFFFF, 4, 0);
+    numbers.extend(sound(4 * 9000));
+    for (name, data, form, codec, (rate, channels, ends), title) in [
+        ("u.aea", &disc, Container::Aea, b"atr1", (44_100, 2, 512 * 50), Some("A song")),
+        ("v.oma", &three, Container::Oma, b"atr3", (44_100, 2, 1024 * 50), None),
+        ("w.aa3", &plus, Container::Oma, b"at3p", (48_000, 6, 2048 * 50), Some("Hi")),
+        ("x.oma", &numbers, Container::Oma, b"ipcm", (44_100, 2, 9000), None),
+    ] {
+        let (reader, result) = read(data, 0);
+        assert_eq!(result, Ok(()), "{name}");
+        let film = reader.film();
+        let track = &film.tracks()[0];
+        assert_eq!((&track.codec, film.container()), (codec, Some(form)), "{name}");
+        let heard = track.sound.unwrap();
+        assert_eq!(
+            (heard.rate, heard.channels, track.ends),
+            (rate, channels, Some(ends)),
+            "{name}"
+        );
+        let told =
+            film.notes().iter().find(|own| own.key == Key::Title).map(|own| own.value.clone());
+        assert_eq!(told, title.map(|own| Value::Text(own.into())), "{name}");
+        let (bytes, times) = all(film, data);
+        assert!(bytes == theirs(name, data, "data"), "{name}");
+        assert_eq!(times.last().unwrap().1, Some(ends), "{name}");
+    }
+    // What sets up ATRAC3 is as in WAV: the size of a frame, and that it is a pair.
+    let (reader, _) = read(&three, 0);
+    let own = reader.film().tracks()[0].setup(*b"priv").unwrap();
+    assert_eq!(
+        (&own[12..14], &own[18..]),
+        (&[192, 0][..], &[1, 0, 0x44, 0xAC, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0][..])
+    );
+    // After a tag there is another head or nothing: that is no sound, and it ends.
+    let mut none = b"ea3\x03\0\0\0\0\0\x20".to_vec();
+    none.resize(400, 0);
+    assert!(matches!(read(&none, 0).1, Err(Error::Invalid(_))));
+    // Encrypted sound is not taken for sound.
+    let mut secret = sony(1, 0, 1 << 13 | 0x18);
+    secret.extend(sound(192 * 50));
+    let (reader, result) = read(&secret, 0);
+    let film = reader.film();
+    assert_eq!((result, &film.tracks()[0].codec, film.count(0)), (Ok(()), b"enca", 0));
+}

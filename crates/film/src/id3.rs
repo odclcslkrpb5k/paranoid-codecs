@@ -80,7 +80,10 @@ fn joined(own: &[u8], most: usize) -> Result<(Vec<u8>, usize), Error> {
 impl Tag {
     /// The tag that begins here, at this place of the file, and where its entries do.
     pub(crate) fn new(own: &[u8], at: u64) -> Option<(Self, u64)> {
-        let [b'I', b'D', b'3', version @ 2..=4, _, flags, ..] = *own else { return None };
+        // (Sony has it with another name.)
+        let [b'I' | b'e', b'D' | b'a', b'3', version @ 2..=4, _, flags, ..] = *own else {
+            return None;
+        };
         let size = seven(four(own, 6)?)?;
         let from = at.saturating_add(wide(HEAD));
         let own = Self {
@@ -92,6 +95,11 @@ impl Tag {
             after: if version == 4 && flags & 0x10 > 0 { wide(HEAD) } else { 0 },
         };
         Some((own, from))
+    }
+
+    /// Where its entries end, of a tag at the beginning.
+    pub(crate) fn end(&self) -> u64 {
+        self.end
     }
 
     /// Reads the entries in these bytes, which are those from `at` on; `is_all` that the file has. Whether more are wanted: from `at` then,

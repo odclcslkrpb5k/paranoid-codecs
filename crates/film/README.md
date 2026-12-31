@@ -3,7 +3,7 @@
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
 program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; ASF (`.wmv`, `.wma`); Flash (`.flv`); RealMedia (`.rm`, `.rmvb`, `.ra`); DV; Ogg; and IVF. Of files of
-sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA, Monkey's Audio, Musepack, DSDIFF and DSF.
+sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA, Monkey's Audio, Musepack, DSDIFF and DSF, and Sony's AEA and OMA.
 
 ```rust
 let mut reader = Reader::new(length_of_the_file, Limits::default());
@@ -138,6 +138,13 @@ let film = reader.film();                      // tracks, samples, and which is 
 - **The setup is `priv`:** of version 7 the first 28 bytes, of version 8 what the block `SH` has after the sum of it.
 - **How much louder or quieter to play it** is told in decibels by the names that tags have for it (`replaygain_track_gain`), whichever way the file tells it.
 - **Chapters of version 8 are not read,** and its table for jumps is not needed.
+
+### AEA and OMA
+
+- **ATRAC is set up as in WAV,** whatever file it was in: the `priv` of the track is a WAV's format, with ATRAC3's 14 bytes after it. *Why:* a player then has one way for all.
+- **Encrypted sound is a track of the codec `enca`** without samples. *Why:* a player can say what is wrong, instead of playing noise or taking the file for a broken one.
+- **MP3, AAC and plain numbers in OMA** are as they are elsewhere. What loses nothing in it (ATRAC Advanced Lossless) is a codec without a name.
+- **After a tag there has to be Sony's head,** or there is nothing. (Fuzzing found that anything else was a part without bytes, for ever.)
 
 ### DSDIFF and DSF
 

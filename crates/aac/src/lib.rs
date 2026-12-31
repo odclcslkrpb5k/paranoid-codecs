@@ -269,6 +269,13 @@ impl Decoder {
         }
     }
 
+    /// Whether decoding can begin with this frame. Always but for USAC (xHE-AAC), whose frames mostly go on from the one before: there the first bit
+    /// says it. What is given before the first of these is silent. A film may have marks for them, but not all have.
+    #[must_use]
+    pub fn begins(&self, frame: &[u8]) -> bool {
+        self.unified.is_none() || frame.first().is_some_and(|own| own & 0x80 != 0)
+    }
+
     /// The sound of the next frame, all bytes of which these are.
     pub fn frame(&mut self, bytes: &[u8]) -> Frame<'_> {
         let at = self.given;

@@ -1,0 +1,33 @@
+# paranoid-atrac
+
+ATRAC, the sound of Sony's `MiniDiscs` and Walkmans, for files that nobody vouches for. Held to the Paranoid standard: no `unsafe` code, no panics, and no
+dependencies outside this family. It decodes the first ATRAC (`.aea`, 292 kbit/s), and ATRAC3 (WAV, `.oma`, and `RealMedia`), with channels apart or in pairs, up to eight.
+
+```rust
+let format = Format { codec: THREE, channels: 2, size: 384, setup };    // what a file says of its sound
+let mut decoder = Decoder::new(&format)?;
+let frame = decoder.frame(packet)?;              // samples of all channels in turn
+```
+
+## Decisions
+
+- **Its numbers were measured,** as nobody describes the formats, and no decoder has a licence that we could take them under. How a frame goes was read in `FFmpeg`; its numbers were not. `FFmpeg` was
+  given frames made to ask one thing each, and the sound that came out was compared with waves: which line a word belongs to, how loud its level is, how many bits it has. The taps of the filters
+  that join bands are what a single line sounds like, less its wave.
+- **Most of what was measured are formulas:** levels are a third of a doubling apart, windows are sines, and gains are whole powers of two. The formula is what is here, not the measured digits.
+- **Samples are not cut to between -1 and 1.** *Why:* loud music goes a little beyond, and whoever plays it knows best what to do then.
+- **`FFmpeg` 8.0.1 is not followed where it is wrong.** It leaves out the bands above that in which the last block begins, and it fades the loudness of a pair's sides between left and right, not between
+  before and now. The sounds that FFmpeg's later test suite has for the same files are as ours, to the 16 bits that they have.
+- **A frame that makes no sense is silent,** and what comes before it still ends in it. The next is whole again after two frames: `Decoder::LEAD`. *Why silent, and not guessed:* a guess hides the damage from whoever asks.
+- **One way of telling a pair's sides is not known,** as no file at hand has it: the third of four. It is taken for the last.
+- **The first ATRAC's second copy of sizes is passed over.** Players of discs mended damage with it; a file has been mended when it was copied.
+
+## How it is tested
+
+Against `FFmpeg` 8.0.1, on frames by lot that use all there is: every kind of word, plain and coded, tones, gains, and pairs. Ours differ by less than a part in 100,000 of the sound. (They are made so
+that they do not meet its two faults.) Real files, which are not here, as their licence is not known: two of `MiniDiscs` are the same to 132 dB, one of ATRAC3 to 130, and two of ATRAC3 in pairs to the 16 bits
+of the sound that they come with.
+
+## Not there
+
+ATRAC3plus, ATRAC9, and the forms that lose nothing.

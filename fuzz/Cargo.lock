@@ -109,6 +109,10 @@ name = "paranoid-ape"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-atrac"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-av1"
 version = "0.1.0"
 dependencies = [
@@ -151,6 +155,7 @@ dependencies = [
  "paranoid-alac",
  "paranoid-amr",
  "paranoid-ape",
+ "paranoid-atrac",
  "paranoid-av1",
  "paranoid-avif",
  "paranoid-bmp",

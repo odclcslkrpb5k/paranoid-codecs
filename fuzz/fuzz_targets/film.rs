@@ -4,7 +4,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_film::{Error, Limits, Reader, Shown};
+use paranoid_film::{Error, Kind, Limits, Reader, Shown};
 
 fn read(data: &[u8], more: usize, range: usize) -> (Reader, Option<Error>) {
     let length = data.len() as u64;
@@ -107,7 +107,14 @@ fuzz_target!(|data: &[u8]| {
                 // (A Matroska may say once what all samples begin with.)
                 // (Of Monkey's Audio a group of four that is cut off is filled up.)
                 // (Of Musepack there is a byte before it.)
-                assert!(to.len() <= bytes.len() + 4 || data.starts_with(b"\x1A\x45\xDF\xA3"));
+                // (Before a picture of RealMedia there is a list of its pieces: one byte for how many follow the first, and eight for each.)
+                let is_picture =
+                    data.starts_with(b".R") && film.tracks()[track].kind == Kind::Picture;
+                let pieces =
+                    to.first().filter(|_| is_picture).map_or(0, |own| usize::from(*own) + 1);
+                let list = if is_picture { 1 + 8 * pieces } else { 0 };
+                let most = bytes.len() + 4 + list;
+                assert!(to.len() <= most || data.starts_with(b"\x1A\x45\xDF\xA3"));
             }
             assert!(own.until.is_none_or(|until| until > own.shown));
             assert!(film.begin(track, number).is_none_or(|begins| begins <= number));

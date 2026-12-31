@@ -207,7 +207,10 @@ impl Real {
             };
             let least = usize::try_from(left).unwrap_or(usize::MAX).min(least);
             let skip = self.at.checked_sub(from).and_then(|own| usize::try_from(own).ok());
-            let own = skip.and_then(|own| bytes.get(own..)).filter(|own| own.len() >= least);
+            // (Where the file ends, or after that, as a chunk may say of itself, there is nothing to ask for.)
+            let own =
+                if least == 0 { Some(&[][..]) } else { skip.and_then(|own| bytes.get(own..)) };
+            let own = own.filter(|own| own.len() >= least);
             // (Never more than that, whatever was given: or what is found would depend on it.)
             let Some(own) = own.and_then(|own| own.get(..least)) else {
                 // (Of packets all are read, and those of the index follow each other.)

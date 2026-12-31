@@ -20,7 +20,9 @@ const ROWS: usize = 5;
 
 fn go(reader: &mut Reader, data: &[u8]) -> Result<(), Error> {
     while let Some(own) = reader.wants() {
-        reader.give(data.get(own.start as usize..own.end as usize).unwrap())?;
+        // (If nothing were wanted, this would never end.)
+        let own = data.get(own.start as usize..own.end as usize).filter(|own| !own.is_empty());
+        reader.give(own.unwrap())?;
     }
     Ok(())
 }
@@ -475,6 +477,21 @@ fn what_is_broken_is_passed_over() {
     let count = film.count(1);
     let known = (0..count).filter(|own| sound.contains(&sample(film, &data, 1, *own))).count();
     assert!(count >= 6 && known == count, "{known} of {count}");
+}
+
+/// What is said of a stream ends after the file, as it would in one that was cut off or is damaged: nothing is wanted from there.
+#[test]
+fn what_goes_on_after_the_end_is_not_wanted() {
+    let own = stream(0, 1000, "video/x-pn-realvideo", &pictures(*b"RV40"));
+    let mut data = [&chunk(*b".RMF", &[0; 8])[..], &own].concat();
+    let at = data.len() - own.len() + 4;
+    for size in [own.len() as u32 + 1, 1000, 100_000, u32::MAX] {
+        data[at..at + 4].copy_from_slice(&size.to_be_bytes());
+        for range in [64, 1 << 20] {
+            let (reader, _) = read(&data, range);
+            assert_eq!(reader.film().tracks().len(), 1, "{size}");
+        }
+    }
 }
 
 #[test]

@@ -32,6 +32,8 @@ sounds ("PVC"). And it makes two sides of one channel, or of one and a second th
   told only by the first frame that has them, and broadcasts change from two channels to six and back.
 - **After `reset`, or a beginning in the midst, give one frame more than is wanted (`Decoder::LEAD`) and leave its sound out.** Each frame's sound is half made of the one
   before. High sounds come back with the first frame that tells of them anew, which encoders see to about twice a second.
+- **`Decoder::begins` says which frames can be begun with.** All can but those of USAC, whose first bit tells it. *Why:* not every file marks them, and a free encoder (libxaac)
+  makes only the first one so, if nothing else is asked for: then a jump has to begin at the beginning.
 - **Noise is the same wherever decoding began.** Numbers that are not stored are noise, by the standard. It is by lot, but each frame's
   lot comes from its own first bytes. *Why:* after a seek a player's sound is that of the film played through; and tests can compare.
 - **The first two frames that look like it make a stream,** and after a loss it is searched for again. *Why:* sound can look like a head.

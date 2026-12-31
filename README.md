@@ -68,6 +68,7 @@ Packets, frames or bytes in any pieces go in, samples come out.
 - **[`paranoid-wma`](crates/wma/README.md)**: Windows Media Audio, versions 1 and 2, Professional, Lossless and Voice, of `.wma` and `.wmv` files.
 - **[`paranoid-nellymoser`](crates/nellymoser/README.md)**: the sound that Flash recorded from microphones, and many of its early films have.
 - **[`paranoid-realaudio`](crates/realaudio/README.md)**: the sound of RealMedia files: Cook (RealAudio G2 and after), 14.4 and 28.8, and Sipro's four kinds for speech.
+- **[`paranoid-atrac`](crates/atrac/README.md)**: the sound of MiniDiscs and Walkmans: the first ATRAC, and ATRAC3, which some RealMedia films have too.
 - **[`paranoid-dsd`](crates/dsd/README.md)**: sound of one bit a sample, as of SACDs (`.dsf`, `.dff`), also packed (DST).
 - **[`paranoid-musepack`](crates/musepack/README.md)**: Musepack sound, versions 7 and 8.
 - **[`paranoid-gsm`](crates/gsm/README.md)**: sound of the first digital telephones (GSM 06.10), of WAV, AVI and QuickTime.

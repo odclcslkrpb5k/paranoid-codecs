@@ -51,6 +51,7 @@ paranoid-dts = { path = "../crates/dts" }
 paranoid-truehd = { path = "../crates/truehd" }
 paranoid-subtitles = { path = "../crates/subtitles" }
 paranoid-vorbis = { path = "../crates/vorbis" }
+paranoid-atrac = { path = "../crates/atrac" }
 paranoid-av1 = { path = "../crates/av1", features = ["threads"] }
 paranoid-hevc = { path = "../crates/hevc", features = ["threads"] }
 paranoid-theora = { path = "../crates/theora" }
@@ -547,6 +548,13 @@ bench = false
 [[bin]]
 name = "woff"
 path = "fuzz_targets/woff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "atrac"
+path = "fuzz_targets/atrac.rs"
 test = false
 doc = false
 bench = false

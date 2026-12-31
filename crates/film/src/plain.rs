@@ -1,5 +1,5 @@
-//! Files of sound alone that say in chunks what it is, and have all of it in one: WAV (RIFF, RF64, W64), AIFF, CAF, Sun's AU, and
-//! DSDIFF and DSF.
+//! Files of sound alone that say in chunks what it is, and have all of it in one: WAV (RIFF, RF64, W64), AIFF, CAF, Sun's AU,
+//! DSDIFF and DSF, and Sony's two for ATRAC.
 //!
 //! Where a sample lies is reckoned, as all of them are as long as each other; only CAF has a table for sound where they are not. DSDIFF
 //! may have one for frames that are packed, or else those are gone through by their heads.
@@ -12,6 +12,7 @@ use crate::id3::Tag;
 use crate::line::{Line, One};
 use crate::names::of_wave;
 use crate::note::{About, Head, Letters, Notes};
+use crate::sony;
 use crate::{Container, Error, Kind, Sample, Shown, Sound, Track, wide};
 
 /// The most bytes of a chunk that is read, with its head: all are far smaller but for pictures and what nobody knows, which are passed over.
@@ -38,6 +39,8 @@ enum Form {
     Au,
     Dsdiff,
     Dsf,
+    Aea,
+    Oma,
 }
 
 /// How samples lie in it.
@@ -138,6 +141,8 @@ fn form(own: &[u8]) -> Option<Form> {
         b".snd" => Some(Form::Au),
         b"FRM8" if own.get(12..16) == Some(b"DSD ") => Some(Form::Dsdiff),
         b"DSD " if low_eight(own, 4) == Some(28) => Some(Form::Dsf),
+        &sony::DISC if sony::disc(own).is_some() => Some(Form::Aea),
+        b"EA3\x01" | b"ea3\x03" => Some(Form::Oma),
         _ => None,
     }
 }
@@ -156,7 +161,7 @@ fn real(own: &[u8]) -> Option<u32> {
 }
 
 /// A track of sound, unless it has no rate or no channels.
-fn track(codec: [u8; 4], (rate, channels, bits): (u32, u32, u32)) -> Option<Track> {
+pub(crate) fn track(codec: [u8; 4], (rate, channels, bits): (u32, u32, u32)) -> Option<Track> {
     if rate == 0 || channels == 0 {
         return None;
     }
@@ -166,13 +171,13 @@ fn track(codec: [u8; 4], (rate, channels, bits): (u32, u32, u32)) -> Option<Trac
 }
 
 /// Says of plain numbers how they are stored, as MP4 does: in so many bytes, the lowest first or not.
-fn numbers(own: &mut Track, bytes: u32, is_low: bool) -> Result<(), Error> {
+pub(crate) fn numbers(own: &mut Track, bytes: u32, is_low: bool) -> Result<(), Error> {
     let bits = u8::try_from(bytes.saturating_mul(8)).unwrap_or(0);
     put(own, *b"pcmC", &[0, 0, 0, 0, u8::from(is_low), bits])
 }
 
 /// So many blocks of these as are handed out at once.
-fn same(bytes: u32, moments: u32) -> Rows {
+pub(crate) fn same(bytes: u32, moments: u32) -> Rows {
     let most = BYTES.checked_div(bytes).unwrap_or(1);
     let blocks = MOMENTS.checked_div(moments).unwrap_or(1).min(most).max(1);
     if bytes == 0 || moments == 0 { Rows::Unknown } else { Rows::Same { blocks, bytes, moments } }
@@ -204,7 +209,7 @@ fn letters(own: &[u8; 4]) -> &str {
 }
 
 /// Without the zeros and blanks that fill it up.
-fn filled(own: &[u8]) -> &[u8] {
+pub(crate) fn filled(own: &[u8]) -> &[u8] {
     let end = own.iter().position(|own| *own == 0).unwrap_or(own.len());
     own.get(..end).unwrap_or(own).trim_ascii()
 }
@@ -218,7 +223,7 @@ impl Plain {
             Form::W64 => (40, low_eight(own, 16) == Some(0)),
             Form::Aiff(_) => (12, false),
             Form::Caf => (8, false),
-            Form::Au => (0, false),
+            Form::Au | Form::Aea | Form::Oma => (0, false),
             Form::Dsdiff => (16, false),
             Form::Dsf => (28, false),
         };
@@ -251,6 +256,8 @@ impl Plain {
             Form::Au => Container::Au,
             Form::Dsdiff => Container::Dsdiff,
             Form::Dsf => Container::Dsf,
+            Form::Aea => Container::Aea,
+            Form::Oma => Container::Oma,
         }
     }
 
@@ -277,6 +284,12 @@ impl Plain {
                 let size = eight(own, 4)?;
                 (name, wide(disc::HEAD), size, size & 1)
             }
+            Form::Aea => (name, 0, sony::HEAD, 0),
+            // (A tag as MP3 has it may come first.)
+            Form::Oma if name.starts_with(b"ea3") => (*b"ID3 ", 0, Tag::new(own, 0)?.0.end(), 0),
+            Form::Oma if name.starts_with(b"EA3") => (name, 0, two(own, 4)?.into(), 0),
+            // (Nothing that is known: there is no more.)
+            Form::Oma => (name, 0, u64::MAX, 0),
             // (Its size is that of the head too.)
             Form::Dsf => {
                 (name, wide(disc::HEAD), low_eight(own, 4)?.saturating_sub(wide(disc::HEAD)), 0)
@@ -323,7 +336,7 @@ impl Plain {
                     Step::Over => return self.done(tracks),
                 }
             }
-            let is_last = left < 8 || self.form == Form::Au && self.data.is_some();
+            let is_last = left < 8 || self.is_open_end() && self.data.is_some();
             if is_last && self.none_told() {
                 continue;
             }
@@ -341,10 +354,11 @@ impl Plain {
             let inside = self.at.saturating_add(head);
             let end = inside.saturating_add(size);
             if self.is_sound(name) {
-                if own.len() < 40 && left > wide(own.len()) {
+                let least = if self.form == Form::Aea { sony::NEEDED } else { 40 };
+                if own.len() < least && left > wide(own.len()) {
                     return Ok(Some((self.at, PIECE)));
                 }
-                self.at = self.sound(own, (inside, size), length).saturating_add(gap);
+                self.at = self.sound(own, (inside, size), length)?.saturating_add(gap);
                 self.told(tracks)?;
                 continue;
             }
@@ -576,12 +590,18 @@ impl Plain {
         }
     }
 
+    /// Its sound goes up to the end, or nothing that is known comes after it.
+    fn is_open_end(&self) -> bool {
+        matches!(self.form, Form::Au | Form::Aea | Form::Oma)
+    }
+
     fn is_sound(&self, name: [u8; 4]) -> bool {
         self.data.is_none()
             && match self.form {
                 Form::Wav | Form::W64 | Form::Caf | Form::Dsf => name == *b"data",
                 Form::Aiff(_) => name == *b"SSND",
-                Form::Au => true,
+                Form::Au | Form::Aea => true,
+                Form::Oma => name.starts_with(b"EA3"),
                 Form::Dsdiff => matches!(&name, b"DSD " | b"DST "),
             }
     }
@@ -592,7 +612,7 @@ impl Plain {
             Form::W64 => matches!(&name, b"fmt " | b"fact" | b"LIST"),
             Form::Aiff(_) => matches!(&name, b"COMM" | b"NAME" | b"AUTH" | b"ANNO" | b"(c) "),
             Form::Caf => matches!(&name, b"desc" | b"kuki" | b"info" | b"chan"),
-            Form::Au => false,
+            Form::Au | Form::Aea | Form::Oma => false,
             Form::Dsdiff => {
                 matches!(&name, b"FS  " | b"CHNL" | b"CMPR" | b"DIAR" | b"DITI" | b"COMT")
             }
@@ -601,7 +621,7 @@ impl Plain {
     }
 
     /// The sound itself: where it is. Returns where it ends.
-    fn sound(&mut self, own: &[u8], (inside, size): (u64, u64), length: u64) -> u64 {
+    fn sound(&mut self, own: &[u8], (inside, size): (u64, u64), length: u64) -> Result<u64, Error> {
         let (from, size, is_open) = match self.form {
             Form::Wav => {
                 let is_open = size == UNKNOWN || self.is_open && size == 0;
@@ -628,11 +648,24 @@ impl Plain {
                 let all = four(own, 8).unwrap_or(0).into();
                 (inside.saturating_add(size), all, all == UNKNOWN)
             }
+            Form::Aea | Form::Oma => {
+                let told = if self.form == Form::Aea {
+                    sony::title(&mut self.notes, own)?;
+                    sony::disc(own)
+                } else {
+                    sony::file(own)
+                };
+                if let Some(told) = told {
+                    let (track, rows) = told.track()?;
+                    (self.track, self.rows) = (Some(track), rows);
+                }
+                (inside.saturating_add(size), 0, true)
+            }
         };
         let end = if is_open { length } else { from.saturating_add(size) };
         self.is_cut |= end > length;
         self.data = Some((from.min(length), end.min(length)));
-        end
+        Ok(end)
     }
 
     /// What is known of sound of one bit a sample, once that begins.
@@ -817,7 +850,7 @@ impl Plain {
         }
         let is_told =
             |own: &Track| matches!(&own.codec, b"mpga" | b"ac-3" | b"dtsc" | b"mp4a" | b"adts");
-        let is_wave = matches!(self.form, Form::Wav | Form::W64);
+        let is_wave = matches!(self.form, Form::Wav | Form::W64 | Form::Oma);
         if is_wave && self.track.as_ref().is_some_and(is_told) && self.bare.is_none() {
             self.bare = Some((Bare::new(from, Some(end), self.room), false));
             return Ok(());
@@ -958,7 +991,12 @@ pub(crate) fn wave(own: &[u8]) -> Result<Option<(Track, Rows)>, Error> {
             put(&mut track, *b"esds", own)?;
         }
         // Microsoft's and IMA's ADPCM, and GSM, say how much sound a block has.
-        let moments = if matches!(number, 0x02 | 0x11 | 0x31) { read(18).into() } else { 0 };
+        let moments = match &codec {
+            b"atr3" => sony::THREE,
+            b"at3p" => sony::PLUS,
+            _ if matches!(number, 0x02 | 0x11 | 0x31) => read(18).into(),
+            _ => 0,
+        };
         return Ok(Some((track, same(block, moments))));
     }
     // (Some write a wrong block, and what each number has goes before it.)

@@ -76,6 +76,7 @@ mod pictures;
 mod plain;
 mod real;
 mod real_heads;
+mod sony;
 mod tables;
 mod tape;
 mod way;
@@ -155,6 +156,10 @@ pub enum Container {
     Caf,
     /// Sun's and `NeXT`'s: `.au`, `.snd`.
     Au,
+    /// What was taken from a `MiniDisc`: `.aea`.
+    Aea,
+    /// Sony's `OpenMG`: `.oma`, `.aa3`.
+    Oma,
     /// FLAC as it is.
     Flac,
     /// `WavPack` as it is: `.wv`.
@@ -881,7 +886,9 @@ impl Reader {
                 // (By so many, whatever was given: or what a file is would depend on that.)
                 let own = bytes.get(..PACKETS).unwrap_or(bytes);
                 self.is_odd = true;
-                if dv::is_one(own) {
+                if let Some(own) = plain::Plain::new(own, self.limits.index) {
+                    Source::Plain(own)
+                } else if dv::is_one(own) {
                     Source::Dv(dv::Dv::default())
                 } else if let Some((form, at)) = packets::form(own) {
                     from = at;

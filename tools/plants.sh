@@ -2625,3 +2625,63 @@ plant_film_real_second_times() {
   # Pictures of RealVideo 2 are shown when their packets say, which is in the order they are stored in.
   sed -i 's/b"RV20" => (bits\.wrapping_shr(30), Some(bits\.wrapping_shr(10) \& TURN)),/b"RV20" => (bits.wrapping_shr(30), None),/' crates/film/src/real_heads.rs
 }
+plant_atrac_minus_is_plus() {
+  # Plain and coded numbers of ATRAC3 have the other sign.
+  sed -i 's/if bits\.flag() { -own } else { own }/if bits.flag() { own } else { -own }/' crates/atrac/src/three.rs
+}
+plant_atrac_blocks_as_ffmpeg() {
+  # The last block of a frame of ATRAC3 is left out.
+  sed -i 's/let count = bits\.count(5)\.wrapping_add(1);/let count = bits.count(5).max(1);/' crates/atrac/src/three.rs
+}
+plant_atrac_levels_now() {
+  # A frame is not made as loud as the next one begins.
+  sed -i 's/\*to = own \* slope \* by + last;/*to = own * slope + last * by;/' crates/atrac/src/three.rs
+}
+plant_atrac_tones_alone() {
+  # Tones are where nothing else is, and not added to it.
+  sed -i 's/        \*to += tone;/        *to = if *tone == 0.0 { *to } else { *tone };/' crates/atrac/src/three.rs
+}
+plant_atrac_long_as_short() {
+  # Long blocks of the first ATRAC have their lines where short ones do.
+  sed -i 's/let at = if is_short {/let at = if is_short || from > 0 {/' crates/atrac/src/one.rs
+}
+plant_atrac_high_too_soon() {
+  # The high band of the first ATRAC comes as many samples too soon as the others need.
+  sed -i 's/self\.second\.join(&both, self\.later\.iter()\.chain(high), to);/self.second.join(\&both, high.iter().chain(\&self.later), to);/' crates/atrac/src/one.rs
+}
+plant_atrac_real_as_it_is() {
+  # The bytes of RealMedia are taken as they are.
+  sed -i 's/is_mixed: format\.codec == REAL,/is_mixed: format.codec == ONE,/' crates/atrac/src/lib.rs
+}
+plant_atrac_past_the_end() {
+  # A frame that does not begin as one is played nevertheless.
+  sed -i 's/if bits\.read(begins\.0) != begins\.1 {/if bits.read(begins.0) == 1 {/' crates/atrac/src/three.rs
+}
+plant_film_mini_disc_mono() {
+  # All that MiniDiscs have is taken for one channel.
+  sed -i 's/        size: channels\.wrapping_mul(FIRST),/        size: FIRST,/' crates/film/src/sony.rs
+}
+plant_film_sony_secret_heard() {
+  # Encrypted sound is handed on as if it were not.
+  sed -i 's/if !matches!(two(own, 6)?, 0xFFFF | 0xFF80) {/if two(own, 6)? == 0 {/' crates/film/src/sony.rs
+}
+plant_film_sony_no_pair() {
+  # That channels are coded as a pair is not said.
+  sed -i 's/is_pair: all \& 0x2_0000 != 0,/is_pair: all \& 0x4_0000 != 0,/' crates/film/src/sony.rs
+}
+plant_film_sony_tag_as_head() {
+  # The tag before Sony's head is taken for that head.
+  sed -i "s/b'I' | b'e', b'D' | b'a'/b'I', b'D'/" crates/film/src/id3.rs
+}
+plant_aac_begins_anywhere() {
+  # Frames of USAC that go on from the one before are said to be good to begin with.
+  sed -i 's/self\.unified\.is_none() || frame\.first()\.is_some_and(|own| own \& 0x80 != 0)/self.unified.is_none() || !frame.is_empty()/' crates/aac/src/lib.rs
+}
+plant_film_real_past_the_end() {
+  # Where a chunk ends after the file, more is asked for from there.
+  sed -i 's/if least == 0 { Some(&\[\]\[\.\.\]) } else/if least > MOST { Some(\&[][..]) } else/' crates/film/src/real.rs
+}
+plant_film_sony_never_ends() {
+  # What is not Sony's head is a part without bytes, and so the next is the same.
+  sed -i 's/Form::Oma => (name, 0, u64::MAX, 0),/Form::Oma => (name, 0, 0, 0),/' crates/film/src/plain.rs
+}

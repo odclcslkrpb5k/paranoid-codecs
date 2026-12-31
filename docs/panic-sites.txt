@@ -224,6 +224,7 @@
 # Reviewed 2026-12-30, aac with high sounds of USAC: Scale::borders was Scale::master (its few numbers are sorted, by an order that is one), Borders has room
 #   for more; Upper::new pushes one thing after a try_reserve_exact(1) on the line before, and grow resizes by just what it reserved. Eliminated: a counter
 #   without an end in Upper::copy, and five in stretch.
+# Reviewed 2026-12-31, atrac: Decoder::frame, Pair::frame and Waves::new fill lists after a try_reserve of all that goes in, on the lines before.
 # Reviewed 2026-12-30, aac with two sides of one: High::split_all pushes one thing after a try_reserve_exact(1) on the line before. Eliminated: two counters
 #   without an end, and a copy_within.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
@@ -278,6 +279,12 @@ paranoid-ape: <paranoid_ape::Decoder>::new -> alloc::raw_vec::handle_error (thro
 paranoid-ape: <paranoid_ape::channel::Channel>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-ape: paranoid_ape::reserve::<f32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ape: paranoid_ape::reserve::<i32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-atrac: <paranoid_atrac::Decoder>::frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-atrac: <paranoid_atrac::Decoder>::frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-atrac: <paranoid_atrac::three::Pair>::frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-atrac: <paranoid_atrac::wave::Waves<128>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-atrac: <paranoid_atrac::wave::Waves<256>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-atrac: <paranoid_atrac::wave::Waves<32>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-av1 features=threads: <*mut [paranoid_av1::bands::Joint]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
 paranoid-av1 features=threads: <*mut [paranoid_av1::seen::Region]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
 paranoid-av1 features=threads: <*mut [paranoid_reel::Held<alloc::sync::Arc<paranoid_av1::obu::Trail>>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)

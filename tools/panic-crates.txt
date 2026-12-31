@@ -60,6 +60,7 @@ paranoid-xcf features=threads
 paranoid-hdr
 paranoid-exr
 paranoid-dds
+paranoid-atrac
 paranoid-av1
 paranoid-av1 features=threads
 paranoid-hevc

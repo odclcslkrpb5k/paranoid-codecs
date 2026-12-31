@@ -89,7 +89,7 @@ pub(crate) fn of_matroska(own: &[u8]) -> Named {
 }
 
 /// The numbers of sound in WAV files that have a name in MP4, or here.
-const NUMBERS: [(u16, [u8; 4]); 11] = [
+const NUMBERS: [(u16, [u8; 4]); 13] = [
     (0x0001, *b"ipcm"),
     (0x0003, *b"fpcm"),
     (0x0006, *b"alaw"),
@@ -97,9 +97,12 @@ const NUMBERS: [(u16, [u8; 4]); 11] = [
     (0x0050, *b"mpga"),
     (0x0055, *b"mpga"),
     (0x00FF, *b"mp4a"),
+    (0x0270, *b"atr3"),
     (0x2000, *b"ac-3"),
     (0x2001, *b"dtsc"),
     (0x566F, *b"vorb"),
+    // (The first two bytes of the long name of `ATRAC3plus`, which has no number.)
+    (0xAABF, *b"at3p"),
     (0xF1AC, *b"fLaC"),
 ];
 

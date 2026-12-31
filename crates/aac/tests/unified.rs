@@ -206,3 +206,25 @@ fn what_no_sound_can_be_is_damage() {
         assert!(at != last || frame.samples.iter().all(|own| own.to_bits() == 0));
     }
 }
+
+/// Whether a frame can be begun with: it says so, and then it can.
+#[test]
+fn sound_can_begin_where_it_is_said() {
+    let mut later = 0u32;
+    for (name, stream, _) in ALL {
+        let own = told(stream);
+        let mut whole = Decoder::new(own.setup).unwrap();
+        for (at, frame) in own.frames.iter().enumerate() {
+            whole.frame(frame);
+            let mut decoder = Decoder::new(own.setup).unwrap();
+            let begins = decoder.begins(frame);
+            assert_eq!(begins, is_alone(frame), "{name} {at}");
+            assert_eq!(decoder.frame(frame).is_damaged, !begins, "{name} {at}");
+            later += u32::from(begins && at > 0);
+        }
+        assert!(!whole.begins(&[]));
+    }
+    assert!(later > 5, "{later}");
+    // Other AAC can be begun with anywhere.
+    assert!(Decoder::new(&[0x12, 0x10]).unwrap().begins(&[0]));
+}

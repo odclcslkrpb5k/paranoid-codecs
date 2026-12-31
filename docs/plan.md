@@ -367,6 +367,12 @@ decoding can begin. `paranoid-realaudio` decodes Cook, the sound of most of them
 together was measured. It has 28.8 (`RealAudio` 2) too, which is ITU-T G.728 in other frames; and 14.4 (`RealAudio` 1) and
 Sipro's sound of speech, all of whose numbers were measured. `paranoid-mpeg4` decodes the pictures of `RealVideo` 1 and 2 (`Run::real`). Decisions: the READMEs of both.
 
+### 4.1y paranoid-atrac (C16, 2026-12-31)
+
+The sound of `MiniDiscs` and of later Walkmans: the first ATRAC and ATRAC3. Nothing is published of either, and all their numbers were measured. The same as `FFmpeg` to
+130 dB, but for two faults of its version 8.0.1. `paranoid-film` reads Sony's own files, `.aea` and `.oma`, and says of encrypted ones that they are. ATRAC3plus
+comes next. Decisions: crates/atrac/README.md.
+
 ### 4.1y paranoid-realvideo (C16, 2026-12-29)
 
 `RealVideo` 3 and 4, for a player: the films of `.rmvb`. Nothing is published of them, and all their numbers were measured. The same as `FFmpeg` to the last bit on films drawn by
