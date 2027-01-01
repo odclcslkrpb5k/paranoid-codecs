@@ -2,7 +2,7 @@
 
 use crate::frame::{Frame, Shape, Way};
 use crate::header::Lines;
-use crate::picture::{By, Reading, Spare, Told};
+use crate::picture::{By, Piece, Reading, Spare, Told};
 use crate::rows::Makers;
 use crate::run::{Known, MISSING};
 use crate::{BLOCK_WORK, BYTE_WORK, Error};
@@ -19,7 +19,7 @@ impl Craft for Known {
     type Frame = Frame;
     type Job = Job;
     type Told = Told;
-    type Piece = ();
+    type Piece = Piece;
     type Spare = Spare;
     type Makers = Makers;
     type Error = Error;
@@ -76,7 +76,8 @@ impl Craft for Known {
             own.try_reserve_exact(data.len()).map_err(|_e| Error::OutOfMemory)?;
             own.extend_from_slice(data);
         }
-        let reading = Reading::new(&self.by(slot, [&[]; 2]).ok_or(MISSING)?, spare)?;
+        let by = self.by(slot, [&[]; 2]).ok_or(MISSING)?;
+        let reading = Reading::new(&by, spare, self.threads)?;
         Ok(Job { reading, data: own })
     }
 
@@ -89,6 +90,25 @@ impl Craft for Known {
         let Job { reading, data } = job;
         let data = data.each_ref().map(Vec::as_slice);
         reading.go_on(&self.by(slot, data).ok_or(MISSING)?, is_over)
+    }
+
+    fn take(job: &mut Job, which: u32) -> Option<Piece> {
+        job.reading.piece(which)?.take()
+    }
+
+    fn piece(
+        &self,
+        slot: &Slot<Self>,
+        piece: &mut Piece,
+        _: &dyn Fn() -> bool,
+    ) -> Result<bool, Error> {
+        piece.go_on(&self.by(slot, [&[]; 2]).ok_or(MISSING)?)
+    }
+
+    fn give(job: &mut Job, which: u32, own: Piece) {
+        if let Some(to) = job.reading.piece(which) {
+            *to = Some(own);
+        }
     }
 
     fn is_read(frame: &Frame, _: u32) -> bool {

@@ -2,6 +2,7 @@
 //! refuses, and what it charges.
 #![expect(
     clippy::unwrap_used,
+    clippy::indexing_slicing,
     clippy::panic_in_result_fn,
     clippy::arithmetic_side_effects,
     clippy::as_conversions,
@@ -13,7 +14,8 @@ mod common;
 
 use common::{Entry, Form, Spec, Values, file, pack, plain, read, samples, with, write};
 use paranoid_tiff::{
-    Colour, Error, Limits, Resolution, decode, decode_metered, probe, probe_metered,
+    Colour, Error, Limits, Resolution, decode, decode_deep, decode_metered, exif, probe,
+    probe_metered,
 };
 use proptest::prelude::*;
 
@@ -38,6 +40,122 @@ fn one(fields: Vec<Entry>, chunks: &[&[u8]]) -> Vec<u8> {
 
 fn short(v: u16) -> Values {
     Values::Short(vec![v])
+}
+
+#[test]
+fn colours_of_sixteen_bits_are_divided_by_their_alpha() {
+    // Of a page that counts white as 0, and of one whose colours are multiplied: half, all, more than all, and none.
+    let store = |values: &[u16]| values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+    let deep = |data: &[u8]| {
+        let image = decode_deep(data, Limits::default(), &mut 0).unwrap();
+        image.deep.into_samples()
+    };
+    let own = one(plain(3, 1, &[16], 0), &[&store(&[0, 1, 0xFFFE])]);
+    assert_eq!(deep(&own), [0xFFFF, 0xFFFE, 1]);
+    let fields = with(plain(5, 1, &[16, 16], 1), 338, short(1));
+    let own = one(fields, &[&store(&[100, 0x8000, 7, 0xFFFF, 9, 8, 5, 0, 5, 0xC000])]);
+    assert_eq!(deep(&own), [200, 0x8000, 7, 0xFFFF, 0xFFFF, 8, 0, 0, 7, 0xC000]);
+}
+
+/// A field of a directory: what it is, its type, how many values, and these.
+type Told = (u16, u16, u64, Vec<u8>);
+
+/// The fields of the directory at a place of a file, and where the next directory is.
+fn told(data: &[u8], form: Form, at: u64) -> (Vec<Told>, u64) {
+    let number = |at: usize, size: usize| {
+        let own = &data[at..at + size];
+        let add = |all: u64, byte: &u8| all << 8 | u64::from(*byte);
+        if form.little { own.iter().rev().fold(0, add) } else { own.iter().fold(0, add) }
+    };
+    let (word, head) = if form.big { (8, 8) } else { (4, 2) };
+    let at = at as usize;
+    let count = number(at, head) as usize;
+    let size = 4 + 2 * word;
+    let all = (0..count).map(|i| {
+        let at = at + head + i * size;
+        let (kind, values) = (number(at + 2, 2) as u16, number(at + 4, word));
+        let len = values as usize * [1, 1, 2, 4, 8, 1, 1][usize::from(kind) - 1];
+        let inside = at + 4 + word;
+        let from = if len <= word { inside } else { number(inside, word) as usize };
+        (number(at, 2) as u16, kind, values, data[from..from + len].to_vec())
+    });
+    (all.collect(), number(at + head + count * size, word))
+}
+
+/// Where the first directory is.
+fn begin(data: &[u8], form: Form) -> u64 {
+    let own: [u8; 4] = data[4..8].try_into().unwrap();
+    match (form.big, form.little) {
+        (false, true) => u32::from_le_bytes(own).into(),
+        (false, false) => u32::from_be_bytes(own).into(),
+        (true, true) => u64::from_le_bytes(data[8..16].try_into().unwrap()),
+        (true, false) => u64::from_be_bytes(data[8..16].try_into().unwrap()),
+    }
+}
+
+#[test]
+fn exif_is_given_as_a_small_file_of_its_own() {
+    for form in FORMS {
+        let none = Vec::new;
+        // A page with a maker and a time; its Exif with a note and a directory of other files; and GPS.
+        let make = |to: [u64; 3]| {
+            let link = |at: u64| Values::Long(vec![u32::try_from(at).unwrap()]);
+            let page = with(plain(1, 1, &[8], 1), 274, short(6));
+            let page = with(page, 271, Values::Bytes(b"a maker".to_vec()));
+            let page = with(page, 282, Values::Rational(vec![(72, 1)]));
+            let page = with(with(page, 34665, link(to[0])), 34853, link(to[1]));
+            let remark = (37500, Values::Bytes(b"a long note of it".to_vec()));
+            let exif = vec![(33434, Values::Rational(vec![(1, 50)])), remark, (40965, link(to[2]))];
+            let gps = vec![(0, Values::Bytes(vec![2, 3, 0, 0]))];
+            let other = vec![(1, Values::Bytes(b"R98\0".to_vec()))];
+            let pages = [(page, vec![vec![9]]), (exif, none()), (gps, none()), (other, none())];
+            file(form, &pages, false)
+        };
+        let first = make([0; 3]);
+        let mut at = [begin(&first, form); 4];
+        for i in 1..4 {
+            at[i] = told(&first, form, at[i - 1]).1;
+        }
+        let data = make([at[1], at[2], at[3]]);
+        let small = exif(&data, Limits::default()).unwrap().unwrap();
+        // (It is never one of the large kind.)
+        let own = Form { big: false, ..form };
+        let place = |fields: &[Told], tag: u16| {
+            let held: [u8; 4] =
+                fields.iter().find(|f| f.0 == tag).unwrap().3[..].try_into().unwrap();
+            u64::from(if own.little { u32::from_le_bytes(held) } else { u32::from_be_bytes(held) })
+        };
+        let (page, after) = told(&small, own, begin(&small, own));
+        let tags: Vec<u16> = page.iter().map(|f| f.0).collect();
+        assert_eq!((tags, after), (vec![271, 274, 282, 34665, 34853], 0), "{form:?}");
+        assert_eq!((page[0].1, page[0].2, &page[0].3[..]), (7, 7, &b"a maker"[..]));
+        let (inside, _) = told(&small, own, place(&page, 34665));
+        // (The writer here says of every directory where its pixels are.)
+        let wanted = told(&data, form, at[1]).0;
+        assert_eq!(inside.len(), wanted.len());
+        for (inside, wanted) in inside.iter().zip(&wanted) {
+            assert!(inside == wanted || inside.0 == 40965, "{form:?}: {inside:?}");
+        }
+        for (found, at) in [(place(&page, 34853), at[2]), (place(&inside, 40965), at[3])] {
+            assert_eq!(told(&small, own, found).0, told(&data, form, at).0, "{form:?}");
+        }
+        let little = Limits { max_work: 300, ..Limits::default() };
+        assert_eq!(exif(&data, little), Err(Error::WorkLimit));
+        // A directory that leads to itself is copied a few times at the most; one that is not there, not at all.
+        let looped = make([at[0], at[0], at[0]]);
+        assert!(exif(&looped, Limits::default()).unwrap().unwrap().len() < 4 * data.len());
+        assert_eq!(exif(&make([1 << 30; 3]), Limits::default()), Ok(None));
+        let twice = make([at[0], at[2], at[3]]);
+        let (page, _) = {
+            let small = exif(&twice, Limits::default()).unwrap().unwrap();
+            let first = told(&small, own, begin(&small, own)).0;
+            (told(&small, own, place(&first, 34665)).0, first)
+        };
+        // (There is a field of Exif in it that is known only in a page: it is copied as any other.)
+        assert!(page.iter().any(|f| f.0 == 256));
+    }
+    let bare = one(with(plain(1, 1, &[8], 1), 271, Values::Bytes(b"a maker".to_vec())), &[&[1]]);
+    assert_eq!(exif(&bare, Limits::default()), Ok(None));
 }
 
 #[test]

@@ -21,12 +21,14 @@
 //! rows before the damage, the next goes on, and [`Image::complete`] is false.
 
 mod convert;
+mod exif;
 mod ifd;
 mod layout;
 mod unpack;
 
+use ifd::Fields;
 use layout::Layout;
-pub use paranoid_pixels::{Channels, Raster, Size};
+pub use paranoid_pixels::{Channels, Deep, Raster, Size};
 use std::fmt;
 
 /// Why a TIFF could not be read.
@@ -137,6 +139,17 @@ pub struct Image {
     pub complete: bool,
 }
 
+/// A decoded page of 16 bits a sample.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeepImage {
+    pub deep: Deep,
+    pub colour: Colour,
+    /// As [`Image::alpha`].
+    pub alpha: Option<Vec<u16>>,
+    /// As [`Image::complete`].
+    pub complete: bool,
+}
+
 /// Work counted against an allowance.
 #[derive(Debug)]
 pub(crate) struct Meter {
@@ -157,10 +170,10 @@ impl Meter {
 }
 
 /// `len` zeros, failing instead of aborting when memory is short.
-pub(crate) fn zeroed(len: usize) -> Result<Vec<u8>, Error> {
+pub(crate) fn zeroed<T: Clone + Default>(len: usize) -> Result<Vec<T>, Error> {
     let mut v = Vec::new();
     v.try_reserve_exact(len).map_err(|_e| Error::OutOfMemory)?;
-    v.resize(len, 0);
+    v.resize(len, T::default());
     Ok(v)
 }
 
@@ -248,13 +261,42 @@ pub fn decode(data: &[u8], limits: Limits) -> Result<Image, Error> {
 /// As [`decode`].
 pub fn decode_metered(data: &[u8], limits: Limits, work: &mut u64) -> Result<Image, Error> {
     let mut meter = Meter { spent: 0, max: limits.max_work };
-    let result = page(data, limits, &mut meter);
+    let result = page(data, limits, &mut meter, convert::image);
     *work = work.saturating_add(meter.spent);
     result
 }
 
-fn page(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Image, Error> {
+/// [`decode`], with samples of 16 bits: those stored so as they are, and all others made so. It adds the work it did to
+/// `work` as [`decode_metered`] does.
+///
+/// # Errors
+/// As [`decode`].
+pub fn decode_deep(data: &[u8], limits: Limits, work: &mut u64) -> Result<DeepImage, Error> {
+    let mut meter = Meter { spent: 0, max: limits.max_work };
+    let result = page(data, limits, &mut meter, convert::deep);
+    *work = work.saturating_add(meter.spent);
+    result
+}
+
+fn page<T>(
+    data: &[u8],
+    limits: Limits,
+    meter: &mut Meter,
+    make: impl FnOnce(&[u8], &Fields<'_>, &Layout, Limits, &mut Meter) -> Result<T, Error>,
+) -> Result<T, Error> {
     let (fields, order) = ifd::page(data, meter)?;
     let layout = Layout::new(&fields, order, limits)?;
-    convert::image(data, &fields, &layout, limits, meter)
+    make(data, &fields, &layout, limits, meter)
+}
+
+/// What the page says of itself that is not needed to show it, as a small TIFF file with no pixels: what Exif is everywhere
+/// else, in JPEG or PNG. It holds who made the picture, when and with what, which way up it is, and the page's directories of Exif and
+/// GPS, all in the byte order of the file. `None` if the page has none of these directories. (A `MakerNote` is copied as it is, and
+/// those of some makers say where in the old file something was: then that is not found.)
+///
+/// # Errors
+/// As [`probe`], for what comes before the page's layout; and [`Error::WorkLimit`] where copying it is too much work.
+pub fn exif(data: &[u8], limits: Limits) -> Result<Option<Vec<u8>>, Error> {
+    let mut meter = Meter { spent: 0, max: limits.max_work };
+    exif::made(data, &mut meter)
 }

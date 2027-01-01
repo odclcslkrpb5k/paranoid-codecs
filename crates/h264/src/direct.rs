@@ -73,7 +73,9 @@ impl Place<'_> {
         let across = self.across.max(1);
         let (_, row) = split(self.at, across);
         let upper = self.at.wrapping_sub((row & 1).wrapping_mul(across));
-        let other = self.beside.motion.get(self.at).is_some_and(|own| own.is_field);
+        // (Of two fields each block is of one: also where the second is read, and is not there yet.)
+        let other =
+            self.beside.is_apart || self.beside.motion.get(self.at).is_some_and(|own| own.is_field);
         let (x, y) = (spot & 3, spot.wrapping_shr(2));
         let below = quarter.wrapping_shr(1);
         let of = |lower: usize| upper.wrapping_add(lower.wrapping_mul(across));

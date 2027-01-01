@@ -425,6 +425,8 @@ impl<C: Craft> Board<C> {
                 if !is_all {
                     // (There is room, as it was among them.)
                     own.apart.push_back(which);
+                    // (The first of them first: one may wait for what those before it have.)
+                    own.apart.make_contiguous().sort_unstable();
                 }
                 own.is_free = own.apart.is_empty() && own.readers == 0;
             }

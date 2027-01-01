@@ -48,12 +48,21 @@ depends on it but the one for HEIC, and `paranoid-film` where it is asked to (it
   film is entered in the middle, those that come after the first picture and are shown before it (`RASL`) are such.
 - **Reading and making are two stages.** The numbers of a picture are read first, whole, into a list of what is to be done; then its samples are
   made, row by row, each row some blocks behind the one above, on as many threads as there are. *Why:* reading can't be shared among threads
-  (CABAC is one chain for each slice), making can; and it is faster on one thread too, as each stage has its own memory at hand. *Cost:* up to
+  (CABAC is one chain for each slice, but for the next point), making can; and it is faster on one thread too, as each stage has its own memory at hand. *Cost:* up to
   some MB for a picture, by how much is in it.
 - **Threads work at several pictures at once** (`crew` in `paranoid-reel`): one is read while another is made, and one is made of another that is not done yet,
   row by row behind it. *Why:* one thread at a time can read a picture, a quarter to a third of all work, so that alone four threads were little
   more than twice as fast as one. Rows are begun in their order, and both reading and making can be left after a row: so what a row waits for is
   always being done by some thread, all stop soon when that is wanted, and what was begun is gone on with later.
+- **Rows that can be read at the same time are** (`entropy_coding_sync_enabled_flag`, which `x265` sets unless told otherwise), each two squares behind the
+  one above (`src/wave.rs`). Only in slices made of no other picture, with one tile. *Why:* these are the pictures that a player lands on, where nothing else
+  can be done meanwhile; the others are read beside each other already. What the slice's header says of where rows begin is not trusted: a row counts only if
+  the one before it was whole and ended there, and from the first on for which that is not so all is read one after the other. So a damaged picture is the same on any number
+  of threads. *Cost:* a second map, a row at a time.
+  Measured on an i7-6700T (2026-12-31, median of 20 landings on key pictures): at 1080p with 10 bits, 227 KB each, 45.3 → 34.3 ms on two threads and
+  40.7 → 22.6 ms on four; at 4K, 319 KB each, 88.2 → 67.5 ms and 72.2 → 49.3 ms. Films without such rows gain nothing.
+  A row that ends or is left always says so to the one below, which would wait for ever otherwise; the test that reads rows in turns drawn by lot, on
+  one thread, is there because threads that happen to run evenly showed neither that nor a mistake in what rows hand on.
 - **`Run::read_ahead`** lets the pictures after the wanted one be begun by threads that would have nothing to do. They cost what they cost when they are
   asked for, not before; and what is wrong with them is said then.
 - **`Run::still`** gives a picture where it was decoded, without a copy: at 3840 by 2160 with 10 bits a copy takes 5 ms.

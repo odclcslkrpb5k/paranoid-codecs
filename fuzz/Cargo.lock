@@ -357,6 +357,7 @@ dependencies = [
 name = "paranoid-jxl"
 version = "0.1.0"
 dependencies = [
+ "paranoid-brotli",
  "paranoid-pixels",
 ]
 

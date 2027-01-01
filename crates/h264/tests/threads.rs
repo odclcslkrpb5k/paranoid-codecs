@@ -145,3 +145,25 @@ fn threads_change_nothing_but_time() {
     }
     assert!(refused > 50 && damaged > 100, "{refused} {damaged}");
 }
+
+/// What is shown where a picture is damaged hangs on little that was read before the damage: so this takes many films that are, of pairs of
+/// macroblocks that may be of fields, whose slices are read apart.
+#[test]
+fn damaged_pairs_are_the_same_read_apart() {
+    let mut lot = Lot(5);
+    let mut damaged = 0;
+    for mut film in (0..40).flat_map(|_| films("fields")) {
+        for sample in &mut film.samples {
+            let place = lot.below(sample.len());
+            *sample.get_mut(place).unwrap() ^= 1 << lot.below(8);
+        }
+        let one = all(&film.samples, (1, 0), Limits::default());
+        damaged +=
+            one.iter().filter(|own| matches!(&own.0, Ok(Some(own)) if !own.complete)).count();
+        let other = all(&film.samples, (2, 0), Limits::default());
+        for ((own, other), at) in one.iter().zip(&other).rev().zip(0..) {
+            assert!(own == other, "{} {at}", film.name);
+        }
+    }
+    assert!(damaged > 1000, "{damaged}");
+}

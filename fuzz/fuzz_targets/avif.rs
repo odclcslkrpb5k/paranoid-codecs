@@ -5,8 +5,8 @@
 
 use libfuzzer_sys::fuzz_target;
 use paranoid_avif::{
-    Frames, Limits, Way, count, decode_light, decode_metered, decode_metered_threads, probe,
-    profile,
+    Frames, Limits, Way, count, decode_light, decode_metered, decode_metered_threads, metadata,
+    probe, profile,
 };
 use std::num::NonZeroUsize;
 
@@ -45,6 +45,7 @@ fuzz_target!(|data: &[u8]| {
     }
     assert_eq!(image.raster.channels().count() < 3, info.grey);
     profile(data, limits).unwrap();
+    let _notes = metadata(data, limits);
     if let Ok(shown) = decode_metered(data, Way::default(), limits, &mut work) {
         assert_eq!((shown.raster.size(), shown.missing), (size, image.missing));
     }

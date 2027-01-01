@@ -12,14 +12,16 @@
 //! Pixel buffers shared by the paranoid codecs (docs/plan.md §4): a [`Raster`] of 8-bit samples,
 //! one to four interleaved components a pixel, the last optionally alpha; and the 2×2 halving
 //! and [`Pyramid`] that consumers shrink rasters with. And [`Light`], pictures that may be brighter
-//! than white, with what makes them ones to show.
+//! than white, with what makes them ones to show; and [`Deep`], pictures of 16 bits a sample.
 //!
 //! A raster's samples always hold exactly `width × height × components` bytes: [`Raster::new`]
 //! refuses anything else, so code reading a raster never meets a short one.
 
+mod deep;
 mod light;
 mod pyramid;
 
+pub use deep::Deep;
 pub use light::{Light, Look, Primaries, Shade, from_half, to_light};
 pub use pyramid::{Pyramid, halve};
 

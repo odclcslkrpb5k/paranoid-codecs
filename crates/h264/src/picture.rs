@@ -7,7 +7,7 @@ use crate::codes::{self, Codes, Plain};
 use crate::direct::Beside;
 use crate::edges;
 use crate::frame::{Frame, Motions, Sample, Shape, Sheets, Way};
-use crate::grid::{Block, Layout, Motion};
+use crate::grid::{Block, Layout};
 use crate::groups::groups;
 use crate::header::{FIRST_SLICE, Kind, Lines, PART, SLICE, Slice};
 use crate::order::{Choice, Held, List, Now};
@@ -18,7 +18,7 @@ use crate::slice::{ITSELF, Other, Place, Read, Setting, read};
 use crate::tables::states;
 use crate::transform::Scales;
 use crate::{Error, split};
-use paranoid_reel::crew::Went;
+use paranoid_reel::crew::{Went, shared};
 use std::sync::{Arc, PoisonError};
 
 #[cfg(test)]
@@ -199,6 +199,8 @@ pub(crate) fn setting<'a>(
         lists: [&cut.lists[0], &cut.lists[1]],
         order: head.now.order,
         beside: None,
+        left: 0,
+        end: layout(shape, head).count(),
     }
 }
 
@@ -207,6 +209,8 @@ pub(crate) fn setting<'a>(
 pub(crate) struct Spare {
     reads: [Read; 3],
     borders: Option<Borders>,
+    /// For slices that are read apart.
+    apart: Vec<Read>,
 }
 
 /// How far a slice is read, by one kind of numbers or the other.
@@ -221,6 +225,9 @@ struct Open {
     cut: Cut,
     data: Vec<u8>,
     going: Option<Kept>,
+    /// Its number in the frame, and where the next one begins: it has to end there.
+    number: u32,
+    end: usize,
 }
 
 /// What was read of a frame, or of a field of it.
@@ -237,6 +244,27 @@ struct Map {
     all: Option<Vec<u8>>,
 }
 
+/// In about so many pieces slices are read apart at the most: more than most computers have threads for would only cost memory.
+const PIECES: usize = 8;
+/// Slices are read apart if they have at least so many bytes for each macroblock: with fewer, putting pieces together would take as long as reading
+/// them one after the other. (On 1080p, where that takes about a millisecond, it is 8 KB.)
+const DENSE: usize = 1;
+
+/// Slices that follow each other, which are read apart from others.
+pub(crate) struct Piece {
+    /// Which part of the frame they are of.
+    which: usize,
+    opens: Vec<Open>,
+    /// How many of them are read.
+    done: usize,
+    read: Read,
+    /// How many macroblocks before them `read` has not, and how many places of the frame that is.
+    left: usize,
+    base: usize,
+    before: Option<Arc<Motions>>,
+    is_whole: bool,
+}
+
 /// A frame that is being read. That can be left at any time, and be gone on with by another thread.
 pub(crate) struct Reading {
     reads: [Read; 3],
@@ -245,31 +273,120 @@ pub(crate) struct Reading {
     /// Which of its parts is read, whether that is begun, and the slices that are still to be read of it.
     which: usize,
     is_begun: bool,
-    rest: std::vec::IntoIter<(Cut, Vec<u8>)>,
+    rest: std::vec::IntoIter<Open>,
     open: Option<Open>,
-    /// How many slices were read.
+    /// How many slices there are, as far as is known.
     number: u32,
     /// The second field may be made of the first, which is of the same frame.
-    before: Option<Motions>,
+    before: Option<Arc<Motions>>,
     map: Option<Map>,
+    /// So many threads may read at once: if several, there can be pieces; and memory for them.
+    threads: usize,
+    pieces: Vec<Option<Piece>>,
+    is_apart: bool,
+    spare: Vec<Read>,
     /// Which fields there are.
     lines: u8,
     /// All of it was there and valid.
     is_whole: bool,
 }
 
+/// The motion of the picture that a slice takes vectors from, and whether its fields are pictures of their own: none if it takes none, and
+/// [`Error`] if there is no such picture. `Ok(Err(..))` if it is not read yet.
+type Source<'a> = Result<Option<(&'a Motions, bool)>, Went>;
+
+fn source<'a>(by: &By<'a>, cut: &Cut, before: Option<&'a Motions>) -> Result<Source<'a>, Error> {
+    let Some(own) = cut.lists[1].first().filter(|_| cut.slice.kind == Kind::Two) else {
+        return Ok(Ok(None));
+    };
+    if own.place == ITSELF {
+        return Ok(Ok(before.map(|own| (own, true))));
+    }
+    let (_, frame) = by.uses.get(usize::from(own.place)).ok_or(MISSING)?;
+    // (All of it is wanted: so it is no matter which row that is.)
+    Ok(frame.motion.get().map(|own| Some((own, frame.way == Way::Fields))).ok_or(Went::Waits(0)))
+}
+
+/// Reads on in a slice; `left` and `base` are as in [`Piece`].
+fn go_on(
+    (by, part): (&By<'_>, &Stored<'_>),
+    open: &mut Open,
+    (left, base): (usize, usize),
+    (map, motion): (Option<&[u8]>, Option<(&Motions, bool)>),
+    to: &mut Read,
+) -> Result<More, Error> {
+    let shape = by.frame.shape;
+    let parameters = part.parameter(open.cut.parameters).ok_or(MISSING)?;
+    let mut set = setting(&open.cut, parameters, &part.head, (&shape, open.number));
+    let plane = if shape.is_apart { usize::from(open.cut.slice.plane) } else { 0 };
+    set.beside = motion.and_then(|(motion, is_apart)| {
+        Some(Beside { motion: motion.get(plane)?.get(base..)?, is_apart })
+    });
+    (set.left, set.end) = (left, set.end.min(open.end).saturating_sub(left));
+    some((&open.data, &mut open.going), (&set, map), to)
+}
+
+impl Piece {
+    /// Reads on, about a row: whether that is all.
+    ///
+    /// # Errors
+    /// [`Error::OutOfMemory`], and [`MISSING`].
+    pub(crate) fn go_on(&mut self, by: &By<'_>) -> Result<bool, Error> {
+        let Some(open) = self.opens.get_mut(self.done) else { return Ok(true) };
+        let part = by.parts.get(self.which).and_then(Option::as_ref).ok_or(MISSING)?;
+        let motion = source(by, &open.cut, self.before.as_deref())?.map_err(|_e| MISSING)?;
+        let from = (self.left, self.base);
+        match go_on((by, part), open, from, (None, motion), &mut self.read)? {
+            More::Going => return Ok(false),
+            More::Ended => {}
+            More::Damaged => self.is_whole = false,
+        }
+        self.done = self.done.saturating_add(1);
+        Ok(self.done >= self.opens.len())
+    }
+
+    /// Its macroblocks: from the first of its first slice up to where the one after its last begins.
+    fn range(&self, layout: &Layout) -> (usize, usize) {
+        let pair = if layout.is_mixed { 2 } else { 1 };
+        let first = self.opens.first().map_or(0, |own| own.cut.slice.first);
+        let first = usize::try_from(first).unwrap_or(usize::MAX).saturating_mul(pair);
+        (first, self.opens.last().map_or(0, |own| own.end).min(layout.count()))
+    }
+
+    /// Puts what was read where it belongs: none of it is anywhere else.
+    fn join(&self, layout: &Layout, to: &mut Read) -> Result<(), Error> {
+        let before = u32::try_from(to.coefficients.len()).map_err(|_e| Error::OutOfMemory)?;
+        let more = &self.read.coefficients;
+        to.coefficients.try_reserve(more.len()).map_err(|_e| Error::OutOfMemory)?;
+        to.coefficients.extend_from_slice(more);
+        // All of its own macroblocks, those too that are damaged: something may be known of them, by which they are shown, or others made.
+        let (first, end) = self.range(layout);
+        for number in first..end {
+            let from = layout.place(number.saturating_sub(self.left));
+            let at = from.saturating_add(self.base);
+            let (Some(block), Some(motion)) =
+                (self.read.blocks.get(from), self.read.motion.get(from))
+            else {
+                continue;
+            };
+            if let (Some(own), Some(to)) = (to.blocks.get_mut(at), to.motion.get_mut(at)) {
+                *own = Block { from: block.from.saturating_add(before), ..*block };
+                *to = *motion;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Reading {
-    pub(crate) fn new(by: &By<'_>, spare: Spare) -> Result<Self, Error> {
-        let Spare { mut reads, borders } = spare;
+    pub(crate) fn new(by: &By<'_>, spare: Spare, threads: usize) -> Result<Self, Error> {
+        let Spare { mut reads, borders, apart } = spare;
         let shape = by.frame.shape;
         let blocks = shape.across.saturating_mul(shape.down);
         let mut room = by.frame.room.lock().unwrap_or_else(PoisonError::into_inner);
         for (own, motion) in reads.iter_mut().zip(&mut *room).take(shape.apart()) {
             own.motion = std::mem::take(motion);
-            renew(&mut own.blocks, blocks, Block::EMPTY)?;
-            renew(&mut own.motion, blocks, Motion::NONE)?;
-            renew(&mut own.steps, blocks, [[[0; 2]; 16]; 2])?;
-            own.coefficients.clear();
+            own.renew(blocks)?;
         }
         Ok(Self {
             reads,
@@ -282,6 +399,10 @@ impl Reading {
             number: 0,
             before: None,
             map: None,
+            threads,
+            pieces: Vec::new(),
+            is_apart: false,
+            spare: apart,
             lines: 0,
             is_whole: true,
         })
@@ -300,8 +421,14 @@ impl Reading {
                 if !self.is_begun {
                     self.begin(by, part)?;
                 }
+                if !self.pieces.is_empty() {
+                    if !self.is_apart {
+                        return self.part(by);
+                    }
+                    self.join(by, part)?;
+                }
                 if self.open.is_none() {
-                    self.open = self.next(by, part)?;
+                    self.open = self.rest.next();
                 }
                 if let Some(open) = self.open.take() {
                     return self.slice(by, part, open);
@@ -321,11 +448,18 @@ impl Reading {
         let mut own = Part { cuts: Vec::new(), first: self.number };
         let shape = by.frame.shape;
         if Shape::of(head.sequence) == shape {
-            let count = layout(&shape, head).count().saturating_mul(shape.apart());
-            let (all, is_sound) = cuts(part, count)?;
+            let layout = layout(&shape, head);
+            let (all, is_sound) = cuts(part, layout.count().saturating_mul(shape.apart()))?;
             self.is_whole &= is_sound && !all.is_empty();
             own.cuts.try_reserve_exact(all.len()).map_err(|_e| Error::OutOfMemory)?;
-            self.rest = all.into_iter();
+            let opens = self.opens(by, part, all)?;
+            let is_in_order = self.is_in_order(&shape, &opens);
+            let opens = if is_in_order { ends(opens, &layout) } else { opens };
+            if self.threads > 1 && is_in_order {
+                self.split(&layout, opens)?;
+            } else {
+                self.rest = opens.into_iter();
+            }
         } else {
             self.is_whole = false;
         }
@@ -335,72 +469,146 @@ impl Reading {
         Ok(())
     }
 
-    /// The next slice, if there is one, and what it chooses from.
-    fn next(&mut self, by: &By<'_>, part: &Stored<'_>) -> Result<Option<Open>, Error> {
-        let Some((mut cut, data)) = self.rest.next() else { return Ok(None) };
+    /// The slices of a part, and what each chooses from.
+    fn opens(&mut self, by: &By<'_>, part: &Stored<'_>, all: Cuts) -> Result<Vec<Open>, Error> {
         let head = &part.head;
-        let [one, two] = head.now.lists(head.held, &cut.slice);
-        let place = |own| by.place(own);
-        cut.lists = [others(&one, head.held, place)?, others(&two, head.held, place)?];
-        Ok(Some(Open { cut, data, going: None }))
+        let mut opens = Vec::new();
+        opens.try_reserve_exact(all.len()).map_err(|_e| Error::OutOfMemory)?;
+        for (mut cut, data) in all {
+            if self.map.is_none() {
+                // (They are the same for all slices of a picture, §7.4.3: made for each, they could take most of the time.)
+                let parameters = part.parameter(cut.parameters).ok_or(MISSING)?;
+                self.map = Some(Map {
+                    grown: cut.slice.growth,
+                    all: groups(&parameters.groups, head.sequence, &cut.slice)?,
+                });
+            }
+            let [one, two] = head.now.lists(head.held, &cut.slice);
+            let place = |own| by.place(own);
+            cut.lists = [others(&one, head.held, place)?, others(&two, head.held, place)?];
+            let is_of_itself = cut.lists[1].first().is_some_and(|own| own.place == ITSELF);
+            if is_of_itself && cut.slice.kind == Kind::Two && self.before.is_none() {
+                self.before = Some(shared(copy(&self.reads)?)?);
+            }
+            opens.push(Open { cut, data, going: None, number: self.number, end: usize::MAX });
+            self.number = self.number.saturating_add(1);
+        }
+        Ok(opens)
+    }
+
+    /// Whether each slice begins after the one before it, and has all macroblocks up to the next.
+    fn is_in_order(&self, shape: &Shape, opens: &[Open]) -> bool {
+        let map = self.map.as_ref();
+        let is_one = map.is_some_and(|own| {
+            own.all.is_none() && opens.iter().all(|open| open.cut.slice.growth == own.grown)
+        });
+        let next = opens.iter().skip(1);
+        let is_rising =
+            opens.iter().zip(next).all(|(own, next)| own.cut.slice.first < next.cut.slice.first);
+        !shape.is_apart && is_one && is_rising
+    }
+
+    /// Shares slices out among pieces, if there is enough to read for several.
+    fn split(&mut self, layout: &Layout, opens: Vec<Open>) -> Result<(), Error> {
+        let bytes = opens.iter().fold(0usize, |sum, own| sum.saturating_add(own.data.len()));
+        let most = bytes.div_ceil(PIECES);
+        if opens.len() < 2 || bytes < layout.count().saturating_mul(DENSE) {
+            self.rest = opens.into_iter();
+            return Ok(());
+        }
+        let mut groups: Vec<Vec<Open>> = Vec::new();
+        let mut long = usize::MAX;
+        for open in opens {
+            let more = open.data.len();
+            // (Half of a slice too much is as good as half of one too little.)
+            if long.saturating_add(more.wrapping_div(2)) >= most {
+                groups.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+                groups.push(Vec::new());
+                long = 0;
+            }
+            long = long.saturating_add(more);
+            if let Some(own) = groups.last_mut() {
+                own.try_reserve(1).map_err(|_e| Error::OutOfMemory)?;
+                own.push(open);
+            }
+        }
+        self.pieces.try_reserve_exact(groups.len()).map_err(|_e| Error::OutOfMemory)?;
+        for opens in groups {
+            let mut read = self.spare.pop().unwrap_or_default();
+            let (left, base, room) = rows_of(layout, &opens);
+            read.renew(room)?;
+            self.pieces.push(Some(Piece {
+                which: self.which,
+                opens,
+                done: 0,
+                read,
+                left,
+                base,
+                before: self.before.clone(),
+                is_whole: true,
+            }));
+        }
+        Ok(())
+    }
+
+    /// Has the pieces read, once all is there that they take vectors from.
+    fn part(&mut self, by: &By<'_>) -> Result<Went, Error> {
+        for open in self.pieces.iter().flatten().flat_map(|own| &own.opens) {
+            if let Err(went) = source(by, &open.cut, self.before.as_deref())? {
+                return Ok(went);
+            }
+        }
+        self.is_apart = true;
+        u32::try_from(self.pieces.len()).map(Went::Apart).map_err(|_e| Error::OutOfMemory)
+    }
+
+    /// A piece by its number: none while it is read.
+    pub(crate) fn piece(&mut self, which: u32) -> Option<&mut Option<Piece>> {
+        self.pieces.get_mut(usize::try_from(which).ok()?)
+    }
+
+    /// Puts together what was read apart.
+    fn join(&mut self, by: &By<'_>, part: &Stored<'_>) -> Result<(), Error> {
+        self.is_apart = false;
+        let layout = layout(&by.frame.shape, &part.head);
+        for own in std::mem::take(&mut self.pieces) {
+            let own = own.ok_or(MISSING)?;
+            self.is_whole &= own.is_whole;
+            own.join(&layout, &mut self.reads[0])?;
+            if let Some(Some(to)) = self.parts.get_mut(self.which) {
+                // (There is room for all.)
+                to.cuts.extend(own.opens.into_iter().map(|own| own.cut));
+            }
+            if self.spare.try_reserve(1).is_ok() {
+                self.spare.push(own.read);
+            }
+        }
+        Ok(())
     }
 
     /// Reads on in a slice.
     fn slice(&mut self, by: &By<'_>, part: &Stored<'_>, mut open: Open) -> Result<Went, Error> {
-        let shape = by.frame.shape;
-        let head = &part.head;
-        let cut = &open.cut;
-        let plane = if shape.is_apart { usize::from(cut.slice.plane) } else { 0 };
-        let beside = cut.lists[1].first().filter(|_| cut.slice.kind == Kind::Two);
-        let motion = match beside {
-            Some(own) if own.place == ITSELF => {
-                if self.before.is_none() {
-                    self.before = Some(copy(&self.reads)?);
-                }
-                self.before.as_ref().map(|own| (own, true))
+        let motion = match source(by, &open.cut, self.before.as_deref())? {
+            Ok(own) => own,
+            Err(went) => {
+                self.open = Some(open);
+                return Ok(went);
             }
-            Some(own) => {
-                let Some((_, frame)) = by.uses.get(usize::from(own.place)) else {
-                    return Err(MISSING);
-                };
-                let Some(motion) = frame.motion.get() else {
-                    self.open = Some(open);
-                    // (All of it is wanted: so it is no matter which row that is.)
-                    return Ok(Went::Waits(0));
-                };
-                Some((motion, frame.way == Way::Fields))
-            }
-            None => None,
         };
-        let parameters = part.parameter(cut.parameters).ok_or(MISSING)?;
+        let plane = if by.frame.shape.is_apart { usize::from(open.cut.slice.plane) } else { 0 };
+        let map = self.map.as_ref().filter(|own| own.grown == open.cut.slice.growth);
         let mut is_sound = false;
-        if let Some(read) = self.reads.get_mut(plane) {
-            let mut set = setting(cut, parameters, head, (&shape, self.number));
-            set.beside = motion.and_then(|(motion, is_apart)| {
-                Some(Beside { motion: motion.get(plane)?, is_apart })
-            });
-            // (They are the same for all slices of a picture, §7.4.3: made for each, they could take most of the time.)
-            let map = match &mut self.map {
-                Some(own) => own,
-                none => none.insert(Map {
-                    grown: cut.slice.growth,
-                    all: groups(&parameters.groups, head.sequence, &cut.slice)?,
-                }),
-            };
-            if map.grown == cut.slice.growth {
-                let from = (&open.data[..], &mut open.going);
-                match some(from, (&set, map.all.as_deref()), read)? {
-                    More::Going => {
-                        self.open = Some(open);
-                        return Ok(Went::On);
-                    }
-                    More::Ended => is_sound = true,
-                    More::Damaged => {}
+        if let (Some(read), Some(map)) = (self.reads.get_mut(plane), map) {
+            match go_on((by, part), &mut open, (0, 0), (map.all.as_deref(), motion), read)? {
+                More::Going => {
+                    self.open = Some(open);
+                    return Ok(Went::On);
                 }
+                More::Ended => is_sound = true,
+                More::Damaged => {}
             }
         }
         self.is_whole &= is_sound;
-        self.number = self.number.saturating_add(1);
         if let Some(Some(own)) = self.parts.get_mut(self.which) {
             own.cuts.push(open.cut);
         }
@@ -412,7 +620,7 @@ impl Reading {
     /// # Errors
     /// [`Error::OutOfMemory`].
     pub(crate) fn end(self, by: &By<'_>) -> Result<Told, Error> {
-        let Self { mut reads, mut parts, borders, lines, .. } = self;
+        let Self { mut reads, mut parts, borders, lines, spare, .. } = self;
         let (shape, way) = (by.frame.shape, by.frame.way);
         let mut is_whole = self.is_whole && lines == 3;
         let mut all = [None, None];
@@ -427,8 +635,34 @@ impl Reading {
         let motion = reads.each_mut().map(|own| std::mem::take(&mut own.motion));
         let _it_is_empty = by.frame.motion.set(motion);
         let borders = Borders::new(&shape, way, borders)?;
-        Ok(Told { reads, parts: all, borders, is_whole })
+        Ok(Told { reads, parts: all, borders, spare, is_whole })
     }
+}
+
+/// Each slice has to end where the next begins: so that one that is damaged costs no other.
+fn ends(mut opens: Vec<Open>, layout: &Layout) -> Vec<Open> {
+    let pair = if layout.is_mixed { 2 } else { 1 };
+    let mut end = usize::MAX;
+    for own in opens.iter_mut().rev() {
+        own.end = end;
+        end = usize::try_from(own.cut.slice.first).unwrap_or(usize::MAX).saturating_mul(pair);
+    }
+    opens
+}
+
+/// For slices that follow each other: how many macroblocks there are in the rows before them, how many places of the frame that is, and how many
+/// places they need. Where a row stands among two stays as it is, as that may say which field it is of.
+fn rows_of(layout: &Layout, opens: &[Open]) -> (usize, usize, usize) {
+    let pair = if layout.is_mixed { 2 } else { 1 };
+    let first = opens.first().map_or(0, |own| own.cut.slice.first);
+    let first = usize::try_from(first).unwrap_or(usize::MAX).saturating_mul(pair);
+    let two = layout.across.max(1).saturating_mul(2);
+    let left = split(first.min(layout.count()), two).1.wrapping_mul(two);
+    let end = opens.last().map_or(0, |own| own.end).min(layout.count());
+    let rows = end.saturating_sub(left).div_ceil(two).saturating_mul(two);
+    let base = layout.place(left).saturating_sub(layout.place(0));
+    let step = if layout.lines == Lines::All { 1 } else { 2 };
+    (left, base, rows.saturating_mul(step))
 }
 
 /// How it went with a slice.
@@ -501,15 +735,6 @@ fn copy(reads: &[Read; 3]) -> Result<Motions, Error> {
     Ok(motion)
 }
 
-/// So many of one value, in memory that may have been used before: to have new memory for each frame takes as long as a good part of
-/// the decoding.
-fn renew<T: Clone>(own: &mut Vec<T>, count: usize, one: T) -> Result<(), Error> {
-    own.clear();
-    own.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
-    own.resize(count, one);
-    Ok(())
-}
-
 /// A slice that was read, and what its samples are made by.
 pub(crate) struct One {
     pub(crate) cut: Cut,
@@ -566,6 +791,7 @@ pub(crate) struct Told {
     /// The frame, or each field.
     parts: [Option<Made>; 2],
     borders: Borders,
+    spare: Vec<Read>,
     /// All of it was there and valid.
     pub(crate) is_whole: bool,
 }
@@ -609,6 +835,6 @@ impl Told {
 
     /// Its memory, once it is made.
     pub(crate) fn spare(self) -> Spare {
-        Spare { reads: self.reads, borders: Some(self.borders) }
+        Spare { reads: self.reads, borders: Some(self.borders), apart: self.spare }
     }
 }

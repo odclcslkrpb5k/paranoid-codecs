@@ -180,6 +180,8 @@ pub(crate) struct Known {
     pub(crate) sequences: Vec<(Sequence, Vec<u8>)>,
     pub(crate) settings: Vec<(Settings, Vec<u8>)>,
     pub(crate) pictures: Vec<Entry>,
+    /// How many threads there may be at once.
+    pub(crate) threads: usize,
 }
 
 /// A film, or a part of one, whose pictures can be had in any order.
@@ -203,7 +205,6 @@ pub struct Run {
     sure: Option<i64>,
     known: Known,
     reel: Reel<Arc<Frame>>,
-    threads: usize,
     /// How many pictures after the one that is wanted may be decoded with it.
     ahead: usize,
     /// Those that are not done yet, or were not asked for; and memory for pictures to come.
@@ -289,7 +290,6 @@ impl Run {
             sure: None,
             known: Known::default(),
             reel: Reel::default(),
-            threads: 1,
             ahead: 0,
             room: Room::default(),
             samples: Vec::new(),
@@ -301,7 +301,9 @@ impl Run {
     #[cfg(feature = "threads")]
     #[must_use]
     pub fn on_threads(self, threads: std::num::NonZeroUsize) -> Self {
-        Self { threads: threads.get(), ..self }
+        let mut own = self;
+        own.known.threads = threads.get();
+        own
     }
 
     /// While a picture is decoded, up to so many pictures after it (as they are stored) may be begun with it, by threads that would have
@@ -962,7 +964,7 @@ impl Run {
         let asked = Wanted {
             number: wanted,
             ahead: self.ahead,
-            threads: self.threads,
+            threads: self.known.threads.max(1),
             rows: size(sequence.size.1.wrapping_shr(sequence.blocks.1)).saturating_add(1),
             max_work: self.limits.max_work,
             max_pixels: self.limits.max_pixels,

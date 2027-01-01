@@ -675,6 +675,26 @@ plant_mpeg2_one_on_threads() {
   # The rows of MPEG-1, whose slices go on in the next, are cut in two for two threads.
   sed -i '/^    let threads = *if sequence\.is_two/,/;$/s/else { 1 }/else { 2 }/' crates/mpeg2/src/frame.rs
 }
+plant_h264_pieces_of_coefficients_mixed() {
+  # Macroblocks of a piece have the coefficients of the first one.
+  sed -i 's/Block { from: block.from.saturating_add(before), ..\*block }/Block { from: block.from.saturating_add(before.min(1)), ..*block }/' crates/h264/src/picture.rs
+}
+plant_h264_slice_runs_into_the_next() {
+  # A damaged slice goes on where the next one is.
+  sed -i 's/        own.end = end;/        own.end = if end == 0 { 0 } else { usize::MAX };/' crates/h264/src/picture.rs
+}
+plant_h264_pieces_damage_unsaid() {
+  # Nothing is said of damage in a piece.
+  sed -i 's/            self.is_whole \&= own.is_whole;/            self.is_whole \&= own.is_whole || own.done > 0;/' crates/h264/src/picture.rs
+}
+plant_h264_pieces_beside_the_wrong_one() {
+  # A piece takes vectors from the top of the other picture.
+  sed -i 's/motion.get(plane)?.get(base..)?/motion.get(plane)?.get(base.min(1)..)?/' crates/h264/src/picture.rs
+}
+plant_h264_pieces_lose_the_damaged() {
+  # What is known of damaged macroblocks is not kept.
+  sed -i 's/^                \*to = \*motion;$/                if block.slice != u32::MAX {\n                    *to = *motion;\n                }/' crates/h264/src/picture.rs
+}
 plant_h264_side_not_limited() {
   # A film can be wider than the caller allows.
   sed -i 's/if width\.max(height) > self\.limits\.max_side || pixels/if pixels/' crates/h264/src/run.rs
@@ -758,6 +778,30 @@ plant_vp8_places_not_kept() {
 plant_h264_held_not_kept() {
   # What is held for others after the last sample may go first.
   sed -i 's/^        self\.buffer\.held\.iter()\.filter_map(|own| own\.frame)$/        self.buffer.held.iter().skip(99).filter_map(|own| own.frame)/' crates/h264/src/run.rs
+}
+plant_hevc_rows_codes_of_others() {
+  # A row that takes more of the one above takes again how likely its values are, and hands that on.
+  sed -i 's/if \*self\.taken == 0 {/if *self.taken < u32::MAX {/' crates/hevc/src/wave.rs
+}
+plant_hevc_rows_wait_for_ever() {
+  # A slice that ends within a row does not say so to the row below.
+  sed -i 's/if self\.end != End::Row {/if self.end == End::Broken {/' crates/hevc/src/wave.rs
+}
+plant_hevc_rows_trust_the_header() {
+  # A row is taken as it was read apart, wherever the one before it ended.
+  sed -i 's/            \&\& begins$/            \&\& (begins || row > 0)/' crates/hevc/src/wave.rs
+}
+plant_hevc_rows_follow_too_closely() {
+  # A row goes on a square too early.
+  sed -i 's/let wanted = col.saturating_add(2)/let wanted = col.saturating_add(1)/' crates/hevc/src/wave.rs
+}
+plant_hevc_rows_work_mixed() {
+  # Squares of a row have the work of the first one.
+  sed -i 's/from: from.from.after(before), to: from.to.after(before)/from: from.from.after(before), to: from.to/' crates/hevc/src/grid.rs
+}
+plant_hevc_rows_broken_taken() {
+  # A row is taken that is damaged.
+  sed -i 's/(end == End::Slice || end == End::Row)/(end != End::None)/' crates/hevc/src/wave.rs
 }
 plant_hevc_held_not_kept() {
   # What is held for others after the last sample may go first.
@@ -912,9 +956,33 @@ plant_jxl_bands_counted_each() {
   # How many bands a table of steps has is read for each colour, though it is said once for all three: what comes after is wrong.
   sed -i 's/^    Ok(\[Bands::read(bits, count)?, Bands::read(bits, count)?, Bands::read(bits, count)?\])$/    let first = Bands::read(bits, count)?;\n    let again = crate::num::size(bits.read(4)?).wrapping_add(1);\n    Ok([first, Bands::read(bits, again)?, Bands::read(bits, again)?])/' crates/jxl/src/quant.rs
 }
+plant_heif_notes_of_another() {
+  # The first notes are taken, whatever they are of.
+  sed -i 's/found = found.or(is_free.then_some(id));/found = found.or((is_free || id > 0).then_some(id));/' crates/heif/src/notes.rs
+}
+plant_heif_notes_cut_off() {
+  # Notes are given that are not all there.
+  sed -i 's/    Ok(is_all.then_some(data))/    Ok((is_all || !data.is_empty()).then_some(data))/' crates/heif/src/notes.rs
+}
+plant_jxl_notes_damaged() {
+  # Packed notes are given that are damaged.
+  sed -i 's/        None => Ok(Some(own.data)),/        None | Some(Packed::Truncated) => Ok(Some(own.data)),/' crates/jxl/src/notes.rs
+}
+plant_png_deep_key_ignored() {
+  # Of 16 bits, the colour that is not to be seen is known by its first sample only.
+  sed -i 's/colours\.iter()\.zip(key)\.all(/colours.iter().zip(key).take(1).all(/' crates/png/src/pixels.rs
+}
+plant_tiff_exif_says_of_pixels() {
+  # How pixels are stored is copied too.
+  sed -i 's/own == Kind::Page \&\& !OF_PICTURE\.contains/own == Kind::Other \&\& !OF_PICTURE.contains/' crates/tiff/src/exif.rs
+}
+plant_tiff_deep_alpha_rounded_down() {
+  # Colours of 16 bits are divided by alpha without rounding.
+  sed -i 's/saturating_mul(65535)\.saturating_add(alpha \/ 2)/saturating_mul(65535).saturating_add(alpha \/ 4)/' crates/tiff/src/convert.rs
+}
 plant_jxl_part_numbers_kept() {
   # The last byte of the number of each part of a file in boxes is taken for data.
-  sed -i 's/^            b"jxlp" => start\.saturating_add(4)\.min(end)\.\.end,$/            b"jxlp" => start.saturating_add(3).min(end)..end,/' crates/jxl/src/header.rs
+  sed -i 's/place.start.saturating_add(4).min(place.end)/place.start.saturating_add(3).min(place.end)/' crates/jxl/src/header.rs
 }
 plant_jxl_damage_unsaid() {
   # A part that cannot be read leaves a hole, and nothing says so.

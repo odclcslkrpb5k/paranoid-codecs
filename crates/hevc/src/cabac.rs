@@ -230,6 +230,7 @@ pub(crate) struct Cabac<'a> {
 }
 
 /// A [`Cabac`] without what it reads.
+#[derive(Clone)]
 pub(crate) struct Kept {
     at: usize,
     value: u64,

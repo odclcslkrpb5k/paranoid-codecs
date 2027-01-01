@@ -5,11 +5,12 @@ its own. It charges all work before doing it. It depends on `paranoid-hevc`, whi
 the boxes and makes the picture, both of this workspace.
 
 ```rust
-use paranoid_heic::{Frames, Limits, Way, decode, decode_light, decode_metered, probe, profile};
+use paranoid_heic::{Frames, Limits, Way, decode, decode_light, decode_metered, metadata, probe, profile};
 
 let info = probe(&bytes, Limits::default())?;          // size as shown, depth, grey, alpha, colours, whether it is HDR
 let image = decode(&bytes, Limits::default())?;        // image.raster: grey or RGB, straight alpha last; image.missing
 let icc = profile(&bytes, Limits::default())?;         // if there is one, decode gives colours as they are stored
+let notes = metadata(&bytes, Limits::default())?;      // Exif and XMP, as they are stored
 let image = decode_metered(&bytes, Way::Stored, Limits::default(), &mut work)?;   // never made sRGB
 let (light, missing) =  decode_light(&bytes, Limits::default())?;                 // as floats: 1 is the white of a page
 let mut film = Frames::new(&bytes, Way::default(), Limits::default())?;           // film.next_frame()?: image and milliseconds
@@ -26,6 +27,8 @@ this one: a program that is not to have HEVC in it leaves it out, and still has 
 ## Decisions
 
 - **Colours, HDR, alpha, grids, damage, `missing` and threads** are as in `paranoid-avif`, whose README says how: it is the same code.
+- **Exif and XMP are given as they are stored** (`metadata`), from where Exif's TIFF header begins. They are of the picture shown if the file says so, or says
+  nothing. *Why:* `paranoid-utils` keeps them in the files it makes. What Exif says of turns is not applied: the file says that by itself.
 - **Not used:** gain maps (what a phone's HDR is made of: the picture without it is shown, as it is on screens that have no more light),
   depth, thumbnails and sound.
 - **Films: `Frames`,** one picture at a time, as in `paranoid-avif`. They come in the order in which they are shown, which is not that in which they are

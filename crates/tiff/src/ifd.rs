@@ -26,6 +26,15 @@ impl Order {
         if self.little { v.to_le_bytes() } else { v.to_be_bytes() }
     }
 
+    pub(crate) fn is_little(self) -> bool {
+        self.little
+    }
+
+    /// `v` as the file writes it.
+    pub(crate) fn long(self, v: u32) -> [u8; 4] {
+        if self.little { v.to_le_bytes() } else { v.to_be_bytes() }
+    }
+
     fn u32(self, b: [u8; 4]) -> u32 {
         if self.little { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) }
     }
@@ -171,8 +180,8 @@ fn value_size(kind: u16, rational: bool) -> Option<usize> {
 
 /// The file's header, read.
 #[derive(Clone, Copy, Debug)]
-struct Header {
-    order: Order,
+pub(crate) struct Header {
+    pub(crate) order: Order,
     /// `BigTIFF`: 8-byte counts and offsets.
     big: bool,
     first: u64,
@@ -203,6 +212,97 @@ fn header(data: &[u8]) -> Result<Header, Error> {
     }
 }
 
+/// The entries of a directory, as many as the file holds.
+pub(crate) struct Entries<'a> {
+    table: &'a [u8],
+    there: usize,
+    /// Bytes an entry.
+    size: usize,
+    /// Where the next directory is: 0 for none, or when the file ends first.
+    next: u64,
+}
+
+impl<'a> Entries<'a> {
+    pub(crate) fn read(&self, header: Header) -> impl Iterator<Item = Entry<'a>> + use<'a> {
+        let all = self.table.chunks_exact(self.size.max(1)).take(self.there);
+        all.filter_map(move |this| Entry::read(this, header))
+    }
+}
+
+/// An entry of a directory: a field, and how many values of what type it has.
+pub(crate) struct Entry<'a> {
+    pub(crate) tag: u16,
+    pub(crate) kind: u16,
+    pub(crate) values: usize,
+    /// Its last bytes: the values if they have room there, or else where they are.
+    inline: &'a [u8],
+}
+
+impl<'a> Entry<'a> {
+    fn read(this: &'a [u8], header: Header) -> Option<Self> {
+        let order = header.order;
+        let (tag, kind) = (order.u16(bytes(this, 0)?), order.u16(bytes(this, 2)?));
+        let (values, inline) = if header.big {
+            (order.u64(bytes(this, 4)?), this.get(12..)?)
+        } else {
+            (u64::from(order.u32(bytes(this, 4)?)), this.get(8..)?)
+        };
+        Some(Self { tag, kind, values: usize::try_from(values).unwrap_or(usize::MAX), inline })
+    }
+
+    /// Its values, of `size` bytes each; as much of them as the file holds.
+    pub(crate) fn held(&self, data: &'a [u8], header: Header, size: usize) -> &'a [u8] {
+        let (order, inline) = (header.order, self.inline);
+        let len = self.values.saturating_mul(size);
+        if len <= inline.len() {
+            return inline.get(..len).unwrap_or_default();
+        }
+        let offset = if header.big {
+            bytes(inline, 0).map(|b| order.u64(b))
+        } else {
+            bytes(inline, 0).map(|b| u64::from(order.u32(b)))
+        };
+        let from = offset.and_then(|o| usize::try_from(o).ok()).unwrap_or(usize::MAX);
+        let rest = data.get(from..).unwrap_or_default();
+        rest.get(..len).unwrap_or(rest)
+    }
+
+    /// Where the directory is that it leads to.
+    pub(crate) fn place(&self, data: &'a [u8], header: Header) -> Option<u64> {
+        let size = value_size(self.kind, false)?;
+        Field { data: self.held(data, header, size), size, order: header.order }.get(0)
+    }
+}
+
+/// Finds the directory at `at`, and pays for reading it.
+pub(crate) fn entries<'a>(
+    data: &'a [u8],
+    header: Header,
+    at: u64,
+    meter: &mut Meter,
+) -> Result<Entries<'a>, Error> {
+    let order = header.order;
+    let at = usize::try_from(at).map_err(|_e| Error::Truncated)?;
+    let (count, count_size, size) = if header.big {
+        (bytes(data, at).map(|b| order.u64(b)), 8usize, 20usize)
+    } else {
+        (bytes(data, at).map(|b| u64::from(order.u16(b))), 2, 12)
+    };
+    let count = usize::try_from(count.ok_or(Error::Truncated)?).unwrap_or(usize::MAX);
+    let table = data.get(at.saturating_add(count_size)..).unwrap_or_default();
+    // As many entries as the file holds, whatever the count says.
+    let there = count.min(table.len().checked_div(size).unwrap_or(0));
+    let paid = u64::try_from(there).unwrap_or(u64::MAX);
+    meter.spend(DIRECTORY_WORK.saturating_add(paid.saturating_mul(ENTRY_WORK)))?;
+    let after = size.checked_mul(count).and_then(|len| table.get(len..)).unwrap_or_default();
+    let next = if header.big {
+        bytes(after, 0).map(|b| order.u64(b))
+    } else {
+        bytes(after, 0).map(|b| u64::from(order.u32(b)))
+    };
+    Ok(Entries { table, there, size, next: next.unwrap_or(0) })
+}
+
 /// Reads the directory at `at`: its fields, and where the next one is (0 for none, or when the
 /// file ends first).
 fn directory<'a>(
@@ -211,82 +311,50 @@ fn directory<'a>(
     at: u64,
     meter: &mut Meter,
 ) -> Result<(Fields<'a>, u64), Error> {
-    let order = header.order;
-    let at = usize::try_from(at).map_err(|_e| Error::Truncated)?;
-    let (count, count_size, entry_size) = if header.big {
-        (bytes(data, at).map(|b| order.u64(b)), 8usize, 20usize)
-    } else {
-        (bytes(data, at).map(|b| u64::from(order.u16(b))), 2, 12)
-    };
-    let count = usize::try_from(count.ok_or(Error::Truncated)?).unwrap_or(usize::MAX);
-    let table = data.get(at.saturating_add(count_size)..).unwrap_or_default();
-    // As many entries as the file holds, whatever the count says.
-    let there = count.min(table.len().checked_div(entry_size).unwrap_or(0));
-    let entries = u64::try_from(there).unwrap_or(u64::MAX);
-    meter.spend(DIRECTORY_WORK.saturating_add(entries.saturating_mul(ENTRY_WORK)))?;
+    let found = entries(data, header, at, meter)?;
     let mut fields = Fields::default();
-    let mut entry = table;
-    for _ in 0..there {
-        let Some((this, rest)) = entry.split_at_checked(entry_size) else { break };
-        entry = rest;
-        let (Some(tag), Some(kind)) = (bytes(this, 0), bytes(this, 2)) else { break };
-        let Some((slot, rational)) = fields.slot(order.u16(tag)) else { continue };
-        let Some(size) = value_size(order.u16(kind), rational) else { continue };
-        let (values, inline) = if header.big {
-            (bytes(this, 4).map(|b| order.u64(b)), this.get(12..).unwrap_or_default())
-        } else {
-            (bytes(this, 4).map(|b| u64::from(order.u32(b))), this.get(8..).unwrap_or_default())
-        };
-        let values = usize::try_from(values.unwrap_or(0)).unwrap_or(usize::MAX);
-        let len = values.saturating_mul(size);
-        let held = if len <= inline.len() {
-            inline.get(..len).unwrap_or_default()
-        } else {
-            let offset = if header.big {
-                bytes(inline, 0).map(|b| order.u64(b))
-            } else {
-                bytes(inline, 0).map(|b| u64::from(order.u32(b)))
-            };
-            let from = offset.and_then(|o| usize::try_from(o).ok()).unwrap_or(usize::MAX);
-            let rest = data.get(from..).unwrap_or_default();
-            rest.get(..len).unwrap_or(rest)
-        };
+    for entry in found.read(header) {
+        let Some((slot, rational)) = fields.slot(entry.tag) else { continue };
+        let Some(size) = value_size(entry.kind, rational) else { continue };
+        let held = entry.held(data, header, size);
         // The first of a repeated tag counts; one with no value is none.
         if slot.is_none() && held.len() >= size {
-            *slot = Some(Field { data: held, size, order });
+            *slot = Some(Field { data: held, size, order: header.order });
         }
     }
-    let after = entry_size.checked_mul(count).and_then(|len| table.get(len..)).unwrap_or_default();
-    let next = if header.big {
-        bytes(after, 0).map(|b| order.u64(b))
-    } else {
-        bytes(after, 0).map(|b| u64::from(order.u32(b)))
-    };
-    Ok((fields, next.unwrap_or(0)))
+    Ok((fields, found.next))
 }
 
 /// The page to show: the first that is not a reduced copy of another (`NewSubfileType` bit 0),
 /// or the first of all when every one is; and the file's byte order.
 pub(crate) fn page<'a>(data: &'a [u8], meter: &mut Meter) -> Result<(Fields<'a>, Order), Error> {
+    shown(data, meter).map(|(page, header, _)| (page, header.order))
+}
+
+/// [`page`], with the file's header, and where that page's directory is.
+pub(crate) fn shown<'a>(
+    data: &'a [u8],
+    meter: &mut Meter,
+) -> Result<(Fields<'a>, Header, u64), Error> {
     let header = header(data)?;
     let (first, mut next) = directory(data, header, header.first, meter)?;
     let reduced = |fields: &Fields<'_>| {
         fields.new_subfile_type.and_then(|f| f.get(0)).is_some_and(|kind| kind & 1 == 1)
     };
-    let mut page = first;
+    let (mut page, mut at) = (first, header.first);
     for _ in 1..MAX_DIRECTORIES {
         if !reduced(&page) {
-            return Ok((page, header.order));
+            return Ok((page, header, at));
         }
         if next == 0 {
             break;
         }
         // A damaged directory ends the chain; what came before it stands.
         match directory(data, header, next, meter) {
-            Ok((fields, after)) => (page, next) = (fields, after),
+            Ok((fields, after)) => (page, at, next) = (fields, next, after),
             Err(Error::WorkLimit) => return Err(Error::WorkLimit),
             Err(_) => break,
         }
     }
-    Ok((if reduced(&page) { first } else { page }, header.order))
+    Ok(if reduced(&page) { (first, header, header.first) } else { (page, header, at) })
 }

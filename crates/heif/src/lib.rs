@@ -22,6 +22,7 @@ mod file;
 pub mod film;
 mod make;
 mod missing;
+mod notes;
 mod parallel;
 mod put;
 
@@ -31,6 +32,7 @@ use derived::DEEP;
 pub use file::{ALPHA, File, Said, check_begin, length};
 use make::Made;
 pub use missing::Missing;
+pub use notes::{Metadata, metadata};
 use paranoid_pixels::Shade;
 pub use paranoid_pixels::{Channels, Light, Look, Raster, Size};
 pub use put::Put;

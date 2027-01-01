@@ -68,6 +68,9 @@ pub(crate) struct Setting<'a> {
     /// When the fields of the picture itself are shown.
     pub(crate) order: [i32; 2],
     pub(crate) beside: Option<Beside<'a>>,
+    /// How many macroblocks before the slice are left out of what is read, and of how all are counted; and where it has to end.
+    pub(crate) left: usize,
+    pub(crate) end: usize,
 }
 
 impl Setting<'_> {
@@ -90,6 +93,29 @@ pub(crate) struct Read {
     pub(crate) motion: Vec<Motion>,
     pub(crate) steps: Vec<Steps>,
     pub(crate) coefficients: Vec<i32>,
+}
+
+impl Read {
+    /// Nothing is read yet, of so many macroblocks.
+    ///
+    /// # Errors
+    /// [`Error::OutOfMemory`].
+    pub(crate) fn renew(&mut self, blocks: usize) -> Result<(), Error> {
+        renew(&mut self.blocks, blocks, Block::EMPTY)?;
+        renew(&mut self.motion, blocks, Motion::NONE)?;
+        renew(&mut self.steps, blocks, [[[0; 2]; 16]; 2])?;
+        self.coefficients.clear();
+        Ok(())
+    }
+}
+
+/// So many of one value, in memory that may have been used before: to have new memory for each frame takes as long as a good part of
+/// the decoding.
+fn renew<T: Clone>(own: &mut Vec<T>, count: usize, one: T) -> Result<(), Error> {
+    own.clear();
+    own.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+    own.resize(count, one);
+    Ok(())
 }
 
 /// Which groups of slices the macroblocks of a picture are in, if there are several.
@@ -133,7 +159,8 @@ impl Place {
         let number = usize::try_from(set.slice.first).unwrap_or(usize::MAX);
         let by = if set.layout.is_mixed { 2 } else { 1 };
         let quantizer = set.slice.quantizer.into();
-        Self { number: number.saturating_mul(by), quantizer, has_changed: false }
+        let number = number.saturating_mul(by).saturating_sub(set.left);
+        Self { number, quantizer, has_changed: false }
     }
 }
 
@@ -159,11 +186,11 @@ pub(crate) fn read<C: Codes>(
         near: Near::default(),
     };
     let mut number = place.number;
-    let count = set.layout.count();
+    let count = set.end;
     for _ in 0..most {
         watch(&own.codes, own.read, number);
         if number >= count {
-            return Err(Error::Corrupt("more macroblocks than a picture has"));
+            return Err(Error::Corrupt("more macroblocks than there is room for"));
         }
         let place = set.layout.place(number);
         if own.read.blocks.get(place).is_none_or(|own| own.slice != NONE) {

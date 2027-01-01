@@ -2,8 +2,8 @@
 //! `png_set_expand` and `png_set_strip_16` make.
 
 use crate::{
-    Channels, ColourType, Error, FRAME_WORK, Header, Image, Meter, PIXEL_WORK, Parsed, Raster,
-    SAMPLE_WORK, Size, UNFILTER_WORK, output_channels, push,
+    Channels, ColourType, Deep, DeepImage, Error, FRAME_WORK, Header, Image, Meter, PIXEL_WORK,
+    Parsed, Raster, SAMPLE_WORK, Size, UNFILTER_WORK, output_channels, push,
 };
 use std::num::NonZeroUsize;
 
@@ -306,6 +306,8 @@ impl Expander {
 
     /// Writes a pass's unfiltered `line` into `row`, the output row it belongs to: its pixels at
     /// `x0`, `x0 + dx`, ...
+    // (On its own: within its one caller its loops over a palette's pixels take half an instruction a pixel more.)
+    #[inline(never)]
     fn put(&self, line: &[u8], width: usize, pass: Pass, row: &mut [u8]) {
         // Non-zero by type, so neither the chunking nor the stepping can panic.
         let channels = NonZeroUsize::new(self.channels).unwrap_or(NonZeroUsize::MIN);
@@ -634,15 +636,29 @@ fn zeroed(len: usize) -> Result<Vec<u8>, Error> {
     Ok(v)
 }
 
-/// Decodes `data` (the zlib stream of an image of `size`, in parts), paying for it first: the
-/// image, and how many rows of it (of every pass) decoded.
-pub(crate) fn decode(
+/// What is stored of an image, inflated, and how it lies.
+struct Stored {
+    /// As long as it should be; what there is no data for is zero.
+    raw: Vec<u8>,
+    /// How much of it there is data for.
+    available: usize,
+    complete: bool,
+    passes: Vec<Pass>,
+    size: Size,
+    channels: Channels,
+    /// Samples of the whole image.
+    out_len: usize,
+}
+
+/// Inflates `data` (the zlib stream of an image of `size`, in parts), paying first for all that is to be done with
+/// it, the image's samples being of so many bytes.
+fn stored(
     p: &Parsed,
     data: &[&[u8]],
     (width, height): (u32, u32),
-    damaged: bool,
+    (damaged, sample): (bool, u64),
     meter: &mut Meter,
-) -> Result<(Image, usize), Error> {
+) -> Result<Stored, Error> {
     let too_large = Error::TooLarge { width, height };
     let header = p.header;
     let channels = output_channels(header.colour, p.info.transparency);
@@ -662,7 +678,7 @@ pub(crate) fn decode(
     meter.spend(
         raw_len
             .saturating_mul(UNFILTER_WORK)
-            .saturating_add(out_len.saturating_mul(SAMPLE_WORK))
+            .saturating_add(out_len.saturating_mul(SAMPLE_WORK).saturating_mul(sample))
             .saturating_add(size.pixels().saturating_mul(PIXEL_WORK))
             .saturating_add(FRAME_WORK),
     )?;
@@ -674,9 +690,25 @@ pub(crate) fn decode(
     let mut raw = decoded.data;
     // Rows wholly inside the inflated data are decoded; past them, nothing.
     let available = raw.len();
-    let mut complete = available == raw_len && !damaged && !p.doubtful;
+    let complete = available == raw_len && !damaged && !p.doubtful;
     raw.try_reserve_exact(raw_len.saturating_sub(available)).map_err(|_e| Error::OutOfMemory)?;
     raw.resize(raw_len, 0);
+    Ok(Stored { raw, available, complete, passes, size, channels, out_len })
+}
+
+/// Decodes `data` (the zlib stream of an image of `size`, in parts), paying for it first: the
+/// image, and how many rows of it (of every pass) decoded.
+pub(crate) fn decode(
+    p: &Parsed,
+    data: &[&[u8]],
+    size: (u32, u32),
+    damaged: bool,
+    meter: &mut Meter,
+) -> Result<(Image, usize), Error> {
+    let too_large = Error::TooLarge { width: size.0, height: size.1 };
+    let header = p.header;
+    let Stored { mut raw, available, complete, passes, size, channels, out_len } =
+        stored(p, data, size, (damaged, 1), meter)?;
     if !header.interlaced
         && matches!(header.depth, 8 | 16)
         && p.key.is_none()
@@ -696,20 +728,51 @@ pub(crate) fn decode(
         out
     };
     let expander = Expander::new(p, channels);
+    let out_stride = out_stride(size, channels);
+    let (whole, done) = rows(header, &passes, (&mut raw, available), |line, pass, y| {
+        let start = y.saturating_mul(out_stride);
+        let end = start.saturating_add(out_stride);
+        if out.len() < end {
+            out.resize(end, 0);
+        }
+        if let Some(target) = out.get_mut(start..end) {
+            let width = usize::try_from(pass.width).unwrap_or(usize::MAX);
+            expander.put(line, width, pass, target);
+        }
+    })?;
+    let complete = complete && whole;
+    // Rows never reached are zero.
+    out.resize(out_len, 0);
+    let raster = Raster::new(size, channels, out).map_err(|_e| too_large)?;
+    Ok((Image { raster, complete }, done))
+}
+
+/// How many samples a row of the image has.
+fn out_stride(size: Size, channels: Channels) -> usize {
+    usize::try_from(size.width()).unwrap_or(usize::MAX).saturating_mul(channels.count())
+}
+
+/// Takes the filters off each row there is data for, of every pass, and gives it with its pass and the row of the
+/// image that it belongs to. Whether that were all rows, and how many.
+fn rows(
+    header: Header,
+    passes: &[Pass],
+    (raw, available): (&mut [u8], usize),
+    mut put: impl FnMut(&[u8], Pass, usize),
+) -> Result<(bool, usize), Error> {
+    let too_large = Error::TooLarge { width: header.width, height: header.height };
+    let mut complete = true;
     let bpp = usize::from(header.pixel_bits().div_ceil(8)).max(1);
-    let out_stride =
-        usize::try_from(width).map_err(|_e| too_large)?.saturating_mul(channels.count());
     let widest = passes.iter().map(|pass| pass.width).max().unwrap_or(0);
     let widest_row = row_bytes(header, widest).ok_or(too_large)?;
     let zeros = zeroed(usize::try_from(widest_row).map_err(|_e| too_large)?)?;
 
-    let mut rest: &mut [u8] = &mut raw;
+    let mut rest = raw;
     let mut consumed = 0usize;
     let mut done = 0usize;
-    'passes: for pass in passes {
+    'passes: for &pass in passes {
         let stride = usize::try_from(row_bytes(header, pass.width).ok_or(too_large)?)
             .map_err(|_e| too_large)?;
-        let pass_width = usize::try_from(pass.width).map_err(|_e| too_large)?;
         let mut up: &[u8] = zeros.get(..stride).unwrap_or_default();
         let mut y = pass.y0;
         for _ in 0..pass.height {
@@ -730,21 +793,52 @@ pub(crate) fn decode(
                 complete = false;
                 break 'passes;
             }
-            let start = y.saturating_mul(out_stride);
-            let end = start.saturating_add(out_stride);
-            if out.len() < end {
-                out.resize(end, 0);
-            }
-            if let Some(target) = out.get_mut(start..end) {
-                expander.put(line, pass_width, pass, target);
-            }
+            put(line, pass, y);
             up = line;
             done = done.saturating_add(1);
             y = y.saturating_add(pass.dy);
         }
     }
-    // Rows never reached are zero.
-    out.resize(out_len, 0);
-    let raster = Raster::new(size, channels, out).map_err(|_e| too_large)?;
-    Ok((Image { raster, complete }, done))
+    Ok((complete, done))
+}
+
+/// [`decode`], of 16 bits stored, with samples as they are.
+pub(crate) fn decode_deep(
+    p: &Parsed,
+    data: &[&[u8]],
+    size: (u32, u32),
+    damaged: bool,
+    meter: &mut Meter,
+) -> Result<(DeepImage, usize), Error> {
+    let too_large = Error::TooLarge { width: size.0, height: size.1 };
+    let header = p.header;
+    let Stored { mut raw, available, complete, passes, size, channels, out_len } =
+        stored(p, data, size, (damaged, 2), meter)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(out_len).map_err(|_e| Error::OutOfMemory)?;
+    out.resize(out_len, 0u16);
+    let out_stride = out_stride(size, channels);
+    let samples = expander_channels(header.colour).max(1);
+    let (whole, done) = rows(header, &passes, (&mut raw, available), |line, pass, y| {
+        let start = y.saturating_mul(out_stride);
+        let Some(row) = out.get_mut(start..start.saturating_add(out_stride)) else { return };
+        let targets = row.chunks_exact_mut(channels.count().max(1));
+        let targets = targets.skip(pass.x0).step_by(pass.dx.max(1));
+        for (to, own) in targets.zip(line.as_chunks::<2>().0.chunks_exact(samples)) {
+            for (to, pair) in to.iter_mut().zip(own) {
+                *to = u16::from_be_bytes(*pair);
+            }
+            if let Some(key) = p.key
+                && let Some((alpha, colours)) = to.split_last_mut()
+            {
+                *alpha = if colours.iter().zip(key).all(|(own, key)| *own == key) {
+                    0
+                } else {
+                    u16::MAX
+                };
+            }
+        }
+    })?;
+    let deep = Deep::new(size, channels, out).map_err(|_e| too_large)?;
+    Ok((DeepImage { deep, complete: complete && whole }, done))
 }

@@ -28,7 +28,7 @@ use crate::grid::Map;
 use crate::sets::{Sequence, Settings};
 use crate::tree::{self, Carried};
 use crate::works::Works;
-use crate::{Limits, Picture, Samples, decode, slice};
+use crate::{Limits, Picture, Samples, decode, metered, slice};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::process::{Command, Stdio};
@@ -652,8 +652,8 @@ fn stream(seed: u64, tools: Tools) -> Option<(Vec<u8>, String)> {
             let sets = (&sequence, &settings);
             let (map, works) = (&mut map, &mut works);
             let goes_on: &dyn Fn() -> bool = &|| false;
-            let all = (&mut carried, &old, goes_on);
-            slicing = tree::go_on(sets, own, (&samples, None), (map, works), all).ok()?.1;
+            let all = (&mut carried, Some(&old), goes_on);
+            slicing = tree::go_on(sets, own, (&samples, None), (map, works), all, None).ok()?.1;
         }
         let pen = pen.lock().unwrap();
         let data = bytes(&pen.bits);
@@ -759,6 +759,66 @@ fn tools_of_the_first_edition() {
 #[test]
 fn tools_of_the_range_extensions() {
     check(Tools::Range, 1000);
+}
+
+/// A stream with one bit of its last slice wrong, in its header or anywhere, or with that slice cut short.
+fn damaged(units: &[&[u8]], chance: &mut Chance) -> Vec<Vec<u8>> {
+    let mut all: Vec<Vec<u8>> = units.iter().map(|own| own.to_vec()).collect();
+    let last = all.last_mut().unwrap();
+    let len = u32::try_from(last.len()).unwrap();
+    // (Where rows begin is said within the first 60 bytes or so; the last 4 are at the slice's end.)
+    let way = chance.below(4);
+    if way == 3 {
+        last.truncate(last.len() - 1 - usize::try_from(chance.below(4)).unwrap());
+        return all;
+    }
+    let at = match way {
+        0 => 2 + chance.below(60.min(len - 2)),
+        1 => 2 + chance.below(len - 2),
+        _ => len - 1 - chance.below(4.min(len - 2)),
+    };
+    last[usize::try_from(at).unwrap()] ^= 1 << chance.below(8);
+    all
+}
+
+/// Whichever thread is ahead, and wherever it leaves a row, what is read is the same.
+#[test]
+fn rows_read_in_turns_give_what_they_give_one_after_the_other() {
+    let chance = &mut Chance(0x9E37_79B9);
+    // How often rows were read apart; and how often not all of them were as they had to be.
+    let (mut apart, mut refused) = (0, 0);
+    for seed in 0..200 {
+        let Some((data, said)) = stream(seed, Tools::First) else { continue };
+        let units: Vec<&[u8]> = crate::units(&data).collect();
+        // (The first two times it is whole; and at the end, but that it is said wrongly where a row begins.)
+        for turn in 0..40 {
+            let own = if (2..12).contains(&turn) {
+                damaged(&units, chance)
+            } else {
+                units.iter().map(|own| own.to_vec()).collect()
+            };
+            let own: Vec<&[u8]> = own.iter().map(Vec::as_slice).collect();
+            let (mut some, mut is_taken) = (false, true);
+            let found =
+                metered(&own, Limits::default(), &mut 0, (1, 2), |reading, by, kind, data| {
+                    let below = |most: usize| {
+                        usize::try_from(chance.below(u32::try_from(most).unwrap())).unwrap()
+                    };
+                    let (more, taken) = reading.in_turns(by, (kind, data), turn >= 12, below)?;
+                    some |= taken.is_some();
+                    is_taken &= taken != Some(false);
+                    Ok(more)
+                });
+            assert!(found == decode(&own, Limits::default()), "{said}, {turn}");
+            assert!(is_taken || turn >= 2, "{said}: a row was not taken");
+            if turn == 0 && !some {
+                break;
+            }
+            apart += u32::from(some);
+            refused += u32::from(!is_taken);
+        }
+    }
+    assert!(apart > 300 && refused > 60, "{apart} {refused}");
 }
 
 /// What all tools together give, as a sum (FNV-1a) of so many pictures.

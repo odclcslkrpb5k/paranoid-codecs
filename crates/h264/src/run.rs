@@ -84,6 +84,8 @@ pub(crate) struct Known {
     pub(crate) parameters: Vec<(Parameters, usize)>,
     tables: Vec<Table<256>>,
     pub(crate) frames: Vec<Entry>,
+    /// How many threads there may be at once.
+    pub(crate) threads: usize,
 }
 
 impl Entry {
@@ -130,7 +132,6 @@ pub struct Run {
     samples: Vec<(Said, Option<usize>)>,
     places: Places,
     reel: Reel<Arc<Frame>>,
-    threads: usize,
     /// How many frames after the one that is wanted may be decoded with it.
     ahead: usize,
     /// Those that are not done yet, or were not asked for; and memory for frames to come.
@@ -171,7 +172,6 @@ impl Run {
             samples: Vec::new(),
             places: Places::default(),
             reel: Reel::default(),
-            threads: 1,
             ahead: 0,
             room: Room::default(),
         }
@@ -181,7 +181,9 @@ impl Run {
     #[cfg(feature = "threads")]
     #[must_use]
     pub fn on_threads(self, threads: std::num::NonZeroUsize) -> Self {
-        Self { threads: threads.get(), ..self }
+        let mut own = self;
+        own.known.threads = threads.get();
+        own
     }
 
     /// When a picture is asked for, up to so many frames after it (as they are stored) may be decoded with it, by threads that would have
@@ -881,7 +883,7 @@ impl Run {
         let asked = Wanted {
             number: wanted,
             ahead: self.ahead,
-            threads: self.threads,
+            threads: self.known.threads.max(1),
             rows: Shape::of(sequence).down,
             max_work: self.limits.max_work,
             max_pixels: self.limits.max_pixels,

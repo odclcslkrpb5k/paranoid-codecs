@@ -45,8 +45,15 @@ films with several layers or views (Annexes G and H) the first one is shown.
   of a damaged picture is worth more than what is read out of step.
 - **`Run::coded`** says all that hardware has to be told: parameters, where each slice lies, and what it is made of by our numbers.
 - **Threads work at several frames at once** (`crew` in `paranoid-reel`): one is read while others are made, and one is made of another that is not
-  done yet, row by row behind it. *Why:* reading one frame can hardly be shared among threads (CABAC is one chain of numbers for each slice),
+  done yet, row by row behind it. *Why:* reading one slice can't be shared among threads (CABAC is one chain of numbers for each slice),
   while making its samples can: by rows, each a few blocks behind the one above.
+- **Slices of a frame are read at once,** if there are several, in up to about eight pieces, each into memory of its own that is put together afterwards
+  (`Piece` in `src/picture.rs`). *Why:* a player that lands on a frame waits for that one alone, and two thirds of its time is reading. Only where slices
+  follow each other, without groups (FMO) or any order (ASO). *Cost:* memory for what was read of a frame twice, and a copy of it. Films from the
+  net mostly have one slice, and gain nothing. Measured on an i7-6700T (2026-12-31, median of 20 landings on key pictures of a 1080p film with four
+  slices, 476 KB each): 57.6 → 37.6 ms on two threads and 54.5 → 22.3 ms on four; as before on one.
+- **A slice ends where the next one begins,** also where it is damaged and says more. *Why:* before, it was written over the next, of which then nothing was
+  taken; and so each slice can be read without knowing how the one before it ended.
 - **`Run::read_ahead`** lets the frames after the wanted one be begun by threads that would have nothing to do. They cost what they cost when they are
   asked for, not before; and what is wrong with them is said then.
 - **`Run::still`** gives a picture where it was decoded, without a copy.

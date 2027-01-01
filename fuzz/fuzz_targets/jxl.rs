@@ -4,13 +4,15 @@
 
 use libfuzzer_sys::fuzz_target;
 use paranoid_jxl::{
-    Error, Frames, Limits, Way, count, decode, decode_light, decode_metered, probe, profile,
+    Error, Frames, Limits, Way, count, decode, decode_light, decode_metered, metadata, probe,
+    profile,
 };
 
 fuzz_target!(|data: &[u8]| {
     let limits = Limits { max_side: 4096, max_pixels: 1 << 14, max_work: 1 << 24 };
     let info = probe(data, limits);
     let _profile = profile(data, limits);
+    let _notes = metadata(data, limits);
     let mut work = 0;
     let found = decode_metered(data, Way::Stored, None, limits, &mut work);
     assert!(work <= limits.max_work);

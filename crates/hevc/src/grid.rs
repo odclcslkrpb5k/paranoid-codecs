@@ -7,6 +7,7 @@ use crate::vectors::{Area, Motion};
 use crate::works::Mark;
 use crate::{Error, at, many, renew, size};
 use std::num::NonZeroU32;
+use std::ops::Range;
 
 /// The squares a picture is made of (`CTB`), and the tiles.
 pub(crate) struct Grid {
@@ -172,6 +173,18 @@ impl Square {
     pub(crate) fn is_there(&self) -> bool {
         self.slice.is_some()
     }
+}
+
+/// What a row of the largest squares has to know of the one above it: its last cells, and its squares.
+pub(crate) struct Above {
+    cells: Vec<Cell>,
+    squares: Vec<Square>,
+}
+
+/// Copies a part of one to a part of another.
+fn copy<T: Copy>(to: &mut [T], at: Range<usize>, from: &[T], own: Range<usize>) {
+    let to = to.get_mut(at).unwrap_or_default();
+    to.iter_mut().zip(from.get(own).unwrap_or_default()).for_each(|(to, from)| *to = *from);
 }
 
 /// What is known of a picture beside its samples.
@@ -412,6 +425,155 @@ impl Map {
 
     pub(crate) fn slice_of(&self, own: &Square) -> Option<&Slice> {
         self.slices.get(size(own.slice?.get()).wrapping_sub(1))
+    }
+
+    /// A map of a row of the largest squares alone, from a column on, with a place for the one above it: that row is its second. (After it there is a third of
+    /// which nothing is known, as a slice may go on there.)
+    pub(crate) fn strip(&self, row: u32, col: u32, spare: Option<Self>) -> Result<Self, Error> {
+        let (across, side) = (self.grid.across, self.grid.side);
+        let cells = 1u32.wrapping_shl(side) / 4;
+        let high = self.high.saturating_sub(row.saturating_mul(cells)).min(cells);
+        let high = high.saturating_add(cells);
+        let (mut order, mut places) = (Vec::new(), Vec::new());
+        let mut own = Self {
+            wide: self.wide,
+            high,
+            grid: Grid { across, down: 3, side, order: Vec::new(), places: Vec::new() },
+            some_kept: false,
+            across_tiles: self.across_tiles,
+            cells: Vec::new(),
+            edges: [Vec::new(), Vec::new()],
+            squares: Vec::new(),
+            slices: Vec::new(),
+            left: Vec::new(),
+            motion: Vec::new(),
+            lists: Vec::new(),
+        };
+        if let Some(Self { cells, edges, squares, slices, left, grid, .. }) = spare {
+            (order, places) = (grid.order, grid.places);
+            own = Self { cells, edges, squares, slices, left, ..own };
+        }
+        let count = across.saturating_mul(3);
+        renew(&mut order, size(count), 0)?;
+        renew(&mut places, size(count), (0, 0, 0))?;
+        for ((to, place), which) in order.iter_mut().zip(&mut places).zip(0..count) {
+            (*to, *place) = (which, (which, 0, 0));
+        }
+        (own.grid.order, own.grid.places) = (order, places);
+        let count = size(self.wide).saturating_mul(size(high));
+        renew(&mut own.cells, count, Cell::default())?;
+        for own in &mut own.edges {
+            renew(own, count, 0)?;
+        }
+        renew(&mut own.squares, size(across).saturating_mul(3), Square::default())?;
+        renew(&mut own.left, 3, across)?;
+        if let Some(left) = own.left.get_mut(1) {
+            *left = left.saturating_sub(col);
+        }
+        own.slices.clear();
+        own.slices.try_reserve(self.slices.len()).map_err(|_e| Error::OutOfMemory)?;
+        own.slices.extend_from_slice(&self.slices);
+        Ok(own)
+    }
+
+    /// What a row has to know of the one above it: nothing, if it is the first.
+    pub(crate) fn above(&self, row: u32) -> Result<Above, Error> {
+        let mut own = Above {
+            cells: many(size(self.wide), Cell::default())?,
+            squares: many(size(self.grid.across), Square::default())?,
+        };
+        if let Some(before) = row.checked_sub(1) {
+            let first = size(before.saturating_mul(self.grid.across));
+            let from = self.squares.get(first..).unwrap_or_default();
+            own.squares.iter_mut().zip(from).for_each(|(to, from)| *to = *from);
+            let line = row.saturating_mul(1u32.wrapping_shl(self.grid.side) / 4).wrapping_sub(1);
+            let from = self.cells.get(size(line.saturating_mul(self.wide))..).unwrap_or_default();
+            own.cells.iter_mut().zip(from).for_each(|(to, from)| *to = *from);
+        }
+        Ok(own)
+    }
+
+    /// The cells of some columns of squares in a row of cells.
+    fn of_columns(&self, line: u32, columns: &Range<u32>) -> Range<usize> {
+        let cells = 1u32.wrapping_shl(self.grid.side) / 4;
+        let first = line.saturating_mul(self.wide);
+        let place = |col: u32| size(first.saturating_add(col.saturating_mul(cells).min(self.wide)));
+        place(columns.start)..place(columns.end)
+    }
+
+    /// Of a map of a row: what is known of some squares above it.
+    pub(crate) fn put_above(&mut self, own: &Above, columns: Range<u32>) {
+        let inside = self.of_columns(0, &columns);
+        let line = (1u32.wrapping_shl(self.grid.side) / 4).wrapping_sub(1);
+        let to = self.of_columns(line, &columns);
+        let to = self.cells.get_mut(to).unwrap_or_default();
+        let from = own.cells.get(inside).unwrap_or_default();
+        to.iter_mut().zip(from).for_each(|(to, from)| *to = *from);
+        let squares = size(columns.start)..size(columns.end);
+        let to = self.squares.get_mut(squares.clone()).unwrap_or_default();
+        let from = own.squares.get(squares).unwrap_or_default();
+        to.iter_mut().zip(from).for_each(|(to, from)| *to = *from);
+    }
+
+    /// Of a map of a row: writes down what the next has to know of a square. (It has a next one only if it has all its lines.)
+    pub(crate) fn take_above(&self, own: &mut Above, col: u32) {
+        let columns = col..col.saturating_add(1);
+        let to = own.cells.get_mut(self.of_columns(0, &columns)).unwrap_or_default();
+        let line = (2u32.wrapping_shl(self.grid.side) / 4).wrapping_sub(1);
+        let from = self.cells.get(self.of_columns(line, &columns)).unwrap_or_default();
+        to.iter_mut().zip(from).for_each(|(to, from)| *to = *from);
+        let from = self.squares.get(size(self.grid.across.saturating_add(col)));
+        if let (Some(to), Some(from)) = (own.squares.get_mut(size(col)), from) {
+            *to = *from;
+        }
+    }
+
+    /// Of a map of a row: how many squares are there from a column on.
+    pub(crate) fn count_own(&self, col: u32) -> u32 {
+        let across = self.grid.across;
+        let row = self.squares.get(size(across)..size(across).saturating_mul(2));
+        let row = row.and_then(|own| own.get(size(col)..)).unwrap_or_default();
+        row.iter().take_while(|own| own.is_there()).fold(0, |count, _| count.saturating_add(1))
+    }
+
+    /// Whether any of some squares of a row is there already.
+    pub(crate) fn has_any(&self, row: u32, columns: Range<u32>) -> bool {
+        let first = size(row.saturating_mul(self.grid.across));
+        let all = self
+            .squares
+            .get(first..)
+            .and_then(|own| own.get(size(columns.start)..size(columns.end)));
+        all.is_none_or(|own| own.iter().any(Square::is_there))
+    }
+
+    /// So many squares more of a row are there: whether these are the last.
+    pub(crate) fn take_left(&mut self, row: u32, count: u32) -> bool {
+        let Some(left) = self.left.get_mut(size(row)) else { return false };
+        *left = left.saturating_sub(count);
+        *left == 0
+    }
+
+    /// Takes over squares from the map of their row, for which there was so much to do before.
+    pub(crate) fn join(&mut self, own: &Self, row: u32, columns: Range<u32>, before: Mark) {
+        self.some_kept |= own.some_kept;
+        let first = row.saturating_mul(self.grid.across);
+        for col in columns.clone() {
+            let from = own.squares.get(size(own.grid.across.saturating_add(col)));
+            let to = self.squares.get_mut(size(first.saturating_add(col)));
+            if let (Some(to), Some(from)) = (to, from) {
+                *to = Square { from: from.from.after(before), to: from.to.after(before), ..*from };
+            }
+        }
+        let cells = 1u32.wrapping_shl(self.grid.side) / 4;
+        let top = row.saturating_mul(cells);
+        for line in 0..own.high.saturating_sub(cells) {
+            let to = self.of_columns(top.saturating_add(line), &columns);
+            let from = own.of_columns(cells.saturating_add(line), &columns);
+            copy(&mut self.cells, to.clone(), &own.cells, from.clone());
+            for (edges, own) in self.edges.iter_mut().zip(&own.edges) {
+                copy(edges, to.clone(), own, from.clone());
+            }
+        }
     }
 
     /// Whether two squares are of the same slice, or both of none.

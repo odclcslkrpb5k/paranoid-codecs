@@ -11,8 +11,8 @@ mod enc;
 
 use enc::Kind;
 use paranoid_jxl::{
-    Error, Frames, Image, Limits, Look, Missing, Raster, Way, count, decode, decode_light,
-    decode_metered, probe, profile,
+    Error, Frames, Image, Limits, Look, Metadata, Missing, Raster, Way, count, decode,
+    decode_light, decode_metered, metadata, probe, profile,
 };
 use proptest::prelude::*;
 
@@ -334,6 +334,38 @@ fn colours_are_made_srgb_unless_there_is_a_profile() {
 }
 
 #[test]
+fn notes_are_given_as_they_are() {
+    let limits = Limits::default();
+    let bare = enc::file(Kind::Rgb, (20, 10), "-d 1 --container=0");
+    assert_eq!(metadata(&bare, limits), Ok(Metadata::default()));
+    let boxed = |kind: &[u8], data: &[u8]| {
+        let long = u32::try_from(data.len() + 8).unwrap().to_be_bytes();
+        [&long[..], kind, data].concat()
+    };
+    let begin = b"\0\0\0\x0cJXL \x0d\x0a\x87\x0a\0\0\0\x14ftypjxl \0\0\0\0jxl ";
+    let file = |notes: &[Vec<u8>]| [&begin[..], &notes.concat(), &boxed(b"jxlc", &bare)].concat();
+    let exif = boxed(b"Exif", b"\0\0\0\x02..II*\0 and more");
+    let xmp = boxed(b"xml ", b"<x:xmpmeta/>");
+    let own = file(&[exif.clone(), xmp.clone(), boxed(b"xml ", b"another")]);
+    let found = metadata(&own, limits).unwrap();
+    assert_eq!(found.exif.as_deref(), Some(&b"II*\0 and more"[..]));
+    assert_eq!(found.xmp.as_deref(), Some(&b"<x:xmpmeta/>"[..]));
+    assert!(decode(&own, None, limits).unwrap().missing.is_nothing());
+    // Packed: a stream of Brotli with one part that is stored as it is, and the end.
+    let packed = [&b"Exif\x8b\x04\x80"[..], b"\0\0\0\0MM\0*!!", b"\x03"].concat();
+    let own_packed = file(&[boxed(b"brob", &packed)]);
+    let found = metadata(&own_packed, limits).unwrap();
+    assert_eq!(found.exif.as_deref(), Some(&b"MM\0*!!"[..]));
+    // Damaged ones are none: one that begins after its end, and one that is packed wrongly.
+    let wrong = [boxed(b"Exif", b"\0\0\0\x09II*\0"), boxed(b"brob", b"xml \xff\xff\xff")];
+    assert_eq!(metadata(&file(&wrong), limits), Ok(Metadata::default()));
+    let cut = file(&[boxed(b"brob", &packed[..packed.len() - 1])]);
+    assert_eq!(metadata(&cut, limits), Ok(Metadata::default()));
+    let little = Limits { max_work: 10, ..limits };
+    assert_eq!(metadata(&own, little), Err(Error::WorkLimit));
+}
+
+#[test]
 fn limits_are_kept() {
     let data = enc::file(Kind::Rgba, (90, 60), "-d 1");
     let large = Err(Error::TooLarge { width: 90, height: 60 });
@@ -366,6 +398,7 @@ proptest! {
             let _picture = decode(data, None, limits);
             let _light = decode_light(data, limits);
             let _profile = profile(data, limits);
+            let _notes = metadata(data, limits);
         }
     }
 }

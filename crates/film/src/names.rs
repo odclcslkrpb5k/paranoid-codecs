@@ -25,7 +25,7 @@ type Name = (&'static [u8], [u8; 4], [u8; 4], usize);
 
 /// The names of Matroska (<https://www.matroska.org/technical/codec_specs.html>), and what they are here. A name that ends in `/` stands for
 /// all that begin with it. The first that fits is right.
-const NAMES: [Name; 49] = [
+const NAMES: [Name; 50] = [
     (b"V_MPEG4/ISO/AVC", *b"avc1", *b"avcC", DEEP),
     (b"V_MPEGH/ISO/HEVC", *b"hvc1", *b"hvcC", DEEP),
     (b"V_AV1", *b"av01", *b"av1C", NONE),
@@ -34,6 +34,7 @@ const NAMES: [Name; 49] = [
     (b"V_MPEG1", *b"mpg1", PRIVATE, ONE),
     (b"V_MPEG2", *b"mpg2", PRIVATE, ONE),
     (b"V_MPEG4/ISO/", *b"mp4v", *b"esds", ONE),
+    (b"V_MPEG4/MS/V3", *b"MP43", PRIVATE, NONE),
     (b"V_THEORA", *b"theo", PRIVATE, NONE),
     (b"V_DIRAC", *b"drac", PRIVATE, DEEP),
     (b"V_MJPEG", *b"jpeg", PRIVATE, NONE),
@@ -201,6 +202,7 @@ mod tests {
         for (own, wanted) in [
             (&b"V_MPEG4/ISO/AVC"[..], b"avc1"),
             (b"V_MPEG4/ISO/ASP", b"mp4v"),
+            (b"V_MPEG4/MS/V3", b"MP43"),
             (b"A_AAC/MPEG4/LC/SBR", b"mp4a"),
             (b"A_MPEG/L3", b"mpga"),
             (b"A_DTS", b"dtsc"),

@@ -4,12 +4,13 @@ JPEG XL pictures, for untrusted files, held to the Paranoid standard. The crate 
 It charges all work before doing it. It depends only on `paranoid-pixels`, of this workspace.
 
 ```rust
-use paranoid_jxl::{Frames, Limits, Look, Way, count, decode, decode_light, decode_metered, probe, profile};
+use paranoid_jxl::{Frames, Limits, Look, Way, count, decode, decode_light, decode_metered, metadata, probe, profile};
 
 let info = probe(&bytes, Limits::default())?;          // size as shown, depth, grey, alpha, whether it is HDR, whether it moves
 let image = decode(&bytes, None, Limits::default())?;  // image.raster: grey or RGB, straight alpha last; image.missing
 let small = decode(&bytes, Some((200, 100)), Limits::default())?;   // no smaller than that; a half, a quarter or an eighth, if that will do
 let icc = profile(&bytes, Limits::default())?;         // if there is one, decode gives colours as they are stored
+let notes = metadata(&bytes, Limits::default())?;      // Exif and XMP, as they are stored
 let image = decode_metered(&bytes, Way::Stored, None, Limits::default(), &mut work)?;   // never made sRGB
 let (light, missing) = decode_light(&bytes, Limits::default())?;   // as floats: 1 is the white of a page
 
@@ -34,6 +35,8 @@ a picture as the file says, so an Exif orientation is not to be applied again.
   and the next may be asked for. Times are to the nearest millisecond; time codes are left out.
 - **A picture cut short is shown:** a progressive one is blurred, others lack their lower part or their colours. The same goes for a
   part that is damaged. `missing.damaged` says so. What is over the limits is refused whole.
+- **Exif and XMP are given** (`metadata`) from boxes of their own, unpacked where they are packed with Brotli, 16 MiB at the most; damaged ones are none.
+  *Why Brotli:* it is the format's own way, and `paranoid-brotli` is there.
 - **Colours are made sRGB** where the file says by numbers that they are others (Display P3, BT.2020...). Where it has an ICC profile
   instead they are as stored, for who reads the profile; but lossy pictures are kept as the eye sees them, and those are made sRGB
   whatever profile there is, as nothing but that profile's owner would need them otherwise.

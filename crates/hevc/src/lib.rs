@@ -43,6 +43,7 @@ mod slice;
 mod transform;
 mod tree;
 mod vectors;
+mod wave;
 mod weights;
 mod works;
 
@@ -415,7 +416,7 @@ pub fn decode(units: &[&[u8]], limits: Limits) -> Result<Picture, Error> {
 /// # Errors
 /// As [`decode`].
 pub fn decode_metered(units: &[&[u8]], limits: Limits, work: &mut u64) -> Result<Picture, Error> {
-    metered(units, limits, work, 1)
+    metered(units, limits, work, (1, 1), Reading::whole_unit)
 }
 
 /// [`decode_metered`] on up to `threads` threads (the `threads` feature), which are gone when it returns. The picture, the error and the
@@ -430,14 +431,16 @@ pub fn decode_metered_threads(
     work: &mut u64,
     threads: std::num::NonZeroUsize,
 ) -> Result<Picture, Error> {
-    metered(units, limits, work, threads.get())
+    metered(units, limits, work, (threads.get(), 1), Reading::whole_unit)
 }
 
+/// Reads a picture as `read` does each of its units, and makes it on `threads`. (`apart` is how many [`Reading`] is told there are.)
 fn metered(
     units: &[&[u8]],
     limits: Limits,
     work: &mut u64,
-    threads: usize,
+    (threads, apart): (usize, usize),
+    mut read: impl FnMut(&mut Reading, &By<'_>, u8, &[u8]) -> Result<bool, Error>,
 ) -> Result<Picture, Error> {
     *work = 0;
     spend(work, limits, bytes(units))?;
@@ -446,9 +449,9 @@ fn metered(
     spend(work, limits, samples.saturating_mul(SAMPLE_WORK))?;
     let frame = Frame::new(&sequence, 0, None)?;
     let by = By { sequence: &sequence, settings: &settings, number, others: None, old: &frame.old };
-    let mut reading = Reading::new(&by, Spare::default())?;
+    let mut reading = Reading::new(&by, Spare::default(), apart)?;
     for (kind, data) in units.iter().skip(before).filter_map(open) {
-        if !reading.whole_unit(&by, kind, data)? {
+        if !read(&mut reading, &by, kind, data)? {
             break;
         }
     }

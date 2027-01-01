@@ -34,7 +34,7 @@ mod chunks;
 mod pixels;
 
 use chunks::{Chunk, Walker};
-pub use paranoid_pixels::{Channels, Raster, Size};
+pub use paranoid_pixels::{Channels, Deep, Raster, Size};
 use std::fmt;
 use std::ops::Range;
 
@@ -203,6 +203,14 @@ pub struct Image {
     pub raster: Raster,
     /// False when the image data ended early or held a bad filter type (what is missing is zero),
     /// or the header, palette or data failed a CRC (what follows the damage may be wrong).
+    pub complete: bool,
+}
+
+/// A decoded image of 16 bits a sample.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeepImage {
+    pub deep: Deep,
+    /// As [`Image::complete`].
     pub complete: bool,
 }
 
@@ -888,6 +896,34 @@ pub fn decode(data: &[u8], limits: Limits) -> Result<Image, Error> {
 /// # Errors
 /// As [`decode`].
 pub fn decode_metered(data: &[u8], limits: Limits, work: &mut u64) -> Result<Image, Error> {
+    with_rows(data, limits, work, pixels::decode)
+}
+
+/// [`decode`], with samples of 16 bits: those stored so as they are, and all others made so. It adds the work it was
+/// charged to `work` as [`decode_metered`] does.
+///
+/// # Errors
+/// As [`decode`].
+pub fn decode_deep(data: &[u8], limits: Limits, work: &mut u64) -> Result<DeepImage, Error> {
+    with_rows(data, limits, work, |p, parts, size, damaged, meter| {
+        if p.header.depth == 16 {
+            return pixels::decode_deep(p, parts, size, damaged, meter);
+        }
+        let (Image { raster, complete }, rows) = pixels::decode(p, parts, size, damaged, meter)?;
+        let samples = u64::try_from(raster.samples().len()).unwrap_or(u64::MAX);
+        meter.spend(samples.saturating_mul(SAMPLE_WORK))?;
+        let deep = Deep::of(&raster).map_err(|_e| Error::OutOfMemory)?;
+        Ok((DeepImage { deep, complete }, rows))
+    })
+}
+
+/// Reads the image, and gives its data to what makes a picture of it, which says too of how many rows.
+fn with_rows<T>(
+    data: &[u8],
+    limits: Limits,
+    work: &mut u64,
+    make: impl FnOnce(&Parsed, &[&[u8]], (u32, u32), bool, &mut Meter) -> Result<(T, usize), Error>,
+) -> Result<T, Error> {
     let mut meter = Meter { spent: 0, max: limits.max_work };
     let result = parse(data, limits, &mut meter).and_then(|p| {
         if p.image_data.is_empty() {
@@ -895,7 +931,7 @@ pub fn decode_metered(data: &[u8], limits: Limits, work: &mut u64) -> Result<Ima
         }
         let size = (p.header.width, p.header.height);
         let parts = parts(data, &p.image_data)?;
-        let (image, rows) = pixels::decode(&p, &parts, size, p.image_damaged, &mut meter)?;
+        let (image, rows) = make(&p, &parts, size, p.image_damaged, &mut meter)?;
         // Nothing to show: an error says so, where an empty picture would not.
         if rows == 0 {
             Err(Error::Corrupt("image data of which no row decodes"))

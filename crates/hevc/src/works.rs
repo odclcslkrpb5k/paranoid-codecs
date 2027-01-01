@@ -64,6 +64,17 @@ pub(crate) struct Mark {
     pub(crate) stored: usize,
 }
 
+impl Mark {
+    /// The same once there is so much before it.
+    pub(crate) fn after(self, before: Self) -> Self {
+        Self {
+            all: self.all.saturating_add(before.all),
+            numbers: self.numbers.saturating_add(before.numbers),
+            stored: self.stored.saturating_add(before.stored),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Works {
     all: Vec<Work>,
@@ -88,6 +99,21 @@ impl Works {
 
     pub(crate) fn mark(&self) -> Mark {
         Mark { all: self.all.len(), numbers: self.numbers.len(), stored: self.stored.len() }
+    }
+
+    /// Takes over all of another: how much there was before.
+    ///
+    /// # Errors
+    /// [`Error::OutOfMemory`].
+    pub(crate) fn append(&mut self, own: &Self) -> Result<Mark, Error> {
+        let before = self.mark();
+        self.all.try_reserve(own.all.len()).map_err(|_e| Error::OutOfMemory)?;
+        self.all.extend_from_slice(&own.all);
+        self.numbers.try_reserve(own.numbers.len()).map_err(|_e| Error::OutOfMemory)?;
+        self.numbers.extend_from_slice(&own.numbers);
+        self.stored.try_reserve(own.stored.len()).map_err(|_e| Error::OutOfMemory)?;
+        self.stored.extend_from_slice(&own.stored);
+        Ok(before)
     }
 
     pub(crate) fn push(&mut self, own: Work) {

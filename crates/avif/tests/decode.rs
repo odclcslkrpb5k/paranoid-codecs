@@ -6,8 +6,8 @@ mod film;
 
 use build::{Item, boxed, file, frame};
 use paranoid_avif::{
-    Colours, Error, Frame, Frames, Limits, Look, Missing, Way, count, decode, decode_light,
-    decode_metered, probe, profile,
+    Colours, Error, Frame, Frames, Limits, Look, Metadata, Missing, Way, count, decode,
+    decode_light, decode_metered, metadata, probe, profile,
 };
 
 const ALPHA: &[u8] = b"\0\0\0\0urn:mpeg:mpegB:cicp:systems:auxiliary:alpha\0";
@@ -571,4 +571,43 @@ fn limits_are_kept() {
         decode(&made, Limits::default()).unwrap_err(),
         Error::TooLarge { width: whole, height: whole }
     );
+}
+
+#[test]
+fn notes_are_given_as_they_are() {
+    let limits = Limits::default();
+    let one = av1(&frame(&enc::file("420jpeg", (40, 30), 8, "--cicp 1/13/6")));
+    assert_eq!(metadata(&file(std::slice::from_ref(&one), 1), limits), Ok(Metadata::default()));
+    let note = |kind: &'static str, data: &[u8], of: &[u16]| Item {
+        kind,
+        data: data.to_vec(),
+        links: of.iter().map(|own| ("cdsc", vec![*own])).collect(),
+        ..Item::default()
+    };
+    let exif = |data: &[u8], of: &[u16]| note("Exif", data, of);
+    // Of several it is the one that is of the picture; and else one that does not say of what it is.
+    let xmp = note("mime\0application/rdf+xml", b"<x:xmpmeta/>", &[1]);
+    let other = note("mime\0text/plain", b"a text", &[1]);
+    let all = [
+        one.clone(),
+        exif(b"\0\0\0\0of another", &[2]),
+        exif(b"\0\0\0\0of none", &[]),
+        exif(b"\0\0\0\x06Exif\0\0MM\0*", &[1]),
+        other,
+        xmp,
+    ];
+    // (In one part, and put together from three.)
+    for parts in [1, 3] {
+        let data = file(&all[..], parts);
+        let found = metadata(&data, limits).unwrap();
+        assert_eq!(found.exif.as_deref(), Some(&b"MM\0*"[..]));
+        assert_eq!(found.xmp.as_deref(), Some(&b"<x:xmpmeta/>"[..]));
+    }
+    let data = file(&all[..3], 1);
+    assert_eq!(metadata(&data, limits).unwrap().exif.as_deref(), Some(&b"of none"[..]));
+    // What begins after its end is none, and so is what is cut off.
+    let data = file(&[one.clone(), exif(b"\0\0\0\x09MM\0*", &[1])], 1);
+    assert_eq!(metadata(&data, limits), Ok(Metadata::default()));
+    let data = file(&all[..4], 1);
+    assert_eq!(metadata(&data[..data.len() - 1], limits), Ok(Metadata::default()));
 }

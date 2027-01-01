@@ -27,6 +27,7 @@ mod header;
 mod icc;
 mod missing;
 mod modular;
+mod notes;
 mod num;
 mod quant;
 mod render;
@@ -38,6 +39,7 @@ use bits::Bits;
 use colour::Lamp;
 use film::{Film, Shown};
 pub use missing::Missing;
+pub use notes::Metadata;
 use paranoid_pixels::Shade;
 pub use paranoid_pixels::{Channels, Light, Look, Raster, Size};
 use show::{Canvas, byte, turned};
@@ -310,6 +312,15 @@ pub fn profile(data: &[u8], limits: Limits) -> Result<Option<Vec<u8>>, Error> {
     let mut bits = Bits::new(&data, Work(limits.max_work));
     let image = header::Image::read(&mut bits)?;
     if colour::has_profile(&image) { icc::unpack(&image.packed).map(Some) } else { Ok(None) }
+}
+
+/// What the file says of its picture that is not needed to show it: Exif and XMP, if there are any. They are as the file has them, and not looked at. (What
+/// Exif says of turns is for others: [`decode`] turns a picture as the file itself says.)
+///
+/// # Errors
+/// That it is no such file, [`Error::WorkLimit`] and [`Error::OutOfMemory`]. Notes that are damaged are none.
+pub fn metadata(data: &[u8], limits: Limits) -> Result<Metadata<'_>, Error> {
+    notes::metadata(data, limits)
 }
 
 /// The picture to show: grey or RGB, with straight alpha last where there is some. Where a smaller one is enough, and is

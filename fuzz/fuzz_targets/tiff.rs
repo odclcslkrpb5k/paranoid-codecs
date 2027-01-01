@@ -3,13 +3,16 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_tiff::{Limits, decode, probe};
+use paranoid_tiff::{Limits, decode, decode_deep, exif, probe};
 
 fuzz_target!(|data: &[u8]| {
     // Small limits: a fuzzer's inputs are small, and big images only cost time.
     let limits = Limits { max_side: 2048, max_pixels: 1 << 20, max_work: 1 << 27 };
     let info = probe(data, limits);
+    let deep = decode_deep(data, limits, &mut 0);
+    let _notes = exif(data, limits);
     let Ok(image) = decode(data, limits) else { return };
+    assert!(deep.is_ok_and(|own| own.complete == image.complete), "the same page");
     let info = info.expect("what decodes can be probed");
     let size = image.raster.size();
     assert_eq!((size.width(), size.height()), (info.width, info.height));

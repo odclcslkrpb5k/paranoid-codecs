@@ -10,6 +10,7 @@ publish.workspace = true
 
 
 [dependencies]
+paranoid-brotli.workspace = true
 paranoid-pixels.workspace = true
 
 [dev-dependencies]

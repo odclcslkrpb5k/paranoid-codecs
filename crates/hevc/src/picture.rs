@@ -11,9 +11,10 @@ use crate::sets::{Sequence, Settings};
 use crate::slice::{self, Between, MOST, kind};
 use crate::tree::{self, Carried, Slicing};
 use crate::vectors::Made;
+use crate::wave::{self, Piece};
 use crate::works::Works;
-use crate::{Error, open};
-use paranoid_reel::crew::Went;
+use crate::{Error, many, open, size};
+use paranoid_reel::crew::{Went, shared};
 use std::sync::Arc;
 
 /// Pictures that one is made of, by their numbers.
@@ -54,12 +55,17 @@ pub(crate) struct Spare {
     lists: Vec<Lists>,
     frames: Vec<Frames>,
     borders: Option<Borders>,
+    strips: Vec<wave::Spare>,
 }
+
+/// Rows are read apart if a slice has at least so many bytes for each of the largest squares: with fewer, threads would wait for each other about as long as they
+/// read.
+const DENSE: usize = 1;
 
 /// A slice that is being read.
 struct Open {
     /// What it holds after its header.
-    data: Vec<u8>,
+    data: Arc<Vec<u8>>,
     slicing: Slicing,
     lists: [[Other; MOST]; 2],
     /// The number of the picture that vectors are taken from.
@@ -76,6 +82,11 @@ pub(crate) struct Reading {
     carried: Carried,
     between: Between,
     open: Option<Open>,
+    /// So many threads may read at once: if several, the rows of a slice may be read apart; and memory for them.
+    threads: usize,
+    pieces: Vec<Option<Piece>>,
+    is_apart: bool,
+    strips: Vec<wave::Spare>,
     some: bool,
     /// What was wrong first.
     wrong: Option<Error>,
@@ -88,13 +99,14 @@ pub(crate) struct Told {
     lists: Vec<Lists>,
     frames: Vec<Frames>,
     borders: Borders,
+    strips: Vec<wave::Spare>,
     /// All of it was there.
     pub(crate) is_whole: bool,
 }
 
 impl Reading {
-    pub(crate) fn new(by: &By<'_>, spare: Spare) -> Result<Self, Error> {
-        let Spare { map, mut works, mut lists, mut frames, borders } = spare;
+    pub(crate) fn new(by: &By<'_>, spare: Spare, threads: usize) -> Result<Self, Error> {
+        let Spare { map, mut works, mut lists, mut frames, borders, strips } = spare;
         works.clear();
         lists.clear();
         frames.clear();
@@ -107,6 +119,10 @@ impl Reading {
             carried: Carried::default(),
             between: Between::default(),
             open: None,
+            threads,
+            pieces: Vec::new(),
+            is_apart: false,
+            strips,
             some: false,
             wrong: None,
         })
@@ -123,6 +139,14 @@ impl Reading {
         is_over: &dyn Fn() -> bool,
     ) -> Result<Went, Error> {
         loop {
+            if !self.pieces.is_empty() {
+                if !self.is_apart {
+                    self.is_apart = true;
+                    let count = u32::try_from(self.pieces.len());
+                    return count.map(Went::Apart).map_err(|_e| Error::OutOfMemory);
+                }
+                self.join(by)?;
+            }
             if self.open.is_some() {
                 let went = self.squares(by, is_over)?;
                 if went != Went::Ended {
@@ -185,13 +209,102 @@ impl Reading {
             slicing,
             (&data, made.as_ref()),
             (&mut self.map, &mut self.works),
-            (&mut self.carried, by.old, is_over),
+            (&mut self.carried, Some(by.old), is_over),
+            None,
         );
         let own = own.map(|(went, slicing)| {
             self.open = slicing.map(|slicing| Open { data, slicing, lists, old });
             went
         });
         self.keep(own, Went::Ended)
+    }
+
+    /// Gets the rows of a slice ready to be read apart, if they can be, and if that is worth it.
+    fn part(
+        &mut self,
+        by: &By<'_>,
+        (unit, head): (&[u8], usize),
+        plain: &[u8],
+    ) -> Result<(), Error> {
+        let Some(Open { data, slicing, .. }) = &self.open else { return Ok(()) };
+        let (count, long, at) = self.between.marks.parts;
+        let squares = size(self.map.grid.count());
+        if self.threads < 2
+            || !by.settings.rows_apart
+            || by.settings.tiles.is_some()
+            || self.between.lists > 0
+            || self.carried.slice.is_none_or(|own| own.some_colour_steps)
+            || count == 0
+            || data.len() < squares.saturating_mul(DENSE)
+        {
+            return Ok(());
+        }
+        let starts = wave::starts((unit, plain, head), (count, long, at))?;
+        let all = (&self.map, &self.carried);
+        self.pieces = wave::pieces(all, slicing, (data, &starts), &mut self.strips)?;
+        Ok(())
+    }
+
+    /// Reads all of one unit more, and rows that can be read apart a few squares at a time, whichever `below` says of so many: as threads may, whatever
+    /// else they do. If it `is_lie`, one begins where another does. Whether there may be more of this picture; and, if there were such rows, whether all were taken.
+    #[cfg(test)]
+    pub(crate) fn in_turns(
+        &mut self,
+        by: &By<'_>,
+        (kind, data): (u8, &[u8]),
+        is_lie: bool,
+        mut below: impl FnMut(usize) -> usize,
+    ) -> Result<(bool, Option<bool>), Error> {
+        let more = self.unit(by, kind, data)?;
+        let mut apart = None;
+        if !self.pieces.is_empty() {
+            let count = self.pieces.len();
+            if is_lie && count > 2 {
+                let from = self.pieces[below(count.saturating_sub(1)).saturating_add(1)]
+                    .as_ref()
+                    .map(Piece::begins);
+                let to = below(count.saturating_sub(1)).saturating_add(1);
+                if let (Some(from), Some(to)) = (from, &mut self.pieces[to]) {
+                    to.begin_as(&from);
+                }
+            }
+            // (First each is left at once: so none waits for one that nobody is at.)
+            for piece in self.pieces.iter_mut().flatten() {
+                let _nothing = piece.go_on(by, &|| true)?;
+            }
+            let mut rows: Vec<&mut Piece> = self.pieces.iter_mut().flatten().collect();
+            while !rows.is_empty() {
+                let which = below(rows.len());
+                let left = std::cell::Cell::new(below(8));
+                let is_over = || left.replace(left.get().saturating_sub(1)) == 0;
+                if rows[which].go_on(by, &is_over)? {
+                    rows.remove(which);
+                }
+            }
+            self.join(by)?;
+            apart = Some(self.open.is_none());
+        }
+        while self.open.is_some() {
+            self.squares(by, &|| false)?;
+        }
+        Ok((more, apart))
+    }
+
+    /// A row by its number: none while it is read.
+    pub(crate) fn piece(&mut self, which: u32) -> Option<&mut Option<Piece>> {
+        self.pieces.get_mut(size(which))
+    }
+
+    /// Puts together what was read apart.
+    fn join(&mut self, by: &By<'_>) -> Result<(), Error> {
+        self.is_apart = false;
+        let pieces = std::mem::take(&mut self.pieces);
+        let Some(Open { data, slicing, lists, old }) = self.open.take() else { return Ok(()) };
+        let all = (&mut self.map, &mut self.works, &mut self.carried);
+        let tell = |row: u32, map: &Map| by.old.tell(row, map);
+        let slicing = wave::join(pieces, slicing, all, &mut self.strips, tell)?;
+        self.open = slicing.map(|slicing| Open { data, slicing, lists, old });
+        Ok(())
     }
 
     /// Notes what is wrong with a slice.
@@ -208,8 +321,8 @@ impl Reading {
     }
 
     fn slice(&mut self, by: &By<'_>, unit: u8, data: &[u8]) -> Result<bool, Error> {
-        let mut data = plain(data)?;
-        let mut bits = Bits::new(&data);
+        let whole = plain(data)?;
+        let mut bits = Bits::new(&whole);
         let (first, number) = slice::begin(&mut bits, unit)?;
         // (What begins now is another picture.)
         if first && (self.some || self.wrong.is_some()) {
@@ -249,14 +362,19 @@ impl Reading {
         }
         self.carried.slice = Some(own);
         self.some = true;
-        data.drain(..head.min(data.len()));
+        let mut rest = many(0, 0u8)?;
+        let body = whole.get(head..).unwrap_or_default();
+        rest.try_reserve_exact(body.len()).map_err(|_e| Error::OutOfMemory)?;
+        rest.extend_from_slice(body);
+        let rest = shared(rest).map_err(|_e| Error::OutOfMemory)?;
         let slicing = tree::begin(
             (own, from, dependent, made.as_ref()),
-            Cabac::new(&data),
+            Cabac::new(&rest),
             &mut self.map,
             &self.carried,
         )?;
-        self.open = Some(Open { data, slicing, lists, old });
+        self.open = Some(Open { data: rest, slicing, lists, old });
+        self.part(by, (data, head), &whole)?;
         Ok(true)
     }
 
@@ -265,7 +383,7 @@ impl Reading {
     /// # Errors
     /// What was wrong, if there is no slice of it; and [`Error::OutOfMemory`].
     pub(crate) fn end(self, by: &By<'_>) -> Result<Told, Error> {
-        let Self { map, works, lists, mut frames, borders, .. } = self;
+        let Self { map, works, lists, mut frames, borders, strips, .. } = self;
         if !self.some {
             return Err(self.wrong.unwrap_or(Error::Truncated));
         }
@@ -285,7 +403,7 @@ impl Reading {
             }));
         }
         let is_whole = self.wrong.is_none() && map.squares.iter().all(Square::is_there);
-        Ok(Told { map, works, lists, frames, borders, is_whole })
+        Ok(Told { map, works, lists, frames, borders, strips, is_whole })
     }
 }
 
@@ -327,10 +445,10 @@ impl Told {
 
     /// Its memory, once it is made.
     pub(crate) fn spare(self) -> Spare {
-        let Self { map, works, mut lists, mut frames, borders, .. } = self;
+        let Self { map, works, mut lists, mut frames, borders, strips, .. } = self;
         lists.clear();
         // (These would hold on to other pictures.)
         frames.clear();
-        Spare { map: Some(map), works, lists, frames, borders: Some(borders) }
+        Spare { map: Some(map), works, lists, frames, borders: Some(borders), strips }
     }
 }

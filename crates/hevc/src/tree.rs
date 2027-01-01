@@ -10,6 +10,7 @@ use crate::residual::{Told, What};
 use crate::sets::{Sequence, Settings, Stored};
 use crate::slice::Slice;
 use crate::vectors::{Around, Made, Motion, Parts, is_edge};
+use crate::wave::Wave;
 use crate::works::{One, Rest, Work, Works};
 use crate::{Error, at, size};
 use paranoid_reel::crew::Went;
@@ -29,10 +30,10 @@ const HALF_MODES: [u8; 35] = [
 #[derive(Default)]
 pub(crate) struct Carried {
     /// The states at the end of the slice before.
-    codes: Option<Codes>,
+    pub(crate) codes: Option<Codes>,
     /// The states after the second square of the last row, for the next.
-    above: Option<Codes>,
-    step: i32,
+    pub(crate) above: Option<Codes>,
+    pub(crate) step: i32,
     pub(crate) slice: Option<Slice>,
 }
 
@@ -44,10 +45,25 @@ pub(crate) struct Slicing {
     /// How likely values are where nothing is known.
     fresh: Codes,
     /// Which square comes next, by the order in which they are stored; and that it is the first.
-    after: u32,
+    pub(crate) after: u32,
     first: bool,
-    cabac: Kept,
+    pub(crate) cabac: Kept,
     steps: Steps,
+}
+
+impl Slicing {
+    /// The same in a map of its own, where it has another place.
+    pub(crate) fn at(&self, after: u32) -> Self {
+        Self { after, cabac: self.cabac.clone(), ..*self }
+    }
+
+    /// A row of it, in such a map, that begins at a byte of the data. (How likely values are is known once the row above is read that far; and all that is said
+    /// of steps is said anew for each square, [`Slice::some_colour_steps`] left out.)
+    pub(crate) fn at_row(&self, data: &[u8], from: usize, after: u32) -> Self {
+        let mut cabac = Cabac::again(data, &self.cabac);
+        cabac.begin(from);
+        Self { after, cabac: cabac.kept(), ..*self }
+    }
 }
 
 /// How coarse steps are.
@@ -144,7 +160,8 @@ pub(crate) fn go_on(
     own: Slicing,
     (data, made): (&[u8], Option<&Made<'_>>),
     (map, works): (&mut Map, &mut Works),
-    (carried, old, is_over): (&mut Carried, &Olds, &dyn Fn() -> bool),
+    (carried, old, is_over): (&mut Carried, Option<&Olds>, &dyn Fn() -> bool),
+    mut wave: Option<Wave<'_>>,
 ) -> Result<(Went, Option<Slicing>), Error> {
     let Slicing { slice, number, fresh, mut after, mut first, cabac, steps } = own;
     let mut tree = Tree {
@@ -172,6 +189,9 @@ pub(crate) fn go_on(
         }
         let (_, tile, begins) = tree.map.grid.place(which);
         let col = which.checked_rem(across).unwrap_or(0);
+        if wave.as_mut().is_some_and(|own| !own.take(col, tree.map, carried)) {
+            break Went::On;
+        }
         let before = after.checked_sub(1).and_then(|own| tree.map.grid.stored(own));
         let new_tile = before.is_none_or(|own| tree.map.grid.place(own).1 != tile);
         let new_row = settings.rows_apart && col == begins;
@@ -202,7 +222,7 @@ pub(crate) fn go_on(
             return Err(Error::OutOfMemory);
         }
         done?;
-        if let Some(row) = row {
+        if let (Some(row), Some(old)) = (row, old) {
             old.tell(row, tree.map)?;
         }
         if let Some(why) = tree.broken {
@@ -213,6 +233,9 @@ pub(crate) fn go_on(
         }
         if settings.rows_apart && col == begins.wrapping_add(1) {
             carried.above = Some(tree.cabac.codes);
+        }
+        if let Some(wave) = &wave {
+            wave.tell(col, tree.map, carried.above);
         }
         #[cfg(test)]
         tree.cabac.pen.iter().for_each(|pen| pen.lock().unwrap().end_is_next(Some(after)));
@@ -241,8 +264,7 @@ pub(crate) fn go_on(
             break Went::On;
         }
     };
-    let (steps, cabac) = (tree.steps, tree.cabac.kept());
-    Ok((went, Some(Slicing { slice, number, fresh, after, first, cabac, steps })))
+    Ok((went, Some(Slicing { after, first, steps: tree.steps, cabac: tree.cabac.kept(), ..own })))
 }
 
 impl Tree<'_> {
@@ -331,7 +353,8 @@ impl Tree<'_> {
     /// §7.3.8.4: `log2` is its side, `depth` how often it was split.
     fn split(&mut self, (x, y): (u32, u32), log2: u32, depth: u8) -> Result<(), Error> {
         let side = 1u32.wrapping_shl(log2);
-        let (wide, high) = self.sequence.size;
+        // (Of a map that has only a part of the picture as much as that has.)
+        let (wide, high) = (self.map.wide.saturating_mul(4), self.map.high.saturating_mul(4));
         let least = self.sequence.blocks.0;
         let inside = x.wrapping_add(side) <= wide && y.wrapping_add(side) <= high;
         let split = if inside && log2 > least {

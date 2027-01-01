@@ -4,7 +4,7 @@
 use crate::ifd::{Field, Fields, Order};
 use crate::layout::{Alpha, Chunks, Compression, Layout, Photometric};
 use crate::unpack::{self, Unpacked};
-use crate::{Channels, Error, Image, Limits, Meter, Raster, Size, zeroed};
+use crate::{Channels, Deep, DeepImage, Error, Image, Limits, Meter, Raster, Size, zeroed};
 
 /// Units of work a sample of the image: put in its place, and its colour converted.
 const SAMPLE_WORK: u64 = 3;
@@ -201,10 +201,103 @@ fn bytes_of<'a>(
     Some(rest.get(..len).unwrap_or(rest)).filter(|bytes| !bytes.is_empty())
 }
 
+/// A sample of the image being made: of 8 bits, or of 16.
+trait Sample: Copy + Default + Eq {
+    /// White, and wholly opaque.
+    const MOST: Self;
+
+    /// What is as far from black as this is from white.
+    fn inverted(self) -> Self;
+    /// A colour that was multiplied by `alpha` when it was stored, as it was before, rounded.
+    fn divided(self, alpha: Self) -> Self;
+    /// Puts a strip or tile in its place ([`Canvas::place`]).
+    fn place(
+        canvas: &mut Canvas<'_, Self>,
+        chunk: &Unpacked<'_>,
+        at: (usize, usize),
+        plane: Option<usize>,
+    ) -> bool;
+    /// Makes colours of a light one and two differences red, green and blue.
+    fn convert(ycbcr: &YCbCr, colours: [Self; 3]) -> [Self; 3];
+}
+
+impl Sample for u8 {
+    const MOST: Self = Self::MAX;
+
+    fn inverted(self) -> Self {
+        !self
+    }
+
+    fn divided(self, alpha: Self) -> Self {
+        let alpha = u32::from(alpha);
+        let scaled = u32::from(self).saturating_mul(255).saturating_add(alpha / 2);
+        Self::try_from(scaled.checked_div(alpha).unwrap_or(0).min(255)).unwrap_or(Self::MAX)
+    }
+
+    fn place(
+        canvas: &mut Canvas<'_, Self>,
+        chunk: &Unpacked<'_>,
+        at: (usize, usize),
+        plane: Option<usize>,
+    ) -> bool {
+        canvas.place(chunk, at.0, at.1, plane)
+    }
+
+    fn convert(ycbcr: &YCbCr, colours: [Self; 3]) -> [Self; 3] {
+        ycbcr.rgb(colours)
+    }
+}
+
+/// Of pages that store 16 bits, and no palette's indices.
+impl Sample for u16 {
+    const MOST: Self = Self::MAX;
+
+    fn inverted(self) -> Self {
+        !self
+    }
+
+    fn divided(self, alpha: Self) -> Self {
+        let alpha = u64::from(alpha);
+        let scaled = u64::from(self).saturating_mul(65535).saturating_add(alpha / 2);
+        Self::try_from(scaled.checked_div(alpha).unwrap_or(0).min(65535)).unwrap_or(Self::MAX)
+    }
+
+    fn place(
+        canvas: &mut Canvas<'_, Self>,
+        chunk: &Unpacked<'_>,
+        (x, mut y): (usize, usize),
+        plane: Option<usize>,
+    ) -> bool {
+        let order = canvas.layout.order;
+        let samples = usize::from(canvas.layout.chunk_samples()).max(1);
+        let channels = canvas.channels.max(1);
+        let mut any = false;
+        for row in chunk.data.chunks(chunk.stride.max(1)) {
+            let Some(out) = canvas.row(x, y) else { break };
+            y = y.saturating_add(1);
+            any = true;
+            // (A tile's row has as many pixels as it is wide; what is past the image's edge is left.)
+            let pixels = out.chunks_exact_mut(channels);
+            for (to, own) in pixels.zip(row.as_chunks::<2>().0.chunks(samples)) {
+                let to = to.get_mut(plane.unwrap_or(0)..).unwrap_or_default();
+                for (to, pair) in to.iter_mut().zip(own) {
+                    *to = order.u16(*pair);
+                }
+            }
+        }
+        any
+    }
+
+    /// (There are none of 16 bits: [`Layout`] refuses them.)
+    fn convert(_: &YCbCr, colours: [Self; 3]) -> [Self; 3] {
+        colours
+    }
+}
+
 /// The image being made.
-struct Canvas<'l> {
+struct Canvas<'l, T> {
     layout: &'l Layout,
-    out: Vec<u8>,
+    out: Vec<T>,
     width: usize,
     height: usize,
     channels: usize,
@@ -212,9 +305,9 @@ struct Canvas<'l> {
     ycbcr: Option<YCbCr>,
 }
 
-impl Canvas<'_> {
+impl<T: Sample> Canvas<'_, T> {
     /// The output from pixel (`x`, `y`) to the end of its row.
-    fn row(&mut self, x: usize, y: usize) -> Option<&mut [u8]> {
+    fn row(&mut self, x: usize, y: usize) -> Option<&mut [T]> {
         if y >= self.height {
             return None;
         }
@@ -224,6 +317,44 @@ impl Canvas<'_> {
         self.out.get_mut(from..to)
     }
 
+    /// Converts the colours of the whole image, once every sample is in its place.
+    fn finish(&mut self) {
+        if let Some(ycbcr) = self.ycbcr.take() {
+            for pixel in self.out.chunks_exact_mut(self.channels.max(1)) {
+                if let Some(colours) = pixel.first_chunk_mut::<3>() {
+                    *colours = T::convert(&ycbcr, *colours);
+                }
+            }
+        }
+        if self.layout.photometric == Photometric::WhiteIsZero {
+            if self.channels == 1 {
+                for grey in &mut self.out {
+                    *grey = grey.inverted();
+                }
+            } else {
+                for pixel in self.out.chunks_exact_mut(self.channels.max(1)) {
+                    if let Some(grey) = pixel.first_mut() {
+                        *grey = grey.inverted();
+                    }
+                }
+            }
+        }
+        if self.layout.alpha == Some(Alpha { associated: true }) {
+            for pixel in self.out.chunks_exact_mut(self.channels.max(1)) {
+                // (Opaque, a colour is stored as it is.)
+                if let Some((&mut alpha, colours)) = pixel.split_last_mut()
+                    && alpha != T::MOST
+                {
+                    for colour in colours {
+                        *colour = colour.divided(alpha);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Canvas<'_, u8> {
     /// Puts a strip or tile in its place, its first pixel at (`x`, `y`); in planes of their own,
     /// `plane` is the sample it holds. True when some pixel was put.
     fn place(&mut self, chunk: &Unpacked<'_>, x: usize, y: usize, plane: Option<usize>) -> bool {
@@ -342,66 +473,32 @@ impl Canvas<'_> {
         }
         any
     }
-
-    /// Converts the colours of the whole image, once every sample is in its place.
-    fn finish(&mut self) {
-        if let Some(ycbcr) = self.ycbcr.take() {
-            for pixel in self.out.chunks_exact_mut(self.channels.max(1)) {
-                if let Some(colours) = pixel.first_chunk_mut::<3>() {
-                    *colours = ycbcr.rgb(*colours);
-                }
-            }
-        }
-        if self.layout.photometric == Photometric::WhiteIsZero {
-            if self.channels == 1 {
-                for grey in &mut self.out {
-                    *grey = !*grey;
-                }
-            } else {
-                for pixel in self.out.chunks_exact_mut(self.channels.max(1)) {
-                    if let Some(grey) = pixel.first_mut() {
-                        *grey = !*grey;
-                    }
-                }
-            }
-        }
-        if self.layout.alpha == Some(Alpha { associated: true }) {
-            for pixel in self.out.chunks_exact_mut(self.channels.max(1)) {
-                // (Opaque, a colour is stored as it is.)
-                if let Some((&mut alpha, colours)) = pixel.split_last_mut()
-                    && alpha != u8::MAX
-                {
-                    for colour in colours {
-                        *colour = divided(*colour, alpha);
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// `colour`, multiplied by `alpha` when it was stored, as it was before, rounded.
-fn divided(colour: u8, alpha: u8) -> u8 {
-    let alpha = u32::from(alpha);
-    let scaled = u32::from(colour).saturating_mul(255).saturating_add(alpha / 2);
-    u8::try_from(scaled.checked_div(alpha).unwrap_or(0).min(255)).unwrap_or(u8::MAX)
 }
 
 /// Takes the fifth sample of each pixel out: what is left are the four of its inks.
-fn taken_out(all: &mut Vec<u8>, pixels: usize) -> Result<Vec<u8>, Error> {
+fn taken_out<T: Sample>(all: &mut Vec<T>, pixels: usize) -> Result<Vec<T>, Error> {
     let mut alpha = zeroed(pixels)?;
     let mut inks = 0usize;
     for (to, from) in alpha.iter_mut().zip((0..usize::MAX).step_by(5)) {
-        let own = all.get(from..).and_then(<[u8]>::first_chunk::<5>).copied();
+        let own = all.get(from..).and_then(<[T]>::first_chunk::<5>).copied();
         let [own @ .., opaque] = own.unwrap_or_default();
         *to = opaque;
-        if let Some(ink) = all.get_mut(inks..).and_then(<[u8]>::first_chunk_mut::<4>) {
+        if let Some(ink) = all.get_mut(inks..).and_then(<[T]>::first_chunk_mut::<4>) {
             *ink = own;
         }
         inks = inks.saturating_add(4);
     }
     all.truncate(inks);
     Ok(alpha)
+}
+
+/// A page whose samples are of a kind.
+struct Page<T> {
+    size: Size,
+    channels: Channels,
+    samples: Vec<T>,
+    alpha: Option<Vec<T>>,
+    complete: bool,
 }
 
 /// Decodes the page `fields` and `layout` describe.
@@ -412,10 +509,46 @@ pub(crate) fn image(
     limits: Limits,
     meter: &mut Meter,
 ) -> Result<Image, Error> {
-    let too_large = Error::TooLarge { width: layout.width, height: layout.height };
-    let size = Size::new(layout.width, layout.height).ok_or(Error::Corrupt("no pixels"))?;
+    let Page { size, channels, samples, alpha, complete } =
+        samples::<u8>(data, fields, layout, limits, meter)?;
+    let raster = Raster::new(size, channels, samples).map_err(|_e| layout.too_large())?;
+    Ok(Image { raster, colour: layout.colour(), alpha, complete })
+}
+
+/// [`image`], with samples of 16 bits.
+pub(crate) fn deep(
+    data: &[u8],
+    fields: &Fields<'_>,
+    layout: &Layout,
+    limits: Limits,
+    meter: &mut Meter,
+) -> Result<DeepImage, Error> {
     let colour = layout.colour();
-    let colours = match colour {
+    if layout.bits == 16 && layout.photometric != Photometric::Palette {
+        let Page { size, channels, samples, alpha, complete } =
+            samples::<u16>(data, fields, layout, limits, meter)?;
+        let deep = Deep::new(size, channels, samples).map_err(|_e| layout.too_large())?;
+        return Ok(DeepImage { deep, colour, alpha, complete });
+    }
+    let Image { raster, alpha, complete, .. } = image(data, fields, layout, limits, meter)?;
+    let len = raster.samples().len().saturating_add(alpha.as_ref().map_or(0, Vec::len));
+    meter.spend(u64::try_from(len).unwrap_or(u64::MAX))?;
+    let wide = |own: &Vec<u8>| Deep::widened(own).map_err(|_e| Error::OutOfMemory);
+    let alpha = alpha.as_ref().map(wide).transpose()?;
+    let deep = Deep::of(&raster).map_err(|_e| Error::OutOfMemory)?;
+    Ok(DeepImage { deep, colour, alpha, complete })
+}
+
+fn samples<T: Sample>(
+    data: &[u8],
+    fields: &Fields<'_>,
+    layout: &Layout,
+    limits: Limits,
+    meter: &mut Meter,
+) -> Result<Page<T>, Error> {
+    let too_large = layout.too_large();
+    let size = Size::new(layout.width, layout.height).ok_or(Error::Corrupt("no pixels"))?;
+    let colours = match layout.colour() {
         crate::Colour::Grey => 1u8,
         crate::Colour::Rgb => 3,
         crate::Colour::Cmyk => 4,
@@ -475,7 +608,7 @@ pub(crate) fn image(
                 whole &= chunk.whole;
                 let x = usize::try_from(across.saturating_mul(layout.chunk_width));
                 let at = (x.unwrap_or(usize::MAX), usize::try_from(y).unwrap_or(usize::MAX));
-                any |= canvas.place(&chunk, at.0, at.1, (planes > 1).then_some(plane));
+                any |= T::place(&mut canvas, &chunk, at, (planes > 1).then_some(plane));
             }
         }
     }
@@ -484,6 +617,5 @@ pub(crate) fn image(
     }
     canvas.finish();
     let alpha = if is_apart { Some(taken_out(&mut canvas.out, pixels)?) } else { None };
-    let raster = Raster::new(size, channels, canvas.out).map_err(|_e| too_large)?;
-    Ok(Image { raster, colour, alpha, complete: whole })
+    Ok(Page { size, channels, samples: canvas.out, alpha, complete: whole })
 }

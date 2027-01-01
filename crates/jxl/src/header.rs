@@ -41,41 +41,56 @@ pub(crate) fn codestream(file: &[u8]) -> Result<Cow<'_, [u8]>, Error> {
     })
 }
 
+/// A box of a file: what kind it is, where what is in it lies, and whether that is all there.
+pub(crate) struct Boxed {
+    pub(crate) kind: [u8; 4],
+    pub(crate) place: Range<usize>,
+    pub(crate) is_whole: bool,
+}
+
+/// Where the first box is after that which says that there are any.
+pub(crate) const FIRST_BOX: usize = BOXES.len();
+
+/// The box that begins at a place, which then is where the next one does.
+pub(crate) fn next_box(file: &[u8], at: &mut usize) -> Result<Option<Boxed>, Error> {
+    let rest = file.get(*at..).unwrap_or_default();
+    let Some((head, after)) = rest.split_first_chunk::<8>() else { return Ok(None) };
+    let [a, b, c, d, kind @ ..] = *head;
+    let (own, after) = match u32::from_be_bytes([a, b, c, d]) {
+        0 => (after.len(), after),
+        1 => {
+            let (long, after) = after.split_first_chunk::<8>().ok_or(Error::Truncated)?;
+            let long = u64::from_be_bytes(*long).checked_sub(16).ok_or(bad("a box too small"))?;
+            (usize::try_from(long).unwrap_or(usize::MAX), after)
+        }
+        short => (size(short.checked_sub(8).ok_or(bad("a box too small"))?), after),
+    };
+    // (What is after its head goes to the end of the file.)
+    let start = file.len().saturating_sub(after.len());
+    *at = start.saturating_add(own.min(after.len()));
+    Ok(Some(Boxed { kind, place: start..*at, is_whole: own <= after.len() }))
+}
+
 pub(crate) fn stream(file: &[u8]) -> Result<Stream, Error> {
     if file.starts_with(BARE) {
         return Ok(Stream::At(0..file.len()));
     }
-    let Some(mut rest) = file.strip_prefix(BOXES) else {
+    if !is_boxed(file) {
         let begun = |whole: &[u8]| whole.starts_with(file);
         return Err(if begun(BARE) || begun(BOXES) {
             Error::Truncated
         } else {
             bad("not JPEG XL")
         });
-    };
+    }
     // The first part, and all of them if there are more.
     let (mut first, mut out) = (0..0, Vec::new());
-    while let Some((head, after)) = rest.split_first_chunk::<8>() {
-        let [a, b, c, d, kind @ ..] = *head;
-        let (own, after) = match u32::from_be_bytes([a, b, c, d]) {
-            0 => (usize::MAX, after),
-            1 => {
-                let (long, after) = after.split_first_chunk::<8>().ok_or(Error::Truncated)?;
-                let long =
-                    u64::from_be_bytes(*long).checked_sub(16).ok_or(bad("a box too small"))?;
-                (usize::try_from(long).unwrap_or(usize::MAX), after)
-            }
-            short => (size(short.checked_sub(8).ok_or(bad("a box too small"))?), after),
-        };
-        let (body, next) = after.split_at_checked(own).unwrap_or((after, &[]));
-        rest = next;
-        // (What is after its head goes to the end of the file.)
-        let start = file.len().saturating_sub(after.len());
-        let end = start.saturating_add(body.len());
+    let mut at = FIRST_BOX;
+    while let Some(Boxed { kind, place, .. }) = next_box(file, &mut at)? {
         let place = match &kind {
-            b"jxlc" => start..end,
+            b"jxlc" => place,
             // (Its first four bytes are its number.)
-            b"jxlp" => start.saturating_add(4).min(end)..end,
+            b"jxlp" => place.start.saturating_add(4).min(place.end)..place.end,
             _ => continue,
         };
         if first.is_empty() {

@@ -293,6 +293,11 @@ impl Layout {
         }
     }
 
+    /// That it is too large to be read here.
+    pub(crate) fn too_large(&self) -> Error {
+        Error::TooLarge { width: self.width, height: self.height }
+    }
+
     /// Samples a pixel in one strip or tile.
     pub(crate) fn chunk_samples(&self) -> u16 {
         if self.planar { 1 } else { self.samples }

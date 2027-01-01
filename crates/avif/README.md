@@ -5,11 +5,12 @@ It charges all work before doing it. It depends on `paranoid-av1`, which reads t
 makes the picture, both of this workspace.
 
 ```rust
-use paranoid_avif::{Frames, Limits, Look, Way, decode, decode_light, decode_metered, probe, profile};
+use paranoid_avif::{Frames, Limits, Look, Way, decode, decode_light, decode_metered, metadata, probe, profile};
 
 let info = probe(&bytes, Limits::default())?;          // size as shown, depth, grey, alpha, colours, whether it is HDR
 let image = decode(&bytes, Limits::default())?;        // image.raster: grey or RGB, straight alpha last; image.missing
 let icc = profile(&bytes, Limits::default())?;         // if there is one, decode gives colours as they are stored
+let notes = metadata(&bytes, Limits::default())?;      // Exif and XMP, as they are stored
 let image = decode_metered(&bytes, Way::Stored, Limits::default(), &mut work)?;   // never made sRGB
 let (light, missing) =  decode_light(&bytes, Limits::default())?;                 // as floats: 1 is the white of a page
 let mut film = Frames::new(&bytes, Way::default(), Limits::default())?;           // film.next_frame()?: image and milliseconds
@@ -22,6 +23,7 @@ or many. It cuts, turns and mirrors a picture as the file says, so an Exif orien
 
 ## Decisions
 
+- **Exif and XMP are given as they are stored** (`metadata`): see `paranoid-heic`, it is the same code.
 - **Colours are made sRGB** where the file says by numbers that they are others (Display P3, BT.2020...), unless it has an ICC
   profile: then they are as stored, for who reads the profile. Films' ways of storing light (BT.709's) are taken for sRGB's, as
   browsers do.

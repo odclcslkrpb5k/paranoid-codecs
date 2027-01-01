@@ -131,6 +131,11 @@ impl<'a> File<'a> {
 
     /// Each item and what kind it is.
     fn all_items(&self) -> impl Iterator<Item = (u32, [u8; 4])> + 'a {
+        self.all_told().map(|own| (own.0, own.1))
+    }
+
+    /// The same, and what else is said there.
+    fn all_told(&self) -> impl Iterator<Item = (u32, [u8; 4], &'a [u8])> + 'a {
         let mut from = Bytes(self.items);
         let version = from.version().unwrap_or_default().0;
         let _count = from.take(if version == 0 { 2 } else { 4 });
@@ -142,8 +147,20 @@ impl<'a> File<'a> {
                 _ => return None,
             };
             let _locked = from.take(2)?;
-            Some((id, *from.take(4)?.first_chunk()?))
+            Some((id, *from.take(4)?.first_chunk()?, from.0))
         })
+    }
+
+    /// Each item, what kind it is, and, if it is one that names what it holds (`mime`), that name.
+    pub(crate) fn all_named(
+        &self,
+        meter: &mut Meter<'_>,
+    ) -> Result<impl Iterator<Item = (u32, [u8; 4], &'a [u8])> + 'a, Error> {
+        meter.spend(length(self.items))?;
+        // (The name of the item comes before that.)
+        Ok(self.all_told().map(|(id, kind, rest)| {
+            (id, kind, rest.split(|byte| *byte == 0).nth(1).unwrap_or_default())
+        }))
     }
 
     pub(crate) fn kind(&self, id: u32, meter: &mut Meter<'_>) -> Result<Option<[u8; 4]>, Error> {

@@ -5,6 +5,7 @@ use crate::frame::Frame;
 use crate::picture::{By, Others, Reading, Spare, Told};
 use crate::rows::Makers;
 use crate::run::{Known, MISSING, of_reel};
+use crate::wave::Piece;
 use paranoid_reel::crew::{Craft, Data, Slot, Went};
 
 /// What is read of a picture, and what it is read from.
@@ -19,7 +20,7 @@ impl Craft for Known {
     type Frame = Frame;
     type Job = Job;
     type Told = Told;
-    type Piece = ();
+    type Piece = Piece;
     type Spare = Spare;
     type Makers = Makers;
     type Error = Error;
@@ -56,7 +57,7 @@ impl Craft for Known {
         let mut own = Vec::new();
         own.try_reserve_exact(data.len()).map_err(|_e| Error::OutOfMemory)?;
         own.extend_from_slice(data);
-        let reading = Reading::new(&self.by(slot).ok_or(MISSING)?, spare)?;
+        let reading = Reading::new(&self.by(slot).ok_or(MISSING)?, spare, self.threads)?;
         Ok(Job { reading, data: own, at: 0 })
     }
 
@@ -68,6 +69,25 @@ impl Craft for Known {
     ) -> Result<Went, Error> {
         let sample = (&job.data[..], &mut job.at, self.long);
         job.reading.go_on(&self.by(slot).ok_or(MISSING)?, sample, is_over)
+    }
+
+    fn take(job: &mut Job, which: u32) -> Option<Piece> {
+        job.reading.piece(which)?.take()
+    }
+
+    fn piece(
+        &self,
+        slot: &Slot<Self>,
+        piece: &mut Piece,
+        is_over: &dyn Fn() -> bool,
+    ) -> Result<bool, Error> {
+        piece.go_on(&self.by(slot).ok_or(MISSING)?, is_over)
+    }
+
+    fn give(job: &mut Job, which: u32, own: Piece) {
+        if let Some(to) = job.reading.piece(which) {
+            *to = Some(own);
+        }
     }
 
     fn is_read(frame: &Frame, row: u32) -> bool {

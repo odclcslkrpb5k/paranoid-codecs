@@ -21,7 +21,7 @@ mod frames;
 
 use frames::Av1;
 pub use paranoid_heif::{
-    Channels, Colours, Image, Info, Light, Limits, Look, Missing, Raster, Size, Way,
+    Channels, Colours, Image, Info, Light, Limits, Look, Metadata, Missing, Raster, Size, Way,
 };
 use paranoid_heif::{Meter, film as films};
 use std::fmt;
@@ -92,6 +92,17 @@ pub fn profile(data: &[u8], limits: Limits) -> Result<Option<&[u8]>, Error> {
     let mut spent = 0;
     let mut meter = Meter::new(&mut spent, limits, 1);
     Ok(films::profile::<Av1>(data, &mut meter)?)
+}
+
+/// What the file says of its picture that is not needed to show it: Exif and XMP, if there are any. They are as the file has them, and not looked at. (What
+/// Exif says of turns is for others: [`decode`] turns a picture as the file itself says.)
+///
+/// # Errors
+/// As [`decode`], for what comes before the picture.
+pub fn metadata(data: &[u8], limits: Limits) -> Result<Metadata<'_>, Error> {
+    let mut spent = 0;
+    let mut meter = Meter::new(&mut spent, limits, 1);
+    Ok(paranoid_heif::metadata::<Av1>(data, &mut meter)?)
 }
 
 /// The picture to show: grey or RGB, with straight alpha last where there is some.

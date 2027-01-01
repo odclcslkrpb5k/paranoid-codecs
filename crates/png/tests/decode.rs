@@ -17,8 +17,8 @@ use common::{
     Spec, before_data, chunk, compressed_parts, ihdr, libpng, paeth, png, samples_per_pixel, value,
 };
 use paranoid_png::{
-    Blend, ColourType, Density, Dispose, Error, Frames, Limits, decode, decode_metered, probe,
-    probe_metered,
+    Blend, ColourType, Deep, Density, Dispose, Error, Frames, Limits, decode, decode_deep,
+    decode_metered, probe, probe_metered,
 };
 use proptest::prelude::*;
 
@@ -194,6 +194,49 @@ fn what_is_not_a_png_is_refused_by_name() {
     let mut c = chunks(&good);
     c.retain(|(k, _)| k != b"IDAT");
     assert_eq!(decode(&assemble(&c), Limits::default()), Err(Error::Truncated));
+}
+
+#[test]
+fn sixteen_bits_are_given_as_they_are_stored() {
+    let limits = Limits::default();
+    for (colour, interlace) in [0, 2, 4, 6].into_iter().flat_map(|c| [(c, false), (c, true)]) {
+        for (width, height) in [(1, 1), (13, 9), (40, 23)] {
+            let mut s = image(colour, 16, width, height, 77);
+            s.interlace = interlace;
+            let image = decode_deep(&png(&s), limits, &mut 0).unwrap();
+            assert!(image.complete);
+            assert_eq!(image.deep.samples(), s.samples, "{colour} {interlace}");
+            // One colour that is not to be seen: that of the last pixel, and of any others like it.
+            let count = samples_per_pixel(colour);
+            if count == 2 || count == 4 {
+                continue;
+            }
+            let key = s.samples[s.samples.len() - count..].to_vec();
+            s.trns = Some(key.iter().flat_map(|v| v.to_be_bytes()).collect());
+            let alpha = |own: &[u16]| if own == key { 0 } else { 0xFFFF };
+            let pixels = s.samples.chunks(count);
+            let wanted: Vec<u16> = pixels.flat_map(|own| [own, &[alpha(own)]].concat()).collect();
+            let image = decode_deep(&png(&s), limits, &mut 0).unwrap();
+            assert!(image.deep.channels().alpha());
+            assert_eq!(image.deep.samples(), wanted, "{colour} {interlace}");
+        }
+    }
+    // Any others are those of 8 bits, made wider.
+    for (colour, depth) in [(0, 1), (0, 4), (0, 8), (2, 8), (3, 4), (3, 8), (6, 8)] {
+        let data = png(&image(colour, depth, 13, 9, 5));
+        let (mut less, mut more) = (0, 0);
+        let plain = decode_metered(&data, limits, &mut less).unwrap();
+        let image = decode_deep(&data, limits, &mut more).unwrap();
+        assert_eq!(image.deep, Deep::of(&plain.raster).unwrap());
+        assert!(less < more, "{less} {more}");
+    }
+    // What is cut short has the rows there are, and says so.
+    let data = png(&image(2, 16, 20, 30, 3));
+    let cut = decode_deep(&data[..data.len() * 2 / 3], limits, &mut 0).unwrap();
+    assert!(!cut.complete);
+    let (whole, cut) = (decode_deep(&data, limits, &mut 0).unwrap().deep, cut.deep);
+    assert_eq!(cut.samples()[..600], whole.samples()[..600]);
+    assert_eq!(cut.samples()[1740..], [0; 60]);
 }
 
 #[test]

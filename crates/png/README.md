@@ -49,9 +49,11 @@ if info.animation.is_some() {
   the build image. *Why:* "correct" then means "what the reference decoder gives", checked on
   every gate run, and not merely what our own reading of the specification gives.
 - **The expansion Cartouche asked for, and no options.** The output layout is the one Cartouche's
-  wrapper requests today (`EXPAND | STRIP_16`). *Why:* that is the one consumer. Full 16-bit
-  output can come when a consumer needs the precision; each option would be another path to
-  test against libpng.
+  wrapper requests today (`EXPAND | STRIP_16`). *Why:* that is the one consumer. Each
+  option would be another path to test against libpng.
+- **16 bits by a function of its own**, `decode_deep`: samples as they are stored, and those of other pictures made 16 bits.
+  *Why:* paranoid-utils turns one file into another and loses nothing so; who shows pictures keeps one path, half as large in
+  memory. Its test needs no libpng: what comes out is what was put in. An animation's frames have 8 bits.
 - **APNG frames, not composition.** The crate gives each frame with its placement. Disposal and
   blending onto a canvas stay with the caller. *Why:* Cartouche already composes frames, and the
   policies differ between viewers (canvas growth, clamped delays). The `Dispose` field reports

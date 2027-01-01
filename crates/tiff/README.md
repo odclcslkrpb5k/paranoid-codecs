@@ -36,6 +36,11 @@ other or different depths, inks other than CMYK.
   not change anything. Only a page that says so has it: a fifth sample of which nothing is said is more often a spot colour.
 - **16 bits are rounded to 8**, not cut. *Why:* it is nearer, it is what Cartouche had, and what libtiff
   does for colour (for grey it cuts: one step apart at most).
+- **16 bits by a function of its own**, `decode_deep`: samples as they are stored, white made 65535, multiplied alpha divided out; pages of
+  other depths, and palettes, are made 16 bits from 8. *Why:* paranoid-utils turns one file into another and loses nothing so.
+- **Exif is given as a small TIFF file** (`exif`), made here: a TIFF's own directories say where things are in the whole file, so they
+  are no use without it, while in JPEG and PNG Exif is such a small file. It has what the page says of maker, time and which way up, its
+  directories of Exif, GPS and other files, and nothing of how pixels are stored. A maker's note is copied as it is.
 - **libtiff's pixels.** `tests/conformance.rs` has libtiff 4.7.0 (`tools/reference/tiff.c`) write pages
   in 25 kinds of pixel, every compression, byte order, cut and option, and decodes them to the samples it
   was given; where libtiff can show the page, both show the same. JPEG pages are equal exactly. Two

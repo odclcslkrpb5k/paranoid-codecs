@@ -222,9 +222,20 @@ reel_next_not_thought_of|tests|FAIL .* what_the_next_can_be_made_of_is_worth_as_
 av1_places_not_kept|tests|FAIL .* a_film_that_is_played_is_made_once
 vp9_places_not_kept|tests|FAIL .* a_film_that_is_played_is_made_once
 vp8_places_not_kept|tests|FAIL .* a_film_that_is_played_is_made_once
+h264_pieces_of_coefficients_mixed|tests|FAIL .* threads_change_nothing_but_time
+h264_slice_runs_into_the_next|tests|FAIL .* threads_change_nothing_but_time
+h264_pieces_damage_unsaid|tests|FAIL .* threads_change_nothing_but_time
+h264_pieces_beside_the_wrong_one|tests|FAIL .* threads_change_nothing_but_time
 h264_held_not_kept|tests|FAIL .* films_that_are_played_are_made_once
+hevc_rows_codes_of_others|tests|FAIL .* rows_read_in_turns_give
+hevc_rows_wait_for_ever|tests|(TIMEOUT|TERMINATING|FAIL) .* rows_read_in_turns_give
+hevc_rows_trust_the_header|tests|FAIL .* rows_read_in_turns_give
+hevc_rows_follow_too_closely|tests|FAIL .* rows_read_in_turns_give
+hevc_rows_work_mixed|tests|FAIL .* paranoid-hevc::threads
+hevc_rows_broken_taken|tests|FAIL .* rows_read_in_turns_give
 hevc_held_not_kept|tests|FAIL .* a_film_that_is_played_is_made_once
 reel_worth_of_what_is_held|tests|FAIL .* what_others_are_made_of_is_worth_as_much
+h264_pieces_lose_the_damaged|tests|FAIL .* damaged_pairs_are_the_same_read_apart
 h264_side_not_limited|tests|FAIL .* limits_hold
 h264_own_field_not_filled|tests|FAIL .* a_field_that_breaks_off_is_as_the_other
 h264_lower_kind_not_noted|tests|FAIL .* (threads_change_nothing_but_time|changed_films_are_read_as_far_as_they_go)
@@ -273,6 +284,12 @@ h264_never_entered_untold|tests|FAIL .* pictures_of_themselves_are_enough
 film_packed_index_unbounded|tests|FAIL .* packets the_index_is_no_larger_than_allowed
 lzw_string_shifted|tests|FAIL .* chosen_codes_decode_as_the_model_has_them
 png_refused_work_counted|tests|FAIL .* (work_is_charged_before_the_decode|a_png_that_costs_too_much)
+heif_notes_of_another|tests|FAIL .* notes_are_given_as_they_are
+heif_notes_cut_off|tests|FAIL .* notes_are_given_as_they_are
+png_deep_key_ignored|tests|FAIL .* sixteen_bits_are_given_as_they_are_stored
+tiff_exif_says_of_pixels|tests|FAIL .* exif_is_given_as_a_small_file_of_its_own
+tiff_deep_alpha_rounded_down|tests|FAIL .* colours_of_sixteen_bits_are_divided_by_their_alpha
+jxl_notes_damaged|tests|FAIL .* notes_are_given_as_they_are
 jxl_bands_counted_each|tests|FAIL .* every_lossy_way
 jxl_part_numbers_kept|tests|FAIL .* boxes_may_be_in_parts
 jxl_damage_unsaid|tests|FAIL .* (files_cut_short|damage_anywhere)

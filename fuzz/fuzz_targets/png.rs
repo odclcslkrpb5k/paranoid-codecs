@@ -3,7 +3,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_png::{Frames, Limits, decode, probe};
+use paranoid_png::{Frames, Limits, decode, decode_deep, probe};
 
 fuzz_target!(|data: &[u8]| {
     // Small limits: a fuzzer's inputs are small, and big images only cost time.
@@ -13,6 +13,9 @@ fuzz_target!(|data: &[u8]| {
         let size = image.raster.size();
         assert_eq!((size.width(), size.height()), (info.width, info.height));
         assert_eq!(image.raster.channels(), info.channels());
+    }
+    if let Ok(image) = decode_deep(data, limits, &mut 0) {
+        assert_eq!(image.deep.channels(), info.channels());
     }
     let Ok(mut frames) = Frames::new(data, limits) else { return };
     while let Ok(Some(frame)) = frames.next_frame() {

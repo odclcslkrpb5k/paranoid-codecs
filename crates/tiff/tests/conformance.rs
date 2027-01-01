@@ -17,7 +17,7 @@
 mod common;
 
 use common::{Spec, read, samples, write};
-use paranoid_tiff::{Colour, Image, Limits, decode, probe};
+use paranoid_tiff::{Colour, Deep, DeepImage, Image, Limits, decode, decode_deep, probe};
 
 /// A kind of pixel: bits, samples, photometric, what `ExtraSamples` says.
 type Kind = (usize, usize, u16, Option<u16>);
@@ -85,6 +85,30 @@ fn expected(values: &[u16], (bits, count, photometric, extra): Kind) -> Vec<u8> 
     out
 }
 
+/// The same of 16 bits: as they are stored, where they are and are no palette's.
+fn expected_deep(values: &[u16], kind: Kind) -> Vec<u16> {
+    let (bits, count, photometric, extra) = kind;
+    if bits < 16 || photometric == 3 {
+        return Deep::widened(&expected(values, kind)).unwrap();
+    }
+    let colours = if photometric == 2 {
+        3
+    } else if photometric == 5 {
+        4
+    } else {
+        1
+    };
+    let kept = if matches!(extra, Some(1 | 2)) { colours + 1 } else { colours };
+    assert_ne!(extra, Some(1), "none of 16 bits here is multiplied");
+    values.chunks(count).flat_map(|pixel| &pixel[..kept]).copied().collect()
+}
+
+fn all_of_deep(image: &DeepImage) -> Vec<u16> {
+    let inks = image.deep.samples();
+    let Some(alpha) = &image.alpha else { return inks.to_vec() };
+    inks.chunks(4).zip(alpha).flat_map(|(inks, own)| [inks, &[*own]].concat()).collect()
+}
+
 /// All samples of the image: of CMYK, with the alpha that is kept beside it put back after each pixel.
 fn all_of(image: &Image) -> Vec<u8> {
     let inks = image.raster.samples();
@@ -120,6 +144,9 @@ fn check(kind: Kind, size: (usize, usize), keys: &[&str], seed: u32) {
         (image.colour, image.raster.channels().alpha() || image.alpha.is_some())
     );
     assert!(all_of(&image) == expected(&values, kind), "{spec:?}: samples differ");
+    let deep = decode_deep(&data, Limits::default(), &mut 0).unwrap();
+    assert_eq!((deep.complete, deep.colour), (true, image.colour), "{spec:?}");
+    assert!(all_of_deep(&deep) == expected_deep(&values, kind), "{spec:?}: deep samples differ");
     // libtiff refuses some of these as RGBA (palettes of 16 bits); where it does not, it agrees.
     // (Of 16-bit grey in a tile the page cuts off, libtiff 4.7.0 shows the wrong pixels: it steps over
     // the rest of the tile's row by bytes, not samples.)
