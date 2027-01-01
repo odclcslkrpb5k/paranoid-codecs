@@ -368,6 +368,17 @@ What cameras record and editors work with, and the tapes of camcorders. In both 
 transform of paranoid-dct, held to annex A of SMPTE RDD 36. paranoid-film reads `.dv`, and DV that AVI has with its sound inside. Not there: DVCPRO HD,
 and ProRes RAW, which is not published. Decisions: the READMEs of these crates.
 
+### 4.1y paranoid-svq3 (2027-01-01)
+
+Sorenson Video 3, for a player: the film trailers of 2001 to 2005, protected ones too. Its tables are those of the public draft that it was made from, and the rest was measured. The
+same as `FFmpeg` to the last bit on films drawn by lot and on some 25,000 pictures of real ones, but for a slip of its own. Decisions: crates/svq3/README.md.
+
+### 4.1z paranoid-svq1 (2027-01-01)
+
+Sorenson Video 1, the codec of `QuickTime` films before version 3. The wiki of multimedia.cx describes all of it but its tables, and those are only to be had as `FFmpeg`'s source, which is not read. So they were
+measured with `FFmpeg` as a closed box: pictures of 16 by 16 whose bits were chosen, and what came of them. All codes fill what there is exactly, which shows that none is missing. The same as
+`FFmpeg` on films drawn by lot and six real ones; where it differs on a seventh, the film shows that it is wrong. Decisions: crates/svq1/README.md.
+
 ### 4.1y paranoid-apv (2027-01-01)
 
 APV, Samsung's format for films that are to be edited, which its phones record: written after RFC 9924, and the same to the last bit as `FFmpeg` 8.0.1 and the reference decoder on

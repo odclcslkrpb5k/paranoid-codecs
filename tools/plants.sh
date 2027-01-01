@@ -3198,6 +3198,58 @@ plant_realvideo_read_twice() {
   # Macroblocks are read as often as pieces tell of them.
   sed -i 's/is_none_or(Option::is_some) {/is_none_or(|own| own.is_some() \&\& own.is_none()) {/' crates/realvideo/src/piece.rs
 }
+plant_film_index_given_up() {
+  # An index that was made free is never read.
+  sed -i 's/matches!(&kind, b"free" | b"skip" | b"hoov")/matches!(\&kind, b"hoov")/' crates/film/src/mp4.rs
+}
+plant_film_first_form() {
+  # A track of two descriptions tells of the first, whatever its samples have.
+  sed -i 's/chunks\.filter(|_| count > 1)/chunks.filter(|_| count > 2)/' crates/film/src/mp4.rs
+}
+plant_svq1_from_outside() {
+  # A block may come from one sample too far on the right.
+  sed -i 's/let most = all\.saturating_sub(N)\.saturating_sub(at)\.saturating_mul(2);/let most = all.saturating_sub(N).saturating_sub(at).saturating_mul(2).saturating_sub(1);/' crates/svq1/src/frame.rs
+}
+plant_svq1_colours_cut() {
+  # Half a row of colours is left out, as FFmpeg does.
+  sed -i 's/if plane > 0 { own\.div_ceil(4) } else { own }/if plane > 0 { own \/ 4 } else { own }/' crates/svq1/src/frame.rs
+}
+plant_svq1_motion_goes_on() {
+  # Motions beyond 31 do not go round.
+  sed -i 's/wrapping_add(32) \& 63;/wrapping_add(32) \& 127;/' crates/svq1/src/frame.rs
+}
+plant_svq1_first_row() {
+  # In the first row the middle one of three is expected too.
+  sed -i 's/        if row == 0 {/        if row == usize::MAX {/' crates/svq1/src/frame.rs
+}
+plant_svq1_lost_unseen() {
+  # A lost sample leaves no doubt.
+  sed -i 's/                own\.doubt = true;/                own.doubt = false;/' crates/svq1/src/run.rs
+}
+plant_svq3_part_not_cut() {
+  # How much of a motion is taken is only rounded to halves, and not cut off in twelfths before.
+  sed -i 's/Some(own\.wrapping_add(3)\.div_euclid(6))/Some(own.wrapping_add(4).div_euclid(6))/' crates/svq3/src/piece.rs
+}
+plant_svq3_read_twice() {
+  # Macroblocks are read as often as pieces tell of them.
+  sed -i 's/if \*self\.done\.get(at)? {/if *self.done.get(at)? \&\& first == at.wrapping_add(1) {/' crates/svq3/src/piece.rs
+}
+plant_svq3_mark() {
+  # The bytes of the mark's remainder come in the other order.
+  sed -i 's/zip(\[low, high, low, high\])/zip([high, low, high, low])/' crates/svq3/src/head.rs
+}
+plant_svq3_tail() {
+  # The last bytes of a piece stay where they are.
+  sed -i 's/self\.tail\.iter()\.chain(self\.own\.iter()\.skip(self\.tail\.len()))/self.own.iter().chain(self.tail.iter().skip(self.own.len()))/' crates/svq3/src/head.rs
+}
+plant_svq3_across_pieces() {
+  # Blocks are made of what is in another piece.
+  sed -i 's/above: since >= across }/above: since >= across || y > 0 }/' crates/svq3/src/piece.rs
+}
+plant_svq3_fine() {
+  # Coarse scales are read as the fine ones are.
+  sed -i 's/if self\.scale < FINE_BELOW {/if self.scale <= FINE_BELOW {/' crates/svq3/src/piece.rs
+}
 plant_film_real_second_times() {
   # Pictures of RealVideo 2 are shown when their packets say, which is in the order they are stored in.
   sed -i 's/b"RV20" => (bits\.wrapping_shr(30), Some(bits\.wrapping_shr(10) \& TURN)),/b"RV20" => (bits.wrapping_shr(30), None),/' crates/film/src/real_heads.rs

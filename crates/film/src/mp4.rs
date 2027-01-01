@@ -102,6 +102,8 @@ pub(crate) struct Mp4 {
     /// `ftyp`, whose second four bytes, a version, have the first name once more: so all names follow each other from there.
     brands: Vec<u8>,
     is_known: bool,
+    /// What was an index, and is free now: where it begins and ends, without its header.
+    given_up: Option<(u64, u64)>,
     in_fragments: bool,
     /// Samples come before the index.
     is_late: bool,
@@ -137,6 +139,12 @@ impl Mp4 {
             match self.state {
                 State::Between => {
                     if self.at >= length {
+                        // (One that was given up is better than none.)
+                        if let Some((from, to)) = self.given_up.take().filter(|_| !self.is_known) {
+                            self.keep(Part::Index, (from, to), limits)?;
+                            // (What is at hand lies after it.)
+                            return Ok(Some((from, size(to.saturating_sub(from)))));
+                        }
                         let is_all = self.is_known && self.farthest <= length;
                         return if is_all { Ok(None) } else { Err(Error::Truncated) };
                     }
@@ -203,7 +211,19 @@ impl Mp4 {
         if to < inside {
             return Err(Error::Invalid("a box shorter than its header"));
         }
+        // A program that writes a new index at the end makes the old one free; some did and wrote none.
+        let is_free = matches!(&kind, b"free" | b"skip" | b"hoov");
+        if is_free && !self.is_known && self.given_up.is_none() {
+            let first = rest.get(head..).and_then(header);
+            self.given_up = first
+                .filter(|own| matches!(&own.1, b"cmov" | b"mvhd") && to <= length)
+                .map(|_| (inside, to));
+        }
         if to > length {
+            if self.given_up.is_some() && &kind == b"mdat" {
+                self.at = length;
+                return Ok(());
+            }
             return Err(Error::Truncated);
         }
         let is_index = &kind == b"moov" && !self.is_known;
@@ -220,11 +240,20 @@ impl Mp4 {
             self.at = to;
             return Ok(());
         };
-        if size(to.saturating_sub(inside)) > limits.index.saturating_sub(self.taken()) {
+        self.keep(part, (inside, to), limits)?;
+        if let State::In { from, .. } = &mut self.state {
+            *from = begins;
+        }
+        Ok(())
+    }
+
+    /// From here on what lies from one place to another is kept.
+    fn keep(&mut self, part: Part, (from, to): (u64, u64), limits: Limits) -> Result<(), Error> {
+        if size(to.saturating_sub(from)) > limits.index.saturating_sub(self.taken()) {
             return Err(Error::TooLarge);
         }
-        self.state = State::In { part, from: begins, to };
-        self.at = inside;
+        self.state = State::In { part, from, to };
+        self.at = from;
         Ok(())
     }
 
@@ -615,6 +644,7 @@ fn track(data: &[u8], own: Span, film: u32) -> Result<Option<(Track, Own)>, Erro
     track.long = long.and_then(|own| i64::try_from(own).ok()).filter(|own| *own > 0);
     let language = two(times, if times.first() == Some(&1) { 32 } else { 20 }).unwrap_or(0);
     track.language = letters(language);
+    track.form = usual_form(data, table, forms);
     let packet = describe(&mut track, data, forms)?;
     let Some(tables) = Tables::new(data, table, packet)? else { return Ok(None) };
     let edits = find(own, b"edts").and_then(|own| find(own, b"elst")).map(|own| own.of(data));
@@ -735,12 +765,44 @@ fn palette(all: &[u8]) -> Option<usize> {
     Some(count.saturating_mul(8).saturating_add(8))
 }
 
-/// Reads the first description of a track's samples, in `stsd`. Of sound it returns how many moments there are in a packet
+/// Which description of a track's samples more than half of them have, if one does: some films begin with a still picture of another codec.
+fn usual_form(data: &[u8], table: Span, forms: Span) -> usize {
+    let count = forms.past(SHORT_HEADER).map_or(0, |own| boxes(data, own).take(2).count());
+    let chunks = first(data, table, *b"stsc").and_then(|own| own.past(SHORT_HEADER));
+    let Some(chunks) = chunks.filter(|_| count > 1) else { return 0 };
+    let all = || chunks.of(data).as_chunks::<12>().0.iter();
+    let number = |own: &[u8; 12], at| four(own, at).unwrap_or(0);
+    // Each has a say against all others: one that more than half have is left at the end.
+    let (mut best, mut ahead) = (1, 0u64);
+    // (The last goes on to the last chunk: how many there are is in another table.)
+    let places = first(data, table, *b"stco").or_else(|| first(data, table, *b"co64"));
+    let last = places.and_then(|own| four(own.of(data), 4)).unwrap_or(0).saturating_add(1);
+    let ends = all().skip(1).map(|next| number(next, 0)).chain([last]);
+    for (own, end) in all().zip(ends) {
+        let chunks = end.saturating_sub(number(own, 0));
+        let many = u64::from(chunks).saturating_mul(number(own, 4).into());
+        let form = number(own, 8);
+        if form == best {
+            ahead = ahead.saturating_add(many);
+        } else if many > ahead {
+            (best, ahead) = (form, many.saturating_sub(ahead));
+        } else {
+            ahead = ahead.saturating_sub(many);
+        }
+    }
+    let own = usize::try_from(best).unwrap_or(0).saturating_sub(1);
+    let is_there = forms.past(SHORT_HEADER).is_some_and(|all| boxes(data, all).nth(own).is_some());
+    if is_there { own } else { 0 }
+}
+
+/// Reads the description of a track's samples that most of them have, in `stsd`. Of sound it returns how many moments there are in a packet
 /// and how many bytes, as far as that is told: sizes of 1 in the tables stand for this.
 fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>, Error> {
     let mut packet = None;
     let version = own.of(data).first().copied().unwrap_or(0);
-    let Some((codec, form)) = own.past(SHORT_HEADER).and_then(|own| boxes(data, own).next()) else {
+    let Some((codec, form)) =
+        own.past(SHORT_HEADER).and_then(|own| boxes(data, own).nth(track.form))
+    else {
         return Ok(None);
     };
     track.codec = codec;

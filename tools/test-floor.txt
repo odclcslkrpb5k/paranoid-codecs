@@ -159,7 +159,7 @@ paranoid-brotli::brotli 22
 paranoid-brotli::meter 1
 paranoid-film::ivf 7
 paranoid-film::mkv 14
-paranoid-film::mp4 27
+paranoid-film::mp4 29
 paranoid-film::packets 18
 paranoid-film::pair 3
 paranoid-film::subs 4
@@ -218,6 +218,10 @@ paranoid-realvideo 0
 paranoid-realvideo::conformance 5
 paranoid-realvideo::meter 1
 paranoid-realvideo::run 16
+paranoid-svq1 13
+paranoid-svq1::meter 1
+paranoid-svq3 16
+paranoid-svq3::meter 1
 paranoid-mpeg4 0
 paranoid-mpeg4::conformance 20
 paranoid-mpeg4::meter 1

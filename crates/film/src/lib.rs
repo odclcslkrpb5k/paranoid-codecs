@@ -255,6 +255,8 @@ pub struct Track {
     pub second: (u32, u32),
     /// The number the file gives it.
     pub id: u32,
+    /// Which of its descriptions this is, counted from 0: in MP4 and MOV the one that most samples have, if it has more than one. See [`Sample::form`].
+    pub form: usize,
     /// Three letters of ISO 639-2, where the file says: `und` if it says that it does not know.
     pub language: Option<[u8; 3]>,
     /// Whether it is one of those meant to be shown when nobody chooses.
@@ -308,6 +310,7 @@ impl Track {
             size,
             second,
             id: 0,
+            form: 0,
             language: None,
             is_default: true,
             is_forced: false,
@@ -409,7 +412,8 @@ pub struct Sample {
     /// file's end.
     pub at: u64,
     pub size: u32,
-    /// Which description it goes by: 0 is the one that [`Track`] tells of. Of others only `stsd` tells: see [`Track::setup`].
+    /// Which description it goes by, counted from 0. That of [`Track::form`] is the one that the track tells of; of others only `stsd` tells: see
+    /// [`Track::setup`]. They may be of another codec: some films begin with a still picture.
     pub form: usize,
     /// When it is shown, in the track's units. Below 0 it is not: it is there to decode others.
     pub shown: i64,

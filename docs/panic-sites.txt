@@ -264,6 +264,8 @@
 #   standard library starts scoped threads, as in the other crates: room for them is tried before.
 # Reviewed 2027-01-01, apv: Plane::again resizes to a length that its capacity was compared with, or that was reserved right before it; the tiles that are pushed are no more
 #   than were reserved, and the jobs are as many; `parallel` is that of cineform. A rounding up that could go over was eliminated.
+# Reviewed 2027-01-01, svq1 and svq3: each push comes after a reservation of one in the same function, which is made before anything is changed; a plane takes over only one of the same
+#   size, and is reserved whole; rows are cut to the width that was reserved for. Two counters that could go over were eliminated.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<([usize; 2], paranoid_aac::apart::Maker)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
@@ -1706,6 +1708,12 @@ paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::cover
 paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::cover::{closure#1}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::open::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svg: paranoid_vector::fill::fill::<<paranoid_svg::draw::Drawing>::open::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-svq1: <paranoid_svq1::frame::Plane>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-svq1: <paranoid_svq1::frame::Plane>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-svq1: <paranoid_svq1::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-svq1: paranoid_svq1::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-svq3: <paranoid_svq3::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-svq3: paranoid_svq3::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-theora: <alloc::raw_vec::RawVec<paranoid_theora::run::Entry>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-theora: <paranoid_theora::read::Read>::flags -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-theora: <paranoid_theora::read::Read>::numbers -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)

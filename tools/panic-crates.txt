@@ -39,6 +39,8 @@ paranoid-amr
 paranoid-dct
 paranoid-mpeg4
 paranoid-realvideo
+paranoid-svq1
+paranoid-svq3
 paranoid-vc1
 paranoid-dv
 paranoid-mjpeg

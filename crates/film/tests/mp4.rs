@@ -332,6 +332,64 @@ fn a_compressed_index_is_read_as_any_other() {
     assert_eq!(read(&packed(&own, b"zlib"), 0, Limits::default()).1, none);
 }
 
+/// Programs that write a new index make the old one free; and some wrote none.
+#[test]
+fn an_index_that_was_given_up_is_better_than_none() {
+    let renamed = |film: &[u8]| {
+        let at = film.windows(4).position(|own| own == b"moov").unwrap();
+        [&film[..at], b"free", &film[at + 4..]].concat()
+    };
+    let samples = reordered(300);
+    for is_last in [true, false] {
+        let (bytes, places) = film(&samples, &How { is_last, ..How::default() });
+        compare(whole(&renamed(&bytes)).film(), 0, &samples, &places, 0);
+        // One that is there counts, wherever it is.
+        let other = renamed(&film(&reordered(7), &How { is_last, ..How::default() }).0);
+        let both = [&bytes, &other[..]].concat();
+        compare(whole(&both).film(), 0, &samples, &places, 0);
+        let both = [&other[..], &moov(&[], &[]), &bytes].concat();
+        let none = Err(Error::Invalid("a film without tracks"));
+        assert_eq!(read(&both, 0, Limits::default()).1, none);
+    }
+    // Compressed, and in a film that is cut off.
+    let (bytes, places) = film(&samples, &How { is_last: false, ..How::default() });
+    let cut = renamed(&bytes);
+    compare(whole(&cut[..cut.len() - 1]).film(), 0, &samples, &places, 0);
+    let (bytes, places) = film(&samples, &How::default());
+    compare(whole(&renamed(&packed(&bytes, b"zlib"))).film(), 0, &samples, &places, 0);
+    // Room for it is asked for as for any other.
+    let small = Limits { index: 100, ..Limits::default() };
+    assert_eq!(read(&renamed(&bytes), 0, small).1, Err(Error::TooLarge));
+    // What is free and was never an index is none.
+    let free = [&pack(b"ftyp", &[b"isom\0\0\0\0"])[..], &pack(b"free", &[&[0; 50]])].concat();
+    assert_eq!(read(&free, 0, Limits::default()).1, Err(Error::Truncated));
+}
+
+/// A still picture of another codec, and then the film.
+#[test]
+fn a_track_tells_of_what_most_samples_have() {
+    let samples = reordered(30);
+    let both = [picture(b"jpeg", &[]), picture(b"SVQ1", &[])].concat();
+    // How many samples each of the first chunks has, and their descriptions; then which the track's is.
+    for (chunks, forms, wanted) in [
+        (vec![1, 3], vec![1, 2], 1),
+        (vec![1, 3, 3, 4], vec![2, 1, 1, 1], 0),
+        (vec![9, 1, 9, 1, 9], vec![2, 1, 2, 1, 2], 1),
+        (vec![1, 3], vec![1, 3], 0),
+    ] {
+        let (mut bytes, _) = film(&samples, &How { chunks, form: both.clone(), ..How::default() });
+        let at = bytes.windows(4).position(|own| own == b"stsc").unwrap() + 12;
+        for (own, form) in forms.iter().enumerate() {
+            bytes[at + own * 12 + 11] = *form;
+        }
+        let film = whole(&bytes);
+        let track = &film.film().tracks()[0];
+        assert_eq!((track.form, &track.codec), (wanted, [b"jpeg", b"SVQ1"][wanted]), "{forms:?}");
+        let first = film.film().sample(0, 0).unwrap();
+        assert_eq!(first.form, usize::from(forms[0]) - 1);
+    }
+}
+
 #[test]
 fn a_track_says_what_it_is() {
     let boxes = [

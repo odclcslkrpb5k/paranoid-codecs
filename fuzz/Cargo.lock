@@ -216,6 +216,8 @@ dependencies = [
  "paranoid-speex",
  "paranoid-subtitles",
  "paranoid-svg",
+ "paranoid-svq1",
+ "paranoid-svq3",
  "paranoid-tga",
  "paranoid-theora",
  "paranoid-tiff",
@@ -546,6 +548,21 @@ dependencies = [
  "paranoid-vector",
  "paranoid-webp",
  "paranoid-xml",
+]
+
+[[package]]
+name = "paranoid-svq1"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+]
+
+[[package]]
+name = "paranoid-svq3"
+version = "0.1.0"
+dependencies = [
+ "paranoid-inflate",
+ "paranoid-reel",
 ]
 
 [[package]]

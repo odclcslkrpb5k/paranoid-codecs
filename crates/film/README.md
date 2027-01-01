@@ -171,6 +171,8 @@ let film = reader.film();                      // tracks, samples, and which is 
 
 - **An index that is compressed is unpacked once,** within the same limit of memory, and is then read as any other: old `QuickTime` films have it so (`cmov`). Notes that are told by where they lie in the file
   are left out of such films, as they lie nowhere in it as they are.
+- **An index that was made free is read if there is no other.** Programs that write a new index at the end make the old one a `free` box. Some did and wrote none, and the film is still all there (`gt4_tgs2k3.mov`). Where there is a new one, the old one is never looked at.
+- **A track tells of the description that most of its samples have,** and `Track::form` says which. Some films begin with a still JPEG, as a second codec in the same track, and were unreadable while the first description was told (`alice_lo_m.mov`).
 - **A reader never wants the same bytes for ever:** after 16 times in a row it ends with an error (Engineer; fuzzing fails if any file gets that far). *Why:* each kind of file has steps of its own, and more than once
   a file was found that led in a circle. A player would have waited without end.
 - **ATRAC is set up as in WAV,** whatever file it was in: the `priv` of the track is a WAV's format, with ATRAC3's 14 bytes after it. *Why:* a player then has one way for all.

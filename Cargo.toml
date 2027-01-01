@@ -32,6 +32,8 @@ default-members = [
     "crates/flac",
     "crates/alac",
     "crates/subtitles",
+    "crates/svq1",
+    "crates/svq3",
     "crates/vorbis",
     "crates/wma",
     "crates/woff",
@@ -123,6 +125,8 @@ paranoid-pcm = { path = "crates/pcm" }
 paranoid-flac = { path = "crates/flac" }
 paranoid-alac = { path = "crates/alac" }
 paranoid-subtitles = { path = "crates/subtitles" }
+paranoid-svq1 = { path = "crates/svq1" }
+paranoid-svq3 = { path = "crates/svq3" }
 paranoid-vorbis = { path = "crates/vorbis" }
 paranoid-woff = { path = "crates/woff" }
 paranoid-wma = { path = "crates/wma" }
