@@ -2,9 +2,11 @@
 #![expect(clippy::unwrap_used, clippy::arithmetic_side_effects, reason = "tests panic")]
 
 use paranoid_jpeg::{Limits, Scale, Transform};
-use paranoid_tojpeg::{Colours, Error, Facts, Picture, Ways, encode};
+use paranoid_mjpeg as film;
+use paranoid_tojpeg::{Colours, Error, Facts, Picture, Plane, Planes, Ways, encode, encode_planes};
 use std::io::Write as _;
 use std::process::{Command, Stdio};
+use std::sync::atomic::AtomicBool;
 
 /// Numbers by lot (xorshift64).
 struct Lot(u64);
@@ -49,7 +51,8 @@ fn read_by_another(file: &[u8]) -> Vec<u8> {
         .unwrap();
     own.stdin.take().unwrap().write_all(file).unwrap();
     let own = own.wait_with_output().unwrap();
-    assert!(own.status.success() && own.stderr.is_empty(), "{own:?}");
+    let said = String::from_utf8_lossy(&own.stderr);
+    assert!(own.status.success() && said.is_empty(), "{said}");
     own.stdout
 }
 
@@ -213,4 +216,64 @@ fn what_there_is_not() {
         encode(&picture, &Ways { quality, ..Ways::default() }, &Facts::default()).unwrap()
     };
     assert!(own(0) == own(1) && own(255) == own(100));
+}
+
+/// Planes of a film are in its picture again, as `paranoid-mjpeg` reads that, whatever lies beside their lines.
+#[test]
+fn planes_of_a_film_stay_as_they_are() {
+    let mut lot = Lot(5);
+    let best = Ways { quality: 100, is_progressive: false, ..Ways::default() };
+    for turn in 0..120u32 {
+        let (width, height) = (1 + lot.next(70), 1 + lot.next(50));
+        for colours in ALL {
+            let small = match colours {
+                Colours::Full => (width, height),
+                Colours::HalfAcross => (width.div_ceil(2), height),
+                Colours::Half => (width.div_ceil(2), height.div_ceil(2)),
+            };
+            let sides = [(width, height), small, small].map(|own| (own, lot.next(9)));
+            let made = sides.map(|((wide, high), more)| drawn(&mut lot, wide + more, high, 1));
+            let size = |own: u32| usize::try_from(own).unwrap();
+            let pitch = sides.map(|((wide, _), more)| size(wide + more));
+            let planes: Vec<Plane<'_>> =
+                made.iter().zip(pitch).map(|(samples, pitch)| Plane { samples, pitch }).collect();
+            let is_full = turn % 2 == 0;
+            let own = Planes { width, height, planes: &planes, colours, is_full };
+            let file = encode_planes(&own, &best, &Facts::default()).unwrap();
+            let decoder = film::Decoder::new(film::Limits::default()).in_film(width, height);
+            let back = decoder.picture(&file, &AtomicBool::new(false)).unwrap();
+            assert!(back.complete && back.info.is_full == is_full);
+            assert_eq!(back.planes.len(), 3);
+            for (back, (made, ((wide, high), more))) in
+                back.planes.iter().zip(made.iter().zip(sides))
+            {
+                assert_eq!((back.width(), back.height()), (size(wide), size(high)));
+                for (y, line) in made.chunks(size(wide + more)).enumerate() {
+                    let line = line.iter().take(size(wide));
+                    let most =
+                        back.line(y).iter().zip(line).map(|own| own.0.abs_diff(*own.1)).max();
+                    assert!(most.unwrap() <= 3, "{width} {height} {colours:?} {y} {most:?}");
+                }
+            }
+            let _picture = read_by_another(&file);
+        }
+    }
+}
+
+/// Of a grey picture both ways make the same. What does not fit is refused.
+#[test]
+fn planes_are_no_other_than_pictures() {
+    let mut lot = Lot(6);
+    let samples = drawn(&mut lot, 43, 29, 1);
+    let one = Plane { samples: &samples, pitch: 43 };
+    let of = |planes: &[Plane<'_>], height| {
+        let own = Planes { width: 43, height, planes, colours: Colours::Half, is_full: true };
+        encode_planes(&own, &Ways::default(), &Facts::default())
+    };
+    let picture = Picture { width: 43, height: 29, channels: 1, samples: &samples };
+    assert_eq!(of(&[one], 29), encode(&picture, &Ways::default(), &Facts::default()));
+    assert_eq!(of(&[one], 30), Err(Error::BadSamples));
+    assert_eq!(of(&[one; 2], 29), Err(Error::BadSamples));
+    assert_eq!(of(&[Plane { pitch: 42, ..one }], 29), Err(Error::BadSamples));
+    assert_eq!(of(&[one], 0), Err(Error::BadSize));
 }

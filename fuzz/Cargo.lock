@@ -214,8 +214,10 @@ dependencies = [
  "paranoid-tga",
  "paranoid-theora",
  "paranoid-tiff",
+ "paranoid-toffv1",
  "paranoid-togif",
  "paranoid-tojpeg",
+ "paranoid-tomkv",
  "paranoid-topng",
  "paranoid-truehd",
  "paranoid-tta",
@@ -567,6 +569,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-toffv1"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-togif"
 version = "0.1.0"
 
@@ -576,6 +582,10 @@ version = "0.1.0"
 dependencies = [
  "paranoid-deflate",
 ]
+
+[[package]]
+name = "paranoid-tomkv"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-topng"

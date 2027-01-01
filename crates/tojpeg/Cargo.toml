@@ -13,6 +13,7 @@ paranoid-deflate.workspace = true
 
 [dev-dependencies]
 paranoid-jpeg.workspace = true
+paranoid-mjpeg.workspace = true
 
 [lints]
 workspace = true

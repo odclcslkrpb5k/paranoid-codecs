@@ -11,7 +11,17 @@ let ways = Ways { quality: 90, colours: Colours::Full, ..Ways::default() };
 let file = encode(&picture, &ways, &Facts { exif, ..Facts::default() })?;
 ```
 
+`encode_planes` takes light and colours as films have them, and makes a picture of Motion JPEG:
+
+```rust
+let planes = Planes { width, height, planes: &[light, blue, red], colours: Colours::HalfAcross, is_full: false };
+let sample = encode_planes(&planes, &Ways { is_progressive: false, ..Ways::default() }, &Facts::default())?;
+```
+
 ## Decisions
+
+- **Motion JPEG is made here, and not in a crate of its own.** *Why:* each of its pictures is a JPEG. Planes are taken as they are, so that nothing is turned into other colours twice.
+  Where black is 16 and not 0, a comment says so (`CS=ITU601`), as other programs write and read it.
 
 - **A crate of its own.** *Why:* a program that only reads pictures should have nothing in it that writes them.
 - **Quality is what other programs call so:** the standard's own tables (K.1 and K.2), made finer or rougher as libjpeg does. *Why:* people know what 85 looks like. No table has a

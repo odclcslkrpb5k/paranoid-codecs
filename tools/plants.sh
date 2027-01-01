@@ -2110,6 +2110,50 @@ plant_topng_opaque_by_first() {
 plant_topng_profile_of_grey() {
   sed -i 's/(less.is_grey \&\& facts.icc.is_none())/(less.is_grey \&\& facts.icc.is_none_or(|own| own.len() < 99))/' crates/topng/src/whole.rs
 }
+plant_tomkv_list_elsewhere() {
+  # The list tells places in the file, and not in the segment.
+  sed -i 's/^            own\.cluster = place;$/            own.cluster = place.saturating_add(self.segment);/' crates/tomkv/src/lib.rs
+}
+plant_tomkv_length_of_all_ones() {
+  # A length that stands for "not known" is written for 127 bytes.
+  sed -i 's/if own < end\.wrapping_sub(1)/if own < end/' crates/tomkv/src/ebml.rs
+}
+plant_tomkv_too_early_taken() {
+  # A time that does not fit into 15 bits is cut off.
+  sed -i 's/i16::try_from(time\.checked_sub(from)?)\.ok()/i16::try_from(time.checked_sub(from)? \& 0x7FFF).ok()/' crates/tomkv/src/lib.rs
+}
+plant_tomkv_always_english() {
+  # A track of no known language is said to be English.
+  sed -i 's/own\.language\.unwrap_or("und")/own.language.unwrap_or("eng")/' crates/tomkv/src/lib.rs
+}
+plant_tomkv_end_untold() {
+  # The last picture ends when it begins.
+  sed -i 's/own\.lasts\.unwrap_or(each)/own.lasts.unwrap_or(each >> 40)/' crates/tomkv/src/lib.rs
+}
+plant_toffv1_carry_lost() {
+  # What is carried over goes no further than the byte before.
+  sed -i 's/^                if \*before > 0 {$/                if *before < u8::MAX {/' crates/toffv1/src/range.rs
+}
+plant_toffv1_line_of_colours_lost() {
+  # A picture may be cut so that the last line of its colours is in no slice.
+  sed -i 's/^    done >= up(side)$/    done > 0 || up(side) == 0/' crates/toffv1/src/setup.rs
+}
+plant_toffv1_green_and_blue() {
+  # Green and blue do not change places where all films have it so.
+  sed -i 's/let is_turned = (9\.\.=15)/let is_turned = (17..=17)/' crates/toffv1/src/slice.rs
+}
+plant_toffv1_end_untold() {
+  # Slices do not end as a reader expects.
+  sed -i 's/writer\.to\.close()/writer.to.end()/; s/^    pub(crate) fn close(/    #[expect(dead_code, reason = "planted")]\n&/' crates/toffv1/src/slice.rs crates/toffv1/src/range.rs
+}
+plant_toffv1_sixteen_bits_plain() {
+  # Samples of 16 bits are guessed from as they are.
+  sed -i 's/is_signed: info\.depth == 16/is_signed: info.depth > 16/' crates/toffv1/src/slice.rs
+}
+plant_toffv1_more_bits_taken() {
+  # Samples of more bits than there are are written all the same.
+  sed -i 's/all\.iter()\.all(|own| \*own <= most)/all.iter().all(|own| *own <= most | 1024)/' crates/toffv1/src/setup.rs
+}
 plant_tojpeg_fast_waves_mixed() {
   sed -i 's/mixed(odd, \[w7, -w5, w3, -w1\])/mixed(odd, [w7, -w5, w5, -w1])/' crates/tojpeg/src/turn.rs
 }
@@ -2124,6 +2168,14 @@ plant_tojpeg_too_many_empty() {
 plant_tojpeg_bits_out_of_order() {
   # The last bits of a block are written before the number that they come after.
   sed -i 's/^        to.number(table, number(zeros, 1), u32::from(\*own > 0), 1);/        rest.write(to);\n&/' crates/tojpeg/src/scans.rs
+}
+plant_tojpeg_range_untold() {
+  # That black is 16 and not 0 is not said.
+  sed -i 's/^    if !own\.is_full {$/    if own.is_full {/' crates/tojpeg/src/lib.rs
+}
+plant_tojpeg_planes_side_by_side() {
+  # Lines of planes are taken to lie right after each other.
+  sed -i 's/plane\.samples\.get(y\.saturating_mul(plane\.pitch)\.\.)/plane.samples.get(y.saturating_mul(wide)..)/' crates/tojpeg/src/planes.rs
 }
 plant_tojpeg_edge_dark() {
   sed -i 's/^            fill(light, wide);/            fill(light, whole);/' crates/tojpeg/src/planes.rs

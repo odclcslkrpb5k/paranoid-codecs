@@ -48,6 +48,11 @@ pub(crate) fn facts(own: &Facts<'_>, to: &mut Vec<u8>) -> Result<(), Error> {
     Ok(())
 }
 
+/// Writes what is there for whoever reads it.
+pub(crate) fn comment(own: &[u8], to: &mut Vec<u8>) -> Result<(), Error> {
+    piece(0xFE, &[own], to)
+}
+
 /// Writes how rough waves are, how large the picture is, and what its parts are.
 pub(crate) fn frame(
     (width, height): (u16, u16),

@@ -7,6 +7,9 @@ paranoid-jpeg features=threads
 paranoid-deflate
 paranoid-inflate
 paranoid-togif
+paranoid-tomkv
+paranoid-toffv1
+paranoid-toffv1 features=threads
 paranoid-tojpeg
 paranoid-topng
 paranoid-lzw

@@ -1,7 +1,7 @@
 //! From pixels to light and colours, and to blocks of waves.
 
 use crate::turn::{Table, waves};
-use crate::{Colours, Error, reserve};
+use crate::{Colours, Error, Planes, reserve};
 
 /// Light and dark, or one of the two colours, as blocks of 8 by 8.
 pub(crate) struct Part {
@@ -87,23 +87,20 @@ fn half(one: &[u8], two: &[u8], to: &mut [u8]) {
     }
 }
 
-/// Makes the parts of a picture, each in blocks of waves.
-pub(crate) fn parts(
-    samples: &[u8],
-    (wide, high): (usize, usize),
-    count: usize,
-    ways: Colours,
-    tables: &[Table; 2],
-) -> Result<Vec<Part>, Error> {
-    let (across, down) = match ways {
-        _ if count == 1 => (1usize, 1usize),
+/// How many times as many samples of light there are as of a colour, across and down.
+fn finer(count: usize, ways: Colours) -> (usize, usize) {
+    match ways {
+        _ if count == 1 => (1, 1),
         Colours::Full => (1, 1),
         Colours::HalfAcross => (2, 1),
         Colours::Half => (2, 2),
-    };
-    let (step, lines) = (across.saturating_mul(8), down.saturating_mul(8));
-    let pieces = (wide.div_ceil(step.max(1)), high.div_ceil(lines.max(1)));
-    let whole = pieces.0.checked_mul(step).ok_or(Error::BadSize)?;
+    }
+}
+
+/// The parts of a picture, with room for their blocks, but without any.
+fn empty((wide, high): (usize, usize), count: usize, ways: Colours) -> Result<Vec<Part>, Error> {
+    let (across, down) = finer(count, ways);
+    let pieces = (wide.div_ceil(across.saturating_mul(8)), high.div_ceil(down.saturating_mul(8)));
     let mut parts = Vec::new();
     reserve(&mut parts, count)?;
     for at in 0..count {
@@ -119,6 +116,22 @@ pub(crate) fn parts(
         let seen = (seen(wide, a, across), seen(high, d, down));
         parts.push(Part { across: a, down: d, wide: blocks_wide, seen, blocks });
     }
+    Ok(parts)
+}
+
+/// Makes the parts of a picture, each in blocks of waves.
+pub(crate) fn parts(
+    samples: &[u8],
+    (wide, high): (usize, usize),
+    count: usize,
+    ways: Colours,
+    tables: &[Table; 2],
+) -> Result<Vec<Part>, Error> {
+    let (across, down) = finer(count, ways);
+    let (step, lines) = (across.saturating_mul(8), down.saturating_mul(8));
+    let pieces = (wide.div_ceil(step.max(1)), high.div_ceil(lines.max(1)));
+    let whole = pieces.0.checked_mul(step).ok_or(Error::BadSize)?;
+    let mut parts = empty((wide, high), count, ways)?;
     let mut full = [Lines::new(whole)?, Lines::new(whole)?, Lines::new(whole)?];
     let mut small = Lines::new(whole)?;
     let size = wide.saturating_mul(count).max(1);
@@ -158,6 +171,45 @@ pub(crate) fn parts(
                 }
             }
             blocks(&small, part, table);
+        }
+    }
+    Ok(parts)
+}
+
+/// Makes the parts of planes that are there already.
+pub(crate) fn given(
+    own: &Planes<'_>,
+    (wide, high): (usize, usize),
+    tables: &[Table; 2],
+) -> Result<Vec<Part>, Error> {
+    let count = own.planes.len();
+    if !matches!(count, 1 | 3) {
+        return Err(Error::BadSamples);
+    }
+    let (across, down) = finer(count, own.colours);
+    let pieces = high.div_ceil(down.saturating_mul(8));
+    let mut parts = empty((wide, high), count, own.colours)?;
+    for (at, (part, plane)) in (0..count).zip(parts.iter_mut().zip(own.planes)) {
+        let (wide, high) =
+            if at == 0 { (wide, high) } else { (wide.div_ceil(across), high.div_ceil(down)) };
+        let last = high.saturating_sub(1);
+        let end = plane.pitch.checked_mul(last).and_then(|own| own.checked_add(wide));
+        if plane.pitch < wide || end.is_none_or(|end| end > plane.samples.len()) {
+            return Err(Error::BadSamples);
+        }
+        let table = if at == 0 { &tables[0] } else { &tables[1] };
+        let mut lines = Lines::new(part.wide.saturating_mul(8))?;
+        let eight = part.down.saturating_mul(8);
+        for piece in 0..pieces {
+            for at in 0..eight {
+                // (Below the picture its last line goes on.)
+                let y = piece.saturating_mul(eight).saturating_add(at).min(last);
+                let from = plane.samples.get(y.saturating_mul(plane.pitch)..).unwrap_or_default();
+                let to = lines.line(at);
+                to.iter_mut().zip(from).take(wide).for_each(|(to, own)| *to = *own);
+                fill(to, wide);
+            }
+            blocks(&lines, part, table);
         }
     }
     Ok(parts)

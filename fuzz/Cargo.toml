@@ -20,6 +20,8 @@ paranoid-pixels = { path = "../crates/pixels" }
 paranoid-deflate = { path = "../crates/deflate" }
 paranoid-inflate = { path = "../crates/inflate" }
 paranoid-togif = { path = "../crates/togif" }
+paranoid-tomkv = { path = "../crates/tomkv" }
+paranoid-toffv1 = { path = "../crates/toffv1", features = ["threads"] }
 paranoid-tojpeg = { path = "../crates/tojpeg" }
 paranoid-topng = { path = "../crates/topng" }
 paranoid-lzw = { path = "../crates/lzw" }
@@ -145,6 +147,19 @@ doc = false
 [[bin]]
 name = "togif"
 path = "fuzz_targets/togif.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "tomkv"
+path = "fuzz_targets/tomkv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "toffv1"
+path = "fuzz_targets/toffv1.rs"
 test = false
 doc = false
 

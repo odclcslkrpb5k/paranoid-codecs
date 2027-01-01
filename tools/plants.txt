@@ -31,6 +31,7 @@ places: tiff_missing_strip_unnoticed > 2
 places: font_components_free > 3
 places: jxl_colours_smaller_twice > 3
 places: wma_lossless_says_nothing_of_the_unknown > 2
+places: toffv1_end_untold > 2
 
 # With the first in place, the second's pattern is gone.
 strand: misspelled_lint > lint_without_canary
@@ -885,10 +886,23 @@ topng_paeth_order|tests|FAIL .* whole_pictures
 topng_any_colour|tests|FAIL .* what_there_is_not
 topng_opaque_by_first|tests|FAIL .* what_says_nothing_is_left_out
 topng_profile_of_grey|tests|FAIL .* what_says_nothing_is_left_out
+tomkv_list_elsewhere|tests|FAIL .* ffmpeg_reads_the_same
+tomkv_length_of_all_ones|tests|FAIL .* times_and_sizes_of_all_kinds
+tomkv_too_early_taken|tests|FAIL .* times_and_sizes_of_all_kinds
+tomkv_always_english|tests|FAIL .* a_film_is_read_as_it_was
+tomkv_end_untold|tests|FAIL .* ffmpeg_reads_the_same
+toffv1_carry_lost|tests|FAIL .* every_kind_is_read_as_it_was
+toffv1_line_of_colours_lost|tests|FAIL .* every_kind_is_read_as_it_was
+toffv1_green_and_blue|tests|FAIL .* every_kind_is_read_as_it_was
+toffv1_end_untold|tests|FAIL .* ffmpeg_reads_it_as_it_was
+toffv1_sixteen_bits_plain|tests|FAIL .* every_kind_is_read_as_it_was
+toffv1_more_bits_taken|tests|FAIL .* what_is_no_film_is_refused
 tojpeg_fast_waves_mixed|tests|FAIL .* as_good_as_others
 tojpeg_code_of_ones|tests|FAIL .* what_is_written_is_read
 tojpeg_too_many_empty|tests|FAIL .* long_runs_of_nothing
 tojpeg_bits_out_of_order|tests|FAIL .* what_is_written_is_read
+tojpeg_range_untold|tests|FAIL .* planes_of_a_film_stay_as_they_are
+tojpeg_planes_side_by_side|tests|FAIL .* planes_of_a_film_stay_as_they_are
 tojpeg_edge_dark|tests|FAIL .* edges_do_not_ring
 togif_codes_early|tests|FAIL .* many_numbers
 togif_never_emptied|tests|FAIL .* films_of_few_colours

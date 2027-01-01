@@ -258,6 +258,9 @@
 # only later, a rounding up that could go over, and three copies of what starts threads.
 # Reviewed 2027-01-01, film mxf: each push, push_back and extend_from_slice comes right after a reservation for it in the same function (reserve, or try_reserve with the
 # length that is put in). Counters with zip and a chunks_exact were eliminated, and so was following names forwards, which took the square of the number of sets.
+# Reviewed 2027-01-01, toffv1, tomkv and the planes of tojpeg: each push, resize and extend_from_slice comes after a reservation for it (the coder of toffv1 reserves
+#   the dearest case line by line; the writer of tomkv all of a sample before it changes anything; `name` and `length` what `head` reserved). With threads the rest is how the
+#   standard library starts scoped threads, as in the other crates: room for them is tried before.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<([usize; 2], paranoid_aac::apart::Maker)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
@@ -1694,6 +1697,31 @@ paranoid-tiff: paranoid_tiff::exif::push -> alloc::raw_vec::handle_error (throug
 paranoid-tiff: paranoid_tiff::joined -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-toffv1 features=threads: <paranoid_toffv1::Encoder>::picture -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-toffv1 features=threads: <paranoid_toffv1::slice::Lines>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-toffv1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_toffv1::parallel::run<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-toffv1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_toffv1::parallel::run<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-toffv1 features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_toffv1::parallel::run<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-toffv1 features=threads: paranoid_toffv1::crc::close -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-toffv1 features=threads: paranoid_toffv1::parallel::run::<(), &dyn for<'a> core::ops::function::Fn<(&'a mut (),), Output = ()> + core::marker::Sync>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-toffv1 features=threads: paranoid_toffv1::slice::write -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-toffv1 features=threads: paranoid_toffv1::slice::write -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-toffv1: <paranoid_toffv1::Encoder>::picture -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-toffv1: <paranoid_toffv1::slice::Lines>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-toffv1: paranoid_toffv1::crc::close -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-toffv1: paranoid_toffv1::slice::write -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-toffv1: paranoid_toffv1::slice::write -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-togif: <[paranoid_togif::choice::Point]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-togif: <paranoid_togif::Writer>::write -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-togif: <paranoid_togif::choice::Few>::of -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
@@ -1705,10 +1733,21 @@ paranoid-togif: paranoid_togif::put -> alloc::raw_vec::handle_error (through <al
 paranoid-tojpeg: <paranoid_tojpeg::codes::Codes>::say -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-tojpeg: <paranoid_tojpeg::codes::Writer>::bytes -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-tojpeg: <paranoid_tojpeg::codes::Writer>::end -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
-paranoid-tojpeg: paranoid_tojpeg::head::end -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tojpeg: paranoid_tojpeg::head::facts -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-tojpeg: paranoid_tojpeg::head::piece -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-tojpeg: paranoid_tojpeg::planes::blocks -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
-paranoid-tojpeg: paranoid_tojpeg::planes::parts -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-tojpeg: paranoid_tojpeg::planes::empty -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-tomkv: <paranoid_tomkv::Writer>::close -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tomkv: <paranoid_tomkv::Writer>::end -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tomkv: <paranoid_tomkv::Writer>::end -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-tomkv: <paranoid_tomkv::Writer>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tomkv: <paranoid_tomkv::Writer>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-tomkv: <paranoid_tomkv::Writer>::sample -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tomkv: <paranoid_tomkv::Writer>::sample -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-tomkv: paranoid_tomkv::ebml::bytes -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tomkv: paranoid_tomkv::ebml::fill -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-tomkv: paranoid_tomkv::ebml::length -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tomkv: paranoid_tomkv::ebml::name -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-topng: <paranoid_topng::chunks::Chunk>::end -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-topng: <paranoid_topng::chunks::Chunk>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-topng: <paranoid_topng::chunks::Chunk>::put -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)

@@ -14,6 +14,8 @@ default-members = [
     "crates/inflate",
     "crates/togif",
     "crates/tojpeg",
+    "crates/toffv1",
+    "crates/tomkv",
     "crates/topng",
     "crates/jpeg",
     "crates/lzw",
@@ -106,6 +108,8 @@ paranoid-jpeg = { path = "crates/jpeg" }
 paranoid-deflate = { path = "crates/deflate" }
 paranoid-inflate = { path = "crates/inflate" }
 paranoid-togif = { path = "crates/togif" }
+paranoid-toffv1 = { path = "crates/toffv1" }
+paranoid-tomkv = { path = "crates/tomkv" }
 paranoid-tojpeg = { path = "crates/tojpeg" }
 paranoid-topng = { path = "crates/topng" }
 paranoid-lzw = { path = "crates/lzw" }

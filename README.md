@@ -1,6 +1,6 @@
 # paranoid-codecs
 
-Decoders of video, sound, pictures, subtitles and drawings, and writers of the most common pictures, in safe Rust, for files that nobody vouches for. They are held to the
+Decoders of video, sound, pictures, subtitles and drawings, and writers of the most common pictures and of films (FFV1, Motion JPEG, Matroska), in safe Rust, for files that nobody vouches for. They are held to the
 [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript): no dependencies, no `unsafe`, no panics, every limit
 enforced before allocating, fuzzed, and checked against an independent reference decoder. Shared by
 [Capstan](https://github.com/odclcslkrpb5k/capstan) (a player of films and music),
@@ -125,6 +125,8 @@ What lies around the pictures and the sound.
 ### Writing pictures
 
 - **[`paranoid-topng`](crates/topng/README.md)**: PNG, whole or row by row, of 1 to 16 bits, with palettes, ICC profiles and what HDR needs.
+- **[`paranoid-toffv1`](crates/toffv1/README.md)**: FFV1 video, which loses nothing: 8 to 16 bits, grey, YUV and RGB, with and without alpha, on several threads if asked.
+- **[`paranoid-tomkv`](crates/tomkv/README.md)**: films in Matroska: pictures, sound and text of any codec, with a list for seeking.
 - **[`paranoid-tojpeg`](crates/tojpeg/README.md)**: JPEG, baseline or progressive, with codes made for each picture.
 - **[`paranoid-togif`](crates/togif/README.md)**: GIF, still or moving: chooses colours, mixes others of dots, and writes only what changes.
 

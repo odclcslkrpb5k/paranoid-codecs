@@ -648,6 +648,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-toffv1"
+version = "0.1.0"
+dependencies = [
+ "paranoid-lossless",
+]
+
+[[package]]
 name = "paranoid-togif"
 version = "0.1.0"
 dependencies = [
@@ -660,6 +667,17 @@ version = "0.1.0"
 dependencies = [
  "paranoid-deflate",
  "paranoid-jpeg",
+ "paranoid-mjpeg",
+]
+
+[[package]]
+name = "paranoid-tomkv"
+version = "0.1.0"
+dependencies = [
+ "paranoid-film",
+ "paranoid-lossless",
+ "paranoid-toffv1",
+ "paranoid-tojpeg",
 ]
 
 [[package]]

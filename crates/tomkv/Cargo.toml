@@ -1,0 +1,18 @@
+[package]
+name = "paranoid-tomkv"
+description = "Writes films in Matroska (RFC 9559), held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+paranoid-film.workspace = true
+paranoid-lossless.workspace = true
+paranoid-toffv1.workspace = true
+paranoid-tojpeg.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,24 @@
+[package]
+name = "paranoid-toffv1"
+description = "Writes FFV1 video (RFC 9043), which loses nothing, held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Slices of a picture on scoped threads, when the caller asks (`Encoder::on_threads`): off by default, so that a program that
+# never wants threads has no code that makes them.
+threads = []
+
+[[test]]
+name = "threads"
+required-features = ["threads"]
+
+[dev-dependencies]
+paranoid-lossless.workspace = true
+
+[lints]
+workspace = true

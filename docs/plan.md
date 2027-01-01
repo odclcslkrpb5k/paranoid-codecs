@@ -351,6 +351,12 @@ that a film says of its pictures (`strf`, `stsd`), and where the palette changes
 `HuffYUV` and FFV1 in one crate: both guess each sample from those around it and store what is left, and give planes of one kind. FFV1 is a film (`Run`, on
 `paranoid-reel`), as its coder may go on from picture to picture; `HuffYUV` is not. Decisions are in the crate's README.
 
+### 4.1x6 Writing video: paranoid-toffv1 (2027-01-01)
+
+FFV1 version 3, which loses nothing: every picture stands for itself, in slices that are written at the same time and have sums. Read again by paranoid-lossless and by
+`FFmpeg` 8.0.1, and about as small as what that writes. Motion JPEG is made by paranoid-tojpeg of planes as they are
+(`encode_planes`). paranoid-tomkv puts them in films. Decisions: the README of the crate.
+
 ### 4.1x5 Writing files: paranoid-deflate, paranoid-topng, paranoid-tojpeg and paranoid-togif (2026-12-31)
 
 Wanted by the owner: PNG, JPEG and GIF, and later video. Each is a crate of its own, so that programs that only read have no writer in them. PNG came first, with a compressor that

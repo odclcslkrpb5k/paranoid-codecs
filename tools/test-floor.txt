@@ -279,7 +279,11 @@ paranoid-theora::run 14
 paranoid-deflate 3
 paranoid-deflate::deflate 4
 paranoid-topng::topng 6
-paranoid-tojpeg::tojpeg 6
+paranoid-tomkv 0
+paranoid-tomkv::conformance 5
+paranoid-toffv1 0
+paranoid-toffv1::conformance 4
+paranoid-tojpeg::tojpeg 8
 paranoid-tojpeg 0
 paranoid-topng 0
 paranoid-togif 0
