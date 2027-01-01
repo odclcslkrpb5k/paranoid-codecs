@@ -251,6 +251,8 @@
 # try_reserve before it asked for (cuts, opens and starts for all of them at once; groups, spares and pieces one at a time); `shared` and clones of an Arc are as before; the
 # numbers of pieces that wait are put back with swaps of neighbours and a push_back, for which there is room as they were among them (a sort of them was eliminated);
 # metered is the same code under another name. `settle` of a film's line and `slice` of HEVC's coded pictures are as they were: each push after a try_reserve.
+# Reviewed 2027-01-01, dnxhd: Plane::again resizes to a length that its capacity was compared with, or that was reserved right before it, as that of prores; `parallel` is the
+# same as there, and so are its lines. A shift and a clamp in Row::block were eliminated.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<([usize; 2], paranoid_aac::apart::Maker)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
@@ -514,6 +516,23 @@ paranoid-deflate: paranoid_deflate::codes::code_lengths::<286> -> core::slice::s
 paranoid-deflate: paranoid_deflate::codes::code_lengths::<286> -> llvm.trap (through <[(u32, usize)]>::sort_unstable)
 paranoid-deflate: paranoid_deflate::codes::code_lengths::<30> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[(u32, usize)]>::sort_unstable)
 paranoid-deflate: paranoid_deflate::codes::code_lengths::<30> -> llvm.trap (through <[(u32, usize)]>::sort_unstable)
+paranoid-dnxhd features=threads: <paranoid_dnxhd::Plane>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-dnxhd features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_dnxhd::parallel::run<bool, paranoid_dnxhd::frame::make::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-dnxhd features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_dnxhd::parallel::run<bool, paranoid_dnxhd::frame::make::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-dnxhd features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_dnxhd::parallel::run<bool, paranoid_dnxhd::frame::make::{closure#3}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-dnxhd features=threads: paranoid_dnxhd::parallel::run::<bool, paranoid_dnxhd::frame::make::{closure#3}>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-dnxhd: <paranoid_dnxhd::Plane>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-dsd: <paranoid_dsd::Decoder>::frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-dsd: <paranoid_dsd::packed::Tables>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-dts: <alloc::raw_vec::RawVec<paranoid_dts::book::Books>>::grow_one -> alloc::raw_vec::handle_error

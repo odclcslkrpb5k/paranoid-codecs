@@ -44,6 +44,7 @@ default-members = [
     "crates/lossless",
     "crates/oldvideo",
     "crates/prores",
+    "crates/dnxhd",
     "crates/dv",
     "crates/adpcm",
     "crates/gsm",
@@ -129,6 +130,7 @@ paranoid-mjpeg = { path = "crates/mjpeg" }
 paranoid-lossless = { path = "crates/lossless" }
 paranoid-oldvideo = { path = "crates/oldvideo" }
 paranoid-prores = { path = "crates/prores" }
+paranoid-dnxhd = { path = "crates/dnxhd" }
 paranoid-dv = { path = "crates/dv" }
 paranoid-adpcm = { path = "crates/adpcm" }
 paranoid-gsm = { path = "crates/gsm" }

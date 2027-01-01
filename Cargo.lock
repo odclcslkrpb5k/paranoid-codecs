@@ -276,6 +276,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-dnxhd"
+version = "0.1.0"
+dependencies = [
+ "paranoid-dct",
+]
+
+[[package]]
 name = "paranoid-dsd"
 version = "0.1.0"
 dependencies = [

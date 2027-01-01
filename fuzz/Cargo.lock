@@ -163,6 +163,7 @@ dependencies = [
  "paranoid-ccitt",
  "paranoid-dds",
  "paranoid-deflate",
+ "paranoid-dnxhd",
  "paranoid-dsd",
  "paranoid-dts",
  "paranoid-dv",
@@ -241,6 +242,13 @@ dependencies = [
 [[package]]
 name = "paranoid-deflate"
 version = "0.1.0"
+
+[[package]]
+name = "paranoid-dnxhd"
+version = "0.1.0"
+dependencies = [
+ "paranoid-dct",
+]
 
 [[package]]
 name = "paranoid-dsd"

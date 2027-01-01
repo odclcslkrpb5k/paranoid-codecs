@@ -44,6 +44,8 @@ paranoid-lossless features=threads
 paranoid-oldvideo
 paranoid-prores
 paranoid-prores features=threads
+paranoid-dnxhd
+paranoid-dnxhd features=threads
 paranoid-truehd
 paranoid-ape
 paranoid-tta

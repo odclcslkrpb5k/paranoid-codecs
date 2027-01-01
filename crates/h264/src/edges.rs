@@ -1,6 +1,7 @@
 //! Smooths the edges of the squares that a picture was made of (§8.7).
 
-use crate::frame::{Sample, Shape, Three, each};
+use crate::bytes;
+use crate::frame::{Sample, Shape, Three, each, lay, taken};
 use crate::grid::{Block, Layout, Motion, NOBODY, NONE};
 use crate::header::{Lines, Smoothing};
 use crate::make::{Inner, Spot, colour_quantizer};
@@ -111,15 +112,17 @@ impl<T: Smooth> Smoother<'_, T> {
             self.left(place, block, way, left);
         }
         let inside = self.inside(block, at, is_apart, way);
-        if let Some((upright, _)) = &inside {
+        // (The same for all edges inside.)
+        let limits = inside.as_ref().map(|_| self.all_limits((block, block), way));
+        if let Some(((upright, _), limits)) = inside.as_ref().zip(limits.as_ref()) {
             for (edge, strengths) in (1usize..).zip(upright) {
-                self.across(place, edge, *strengths, (block, block), way);
+                self.across(place, edge, *strengths, (limits, block), way);
             }
         }
         self.top(place, block, way);
-        if let Some((_, flat)) = &inside {
+        if let Some(((_, flat), limits)) = inside.as_ref().zip(limits.as_ref()) {
             for (edge, strengths) in (1usize..).zip(flat) {
-                self.down(place, (edge, None), *strengths, (block, block), way);
+                self.down(place, (edge, None), *strengths, (limits, block), way);
             }
         }
     }
@@ -258,7 +261,11 @@ impl<T: Smooth> Smoother<'_, T> {
             let kind = (STRONGEST, false, place.is_apart);
             let strengths = self.four((left, [3, 7, 11, 15]), (place.at, [0, 4, 8, 12]), kind);
             let Some(other) = self.blocks.get(left) else { return };
-            return self.across(place, 0, strengths, (other, block), way);
+            if strengths == [0; 4] {
+                return;
+            }
+            let limits = self.all_limits((other, block), way);
+            return self.across(place, 0, strengths, (&limits, block), way);
         }
         for plane in self.planes(way).into_iter().flatten() {
             for line in 0..plane.high {
@@ -282,7 +289,7 @@ impl<T: Smooth> Smoother<'_, T> {
                 let own = (place.at, (by & !3));
                 let strength = self.between(one, own, (STRONGEST, true, true));
                 let Some(other) = self.blocks.get(from) else { continue };
-                let limits = self.limits(plane, (other, block), way);
+                let limits = self.limits(plane.kind, (other, block), way);
                 let (first, step) = self.origin(plane, place);
                 let at = first.wrapping_add(line.wrapping_mul(step));
                 self.run_one(plane, at, strength, &limits);
@@ -333,7 +340,11 @@ impl<T: Smooth> Smoother<'_, T> {
     ) {
         let strengths = self.four((above, [12, 13, 14, 15]), (place.at, [0, 1, 2, 3]), kind);
         let Some(other) = self.blocks.get(above) else { return };
-        self.down(place, (0, field), strengths, (other, block), way);
+        if strengths == [0; 4] {
+            return;
+        }
+        let limits = self.all_limits((other, block), way);
+        self.down(place, (0, field), strengths, (&limits, block), way);
     }
 
     /// Where a macroblock begins in a plane, and from one of its lines to the next.
@@ -354,28 +365,28 @@ impl<T: Smooth> Smoother<'_, T> {
         place: Place,
         edge: usize,
         strengths: [u8; 4],
-        blocks: (&Block, &Block),
+        (limits, block): (&AllLimits, &Block),
         way: Way,
     ) {
         if strengths == [0; 4] {
             return;
         }
         for plane in self.planes(way).into_iter().flatten() {
-            if edge & 1 == 1 && (plane.wide == 8 || blocks.1.is_large) {
+            if edge & 1 == 1 && (plane.wide == 8 || block.is_large) {
                 continue;
             }
             if self.is_done_before(plane) {
                 continue;
             }
-            let limits = self.limits(plane, blocks, way);
+            let Some(own) = limits.get(plane.kind) else { continue };
             let (first, step) = self.origin(plane, place);
             let x = edge.wrapping_mul(plane.wide.wrapping_shr(2));
             let at = first.wrapping_add(x);
             let line = Line { at, across: 1, along: step };
             if self.is_double(plane) {
-                self.run_two(plane, line, strengths, (limits, blocks, way));
+                self.run_two(plane, line, strengths, limits);
             } else {
-                self.run(plane, line, strengths, &limits);
+                self.run(plane, line, strengths, own);
             }
         }
     }
@@ -386,7 +397,7 @@ impl<T: Smooth> Smoother<'_, T> {
         place: Place,
         (edge, field): (usize, Option<usize>),
         strengths: [u8; 4],
-        blocks: (&Block, &Block),
+        (limits, block): (&AllLimits, &Block),
         way: Way,
     ) {
         if strengths == [0; 4] {
@@ -394,30 +405,35 @@ impl<T: Smooth> Smoother<'_, T> {
         }
         for plane in self.planes(way).into_iter().flatten() {
             let is_tall = plane.wide == 8 && plane.high == 16;
-            if edge & 1 == 1 && !is_tall && (plane.high == 8 || blocks.1.is_large) {
+            if edge & 1 == 1 && !is_tall && (plane.high == 8 || block.is_large) {
                 continue;
             }
             if self.is_done_before(plane) {
                 continue;
             }
-            let limits = self.limits(plane, blocks, way);
+            let Some(own) = limits.get(plane.kind) else { continue };
             let (first, step) = self.origin(plane, place);
             let y = edge.wrapping_mul(plane.high.wrapping_shr(2)).wrapping_add(field.unwrap_or(0));
             let at = first.wrapping_add(y.wrapping_mul(step));
             let across = if field.is_some() { step.wrapping_mul(2) } else { step };
             let line = Line { at, across, along: 1 };
             if self.is_double(plane) {
-                self.run_two(plane, line, strengths, (limits, blocks, way));
+                self.run_two(plane, line, strengths, limits);
             } else {
-                self.run(plane, line, strengths, &limits);
+                self.run(plane, line, strengths, own);
             }
         }
     }
 
-    fn limits(&self, plane: Plane, (one, other): (&Block, &Block), way: Way) -> Limits {
+    /// [`Self::limits`] of brightness and of both colours. (Those are not asked for where there are none.)
+    fn all_limits(&self, blocks: (&Block, &Block), way: Way) -> AllLimits {
+        [0usize, 1, 2].map(|kind| self.limits(kind, blocks, way))
+    }
+
+    fn limits(&self, kind: usize, (one, other): (&Block, &Block), way: Way) -> Limits {
         let [light, colour] = self.shape.depths;
-        let depth = (if plane.kind > 0 { colour } else { light }).saturating_sub(8);
-        let quantizer = |own: &Block| match plane.kind.checked_sub(1) {
+        let depth = (if kind > 0 { colour } else { light }).saturating_sub(8);
+        let quantizer = |own: &Block| match kind.checked_sub(1) {
             None => i32::from(own.quantizer),
             Some(at) => {
                 let offset = way.offsets.get(at).copied().unwrap_or(0);
@@ -448,22 +464,21 @@ impl<T: Smooth> Smoother<'_, T> {
         plane.kind == 2 && self.is_double(plane)
     }
 
-    /// Smooths an edge in the planes of both colours. The first is given, and its limits.
+    /// Smooths an edge in the planes of both colours. The first is given, and the limits of all.
     fn run_two(
         &mut self,
         plane: Plane,
         line: Line,
         strengths: [u8; 4],
-        (limits, blocks, way): (Limits, (&Block, &Block), Way),
+        [_, limits @ ..]: &AllLimits,
     ) {
-        let other = self.limits(Plane { to: 2, kind: 2, ..plane }, blocks, way);
-        if limits.across == 0 && other.across == 0 {
+        if limits.iter().all(|own| own.across == 0) {
             return;
         }
         let most = self.shape.most(1);
         let [_, first, second] = &mut *self.planes;
         let [a, b, c, d] = strengths;
-        let limits = (&[limits, other], most);
+        let limits = (limits, most);
         if line.across == 1 && plane.high == 16 {
             // (Twice as many lines, eight at a time.)
             let next = Line { at: line.at.wrapping_add(line.along.wrapping_mul(8)), ..line };
@@ -528,32 +543,49 @@ fn teeth<L: Copy, const N: usize>(from: &[L; N], to: &mut [L; N]) {
 /// lowest: after four times those of the row have changed places with those of the column. As one loop over all, this becomes the
 /// instructions that there are for it; by rows and columns it would be done one by one.)
 #[inline(never)]
-fn turned<L: Copy + Default>(own: &mut [L; 128]) {
-    let mut other = [L::default(); 128];
-    teeth(own, &mut other);
-    teeth(&other, own);
-    teeth(own, &mut other);
-    teeth(&other, own);
+fn turned<L: Copy + Default>(own: &[[L; 8]; 16]) -> [[L; 16]; 8] {
+    let [mut flat, mut other] = [[L::default(); 128]; 2];
+    for (to, from) in flat.as_chunks_mut::<8>().0.iter_mut().zip(own) {
+        *to = *from;
+    }
+    teeth(&flat, &mut other);
+    teeth(&other, &mut flat);
+    teeth(&flat, &mut other);
+    teeth(&other, &mut flat);
+    let mut to = [[L::default(); 16]; 8];
+    for (to, from) in to.iter_mut().zip(flat.as_chunks::<16>().0) {
+        *to = *from;
+    }
+    to
 }
 
-/// 16 rows of 4 as 4 rows of 16, in the same way.
+/// 4 rows of 16 as 16 rows of 4, in the same way. (To another place each time: where it was the same, it was done one by one.)
 #[inline]
-fn turned_short<L: Copy + Default>(own: &mut [L; 64]) {
-    let mut other = [L::default(); 64];
-    teeth(own, &mut other);
-    teeth(&other, own);
-    teeth(own, &mut other);
-    teeth(&other, own);
+fn across_again<L: Copy + Default>(own: &[[L; 16]; 4]) -> [L; 64] {
+    let [mut flat, mut one, mut other] = [[L::default(); 64]; 3];
+    for (to, from) in flat.as_chunks_mut::<16>().0.iter_mut().zip(own) {
+        *to = *from;
+    }
+    teeth(&flat, &mut one);
+    teeth(&one, &mut other);
+    other
 }
 
 /// [`turned`] back.
 #[inline(never)]
-fn turned_back<L: Copy + Default>(own: &mut [L; 128]) {
-    let mut other = [L::default(); 128];
-    teeth(own, &mut other);
-    teeth(&other, own);
-    teeth(own, &mut other);
-    *own = other;
+fn turned_back<L: Copy + Default>(own: &[[L; 16]; 8]) -> [[L; 8]; 16] {
+    let [mut flat, mut other] = [[L::default(); 128]; 2];
+    for (to, from) in flat.as_chunks_mut::<16>().0.iter_mut().zip(own) {
+        *to = *from;
+    }
+    teeth(&flat, &mut other);
+    teeth(&other, &mut flat);
+    teeth(&flat, &mut other);
+    let mut to = [[L::default(); 8]; 16];
+    for (to, from) in to.iter_mut().zip(other.as_chunks::<8>().0) {
+        *to = *from;
+    }
+    to
 }
 
 /// All of it for samples of a type, reckoned in numbers of another: each step is done for all lines before the next, so that one
@@ -568,52 +600,32 @@ macro_rules! smooth {
                 (limits, most): (&Limits, i32),
             ) {
                 let is_strong = strengths[0] >= STRONGEST;
-                let mut change: [$lane; 16] = [0; 16];
-                if !is_strong {
-                    let four = Self::changes(limits, strengths);
-                    for (to, own) in change.as_chunks_mut::<4>().0.iter_mut().zip(four) {
-                        *to = [own; 4];
-                    }
-                }
-                let Some(from) = line.at.checked_sub(line.across.wrapping_mul(4)) else { return };
-                let Some(samples) = samples.get_mut(from..) else { return };
-                let mut own: [[$lane; 16]; 8] = [[0; 16]; 8];
-                if line.across == 1 {
-                    let mut lines: [$sample; 128] = [0; 128];
-                    let rows = samples.chunks(line.along.max(1));
-                    for (to, row) in lines.as_chunks_mut::<8>().0.iter_mut().zip(rows) {
-                        let Some(row) = row.first_chunk::<8>() else { return };
-                        *to = *row;
-                    }
-                    turned(&mut lines);
-                    for (to, from) in own.iter_mut().zip(lines.as_chunks::<16>().0) {
-                        *to = each(from, <$lane>::from);
-                    }
+                let (is_upright, across, along) = (line.across == 1, line.across, line.along);
+                let Some(from) = line.at.checked_sub(across.wrapping_mul(4)) else { return };
+                let own = if is_upright {
+                    taken(samples, from, along).map(|own| turned(&own))
                 } else {
-                    for (to, row) in own.iter_mut().zip(samples.chunks(line.across.max(1))) {
-                        let Some(row) = row.first_chunk::<16>() else { return };
-                        *to = each(row, <$lane>::from);
+                    taken(samples, from, across)
+                };
+                let Some(mut own) = own else { return };
+                if !is_strong {
+                    // (Only the two next to the edge on both sides are others then.)
+                    let Some(own) = Self::weak(&own, strengths, limits, most) else { return };
+                    let first = from.wrapping_add(across.wrapping_mul(2));
+                    if is_upright {
+                        lay(samples, first, along, across_again(&own).as_chunks::<4>().0);
+                    } else {
+                        lay(samples, first, across, &own);
                     }
-                }
-                if !Self::lanes(&mut own, &change, is_strong, limits, most) {
                     return;
                 }
-                if line.across == 1 {
-                    let mut lines: [$sample; 128] = [0; 128];
-                    Self::narrow_all(own.as_flattened(), &mut lines);
-                    turned_back(&mut lines);
-                    let rows = samples.chunks_mut(line.along.max(1));
-                    for (from, row) in lines.as_chunks::<8>().0.iter().zip(rows) {
-                        let Some(row) = row.first_chunk_mut::<8>() else { return };
-                        *row = *from;
-                    }
+                if !Self::eight(&mut own, &[0; 16], true, limits, most) {
+                    return;
+                }
+                if is_upright {
+                    lay(samples, from, along, &turned_back(&own));
                 } else {
-                    let mut to: [[$sample; 16]; 8] = [[0; 16]; 8];
-                    Self::narrow_all(own.as_flattened(), to.as_flattened_mut());
-                    for (from, row) in to.iter().zip(samples.chunks_mut(line.across.max(1))) {
-                        let Some(row) = row.first_chunk_mut::<16>() else { return };
-                        *row = *from;
-                    }
+                    lay(samples, from, across, &own);
                 }
             }
 
@@ -623,78 +635,54 @@ macro_rules! smooth {
                 strengths: [u8; 4],
                 (limits, most): (&[Limits; 2], i32),
             ) {
-                let is_strong = strengths[0] >= STRONGEST;
-                let small = |own: i32| <$lane>::try_from(own).unwrap_or(<$lane>::MAX);
-                let [mut across, mut beside, mut change]: [[$lane; 16]; 3] = [[0; 16]; 3];
-                for (((across, beside), change), limits) in across
-                    .as_chunks_mut::<8>()
-                    .0
-                    .iter_mut()
-                    .zip(beside.as_chunks_mut::<8>().0)
-                    .zip(change.as_chunks_mut::<8>().0)
-                    .zip(limits)
-                {
-                    *across = [small(limits.across); 8];
-                    *beside = [small(limits.beside); 8];
-                    if !is_strong {
-                        let [a, b, c, d] = Self::changes(limits, strengths);
-                        *change = [a, a, b, b, c, c, d, d];
-                    }
-                }
-                let Some(from) = line.at.checked_sub(line.across.wrapping_mul(2)) else { return };
+                // (Of an upright edge as many as of brightness: the macroblock before it has them.)
+                let before = if line.across == 1 { 4 } else { line.across.wrapping_mul(2) };
+                let Some(from) = line.at.checked_sub(before) else { return };
                 let [first, second] = planes;
-                let (Some(first), Some(second)) = (first.get_mut(from..), second.get_mut(from..))
-                else {
-                    return;
-                };
-                let mut lines: [$sample; 64] = [0; 64];
-                let next = line.across.max(line.along).max(1);
-                let both = first.chunks(next).zip(second.chunks(next));
+                let mut own: [[$sample; 16]; 4] = [[0; 16]; 4];
                 if line.across == 1 {
-                    let (one, other) = lines.split_at_mut(32);
-                    let to = one.as_chunks_mut::<4>().0.iter_mut().zip(other.as_chunks_mut().0);
-                    for ((one, other), (first, second)) in to.zip(both) {
-                        let rows = (first.first_chunk::<4>(), second.first_chunk::<4>());
-                        let (Some(first), Some(second)) = rows else { return };
-                        (*one, *other) = (*first, *second);
+                    // (Eight of each row, though only four are of use: for so many there is a quick way.)
+                    let mut lines: [[$sample; 8]; 16] = [[0; 8]; 16];
+                    let halves = lines.as_chunks_mut::<8>().0;
+                    for (to, plane) in halves.iter_mut().zip([&*first, &*second]) {
+                        let Some(rows) = taken(plane, from, line.along) else { return };
+                        *to = rows;
                     }
-                    turned_short(&mut lines);
+                    let [_, _, rows @ .., _, _] = turned(&lines);
+                    own = rows;
                 } else {
-                    for (to, (first, second)) in lines.as_chunks_mut::<16>().0.iter_mut().zip(both)
-                    {
-                        let rows = (first.first_chunk::<8>(), second.first_chunk::<8>());
-                        let (Some(first), Some(second)) = rows else { return };
-                        if let [one, other] = to.as_chunks_mut::<8>().0 {
-                            (*one, *other) = (*first, *second);
+                    for (which, plane) in [&*first, &*second].into_iter().enumerate() {
+                        let Some(rows) = taken::<_, 8, 4>(plane, from, line.across) else { return };
+                        for (to, from) in own.iter_mut().zip(rows) {
+                            if let Some(to) = to.as_chunks_mut::<8>().0.get_mut(which) {
+                                *to = from;
+                            }
                         }
                     }
                 }
-                let mut own: [[$lane; 16]; 4] = [[0; 16]; 4];
-                for (to, from) in own.iter_mut().zip(lines.as_chunks::<16>().0) {
-                    *to = each(from, <$lane>::from);
-                }
-                if !Self::tints(&mut own, &change, (is_strong, across, beside, most)) {
+                let near = if strengths[0] >= STRONGEST {
+                    Self::two(&own, strengths, limits, most)
+                } else {
+                    Self::weak_two(&own, strengths, limits, most)
+                };
+                let Some(near) = near else { return };
+                let at = line.at.wrapping_sub(line.across);
+                if line.across == 1 {
+                    let (mut flat, mut pairs): ([$sample; 32], [$sample; 32]) = ([0; 32], [0; 32]);
+                    for (to, from) in flat.as_chunks_mut::<16>().0.iter_mut().zip(&near) {
+                        *to = *from;
+                    }
+                    teeth(&flat, &mut pairs);
+                    let (one, other) = pairs.as_chunks::<2>().0.split_at(8);
+                    lay(first, at, line.along, one);
+                    lay(second, at, line.along, other);
                     return;
                 }
-                let [_, one, other, _] = own;
-                let near: [[$sample; 16]; 2] = [each(&one, $back), each(&other, $back)];
-                for (plane, which) in [(first, 0usize), (second, 1)] {
-                    let half = |own: &[$sample; 16]| {
-                        own.as_chunks::<8>().0.get(which).copied().unwrap_or_default()
-                    };
-                    let [one, other] = near.each_ref().map(half);
-                    if line.across == 1 {
-                        for ((row, one), other) in plane.chunks_mut(next).zip(one).zip(other) {
-                            let Some([_, p0, q0, _]) = row.first_chunk_mut::<4>() else { return };
-                            (*p0, *q0) = (one, other);
-                        }
-                    } else {
-                        let rows = plane.chunks_mut(next).skip(1);
-                        for (row, own) in rows.zip([one, other]) {
-                            let Some(row) = row.first_chunk_mut::<8>() else { return };
-                            *row = own;
-                        }
-                    }
+                for (which, plane) in [first, second].into_iter().enumerate() {
+                    let rows = near
+                        .each_ref()
+                        .map(|own| own.as_chunks::<8>().0.get(which).copied().unwrap_or_default());
+                    lay(plane, at, line.across, &rows);
                 }
             }
 
@@ -731,11 +719,59 @@ macro_rules! smooth {
 
         impl Lanes<$lane> for $sample {
             #[inline(always)]
-            fn narrow_all(from: &[$lane], to: &mut [Self]) {
-                // (Sixteen at a time: for less there is no instruction.)
-                for (to, from) in to.as_chunks_mut::<16>().0.iter_mut().zip(from.as_chunks().0) {
-                    *to = each(from, $back);
+            fn eight(
+                own: &mut [[Self; 16]; 8],
+                change: &[$lane; 16],
+                is_strong: bool,
+                limits: &Limits,
+                most: i32,
+            ) -> bool {
+                let mut lanes: [[$lane; 16]; 8] = [[0; 16]; 8];
+                for (to, from) in lanes.iter_mut().zip(own.iter()) {
+                    *to = each(from, <$lane>::from);
                 }
+                let is_other = Self::lanes(&mut lanes, change, is_strong, limits, most);
+                if is_other {
+                    // (Sixteen at a time: for less there is no instruction.)
+                    for (to, from) in own.iter_mut().zip(&lanes) {
+                        *to = each(from, $back);
+                    }
+                }
+                is_other
+            }
+
+            #[inline(always)]
+            fn two(
+                own: &[[Self; 16]; 4],
+                strengths: [u8; 4],
+                limits: &[Limits; 2],
+                most: i32,
+            ) -> Option<[[Self; 16]; 2]> {
+                let is_strong = strengths[0] >= STRONGEST;
+                let small = |own: i32| <$lane>::try_from(own).unwrap_or(<$lane>::MAX);
+                let [mut across, mut beside, mut change]: [[$lane; 16]; 3] = [[0; 16]; 3];
+                for (((across, beside), change), limits) in across
+                    .as_chunks_mut::<8>()
+                    .0
+                    .iter_mut()
+                    .zip(beside.as_chunks_mut::<8>().0)
+                    .zip(change.as_chunks_mut::<8>().0)
+                    .zip(limits)
+                {
+                    *across = [small(limits.across); 8];
+                    *beside = [small(limits.beside); 8];
+                    if !is_strong {
+                        let [a, b, c, d] = Self::changes(limits, strengths);
+                        *change = [a, a, b, b, c, c, d, d];
+                    }
+                }
+                let mut lanes: [[$lane; 16]; 4] = [[0; 16]; 4];
+                for (to, from) in lanes.iter_mut().zip(own) {
+                    *to = each(from, <$lane>::from);
+                }
+                let is_other = Self::tints(&mut lanes, &change, (is_strong, across, beside, most));
+                let [_, one, other, _] = lanes;
+                is_other.then(|| [each(&one, $back), each(&other, $back)])
             }
 
             fn changes(limits: &Limits, strengths: [u8; 4]) -> [$lane; 4] {
@@ -901,8 +937,21 @@ macro_rules! smooth {
 
 /// See [`Smooth`]: whether any sample is another now.
 trait Lanes<L>: Sized {
-    /// Back to samples.
-    fn narrow_all(from: &[L], to: &mut [Self]);
+    /// [`Self::lanes`] of samples.
+    fn eight(
+        own: &mut [[Self; 16]; 8],
+        change: &[L; 16],
+        is_strong: bool,
+        limits: &Limits,
+        most: i32,
+    ) -> bool;
+    /// [`Self::tints`] of samples, eight lines of both colours: what the two next to the edge are then, if any is another.
+    fn two(
+        own: &[[Self; 16]; 4],
+        strengths: [u8; 4],
+        limits: &[Limits; 2],
+        most: i32,
+    ) -> Option<[[Self; 16]; 2]>;
     fn lanes<const W: usize>(
         own: &mut [[L; W]; 8],
         change: &[L; W],
@@ -927,6 +976,111 @@ smooth!(u16, i32, |own: i32| {
     let [low, high, ..] = own.to_le_bytes();
     u16::from_le_bytes([low, high])
 });
+
+/// Edges that are not of the strongest kind, as all are of a picture made of others, but for those at macroblocks that are not.
+trait Weak: Sized {
+    /// What the two samples on both sides next to an edge are then, if any is another.
+    fn weak(
+        own: &[[Self; 16]; 8],
+        strengths: [u8; 4],
+        limits: &Limits,
+        most: i32,
+    ) -> Option<[[Self; 16]; 4]>;
+    /// The same of eight lines of both colours: of the one sample on both sides.
+    fn weak_two(
+        own: &[[Self; 16]; 4],
+        strengths: [u8; 4],
+        limits: &[Limits; 2],
+        most: i32,
+    ) -> Option<[[Self; 16]; 2]>;
+}
+
+impl Weak for u16 {
+    #[inline]
+    fn weak(
+        own: &[[Self; 16]; 8],
+        strengths: [u8; 4],
+        limits: &Limits,
+        most: i32,
+    ) -> Option<[[Self; 16]; 4]> {
+        let mut change = [0i32; 16];
+        let four = Self::changes(limits, strengths);
+        for (to, own) in change.as_chunks_mut::<4>().0.iter_mut().zip(four) {
+            *to = [own; 4];
+        }
+        let mut own = *own;
+        let is_other = Self::eight(&mut own, &change, false, limits, most);
+        let [_, _, p1, p0, q0, q1, _, _] = own;
+        is_other.then_some([p1, p0, q0, q1])
+    }
+
+    #[inline]
+    fn weak_two(
+        own: &[[Self; 16]; 4],
+        strengths: [u8; 4],
+        limits: &[Limits; 2],
+        most: i32,
+    ) -> Option<[[Self; 16]; 2]> {
+        Self::two(own, strengths, limits, most)
+    }
+}
+
+impl Weak for u8 {
+    #[inline]
+    fn weak(
+        own: &[[Self; 16]; 8],
+        strengths: [u8; 4],
+        limits: &Limits,
+        _most: i32,
+    ) -> Option<[[Self; 16]; 4]> {
+        let (mut change, mut on) = ([0u8; 16], [0u8; 16]);
+        let quarters = change.as_chunks_mut::<4>().0.iter_mut().zip(on.as_chunks_mut::<4>().0);
+        for ((change, on), strength) in quarters.zip(strengths) {
+            *change = [changed(limits, strength); 4];
+            *on = [u8::from(strength > 0).wrapping_neg(); 4];
+        }
+        bytes::two_each(own, (&on, &change), (byte(limits.across), byte(limits.beside)))
+    }
+
+    #[inline]
+    fn weak_two(
+        own: &[[Self; 16]; 4],
+        strengths: [u8; 4],
+        limits: &[Limits; 2],
+        _most: i32,
+    ) -> Option<[[Self; 16]; 2]> {
+        let [mut across, mut beside, mut change, mut on] = [[0u8; 16]; 4];
+        for (((across, beside), change), limits) in across
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(beside.as_chunks_mut::<8>().0)
+            .zip(change.as_chunks_mut::<8>().0)
+            .zip(limits)
+        {
+            *across = [byte(limits.across); 8];
+            *beside = [byte(limits.beside); 8];
+            let [a, b, c, d] = strengths.map(|own| changed(limits, own));
+            *change = [a, a, b, b, c, c, d, d];
+        }
+        let [a, b, c, d] = strengths.map(|own| u8::from(own > 0).wrapping_neg());
+        for on in on.as_chunks_mut::<8>().0 {
+            *on = [a, a, b, b, c, c, d, d];
+        }
+        bytes::one_each(own, (&on, &change), (&across, &beside))
+    }
+}
+
+/// A limit of samples of 8 bits.
+fn byte(own: i32) -> u8 {
+    u8::try_from(own).unwrap_or(u8::MAX)
+}
+
+/// The most that a sample is changed by at an edge of this strength. (Nothing is done at those of none.)
+fn changed(limits: &Limits, strength: u8) -> u8 {
+    let at = usize::from(strength).wrapping_sub(1);
+    limits.change.get(at).map_or(0, |own| byte(*own))
+}
 
 /// Where a macroblock is.
 #[derive(Clone, Copy)]
@@ -960,6 +1114,9 @@ pub(crate) struct Limits {
     beside: i32,
     change: [i32; 3],
 }
+
+/// Of brightness and both colours.
+type AllLimits = [Limits; 3];
 
 /// Which pictures a square is made of, and from where.
 struct Taken {
@@ -1003,4 +1160,92 @@ fn has_any(block: &Block, spot: usize) -> bool {
         return [0usize, 1, 4, 5].iter().any(|by| get(first.wrapping_add(*by)));
     }
     get(spot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ACROSS, BESIDE, CHANGE, Limits, Line, Smooth};
+
+    /// Limits as they are at a quantizer.
+    fn limits(quantizer: usize) -> Limits {
+        Limits {
+            across: ACROSS[quantizer].into(),
+            beside: BESIDE[quantizer].into(),
+            change: CHANGE.map(|own| own[quantizer].into()),
+        }
+    }
+
+    #[test]
+    fn sixteen_lines_are_as_each_by_itself_and_as_in_more_bits() {
+        let mut lot = 1u32;
+        let mut next = |most: u32| {
+            lot = lot.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (lot >> 8) % most
+        };
+        let (mut others, mut kept) = (0, 0);
+        for turn in 0..60_000 {
+            // Samples near each other, anywhere from black to white: by chance alone hardly any edge would be smoothed.
+            let base = next(256);
+            let spread = [2, 5, 12, 40][turn % 4];
+            let strengths = if turn % 5 == 4 {
+                [4; 4]
+            } else {
+                [0; 4].map(|_: u8| u8::try_from(next(4)).unwrap())
+            };
+            let how = limits(16 + usize::try_from(next(36)).unwrap());
+            let rows: [[u8; 8]; 16] = std::array::from_fn(|_| {
+                std::array::from_fn(|_| {
+                    let own = (base + next(2 * spread + 1)).saturating_sub(spread);
+                    u8::try_from(own.min(255)).unwrap()
+                })
+            });
+            // One line at a time, in numbers of 16 bits.
+            let mut single = rows;
+            for (i, row) in single.iter_mut().enumerate() {
+                if strengths[i / 4] > 0 {
+                    u8::smooth_one(row, 4, strengths[i / 4], (&how, false, 255));
+                }
+            }
+            let mut upright = rows;
+            let line = Line { at: 4, across: 1, along: 8 };
+            u8::smooth(upright.as_flattened_mut(), line, strengths, (&how, 255));
+            assert_eq!(upright, single, "{strengths:?} {rows:?}");
+            let mut flat: [[u8; 16]; 8] = std::array::from_fn(|y| rows.map(|own| own[y]));
+            let line = Line { at: 64, across: 16, along: 1 };
+            u8::smooth(flat.as_flattened_mut(), line, strengths, (&how, 255));
+            assert_eq!(flat, std::array::from_fn(|y| single.map(|own| own[y])));
+            others += u32::from(single != rows);
+            kept += u32::from(single == rows);
+
+            // Eight lines of two colours, each with limits of its own.
+            let both = [how, limits(16 + usize::try_from(next(36)).unwrap())];
+            let mut colours = [[[0u8; 8]; 8]; 2];
+            for (to, from) in colours.iter_mut().zip(rows.as_chunks::<8>().0) {
+                *to = *from;
+            }
+            let mut single = colours;
+            for (plane, how) in single.iter_mut().zip(&both) {
+                for (i, row) in plane.iter_mut().enumerate() {
+                    if strengths[i / 2] > 0 {
+                        u8::smooth_one(row, 4, strengths[i / 2], (how, true, 255));
+                    }
+                }
+            }
+            let mut flat = colours
+                .map(|own| -> [[u8; 8]; 8] { std::array::from_fn(|y| own.map(|row| row[y])) });
+            let [one, other] = &mut colours;
+            let planes = [one.as_flattened_mut(), other.as_flattened_mut()];
+            u8::smooth_two(planes, Line { at: 4, across: 1, along: 8 }, strengths, (&both, 255));
+            assert_eq!(colours, single);
+            let [one, other] = &mut flat;
+            let planes = [one.as_flattened_mut(), other.as_flattened_mut()];
+            u8::smooth_two(planes, Line { at: 32, across: 8, along: 1 }, strengths, (&both, 255));
+            assert_eq!(
+                flat,
+                single
+                    .map(|own| -> [[u8; 8]; 8] { std::array::from_fn(|y| own.map(|row| row[y])) })
+            );
+        }
+        assert!(others > 10_000 && kept > 1_000, "{others} {kept}");
+    }
 }

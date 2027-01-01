@@ -1,0 +1,24 @@
+[package]
+name = "paranoid-dnxhd"
+description = "DNxHD and DNxHR video (SMPTE VC-3) for untrusted files, held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# Rows of a picture on scoped threads, when the caller asks (`Decoder::on_threads`): off by default, so that a program that
+# never wants threads has no code that makes them.
+threads = []
+
+[[test]]
+name = "threads"
+required-features = ["threads"]
+
+[dependencies]
+paranoid-dct.workspace = true
+
+[lints]
+workspace = true

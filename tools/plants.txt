@@ -358,6 +358,8 @@ reel_ahead_for_nothing|tests|FAIL .* what_is_begun_ahead_is_as_if_it_were_not
 reel_free_ahead|tests|FAIL .* threads_change_nothing_but_time
 h264_start_code_between_pieces|tests|FAIL .* what_is_found_is_what_looking_at_each_finds
 h264_second_colour_as_first|tests|FAIL .* (films|of_)
+h264_half_of_an_edge_lost|tests|FAIL .* sixteen_lines_are_as_each_by_itself_and_as_in_more_bits
+h264_second_rounded_up|tests|FAIL .* sixteen_lines_are_as_each_by_itself_and_as_in_more_bits
 h264_four_as_one|tests|FAIL .* (films|of_)
 hevc_bands_from_the_first|tests|FAIL .* films_are_what_their_encoder_says
 hevc_row_of_another|tests|FAIL .* what_is_hidden_is_not_in_a_picture
@@ -550,6 +552,13 @@ mjpeg_b_not_stuffed|tests|FAIL .* quicktimes_format
 jpeg_usual_tables_swapped|tests|FAIL .* tables_that_are_left_out
 jpeg_planes_not_stopped|tests|FAIL .* planes_stop
 film_fields_backwards|tests|FAIL .* a_track_says_what_it_is
+dnxhd_below_the_middle|tests|FAIL .* numbers_are_in_the_middle_of_their_steps
+dnxhd_weights_of_the_table|tests|FAIL .* of_any_size
+dnxhd_fields_change_places|tests|FAIL .* fields_go_where_they_belong
+dnxhd_alpha_straight_on|tests|FAIL .* of_alpha
+dnxhd_damage_unsaid|tests|FAIL .* what_is_damaged_says_so
+dnxhd_shows_what_was_there|tests|FAIL .* what_was_in_its_memory_makes_no_difference
+film_dnxhr_half_of_its_colours|tests|FAIL .* what_editors_work_with_is_told
 prores_fields_change_places|tests|FAIL .* of_fields
 prores_alpha_from_nothing|tests|FAIL .* of_twelve_bits
 prores_shows_what_was_there|tests|FAIL .* what_was_in_its_memory_makes_no_difference

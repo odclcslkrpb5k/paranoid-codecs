@@ -73,6 +73,8 @@ fn what_is_begun_ahead_is_as_if_it_were_not() {
             for _ in 0..12 {
                 let count = film.samples.len();
                 at = if lot.below(5) == 0 { lot.below(count) } else { (at + 1) % count };
+                // (And on another number of threads each time: what was begun by some is gone on with by others.)
+                run.set_threads(NonZeroUsize::new(1 + lot.below(threads)).unwrap());
                 let mut again = lot.below(3);
                 loop {
                     let stop = AtomicBool::new(false);

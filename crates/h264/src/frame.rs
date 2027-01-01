@@ -35,6 +35,39 @@ pub(crate) fn each<A: Copy, B: Copy + Default, const N: usize>(
     to
 }
 
+/// Rows of a square in a plane, the first at `at` and each of the others `step` further; `None` if they are not all there. (`chunks` would divide for each square, to
+/// know how many there are: that takes as long as all else here. And this and [`lay`] are not made part of what calls them: with rows to put back, what is done with many
+/// samples at once was taken apart into single ones.)
+#[inline(never)]
+pub(crate) fn taken<T: Copy + Default, const W: usize, const H: usize>(
+    all: &[T],
+    mut at: usize,
+    step: usize,
+) -> Option<[[T; W]; H]> {
+    let mut rows = [[T::default(); W]; H];
+    for row in &mut rows {
+        *row = *all.get(at..at.wrapping_add(W))?.first_chunk::<W>()?;
+        at = at.wrapping_add(step);
+    }
+    Some(rows)
+}
+
+/// Puts them back, as far as they fit.
+#[inline(never)]
+pub(crate) fn lay<T: Copy, const W: usize>(
+    all: &mut [T],
+    mut at: usize,
+    step: usize,
+    rows: &[[T; W]],
+) {
+    for row in rows {
+        let to = all.get_mut(at..at.wrapping_add(W)).and_then(|own| own.first_chunk_mut::<W>());
+        let Some(to) = to else { return };
+        *to = *row;
+        at = at.wrapping_add(step);
+    }
+}
+
 /// A sample: of 8 bits, or of up to 14 in 16.
 pub(crate) trait Sample:
     Copy + Default + Into<i32> + PartialEq + Send + Sync + 'static

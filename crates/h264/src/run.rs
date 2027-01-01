@@ -186,6 +186,13 @@ impl Run {
         own
     }
 
+    /// [`Self::on_threads`], from the next call on: it may be another number for each. (More than a processor has cores can be worth it for a picture
+    /// that is waited for, and not for what is played.)
+    #[cfg(feature = "threads")]
+    pub fn set_threads(&mut self, threads: std::num::NonZeroUsize) {
+        self.known.threads = threads.get();
+    }
+
     /// When a picture is asked for, up to so many frames after it (as they are stored) may be decoded with it, by threads that would have
     /// nothing to do; what is not done of them when that picture is there is left as it is, and gone on with at the next call. That is for one who
     /// wants the next pictures soon: much of a frame can only be read by one thread. The data of samples up to so many later is asked for

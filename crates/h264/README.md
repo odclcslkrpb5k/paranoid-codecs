@@ -60,6 +60,11 @@ films with several layers or views (Annexes G and H) the first one is shown.
 - **A frame is in bands,** one for each row of blocks, or of pairs of them, each of which is there at once when it is written (`OnceLock`): so other
   threads read what is there of a frame while the rest is made, in safe Rust. *Cost:* a part that is taken from two bands is found row by row.
 - **Memory is used again** from frame to frame: new memory for each took as long as a good part of the decoding.
+- **Edges are smoothed in bytes** (`src/bytes.rs`), but for those of the strongest kind and films of more than 8 bits: twice as many samples at a time as in
+  numbers of 16 bits. By how much two samples come nearer is four means of bytes and one sum; why that is exact is said there, and a test compares it with the
+  standard's own words, kept for single lines. *Also:* rows of a plane are fetched by their place and not by `chunks`, which divides to know how many there
+  are: 8 million divisions less for 28 pictures, which a count of instructions does not show. *Measured:* an exact jump over 26 pictures of 1080p at 20 Mbit/s
+  takes 1.04 s and not 1.09 on one thread (i7-6700T).
 - **Threads only when the caller asks:** the `threads` feature is off by default, and only `src/parallel.rs` can make any. The picture, the
   error and the work are those of one thread (`tests/threads.rs`, and fuzzing).
 - **Checked against** `FFmpeg` 8.0.1 and JM 19.1 (the reference decoder), to the last bit; H.264 leaves nothing open. On 2026-12-26 all 292

@@ -1025,6 +1025,58 @@ fn prores(codec: [u8; 4]) -> Option<Coding> {
     })
 }
 
+/// `DNxHD` and `DNxHR`, by the head of a picture (SMPTE ST 2019-1, 9.3 and annex C). Its number here is that of the standard less 1235.
+fn dnxhd(data: &[u8]) -> Option<Coding> {
+    let head = data.first_chunk::<0x2D>()?;
+    let kind = u32::from_be_bytes([head[0x28], head[0x29], head[0x2A], head[0x2B]]);
+    let (profile, is_sized) = match kind {
+        1270 => ("DNxHR 444", true),
+        1271 => ("DNxHR HQX", true),
+        1272 => ("DNxHR HQ", true),
+        1273 => ("DNxHR SQ", true),
+        1274 => ("DNxHR LB", true),
+        1300 | 1301 => ("DNxHR", true),
+        1235..=1260 => ("DNxHD", false),
+        _ => return None,
+    };
+    let depth = match (kind, head[0x21].wrapping_shr(5)) {
+        (1235 | 1241 | 1250 | 1256, _) | (1270 | 1271, 2) => 10,
+        (1270 | 1271, 3) => 12,
+        (1270 | 1271, _) => return None,
+        _ => 8,
+    };
+    let format = head[0x2C];
+    let chroma = match format.wrapping_shr(5) & 3 {
+        _ if matches!(kind, 1256 | 1270 | 1300 | 1301) => Chroma::Full,
+        1 if is_sized => Chroma::Quarter,
+        _ => Chroma::Half,
+    };
+    // (BT.709, or BT.2020, whose light may be made in one of two ways.)
+    let said = match format.wrapping_shr(1) & 3 {
+        own if own == 0 || !is_sized => Some((1, 1, 1)),
+        1 => Some((9, 14, 9)),
+        2 => Some((9, 14, 10)),
+        _ => None,
+    };
+    let is_rgb = chroma == Chroma::Full && format & 1 > 0;
+    Some(Coding {
+        profile: Some(profile),
+        number: u8::try_from(kind.wrapping_sub(1235)).ok()?,
+        level: None,
+        is_high_tier: false,
+        depth,
+        chroma,
+        colour: said.map(|(primaries, transfer, matrix)| Colour {
+            primaries,
+            transfer,
+            matrix: if is_rgb { 0 } else { matrix },
+            is_full: None,
+        }),
+        is_interlaced: Some(head[5] & 3 > 1 || head[0x22] & 4 > 0),
+        references: None,
+    })
+}
+
 impl Track {
     /// How many bytes tell the length of a unit within a sample, or `None` if units have start codes.
     fn lengths(&self, family: Family) -> Option<usize> {
@@ -1055,6 +1107,7 @@ impl Track {
             }
             b"mpg1" => return mpeg(first, false),
             b"mpg2" => return mpeg(first, true),
+            b"AVdn" | b"AVdh" => return dnxhd(first),
             _ => {}
         }
         if let Some(own) = prores(self.codec) {

@@ -16,7 +16,7 @@ paranoid-jpeg 0
 paranoid-lzw 0
 paranoid-brotli 0
 paranoid-film 23
-paranoid-film::facts 7
+paranoid-film::facts 8
 paranoid-aac 18
 paranoid-aac::unified 6
 paranoid-ac3 5
@@ -38,7 +38,7 @@ paranoid-subtitles::films 2
 paranoid-subtitles::pictures 9
 paranoid-subtitles::read 8
 paranoid-mpeg2 0
-paranoid-h264 6
+paranoid-h264 7
 paranoid-reel 14
 paranoid-pixels 0
 paranoid-png 0
@@ -240,6 +240,9 @@ paranoid-lossless::ffv1 7
 paranoid-lossless::huffyuv 6
 paranoid-lossless::meter 1
 paranoid-prores 1
+paranoid-dnxhd 16
+paranoid-dnxhd::conformance 4
+paranoid-dnxhd::meter 1
 paranoid-prores::conformance 9
 paranoid-prores::meter 1
 paranoid-wma 1

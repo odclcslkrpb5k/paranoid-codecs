@@ -2,7 +2,7 @@
 
 use crate::between::{Blend, Part, Room, SIDE, View, both};
 use crate::direct::{share, when};
-use crate::frame::{Sample, Shape, Sheets, Three, each, short};
+use crate::frame::{self, Sample, Shape, Sheets, Three, each, short};
 use crate::grid::{Block, Made, Motion, Near};
 use crate::header::{Kind, Lines};
 use crate::inside::{Edge, There, slope, smooth, square};
@@ -126,6 +126,18 @@ pub(crate) fn make_row<T: Blend>(
 #[inline]
 fn sum(own: u16, more: i16, most: i16) -> u16 {
     own.cast_signed().saturating_add(more).max(0).min(most).cast_unsigned()
+}
+
+/// [`sum`] of a square, sixteen at a time: all have a multiple of that. (Not as a part of what calls it: with rows of four around it, it was done one by one.)
+#[inline(never)]
+fn added<T: Sample>(all: &mut [T], more: &[i16], most: i16) {
+    for (to, more) in all.as_chunks_mut::<16>().0.iter_mut().zip(more.as_chunks::<16>().0) {
+        let mut sums = each(to, T::wide);
+        for (to, more) in sums.iter_mut().zip(more) {
+            *to = sum(*to, *more, most);
+        }
+        *to = each(&sums, T::narrow);
+    }
 }
 
 #[test]
@@ -330,15 +342,10 @@ impl<'a, 'b, T: Blend> Maker<'a, 'b, T> {
         own: &[[u16; N]],
     ) {
         let first = spot.first.wrapping_add(y.wrapping_mul(spot.step)).wrapping_add(x);
-        let Some(all) = self.planes.get_mut(plane).and_then(|own| own.get_mut(first..)) else {
-            return;
-        };
+        let Some(all) = self.planes.get_mut(plane) else { return };
         let mut lines = [[T::default(); N]; SIDE];
         narrow(own, &mut lines);
-        for (to, from) in all.chunks_mut(spot.step.max(1)).zip(&lines).take(own.len()) {
-            let Some(to) = to.first_chunk_mut::<N>() else { return };
-            *to = *from;
-        }
+        frame::lay(all, first, spot.step, lines.get(..own.len()).unwrap_or(&lines));
     }
 
     /// Adds to what is there.
@@ -350,26 +357,15 @@ impl<'a, 'b, T: Blend> Maker<'a, 'b, T> {
         most: i32,
     ) {
         let first = spot.first.wrapping_add(y.wrapping_mul(spot.step)).wrapping_add(x);
-        let Some(all) = self.planes.get_mut(plane).and_then(|own| own.get_mut(first..)) else {
-            return;
-        };
+        let Some(all) = self.planes.get_mut(plane) else { return };
+        let Some(mut before) = frame::taken::<T, N, N>(all, first, spot.step) else { return };
         let most = short(most).cast_signed();
-        let mut sums = [[0u16; N]; N];
-        for ((to, row), more) in sums.iter_mut().zip(all.chunks(spot.step.max(1))).zip(own) {
-            let Some(row) = row.first_chunk::<N>() else { return };
-            *to = each(row, T::wide);
-            for (to, more) in to.iter_mut().zip(more) {
-                #[cfg(test)]
-                tell::sum(to.cast_signed().saturating_add(*more), most);
-                *to = sum(*to, *more, most);
-            }
+        #[cfg(test)]
+        for (before, more) in before.as_flattened().iter().zip(own.as_flattened()) {
+            tell::sum(before.wide().cast_signed().saturating_add(*more), most);
         }
-        let mut lines = [[T::default(); N]; N];
-        narrow(&sums, &mut lines);
-        for (to, from) in all.chunks_mut(spot.step.max(1)).zip(&lines) {
-            let Some(to) = to.first_chunk_mut::<N>() else { return };
-            *to = *from;
-        }
+        added(before.as_flattened_mut(), own.as_flattened(), most);
+        frame::lay(all, first, spot.step, &before);
     }
 
     /// The quantizer of a plane, with what more bits a sample add; `None` where there is no transform.

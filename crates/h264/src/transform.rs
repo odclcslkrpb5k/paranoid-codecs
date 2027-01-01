@@ -235,8 +235,10 @@ fn rows<const N: usize, const ALL: usize>(own: &[i32; ALL]) -> [[i32; N]; N] {
 #[inline(always)]
 fn round<const N: usize>(own: &[[i32; N]; N]) -> [[i16; N]; N] {
     let mut to = [[0; N]; N];
-    for (to, from) in to.iter_mut().zip(own) {
-        // (Of samples of 14 bits it has at most 15 and a sign, or one more than that when it is rounded; what is made wrong has any value.)
+    // (Sixteen at a time, as both squares have a multiple of that: for less there are no instructions. Of samples of 14 bits it has at most 15 and a sign, or one more than that
+    // when it is rounded; what is made wrong has any value.)
+    let all = to.as_flattened_mut().as_chunks_mut::<16>().0.iter_mut();
+    for (to, from) in all.zip(own.as_flattened().as_chunks::<16>().0) {
         *to = each(from, |own| {
             let own = own.wrapping_add(32).wrapping_shr(6).clamp(-0x8000, 0x7FFF);
             let [low, high, ..] = own.to_le_bytes();

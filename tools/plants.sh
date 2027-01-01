@@ -735,6 +735,14 @@ plant_h264_worth_not_heard() {
   # What the caller wants to keep is not looked at.
   sed -i 's/let own = |own| worth(self\.known\.sample(own));/let own = |own| worth(self.known.sample(own)).min(1);/' crates/h264/src/run.rs
 }
+plant_h264_half_of_an_edge_lost() {
+  # The last bit of how far two samples are from each other is not put back.
+  sed -i 's/^    more(&half, &mean(&quarter, &odd(p0, q0)))$/    more(\&half, \&mean(\&quarter, \&odd(p0, p0)))/' crates/h264/src/bytes.rs
+}
+plant_h264_second_rounded_up() {
+  # The second sample from an edge is the mean rounded up.
+  sed -i 's/less(&mean(next, middle), &odd(next, middle));/less(\&mean(next, middle), \&odd(next, next));/' crates/h264/src/bytes.rs
+}
 plant_reel_piece_at_the_end() {
   # A piece that waits is put behind all others, also those that wait for it.
   sed -i 's/^        if piece < \*own {$/        if piece < *own \&\& *own == u32::MAX {/' crates/reel/src/crew.rs
@@ -1307,7 +1315,7 @@ plant_h264_start_code_between_pieces() {
 }
 plant_h264_second_colour_as_first() {
   # Both colours are smoothed by the limits of the first.
-  sed -i 's/let other = self\.limits(Plane { to: 2, kind: 2, \.\.plane }, blocks, way);/let other = self.limits(plane, blocks, way);/' crates/h264/src/edges.rs
+  sed -i 's/^        \[0usize, 1, 2\]\.map(|kind| self\.limits(kind, blocks, way))$/        [0usize, 1, 1].map(|kind| self.limits(kind, blocks, way))/' crates/h264/src/edges.rs
 }
 plant_h264_four_as_one() {
   # An edge between two blocks has one strength, if only one of them is the same all over.
@@ -2206,6 +2214,34 @@ plant_film_repaint_late() {
 plant_oldvideo_runs_past_the_edge() {
   # A run is followed as far as it says, though nothing of it can be seen: 255 steps for two bytes.
   sed -i 's/\.zip(x\.\.x\.saturating_add(count)\.min(paper\.wide()))$/.zip(x..x.saturating_add(count).max(paper.wide()))/' crates/oldvideo/src/windows.rs
+}
+plant_dnxhd_below_the_middle() {
+  # Numbers are taken to be the least that is stored so.
+  sed -i 's/^pub(crate) const MIDDLE: i32 = 2;$/pub(crate) const MIDDLE: i32 = 0;/' crates/dnxhd/src/rows.rs
+}
+plant_dnxhd_weights_of_the_table() {
+  # The kind 1271 has the weights that table D.1 says, and not those that films have.
+  sed -i 's/kind(1271, 0, 3, 0, (0, 0))/kind(1271, 0, 0, 0, (0, 0))/' crates/dnxhd/src/header.rs
+}
+plant_dnxhd_fields_change_places() {
+  # The second field is put where the first one is.
+  sed -i 's/if header\.part == Part::Upper { Part::Lower } else { Part::Upper }/if header.part == Part::Lower { Part::Lower } else { Part::Upper }/' crates/dnxhd/src/frame.rs
+}
+plant_dnxhd_alpha_straight_on() {
+  # All lines of alpha go from the left to the right.
+  sed -i 's/if count & SIDE > 0 { count ^ (SIDE - 1) } else { count }/if count \& SIDE > 0 { count ^ (SIDE \/ 2 - 1) } else { count }/' crates/dnxhd/src/rows.rs
+}
+plant_dnxhd_damage_unsaid() {
+  # A row that is cut off is taken for a whole one.
+  sed -i 's/^            \*is_whole &= lay(header, (header\.part, header\.row(row)), &mut band, sizes);$/            let _ = lay(header, (header.part, header.row(row)), \&mut band, sizes);/' crates/dnxhd/src/frame.rs
+}
+plant_dnxhd_shows_what_was_there() {
+  # Where a macroblock is not there, the picture shows what was in its memory before.
+  sed -i 's/^                to\.fill(at\.saturating_mul(side), header\.grey());$/                let _ = (to, side, header.grey());/' crates/dnxhd/src/rows.rs
+}
+plant_film_dnxhr_half_of_its_colours() {
+  # Of DNxHR 444 it is said that it has half of its colours.
+  sed -i 's/matches!(kind, 1256 | 1270 | 1300 | 1301) => Chroma::Full/matches!(kind, 1256 | 1300 | 1301) => Chroma::Full/' crates/film/src/facts.rs
 }
 plant_prores_fields_change_places() {
   # The lines of the two fields are taken for each other's.

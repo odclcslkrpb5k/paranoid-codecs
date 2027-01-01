@@ -362,6 +362,12 @@ What cameras record and editors work with, and the tapes of camcorders. In both 
 transform of paranoid-dct, held to annex A of SMPTE RDD 36. paranoid-film reads `.dv`, and DV that AVI has with its sound inside. Not there: DVCPRO HD,
 and ProRes RAW, which is not published. Decisions: the READMEs of these crates.
 
+### 4.1y paranoid-dnxhd (2027-01-01)
+
+Avid's DNxHD and DNxHR, the other format that editors work with, after SMPTE ST 2019-1:2026. Every picture stands for itself, so there is no `Run`; it has the finer
+transform of paranoid-dct. paranoid-film names its kinds in MOV, AVI and Matroska. Not there yet: MXF, the container that Avid's own programs write.
+Decisions: the README of the crate.
+
 ### 4.1y paranoid-vc1 (2026-12-28)
 
 The films of Windows Media Video 9, and of discs and broadcasts of those years: the simple, main and advanced profiles, whole pictures and fields. The same as

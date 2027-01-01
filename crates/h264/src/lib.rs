@@ -17,6 +17,7 @@
 
 mod between;
 mod bits;
+mod bytes;
 mod cabac;
 mod coded;
 mod codes;

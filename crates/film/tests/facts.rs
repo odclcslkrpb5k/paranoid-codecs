@@ -116,6 +116,39 @@ fn how_pictures_are_coded_is_told() {
     assert_eq!(Level::Number(4, 0).to_string(), "4");
 }
 
+#[test]
+fn what_editors_work_with_is_told() {
+    let dnxhr = "-c:v dnxhd -profile:v dnxhr";
+    for (name, how, wanted, is_interlaced) in [
+        (
+            "a.mov",
+            format!("{dnxhr}_hqx -s 256x120 -pix_fmt yuv422p10le"),
+            "DNxHR HQX - 10 4:2:2",
+            false,
+        ),
+        ("a.avi", format!("{dnxhr}_lb -s 256x120 -pix_fmt yuv422p"), "DNxHR LB - 8 4:2:2", false),
+        (
+            "a.mkv",
+            format!("{dnxhr}_444 -s 256x120 -pix_fmt yuv444p10le"),
+            "DNxHR 444 - 10 4:4:4",
+            false,
+        ),
+        (
+            "b.mov",
+            "-c:v dnxhd -b:v 185M -flags +ildct -s 1920x1080 -pix_fmt yuv422p10le".into(),
+            "DNxHD - 10 4:2:2",
+            true,
+        ),
+    ] {
+        let data = made(name, &format!("{how} -frames:v 1"));
+        let (reader, first) = read(&data);
+        let own = reader.film().tracks()[0].coding(&first).unwrap();
+        assert_eq!(told(own), wanted, "{name}");
+        assert_eq!(own.is_interlaced, Some(is_interlaced), "{name}");
+        assert_eq!(own.colour.unwrap().primaries, 1, "{name}");
+    }
+}
+
 #[cfg(all(feature = "h264", feature = "hevc"))]
 #[test]
 fn a_film_in_packets_says_it_too() {

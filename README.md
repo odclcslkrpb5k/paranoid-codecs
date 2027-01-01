@@ -44,6 +44,7 @@ Any picture of a film in any order, decoding only what it needs: made for player
 - **[`paranoid-oldvideo`](crates/oldvideo/README.md)**: Cinepak, Microsoft Video 1 and RLE, QuickTime Animation, Video and Graphics, and Flash Screen Video.
 - **[`paranoid-lossless`](crates/lossless/README.md)**: `HuffYUV` of capture cards and FFV1 of archives, which lose nothing, up to 16 bits a sample.
 - **[`paranoid-prores`](crates/prores/README.md)**: Apple ProRes, 422 Proxy to 4444 XQ, with alpha, on several threads if asked.
+- **[`paranoid-dnxhd`](crates/dnxhd/README.md)**: DNxHD and DNxHR (SMPTE VC-3), all kinds up to 4:4:4 of 12 bits, with alpha, on several threads if asked.
 - **[`paranoid-dv`](crates/dv/README.md)**: DV of camcorders, DVCAM, DVCPRO and DVCPRO50: picture, sound, time code and when it was recorded.
 - **[`paranoid-reel`](crates/reel/README.md)**: which frames of a film a picture is made of and which to keep, for codecs of films.
 

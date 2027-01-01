@@ -99,15 +99,18 @@ impl<'a, T: Sample> View<'a, T> {
         let first = first.filter(|own| own.saturating_add(down) <= self.high);
         if let (Some(from), Some(first)) = (from, first) {
             // Nearly always all of it is there, in one or two pieces.
-            let (mut rest, mut step): (&'a [T], usize) = (&[], 1);
+            let (mut rest, mut step): (&'a [T], usize) = (&[], 0);
             let mut at = 0usize;
             for (to, y) in rows.iter_mut().zip(first..first.saturating_add(down)) {
-                if at.saturating_add(across) > rest.len() {
+                let mut own = rest.get(at..at.wrapping_add(across));
+                if own.is_none() {
                     (rest, step) = self.some(y);
+                    step = step.wrapping_mul(self.wide);
                     at = from;
+                    own = rest.get(at..at.wrapping_add(across));
                 }
-                *to = rest.get(at..at.saturating_add(across)).unwrap_or_default();
-                at = at.saturating_add(step.wrapping_mul(self.wide));
+                *to = own.unwrap_or_default();
+                at = at.wrapping_add(step);
             }
             return;
         }

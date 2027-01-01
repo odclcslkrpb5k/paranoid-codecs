@@ -161,6 +161,8 @@ fn in_order(
                 Err(why) => assert_eq!(why, Error::Stopped, "{name}: {which}"),
             }
         });
+        // (What was begun by some threads is gone on with by others.)
+        run.set_threads(NonZeroUsize::new(1 + turn % 4).unwrap());
         let own = run.picture(which, of, &AtomicBool::new(false));
         assert!(own == Ok(wanted[which].clone()), "{name}: {which}");
     }
