@@ -1,0 +1,15 @@
+[package]
+name = "paranoid-togif"
+description = "Writes GIF files, still and moving, held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+paranoid-gif.workspace = true
+
+[lints]
+workspace = true

@@ -10,7 +10,11 @@ default-members = [
     "crates/film",
     "crates/font",
     "crates/gif",
+    "crates/deflate",
     "crates/inflate",
+    "crates/togif",
+    "crates/tojpeg",
+    "crates/topng",
     "crates/jpeg",
     "crates/lzw",
     "crates/aac",
@@ -97,7 +101,11 @@ publish = false
 [workspace.dependencies]
 paranoid-pixels = { path = "crates/pixels" }
 paranoid-jpeg = { path = "crates/jpeg" }
+paranoid-deflate = { path = "crates/deflate" }
 paranoid-inflate = { path = "crates/inflate" }
+paranoid-togif = { path = "crates/togif" }
+paranoid-tojpeg = { path = "crates/tojpeg" }
+paranoid-topng = { path = "crates/topng" }
 paranoid-lzw = { path = "crates/lzw" }
 paranoid-brotli = { path = "crates/brotli" }
 paranoid-film = { path = "crates/film" }

@@ -1,0 +1,18 @@
+[package]
+name = "paranoid-tojpeg"
+description = "Writes JPEG files, baseline and progressive, held to the Paranoid standard."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paranoid-deflate.workspace = true
+
+[dev-dependencies]
+paranoid-jpeg.workspace = true
+
+[lints]
+workspace = true

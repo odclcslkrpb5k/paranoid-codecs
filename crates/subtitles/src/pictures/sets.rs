@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use super::{Area, Colours, Event, Limits, MOST, Matrix, Object, clear, count};
+use super::{Area, Colours, Event, Limits, Matrix, Object, clear, colour, count};
 use crate::Error;
 
 /// The kinds of pieces: colours, pixels, how a set is put together, and its end. (One more, 0x17, says which parts of the picture will be used.)
@@ -15,6 +15,8 @@ const END: u8 = 0x80;
 /// 0xC0 goes on from the film before.)
 const STARTS: u8 = 0x80;
 const AGAIN: u8 = 0x40;
+/// So many are shown at once at the most.
+const MOST: usize = 2;
 /// The most lists of colours, and of things with pixels, that are known at a time.
 const LISTS: usize = 8;
 const THINGS: usize = 64;
@@ -141,28 +143,6 @@ fn unfold(own: &[u8], width: u32, to: &mut [u8]) -> bool {
     line.is_empty() && lines.next().is_none()
 }
 
-/// Red, green and blue of brightness and two differences, as they are for picture tubes: with 16 to 235 for black to white.
-fn colour([y, red, blue, alpha]: [u8; 4], matrix: Matrix) -> [u8; 4] {
-    /// 1 in the numbers below.
-    const ONE: i32 = 1 << 16;
-    /// 255 / 219, for brightness.
-    const Y: i32 = 76_309;
-    /// How much of the difference to red there is in red and in green, and of that to blue in green and in blue (BT.601-7 and BT.709-6, 3.3: from the
-    /// parts that red and blue have in brightness), each times 255 / 224.
-    const BT601: [i32; 4] = [104_597, 53_279, 25_675, 132_201];
-    /// The same of BT.709.
-    const BT709: [i32; 4] = [117_489, 34_925, 13_975, 138_438];
-    let by = if matrix == Matrix::Bt601 { BT601 } else { BT709 };
-    let light = i32::from(y).wrapping_sub(16).wrapping_mul(Y).wrapping_add(ONE.wrapping_div(2));
-    let part = |own: u8, by: i32| i32::from(own).wrapping_sub(128).wrapping_mul(by);
-    let of = |own: i32| {
-        let own = light.wrapping_add(own).wrapping_shr(16).clamp(0, 255);
-        u8::try_from(own).unwrap_or(0)
-    };
-    let green = part(red, by[1]).wrapping_add(part(blue, by[2])).wrapping_neg();
-    [of(part(red, by[0])), of(green), of(part(blue, by[3])), alpha]
-}
-
 impl Sets {
     pub(super) fn new(limits: Limits) -> Self {
         Self {
@@ -235,15 +215,18 @@ impl Sets {
         }
         let is_same = last.is_some_and(|last| last.shown == set.shown);
         self.last = Some(set);
-        let things = &self.things;
-        let objects = set.shown.map(|own| -> Option<Object<'_>> {
+        let (things, palette) = (&self.things, &self.palette);
+        let mut objects = [None; super::MOST];
+        let shown = set.shown.map(|own| -> Option<Object<'_>> {
             let own = own?;
             let thing = things.iter().find(|thing| thing.id == own.id)?;
-            own.area.of(&thing.pixels, thing.size.0, own.is_forced)
+            own.area.of(&thing.pixels, thing.size.0, palette, own.is_forced)
         });
+        for (to, own) in objects.iter_mut().zip(shown) {
+            *to = own;
+        }
         Ok(Event {
             canvas: self.canvas,
-            palette: &self.palette,
             matrix,
             objects,
             from: Duration::ZERO,

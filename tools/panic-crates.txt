@@ -4,7 +4,11 @@ paranoid-pixels
 # Twice: as Mainsheet builds it, and with the threads Cartouche asks for. (So are xcf, av1, heif, avif, heic, mpeg2, h264, hevc and vp9.)
 paranoid-jpeg
 paranoid-jpeg features=threads
+paranoid-deflate
 paranoid-inflate
+paranoid-togif
+paranoid-tojpeg
+paranoid-topng
 paranoid-lzw
 paranoid-brotli
 paranoid-film

@@ -1,0 +1,17 @@
+[package]
+name = "paranoid-deflate"
+description = "Deflate (RFC 1951) and zlib (RFC 1950), the making of them, held to the Paranoid standard: bounded memory, no panics, no dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+paranoid-inflate.workspace = true
+# Another one that reads and makes it: for tests only.
+miniz_oxide.workspace = true
+
+[lints]
+workspace = true

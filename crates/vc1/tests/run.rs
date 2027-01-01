@@ -150,6 +150,20 @@ fn limits_hold() {
     assert_eq!((run.push(&film.samples[0]), run.len()), (Err(Error::WorkLimit), 1));
 }
 
+/// An MP4's box has the same headers after seven bytes of its own: which may look like the beginning of one.
+#[test]
+fn headers_in_a_box() {
+    let film = Film::read("advanced");
+    let mut run = Run::new(Limits::default());
+    run.setup(&[&[0xC6, 0, 0, 0, 0, 0, 1], &film.head[..]].concat()).unwrap();
+    for own in &film.samples {
+        run.push(own).unwrap();
+    }
+    let mut plain = film.given(Limits::default());
+    assert_eq!(run.info(0), plain.info(0));
+    assert_eq!(film.get(&mut run, 1), film.get(&mut plain, 1));
+}
+
 #[test]
 fn it_stops_when_told() {
     let film = Film::read("advanced");

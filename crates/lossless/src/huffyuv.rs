@@ -231,6 +231,7 @@ impl Decoder {
             let (width, height) = self.info.side(number);
             planes.push(Plane {
                 width,
+                stored: width,
                 rows: crate::many(width.saturating_mul(height), 0)?,
                 sums: Sums::default(),
             });
@@ -276,6 +277,8 @@ struct Sums {
 /// A plane as it is made, in the order in which its lines are stored.
 struct Plane {
     width: usize,
+    /// How many samples of a row the data has: the last can be missing.
+    stored: usize,
     rows: Vec<u16>,
     sums: Sums,
 }
@@ -286,8 +289,30 @@ impl Plane {
         let from = y.saturating_mul(self.width);
         let (before, own) = self.rows.split_at_mut_checked(from).unwrap_or_default();
         let back = from.saturating_sub(above.saturating_mul(self.width));
-        let above = before.get(back..).and_then(|own| own.get(..self.width)).unwrap_or_default();
-        (above, own.get_mut(..self.width).unwrap_or_default())
+        let above = before.get(back..).and_then(|own| own.get(..self.stored)).unwrap_or_default();
+        (above, own.get_mut(..self.stored).unwrap_or_default())
+    }
+
+    /// Where the last column or row is not stored: the same as next to it, or `none` if nothing is.
+    fn fill(&mut self, height: usize, none: u16) {
+        let Self { width, stored, .. } = *self;
+        if stored < width {
+            for own in self.rows.chunks_mut(width.max(1)) {
+                let (own, more) = own.split_at_mut_checked(stored).unwrap_or_default();
+                more.fill(own.last().copied().unwrap_or(none));
+            }
+        }
+        let from = height.saturating_mul(width);
+        let (own, more) = self.rows.split_at_mut_checked(from).unwrap_or_default();
+        let last = own.rchunks(width.max(1)).next().unwrap_or_default();
+        for row in more.chunks_mut(width.max(1)) {
+            if last.is_empty() {
+                row.fill(none);
+            }
+            for (to, own) in row.iter_mut().zip(last) {
+                *to = *own;
+            }
+        }
     }
 
     /// What was read of a row, from `x` on, is what is other than the sample to the left.
@@ -499,11 +524,13 @@ impl Making<'_> {
         let order = if info.colours == Colours::Rgb { [1, 2, 0, 3] } else { [0, 1, 2, 3] };
         for (number, code) in order.into_iter().zip(self.codes) {
             let plane = self.planes.get_mut(number)?;
-            // (Where a picture's lines are no whole number of those of its colours, the last of these are not stored.)
+            // (Where a picture's sides are no whole number of samples of its colours, the last column and row of these are not stored.)
             let mut height = info.side(number).1;
-            if let (Colours::Yuv { down, .. }, 1 | 2) = (info.colours, number) {
+            if let (Colours::Yuv { across, down }, 1 | 2) = (info.colours, number) {
                 height = size(info.height.wrapping_shr(down.into()));
+                plane.stored = size(info.width.wrapping_shr(across.into()));
             }
+
             for y in 0..height {
                 if stop.load(Ordering::Relaxed) {
                     return None;
@@ -533,6 +560,7 @@ impl Making<'_> {
                 }
                 done?;
             }
+            plane.fill(height, (mask / 2).wrapping_add(1));
         }
         Some(())
     }

@@ -11,7 +11,7 @@ mod made;
 
 use made::{film, read_in_avi, stored};
 use paranoid_lossless::huffyuv::Decoder;
-use paranoid_lossless::{Colours, Error, Limits, Picture};
+use paranoid_lossless::{Colours, Error, Limits, Picture, Samples};
 use std::sync::atomic::AtomicBool;
 
 fn all(setup: &[u8], samples: &[Vec<u8>]) -> Vec<Picture> {
@@ -85,6 +85,60 @@ fn the_kinds_that_others_added() {
     compare("yuv420p", "32x300", "-c:v ffvhuff -pred plane -flags +ilme");
     compare("yuv444p10", "32x300", "-c:v ffvhuff -pred median -flags +ilme");
     compare("gbrp", "32x300", "-c:v ffvhuff -pred plane -flags +ilme");
+}
+
+/// Where the sides of a picture are no whole number of samples of its colours, the last column and row of these are not stored: `FFmpeg` leaves them
+/// as they happen to be, and here they are the same as those next to them.
+#[test]
+fn colours_of_odd_sides() {
+    for (kind, across, down) in [
+        ("yuv410p", 2, 2),
+        ("yuv411p", 2, 0),
+        ("yuv440p", 0, 1),
+        ("yuv420p10", 1, 1),
+        ("yuv422p16", 1, 0),
+        ("yuva420p", 1, 1),
+    ] {
+        for (how, size, wide, high) in [
+            ("left", "61x47", 61, 47),
+            ("plane", "61x47", 61, 47),
+            ("median", "61x47", 61, 47),
+            ("median", "62x47", 62, 47),
+            ("plane", "3x3", 3, 3),
+        ] {
+            let made = film(kind, size, &format!("-c:v ffvhuff -pred {how}"));
+            let mut theirs = &made.theirs[..];
+            for picture in all(&made.setup, &made.samples) {
+                assert!(picture.complete);
+                for (number, plane) in picture.planes.iter().enumerate() {
+                    let (samples, long): (Vec<u16>, usize) = match &plane.samples {
+                        Samples::Eight(own) => (own.iter().map(|own| u16::from(*own)).collect(), 1),
+                        Samples::More(own) => (own.clone(), 2),
+                    };
+                    let is_colour = matches!(number, 1 | 2);
+                    let (columns, rows) =
+                        if is_colour { (wide >> across, high >> down) } else { (wide, high) };
+                    let (own, more) = theirs.split_at(samples.len() * long);
+                    theirs = more;
+                    for (at, sample) in samples.iter().enumerate() {
+                        let (x, y) = (at % plane.width, at / plane.width);
+                        let expected = if x < columns && y < rows {
+                            own[at * long..][..long]
+                                .iter()
+                                .rev()
+                                .fold(0, |all, own| all << 8 | u16::from(*own))
+                        } else if columns == 0 || rows == 0 {
+                            1 << (picture.info.depth - 1)
+                        } else {
+                            samples[y.min(rows - 1) * plane.width + x.min(columns - 1)]
+                        };
+                        assert_eq!(*sample, expected, "{kind} {how} {size}: {number}, {x}, {y}");
+                    }
+                }
+            }
+            assert!(theirs.is_empty(), "{kind} {how} {size}");
+        }
+    }
 }
 
 /// Of the first versions there is no encoder any more. But any bits are a picture of theirs: ours and `FFmpeg`'s are the same.

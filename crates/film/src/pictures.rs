@@ -1,5 +1,6 @@
-//! Where the pictures of an MPEG-1 or MPEG-2 stream begin and end, and when each is shown (ITU-T H.262, §6).
+//! Where the pictures of an MPEG-1 or MPEG-2 stream begin and end, and when each is shown (ITU-T H.262, §6); and those of MPEG-4 Part 2 and VC-1.
 
+use crate::older::{Part, Told, WANTED, What};
 use crate::packets::Piece;
 use crate::tape::{Mark, Tape, clear};
 
@@ -79,7 +80,9 @@ pub(crate) struct Sequence {
     pub(crate) size: (u32, u32),
     pub(crate) rate: (u32, u32),
     pub(crate) is_two: bool,
-    is_progressive: bool,
+    pub(crate) is_progressive: bool,
+    /// Of VC-1: what its pictures' headers have.
+    pub(crate) marks: u8,
 }
 
 impl Sequence {
@@ -89,7 +92,7 @@ impl Sequence {
         expect(dead_code, reason = "only H.264 and HEVC have it")
     )]
     pub(crate) fn coded(size: (u32, u32), rate: (u32, u32)) -> Self {
-        Self { size, rate, is_two: false, is_progressive: true }
+        Self { size, rate, is_two: false, is_progressive: true, marks: 0 }
     }
 }
 
@@ -104,6 +107,8 @@ struct Open {
     is_pair: bool,
     /// The first field is shown again.
     is_repeated: bool,
+    /// Of the codecs that say it in other words.
+    told: Option<Told>,
     time: Option<u64>,
     /// What the last header before it says: one that comes later is of others.
     sequence: Option<Sequence>,
@@ -112,12 +117,13 @@ struct Open {
 /// Looks for pictures in the bytes of a stream.
 #[derive(Debug, Default)]
 pub(crate) struct Scan {
+    what: What,
     tape: Tape,
     /// The last four bytes.
     last: u32,
     /// The start code after which bytes are wanted, and those that have come.
     code: u8,
-    after: [u8; 8],
+    after: [u8; WANTED],
     count: usize,
     sequence: Option<Sequence>,
     /// Where the headers begin of the picture that comes, if some have.
@@ -133,8 +139,17 @@ pub(crate) struct Scan {
 
 impl Scan {
     /// From anywhere on in a stream, of which this header is known.
-    pub(crate) fn within(sequence: Option<Sequence>) -> Self {
-        Self { sequence, is_adrift: true, ..Self::default() }
+    pub(crate) fn within(what: What, sequence: Option<Sequence>) -> Self {
+        Self { what, sequence, is_adrift: true, ..Self::default() }
+    }
+
+    pub(crate) fn new(what: What) -> Self {
+        Self { what, ..Self::default() }
+    }
+
+    /// How many bytes after a start code are looked at.
+    fn most(&self) -> usize {
+        if self.what == What::Mpeg { 8 } else { WANTED }
     }
 
     /// The next bytes are those of a piece.
@@ -148,10 +163,11 @@ impl Scan {
         bytes: &[u8],
         found: &mut impl FnMut(Found, Sequence) -> Result<(), E>,
     ) -> Result<(), E> {
+        let most = self.most();
         let mut rest = bytes;
         while let Some((&own, after)) = rest.split_first() {
             // (Within slices nothing is of use but start codes: whose third byte is 1, after two that are 0.)
-            if self.count >= self.after.len() && self.last & 0xFF > 0 && self.last & 0xFF_FFFF > 1 {
+            if self.count >= most && self.last & 0xFF > 0 && self.last & 0xFF_FFFF > 1 {
                 let skip = clear(rest);
                 if skip > 0 {
                     let (own, after) = rest.split_at_checked(skip).unwrap_or((rest, &[]));
@@ -170,10 +186,12 @@ impl Scan {
                 self.start(own, found)?;
                 continue;
             }
-            if let Some(slot) = self.after.get_mut(self.count) {
+            if self.count < most
+                && let Some(slot) = self.after.get_mut(self.count)
+            {
                 *slot = own;
                 self.count = self.count.saturating_add(1);
-                if self.count == self.after.len() {
+                if self.count == most {
                     self.header();
                 }
             }
@@ -187,7 +205,10 @@ impl Scan {
         code: u8,
         found: &mut impl FnMut(Found, Sequence) -> Result<(), E>,
     ) -> Result<(), E> {
-        (self.code, self.count, self.after) = (code, 0, [0; 8]);
+        (self.code, self.count, self.after) = (code, 0, [0; WANTED]);
+        if self.what != What::Mpeg {
+            return self.start_other(found);
+        }
         match code {
             SEQUENCE | GROUP | PICTURE => {
                 if self.mark.is_none() {
@@ -223,8 +244,63 @@ impl Scan {
         Ok(())
     }
 
+    /// The same of the other codecs, whose pictures need no slices to be such.
+    fn start_other<E>(
+        &mut self,
+        found: &mut impl FnMut(Found, Sequence) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let part = self.what.part(self.code);
+        if part == Part::Other {
+            // (What follows is only looked through.)
+            self.count = self.after.len();
+            return Ok(());
+        }
+        if self.mark.is_none() {
+            self.mark = self.tape.mark(self.tape.seen.saturating_sub(4));
+        }
+        if part == Part::Picture
+            && let Some(mark) = self.mark.take()
+        {
+            self.close(mark.from, mark.before, found)?;
+            // (What it is comes in its first bytes.)
+            self.next = Some(Open {
+                mark,
+                kind: 0,
+                lines: 3,
+                is_pair: false,
+                is_repeated: false,
+                told: None,
+                time: self.tape.time(mark.from),
+                sequence: self.sequence,
+            });
+        }
+        Ok(())
+    }
+
+    /// Looks at what came after a start code of those.
+    fn header_other(&mut self) {
+        let own = self.after.get(..self.count).unwrap_or_default();
+        let code = std::mem::replace(&mut self.code, 0xFF);
+        match self.what.part(code) {
+            Part::Head => {
+                if let Some(own) = self.what.head(code, own) {
+                    self.sequence = Some(own);
+                }
+            }
+            Part::Picture => {
+                let Some(next) = self.next.take() else { return };
+                let told = next.sequence.and_then(|sequence| self.what.picture(own, sequence));
+                self.open = told.map(|told| Open { told: Some(told), ..next });
+            }
+            Part::Other => {}
+        }
+    }
+
     /// Looks at what came after the last start code: all that is wanted of it, or fewer bytes, up to the next.
     fn header(&mut self) {
+        if self.what != What::Mpeg {
+            return self.header_other();
+        }
         let [first, own @ ..] = self.after;
         let [a, b, c, _, d, ..] = own;
         let code = std::mem::replace(&mut self.code, 1);
@@ -238,6 +314,7 @@ impl Scan {
                     rate: rate.copied().unwrap_or((25, 1)),
                     is_two: false,
                     is_progressive: true,
+                    marks: 0,
                 });
             }
             PICTURE if self.count >= 2 => {
@@ -249,6 +326,7 @@ impl Scan {
                     lines: 3,
                     is_pair: false,
                     is_repeated: false,
+                    told: None,
                     time,
                     sequence: self.sequence,
                 });
@@ -284,6 +362,7 @@ impl Scan {
         let Some(own) = self.open.take() else { return Ok(()) };
         let Some(sequence) = own.sequence else { return Ok(()) };
         let fields = match (own.lines, sequence.is_progressive, own.is_repeated) {
+            _ if own.told.is_some() => own.told.map_or(2, |own| own.fields),
             (3, _, false) => 2,
             // (Of films that have no fields all of it is shown again. How often, if more than once, is not looked at.)
             (3, true, true) => 4,
@@ -291,9 +370,10 @@ impl Scan {
             _ if own.is_pair => 2,
             _ => 1,
         };
-        let begins = own.kind == 1 || own.kind == 4;
+        let begins = own.told.map_or(own.kind == 1 || own.kind == 4, |own| own.begins);
+        let is_anchor = own.told.map_or(own.kind != 3, |own| own.is_anchor);
         let one = Own::new(own.mark, (to, end), begins);
-        let turn = if own.kind == 3 { Turn::Within } else { Turn::Anchor };
+        let turn = if is_anchor { Turn::Anchor } else { Turn::Within };
         let (time, rate) = (own.time, sequence.rate);
         found(Found { own: one, turn, is_timed: false, time, fields, rate }, sequence)
     }
@@ -303,6 +383,8 @@ impl Scan {
         &mut self,
         found: &mut impl FnMut(Found, Sequence) -> Result<(), E>,
     ) -> Result<(), E> {
+        // (Its last picture may have fewer bytes than are looked at.)
+        self.header();
         self.close(self.tape.seen, self.tape.end(), found)
     }
 }

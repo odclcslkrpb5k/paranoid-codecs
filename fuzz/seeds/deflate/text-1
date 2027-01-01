@@ -1,0 +1,39 @@
+ made of them; and where they were before that. 0 is nowhere.
+    fours: Vec<u16>,
+    threes: Vec<u16>,
+    before: Vec<u16>,
+    /// What was found for the byte before `at`, which is not written yet.
+    kept: Option<Found>,
+}
+
+/// How many bytes are the same from the first on.
+#[inline]
+fn same(one: &[u8], two: &[u8]) -> usize {
+    let mut own = 0usize;
+    for (one, two) in one.as_chunks::<8>().0.iter().zip(two.as_chunks::<8>().0) {
+        let other = u64::from_le_bytes(*one) ^ u64::from_le_bytes(*two);
+        if other != 0 {
+            let more = usize::try_from(other.trailing_zeros().wrapping_shr(3)).unwrap_or(0);
+            return own.wrapping_add(more);
+        }
+        own = own.wrapping_add(8);
+    }
+    let rest = |all: &[u8]| -> [u8; 8] {
+        let mut to = [0; 8];
+        to.iter_mut().zip(all.get(own..).unwrap_or_default()).for_each(|(to, own)| *to = *own);
+        to
+    };
+    let ends = one.len().min(two.len());
+    let other = u64::from_le_bytes(rest(one)) ^ u64::from_le_bytes(rest(two));
+    let more = usize::try_from(other.trailing_zeros().wrapping_shr(3)).unwrap_or(0);
+    own.wrapping_add(more).min(ends)
+}
+
+/// Makes a number of so many bits of four bytes: by a number that is odd, and about 2^32 divided by the golden ratio.
+#[inline]
+fn mixed(own: u32, bits: u32) -> usize {
+    let own = own.wrapping_mul(0x9E37_79B1).wrapping_shr(32u32.wrapping_sub(bits));
+    usize::try_from(own).unwrap_or(0)
+}
+
+fn zeros(count: usize) -> Result<Vec<u16>, Error> 

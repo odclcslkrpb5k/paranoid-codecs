@@ -15,7 +15,7 @@ paranoid-inflate 0
 paranoid-jpeg 0
 paranoid-lzw 0
 paranoid-brotli 0
-paranoid-film 19
+paranoid-film 23
 paranoid-film::facts 7
 paranoid-aac 18
 paranoid-aac::unified 6
@@ -35,7 +35,7 @@ paranoid-vorbis::lots 1
 paranoid-vorbis::sound 7
 paranoid-subtitles 0
 paranoid-subtitles::films 2
-paranoid-subtitles::pictures 6
+paranoid-subtitles::pictures 9
 paranoid-subtitles::read 8
 paranoid-mpeg2 0
 paranoid-h264 6
@@ -159,7 +159,7 @@ paranoid-brotli::meter 1
 paranoid-film::ivf 7
 paranoid-film::mkv 14
 paranoid-film::mp4 27
-paranoid-film::packets 17
+paranoid-film::packets 18
 paranoid-film::pair 3
 paranoid-film::subs 4
 paranoid-film::ogg 5
@@ -222,7 +222,7 @@ paranoid-mpeg4::meter 1
 paranoid-mpeg4::run 17
 paranoid-vc1 14
 paranoid-vc1::meter 1
-paranoid-vc1::run 12
+paranoid-vc1::run 13
 paranoid-dv 0
 paranoid-dv::conformance 7
 paranoid-mjpeg 1
@@ -235,7 +235,7 @@ paranoid-oldvideo::run 6
 paranoid-oldvideo::screen 4
 paranoid-lossless 1
 paranoid-lossless::ffv1 7
-paranoid-lossless::huffyuv 5
+paranoid-lossless::huffyuv 6
 paranoid-lossless::meter 1
 paranoid-prores 1
 paranoid-prores::conformance 9
@@ -267,3 +267,11 @@ paranoid-theora::films 4
 paranoid-theora::lots 1
 paranoid-theora::meter 1
 paranoid-theora::run 14
+paranoid-deflate 3
+paranoid-deflate::deflate 4
+paranoid-topng::topng 6
+paranoid-tojpeg::tojpeg 6
+paranoid-tojpeg 0
+paranoid-topng 0
+paranoid-togif 0
+paranoid-togif::togif 5

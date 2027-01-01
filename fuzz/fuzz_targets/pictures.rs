@@ -20,7 +20,7 @@ fn check(own: &Event<'_>, limits: Limits) -> u64 {
             let row = object.row(y);
             assert!(row.len() == object.width as usize);
             for one in row {
-                let colour = u32::from_le_bytes(own.palette[usize::from(*one)]);
+                let colour = u32::from_le_bytes(object.palette[usize::from(*one)]);
                 sum = sum.wrapping_mul(0x100_0000_01B3).wrapping_add(colour.into());
             }
         }
@@ -32,7 +32,7 @@ fn check(own: &Event<'_>, limits: Limits) -> u64 {
 fuzz_target!(|data: &[u8]| {
     let Some((&[kind, long], rest)) = data.split_first_chunk() else { return };
     let limits = Limits { side: 1000, pixels: 1 << 18, memory: 1 << 18 };
-    let codec = if kind & 1 == 0 { *b"pgs " } else { *b"mp4s" };
+    let codec = [*b"pgs ", *b"mp4s", *b"dvbs", *b"mp4s"][usize::from(kind & 3)];
     let (setup, mut rest) = rest.split_at(usize::from(long).min(rest.len()));
     let Ok(mut decoder) = Decoder::new(codec, setup, limits) else { return };
     let mut packets = Vec::new();

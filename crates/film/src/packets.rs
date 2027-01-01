@@ -133,8 +133,10 @@ pub(crate) struct Named {
     pub(crate) kind: u8,
     /// The programme is on a disc of high definition.
     pub(crate) is_disc: bool,
-    /// What kind of sound it is, where a description says it.
+    /// What kind of sound it is, where a description says it; or that it is subtitles.
     pub(crate) sound: Option<[u8; 4]>,
+    /// Of subtitles: the numbers of the pages that are of this language.
+    pub(crate) pages: Option<[u8; 4]>,
     pub(crate) language: Option<[u8; 3]>,
 }
 
@@ -145,6 +147,8 @@ pub(crate) struct Piece {
     pub(crate) begins: bool,
     /// Of 90,000 a second, and 33 bits.
     pub(crate) time: Option<u64>,
+    /// How many bytes the stream's own piece has, if it begins and says it.
+    pub(crate) whole: Option<u64>,
 }
 
 /// A stream that is sent, while its packets are read.
@@ -304,7 +308,7 @@ impl Walk {
         let at = self.at.saturating_add(10);
         let time = Some(u32::from_be_bytes([a, b, c, d]).into());
         if to.wants(stream, None) {
-            to.piece(stream, Piece { at, size, begins: true, time })?;
+            to.piece(stream, Piece { at, size, begins: true, time, whole: None })?;
             (self.whose, self.left) = (stream, size);
             return Ok(10);
         }
@@ -334,7 +338,8 @@ impl Walk {
                 let more = usize::from(bytes.get(13).copied().unwrap_or(0) & 7);
                 return Ok(if is_two { more.saturating_add(14) } else { 12 });
             }
-            0xBD | 0xC0..=0xEF => {}
+            0xBD | 0xC0..=0xEF | EXTENDED => {}
+
             _ => return Ok(all),
         }
         let body = bytes.get(6..).unwrap_or_default();
@@ -344,10 +349,20 @@ impl Walk {
             // Parts of a DVD: which, and what is known before their bytes begin.
             stream.part = body.get(skip).copied().unwrap_or(0);
             skip = skip.saturating_add(match stream.part {
-                0x80..=0x8F | 0xA0..=0xA7 => 4,
+                // (From 0x90 on they are of HD DVDs.)
+                0x80..=0x9F | 0xA0..=0xA7 | 0xC0..=0xCF => 4,
+                0xB0..=0xBF => 5,
+
                 0x20..=0x3F => 1,
                 _ => return Ok(all),
             });
+        }
+        if code == EXTENDED {
+            // (On HD DVDs: which of these it is, another number says.)
+            let Some(part) = extension(body).filter(|own| VC1.contains(own)) else {
+                return Ok(all);
+            };
+            stream.part = part;
         }
         let size = long.saturating_sub(skip);
         if size == 0 || !to.wants(stream, None) {
@@ -356,7 +371,7 @@ impl Walk {
         let size = u64::try_from(size).unwrap_or(0);
         let skip = skip.saturating_add(6);
         let at = self.at.saturating_add(u64::try_from(skip).unwrap_or(0));
-        to.piece(stream, Piece { at, size, begins: true, time })?;
+        to.piece(stream, Piece { at, size, begins: true, time, whole: None })?;
         (self.whose, self.left) = (stream, size);
         Ok(skip)
     }
@@ -388,7 +403,7 @@ impl Walk {
         }
         let at = self.at.saturating_add(u64::try_from(from).unwrap_or(0));
         if let Some(own) = self.sent.iter_mut().find(|own| own.id == id) {
-            let Some((skip, begins, time)) = own.body(body, begins) else {
+            let Some((skip, begins, time, whole)) = own.body(body, begins) else {
                 return Ok(Some(step));
             };
             let rest = body.get(skip..).unwrap_or_default();
@@ -397,7 +412,7 @@ impl Walk {
             if !rest.is_empty() && (own.part == 0 || to.wants(stream, None)) {
                 let at = at.saturating_add(u64::try_from(skip).unwrap_or(0));
                 let size = distance(rest, &[]);
-                to.piece(stream, Piece { at, size, begins, time })?;
+                to.piece(stream, Piece { at, size, begins, time, whole })?;
                 if !to.bytes(stream, rest)? {
                     return Ok(None);
                 }
@@ -455,7 +470,7 @@ impl Walk {
             let Some(more) = length(at.saturating_add(3)) else { break };
             let from = at.saturating_add(5);
             at = from.saturating_add(more);
-            let mut named = Named { program, kind, is_disc, sound: None, language: None };
+            let mut named = Named { program, kind, is_disc, ..Named::default() };
             named.describe(table.get(from..at).unwrap_or_default());
             let id = u16::from_be_bytes([high & 0x1F, low]);
             let is_new = self.sent.iter().all(|own| own.id != id);
@@ -491,6 +506,13 @@ impl Named {
                 0x6A => self.sound = Some(*b"ac-3"),
                 0x7A => self.sound = Some(*b"ec-3"),
                 0x7B => self.sound = Some(*b"dtsc"),
+                // (Subtitles as pictures, EN 300 468: a language, what kind they are, and their pages. Of several in one stream the first.)
+                0x59 => {
+                    if let Some(&[a, b, c, _, ref pages @ ..]) = own.first_chunk::<8>() {
+                        (self.language, self.sound) = (Some([a, b, c]), Some(*b"dvbs"));
+                        self.pages = Some(*pages);
+                    }
+                }
                 0x05 if own.starts_with(b"AC-3") => self.sound = Some(*b"ac-3"),
                 _ => {}
             }
@@ -498,15 +520,20 @@ impl Named {
     }
 }
 
+/// What [`Sent::body`] tells.
+type Body = (usize, bool, Option<u64>, Option<u64>);
+
 impl Sent {
-    /// What a packet has of it: how many bytes are of its piece's head, whether the piece begins after them, and its time. `None`
-    /// if there are none of its own yet.
-    fn body(&mut self, body: &[u8], begins: bool) -> Option<(usize, bool, Option<u64>)> {
+    /// What a packet has of it: how many bytes are of its piece's head, whether the piece begins after them, its time, and how many bytes the piece has.
+    /// `None` if there are none of its own yet.
+    fn body(&mut self, body: &[u8], begins: bool) -> Option<Body> {
         if begins {
             self.is_open = false;
             self.head = Some(Vec::new());
         }
-        let Some(own) = &mut self.head else { return self.is_open.then_some((0, false, None)) };
+        let Some(own) = &mut self.head else {
+            return self.is_open.then_some((0, false, None, None));
+        };
         // (Nearly always all of it is in the first packet.)
         let before = own.len();
         let few = body.get(..HEAD.saturating_add(6).saturating_sub(before)).unwrap_or(body);
@@ -525,8 +552,12 @@ impl Sent {
             let is_plain = own.get(6..).and_then(extension) == Some(PLAIN);
             self.part = if is_plain { PLAIN } else { EXACT };
         }
+        // (Of pictures it need not be told: then it is 0.)
+        let told = own.get(4..6).and_then(|own| own.first_chunk());
+        let told = told.map_or(0, |own| usize::from(u16::from_be_bytes(*own)));
+        let whole = told.checked_sub(long).and_then(|own| u64::try_from(own).ok());
         (self.head, self.is_open) = (None, true);
-        Some((long.saturating_add(6).saturating_sub(before), true, time))
+        Some((long.saturating_add(6).saturating_sub(before), true, time, whole))
     }
 }
 
@@ -557,6 +588,10 @@ fn extension(bytes: &[u8]) -> Option<u8> {
     // (Its first bit says that it is something else.)
     after.get(skip.saturating_add(1)..)?.first().copied().filter(|to| own & 1 != 0 && *to < 0x80)
 }
+
+/// The code of packets of streams that have a number of their own in their heads (H.222.0, table 2-22); and the numbers of those of VC-1 (SMPTE RP 227).
+const EXTENDED: u8 = 0xFD;
+const VC1: std::ops::RangeInclusive<u8> = 0x55..=0x5F;
 
 /// The last byte of a start code of packets.
 fn code(bytes: &[u8]) -> Option<u8> {

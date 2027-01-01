@@ -52,6 +52,10 @@ tools/check-structure rule 9 checks that each file with a "Copied from" header i
 | crates/prores/src | Written after SMPTE RDD 36:2022, whose tables it has | Our own code; the tables are the format's own numbers | No text is copied |
 | crates/dv/src/tables.rs | SMPTE 314M-2005, tables 17 to 25; the weights by its formulas | The format's own numbers | Taken from its text by a program; the four codes that are misprinted there are told in crates/dv/README.md |
 | crates/dv/src (the rest) | Written after SMPTE 314M-2005; what camcorders for the home do otherwise (IEC 61834) as `FFmpeg` 8.0.1 reads it | Our own code | No text is copied |
+| crates/subtitles/src/pictures/dvb.rs | Written after ETSI EN 300 743 V1.6.1, whose few tables it has | Our own code; the tables are the format's own numbers | No text is copied |
+| crates/togif/src | Written after CompuServe's GIF89a specification, and what programs have agreed on for films that go round | Our own code | No text is copied |
+| crates/tojpeg/src | Written after ITU-T T.81, whose tables K.1 and K.2 and order of numbers it has, and JFIF; the passes of a progressive file are those of libjpeg's programs | Our own code; the tables are the format's own numbers | No text is copied |
+| crates/deflate/src, crates/topng/src | Written after RFC 1950, RFC 1951 and the W3C's PNG specification (third edition), whose few tables they have | Our own code | No text is copied |
 | crates/gsm/src | Written after ETSI EN 300 961 (GSM 06.10), whose steps and tables it has | Our own code; the tables are the format's own numbers | No text is copied |
 | crates/amr/src/narrow_numbers.rs, crates/amr/src/wide_numbers.rs, and the three curves in crates/amr/src/ops.rs | 3GPP TS 26.073 and 26.173, release 18: the tables of their C | The format's own numbers | Taken by a program |
 | crates/amr/src (the rest) | Written after 3GPP TS 26.090 to 26.093, 26.101, 26.190 to 26.193 and 26.201, and after what the steps are in the C of 26.073 and 26.173 | Our own code | No text is copied. The programs and their streams are not passed on |

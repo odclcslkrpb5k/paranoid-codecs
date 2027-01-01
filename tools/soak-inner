@@ -26,7 +26,7 @@ for t in "${targets[@]}"; do
   case "$t" in
     jpeg | tiff | svg) weights+=(4) ;;
     png | font) weights+=(3) ;;
-    gif | webp | ccitt | inflate) weights+=(2) ;;
+    gif | webp | ccitt | inflate | deflate | topng | tojpeg | togif) weights+=(2) ;;
     *) weights+=(1) ;;
   esac
 done

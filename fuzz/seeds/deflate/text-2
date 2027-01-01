@@ -1,0 +1,39 @@
+{
+    let mut own = Vec::new();
+    reserve(&mut own, count)?;
+    own.resize(count, 0);
+    Ok(own)
+}
+
+impl Finder {
+    pub(crate) fn new(effort: Effort) -> Result<Self, Error> {
+        let ways = match effort {
+            Effort::Fast => Ways { places: 6, enough: 32, lazy: 0 },
+            Effort::Normal => Ways { places: 48, enough: 128, lazy: 32 },
+            Effort::Small => Ways { places: 1024, enough: MOST, lazy: MOST },
+        };
+        let mut data = Vec::new();
+        reserve(&mut data, KEPT)?;
+        let fours = zeros(1usize.wrapping_shl(FOUR))?;
+        let threes = zeros(1usize.wrapping_shl(THREE))?;
+        Ok(Self { ways, data, at: 0, fours, threes, before: zeros(BACK)?, kept: None })
+    }
+
+    /// Takes as many bytes as there is room for, and says how many: at least one, if [`Finder::steps`] was called before.
+    pub(crate) fn fill(&mut self, from: &[u8]) -> usize {
+        if self.data.len() >= KEPT {
+            self.forget();
+        }
+        let count = KEPT.saturating_sub(self.data.len()).min(from.len());
+        if self.data.capacity().saturating_sub(self.data.len()) >= count {
+            self.data.extend_from_slice(from.get(..count).unwrap_or_default());
+        }
+        count
+    }
+
+    /// Forgets the bytes that are too far back.
+    fn forget(&mut self) {
+        if let Some((to, from)) = self.data.split_at_mut_checked(BACK) {
+            to.iter_mut().zip(from).for_each(|(to, own)| *to = *own);
+        }
+        self.data.truncate(self.

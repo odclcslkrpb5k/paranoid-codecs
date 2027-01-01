@@ -142,6 +142,10 @@ struct Sample {
     place: Option<usize>,
 }
 
+/// What an MP4's box `dvc1` begins with (SMPTE RP 2025): the number of the advanced profile, and how many bytes come before its headers.
+const ADVANCED: u8 = 12;
+const BOX: usize = 7;
+
 impl From<paranoid_reel::Error> for Error {
     fn from(own: paranoid_reel::Error) -> Self {
         match own {
@@ -188,14 +192,17 @@ impl Run {
         self.samples.is_empty()
     }
 
-    /// Reads headers that the container has apart from all samples, of a film of the advanced profile (`WVC1`).
+    /// Reads headers that the container has apart from all samples, of a film of the advanced profile (`WVC1`): these as they are, or an MP4's box `dvc1`.
     ///
     /// # Errors
     /// As [`Error`] says.
     pub fn setup(&mut self, data: &[u8]) -> Result<(), Error> {
         self.work = 0;
         spend(&mut self.work, self.limits, cost(data))?;
-        for unit in (Units { data, at: 0 }) {
+        // (The first four bits of the box are the profile; headers begin with zeros.)
+        let is_box = data.first().is_some_and(|own| own.wrapping_shr(4) == ADVANCED);
+        let at = if is_box { BOX } else { 0 };
+        for unit in (Units { data, at }) {
             self.told(unit.kind, unit.rest)?;
         }
         Ok(())

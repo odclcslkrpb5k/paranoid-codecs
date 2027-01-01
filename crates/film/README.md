@@ -2,7 +2,7 @@
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
-program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone; AVI; ASF (`.wmv`, `.wma`); Flash (`.flv`); RealMedia (`.rm`, `.rmvb`, `.ra`); DV; Ogg; and IVF. Of files of
+program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone, and of MPEG-4 and VC-1 (HD DVDs' `.evo` too); AVI; ASF (`.wmv`, `.wma`); Flash (`.flv`); RealMedia (`.rm`, `.rmvb`, `.ra`); DV; Ogg; and IVF. Of files of
 sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA, Monkey's Audio, Shorten, Musepack, DSDIFF and DSF, and Sony's AEA and OMA.
 
 ```rust
@@ -202,7 +202,7 @@ let film = reader.film();                      // tracks, samples, and which is 
   screen that a film was made on, and how light it gets) and `Track::encoder` (what `x264` and `x265` write of themselves). They take the bytes of the
   first sample. *Why:* films in packets and many others say it only there, a player has that sample in hand anyway, and one that shows nothing
   of it does not pay for it. What the film's own boxes say goes first.
-- **So can how sound is coded:** `Track::sound_coding` (profile, loudspeakers, bits a second), of AAC, AC-3 and E-AC-3, DTS, MPEG's layers, Vorbis, Opus and FLAC, and whatever
+- **So can how sound is coded:** `Track::sound_coding` (profile, loudspeakers, bits a second), of AAC, AC-3 and E-AC-3, DTS and DTS-HD, TrueHD and MLP, MPEG's layers, Vorbis, Opus and FLAC, and whatever
   WAV, AVI, ASF or MP4 say themselves. Loudspeakers have the bits that WAV files have for them. *Why not of all:* where only decoding tells it, as with DTS-HD, nothing is said here
   rather than what may be wrong; and an MP3 says for each frame alone how many bits it has.
 - **`Film::layout` says whether an MP4 has its index first, last or in parts.**
@@ -264,11 +264,13 @@ let film = reader.film();                      // tracks, samples, and which is 
   see that.
 - **Codecs are named as in MP4 where they are there:** `mpg1`, `mpg2`, `mpga` (layers 1 to 3), `ac-3`, `ec-3`, `dtsc`, `dvdp`
   and `blup` (plain numbers, as DVDs and as Blu-rays have them), `adts` and `latm` (AAC). Pictures of H.264 are `avc3` and those of HEVC `hev1`, which have their parameters among them, and
-  start codes: there is no `avcC` or `hvcC`. Those of other codecs are counted by `Film::skipped`.
-- **Subtitles that are pictures are tracks of text:** `pgs ` of discs of high definition, and `mp4s` of DVDs. Each sample is all that is shown at one time, put
+  start codes: there is no `avcC` or `hvcC`. Those of MPEG-4 are `mp4v` and those of VC-1 `vc-1`, with their headers among them too. Those of other codecs are counted by `Film::skipped`.
+- **Subtitles that are pictures are tracks of text:** `pgs ` of discs of high definition, `mp4s` of DVDs, and `dvbs` of broadcasts,
+  whose `priv` has the numbers of their pages. Each sample is all that is shown at one time, put
   together from its pieces, as in Matroska; `begins` says whether it needs others before it. They are told of before there are any, and with those of other
   streams it is known early that nothing new came. *Why:* minutes can go by between two. For the same reason `near` does not look for them: go by the pictures.
-- **Not in it:** subtitles of broadcasts, encrypted packets, and choosing between angles of a DVD.
+- **Of subtitles of several languages in one stream of a broadcast, only the first are there.**
+- **Not in it:** teletext, encrypted packets, and choosing between angles of a DVD.
 
 ### Matroska and WebM
 

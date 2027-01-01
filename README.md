@@ -1,6 +1,6 @@
 # paranoid-codecs
 
-Decoders of video, sound, pictures, subtitles and drawings, in safe Rust, for files that nobody vouches for. They are held to the
+Decoders of video, sound, pictures, subtitles and drawings, and writers of the most common pictures, in safe Rust, for files that nobody vouches for. They are held to the
 [Paranoid standard](https://github.com/odclcslkrpb5k/paranoid-typescript): no dependencies, no `unsafe`, no panics, every limit
 enforced before allocating, fuzzed, and checked against an independent reference decoder. Shared by
 [Capstan](https://github.com/odclcslkrpb5k/capstan) (a player of films and music),
@@ -87,7 +87,7 @@ What lies around the pictures and the sound.
 - **[`paranoid-film`](crates/film/README.md)**: where the pictures and sounds of a film lie in its file (MP4 and MOV, Matroska and WebM, MPEG
   streams, AVI, ASF, Flash, RealMedia, DV, Ogg, WAV, IVF, bare streams), when they are shown, and what the file says of itself. It asks for the bytes it wants and
   reads nothing itself, and can be asked before it is done.
-- **[`paranoid-subtitles`](crates/subtitles/README.md)**: subtitles as text, of files (SRT, WebVTT, ASS) and of films: plain lines, and when they are shown; and as pictures, of Blu-ray and DVD.
+- **[`paranoid-subtitles`](crates/subtitles/README.md)**: subtitles as text, of files (SRT, WebVTT, ASS) and of films: plain lines, and when they are shown; and as pictures, of Blu-ray, DVD and broadcasts (DVB).
 
 ### Pictures
 
@@ -120,6 +120,12 @@ What lies around the pictures and the sound.
 - **[`paranoid-raw`](crates/raw/README.md)**: Camera raw files' own previews: Canon, Nikon, Sony, Fujifilm, DNG and more.
 - **[`paranoid-heif`](crates/heif/README.md)**: what AVIF and HEIC have in common; not for use by itself.
 
+### Writing pictures
+
+- **[`paranoid-topng`](crates/topng/README.md)**: PNG, whole or row by row, of 1 to 16 bits, with palettes, ICC profiles and what HDR needs.
+- **[`paranoid-tojpeg`](crates/tojpeg/README.md)**: JPEG, baseline or progressive, with codes made for each picture.
+- **[`paranoid-togif`](crates/togif/README.md)**: GIF, still or moving: chooses colours, mixes others of dots, and writes only what changes.
+
 ### Drawings and text
 
 - **[`paranoid-svg`](crates/svg/README.md)**: SVG to pixels: shapes, strokes, styles, gradients, clipping
@@ -141,6 +147,7 @@ What the others are built on, and Mainsheet's PDF filters.
   shrinking rasters (from Cartouche).
 - **[`paranoid-inflate`](crates/inflate/README.md)**: inflate (RFC 1951) and zlib (RFC 1950), with bounded output and
   partial results kept; differentially tested and fuzzed against `miniz_oxide` (from Mainsheet).
+- **[`paranoid-deflate`](crates/deflate/README.md)**: the other way round: makes deflate and zlib, in pieces or at once.
 - **[`paranoid-brotli`](crates/brotli/README.md)**: Brotli (RFC 7932), with bounded output, metered work and partial
   results kept; compared with `google/brotli` (from Mainsheet).
 - **[`paranoid-woff`](crates/woff/README.md)**: WOFF and WOFF2, the packed fonts of the web, back to the fonts they were

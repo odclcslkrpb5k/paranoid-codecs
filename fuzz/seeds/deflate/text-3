@@ -1,0 +1,38 @@
+‚data.len().saturating_sub(BACK));
+        self.at = self.at.saturating_sub(BACK);
+        for own in [&mut self.fours, &mut self.threes, &mut self.before] {
+            for own in own.iter_mut() {
+                *own = own.saturating_sub(0x8000);
+            }
+        }
+    }
+
+    /// Remembers the place, and gives the last one before it with the same four bytes, and with the same three; 0 is none.
+    #[inline]
+    fn remember(&mut self, at: usize) -> (usize, usize) {
+        let Some(own) = self.data.get(at..).and_then(|own| own.first_chunk::<4>()) else {
+            return (0, 0);
+        };
+        let own = u32::from_le_bytes(*own);
+        let place = u16::try_from(at).unwrap_or(0);
+        let mut last = (0, 0);
+        if let Some(to) = self.fours.get_mut(mixed(own, FOUR)) {
+            last.0 = usize::from(*to);
+            if let Some(before) = self.before.get_mut(at & MASK) {
+                *before = *to;
+            }
+            *to = place;
+        }
+        if let Some(to) = self.threes.get_mut(mixed(own.wrapping_shl(8), THREE)) {
+            last.1 = usize::from(*to);
+            *to = place;
+        }
+        last
+    }
+
+    /// Looks for the longest that is there before, and longer than `least`.
+    #[inline]
+    fn find(&self, at: usize, (four, three): (usize, usize), least: usize) -> Found {
+        let mut best = Found { long: least, back: 0 };
+        let Some(own) = self.data.get(at..) else { return Found::default() };
+        let own = own.get(..MOST

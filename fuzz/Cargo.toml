@@ -17,7 +17,11 @@ cargo-fuzz = true
 libfuzzer-sys = "=0.4.13"
 paranoid-jpeg = { path = "../crates/jpeg" }
 paranoid-pixels = { path = "../crates/pixels" }
+paranoid-deflate = { path = "../crates/deflate" }
 paranoid-inflate = { path = "../crates/inflate" }
+paranoid-togif = { path = "../crates/togif" }
+paranoid-tojpeg = { path = "../crates/tojpeg" }
+paranoid-topng = { path = "../crates/topng" }
 paranoid-lzw = { path = "../crates/lzw" }
 paranoid-brotli = { path = "../crates/brotli" }
 paranoid-film = { path = "../crates/film", features = ["h264", "hevc"] }
@@ -121,6 +125,30 @@ bench = false
 [[bin]]
 name = "inflate"
 path = "fuzz_targets/inflate.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "deflate"
+path = "fuzz_targets/deflate.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "topng"
+path = "fuzz_targets/topng.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "togif"
+path = "fuzz_targets/togif.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "tojpeg"
+path = "fuzz_targets/tojpeg.rs"
 test = false
 doc = false
 

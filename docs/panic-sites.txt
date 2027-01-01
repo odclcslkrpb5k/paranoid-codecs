@@ -240,6 +240,11 @@
 # Reviewed 2026-12-31, lossless and Flash Screen Video in oldvideo: each push, extend, resize and resize_with puts in only what a try_reserve before it asked for. The
 # sort is of whole numbers in a derived order, which is total. The sites of parallel.rs are those of prores, whose file it is. Eliminated: five counters without an
 # end, and a search from the end that could be asked for more than it had.
+#
+# Reviewed 2026-12-31, DVB subtitles: each push puts in one that a try_reserve(1) right before it made room for.
+#
+# Reviewed 2026-12-31, the writers (deflate, topng, tojpeg, togif): each push, extend and extend_from_slice puts in only what a try_reserve before it asked for: deflate's
+# Block::write for all of a block and what is left of the bits, tojpeg's Writer::bytes for eight bytes each time. The sorts are of numbers that are all different, whose order is derived.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<([usize; 2], paranoid_aac::apart::Maker)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
@@ -492,6 +497,17 @@ paranoid-brotli: <paranoid_brotli::prefix::Codes>::add -> core::panicking::panic
 paranoid-brotli: <paranoid_brotli::prefix::Codes>::of_one -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::begin_row -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::finish -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-deflate: <paranoid_deflate::Zlib>::begin -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-deflate: <paranoid_deflate::Zlib>::finish -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-deflate: <paranoid_deflate::find::Finder>::fill -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-deflate: <paranoid_deflate::ways::Block>::keep -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-deflate: <paranoid_deflate::ways::Block>::write -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-deflate: <paranoid_deflate::ways::Writer>::align -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-deflate: <paranoid_deflate::ways::Writer>::put -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-deflate: paranoid_deflate::codes::code_lengths::<286> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[(u32, usize)]>::sort_unstable)
+paranoid-deflate: paranoid_deflate::codes::code_lengths::<286> -> llvm.trap (through <[(u32, usize)]>::sort_unstable)
+paranoid-deflate: paranoid_deflate::codes::code_lengths::<30> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[(u32, usize)]>::sort_unstable)
+paranoid-deflate: paranoid_deflate::codes::code_lengths::<30> -> llvm.trap (through <[(u32, usize)]>::sort_unstable)
 paranoid-dsd: <paranoid_dsd::Decoder>::frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-dsd: <paranoid_dsd::packed::Tables>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-dts: <alloc::raw_vec::RawVec<paranoid_dts::book::Books>>::grow_one -> alloc::raw_vec::handle_error
@@ -1485,6 +1501,8 @@ paranoid-subtitles: <paranoid_subtitles::file::File>::sort -> alloc::raw_vec::ha
 paranoid-subtitles: <paranoid_subtitles::file::File>::sort -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-subtitles: <paranoid_subtitles::pen::Pen>::push -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
 paranoid-subtitles: <paranoid_subtitles::pen::Pen>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-subtitles: <paranoid_subtitles::pictures::dvb::Dvb>::family -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-subtitles: <paranoid_subtitles::pictures::dvb::Dvb>::region -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-subtitles: <paranoid_subtitles::pictures::sets::Sets>::pixels -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-subtitles: <paranoid_subtitles::pictures::sets::Sets>::pixels -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-subtitles: paranoid_subtitles::letters::read -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
@@ -1555,6 +1573,28 @@ paranoid-tiff: paranoid_tiff::convert::palette -> alloc::raw_vec::handle_error (
 paranoid-tiff: paranoid_tiff::joined -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-tiff: paranoid_tiff::unpack::pack_bits -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-togif: <[paranoid_togif::choice::Point]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
+paranoid-togif: <paranoid_togif::Writer>::write -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-togif: <paranoid_togif::choice::Few>::of -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-togif: <paranoid_togif::choice::Point as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<paranoid_togif::choice::Point as core::cmp::PartialOrd>::lt> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
+paranoid-togif: paranoid_togif::choice::points -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-togif: paranoid_togif::paint::paint -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-togif: paranoid_togif::paint::paint -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-togif: paranoid_togif::put -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tojpeg: <paranoid_tojpeg::codes::Codes>::say -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tojpeg: <paranoid_tojpeg::codes::Writer>::bytes -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tojpeg: <paranoid_tojpeg::codes::Writer>::end -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tojpeg: paranoid_tojpeg::head::end -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tojpeg: paranoid_tojpeg::head::piece -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tojpeg: paranoid_tojpeg::planes::blocks -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-tojpeg: paranoid_tojpeg::planes::parts -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-topng: <paranoid_topng::chunks::Chunk>::end -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-topng: <paranoid_topng::chunks::Chunk>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-topng: <paranoid_topng::chunks::Chunk>::put -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-topng: paranoid_topng::chunks::head -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-topng: paranoid_topng::whole::eight -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-topng: paranoid_topng::whole::rows::<u16> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-topng: paranoid_topng::whole::rows::<u8> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-truehd: <paranoid_truehd::Decoder>::silence -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-truehd: <paranoid_truehd::Decoder>::write -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-unicode: <alloc::raw_vec::RawVec<paranoid_unicode::bidi::Pair>>::grow_one -> alloc::raw_vec::handle_error

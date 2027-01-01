@@ -283,6 +283,7 @@ fn how_sound_is_coded_is_told() {
             format!("{six_beside} -c:a dca -strict -2 -b:a 768k"),
             (None, 0x60F, Some(768_000)),
         ),
+        ("mkv", format!("{six_beside} -c:a truehd -strict -2"), (None, 0x60F, None)),
         (
             "mp4 mkv ts mp2",
             "-ac 2 -ar 44100 -c:a mp2 -b:a 192k".into(),

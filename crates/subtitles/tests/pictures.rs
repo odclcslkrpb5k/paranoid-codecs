@@ -161,7 +161,7 @@ fn whole(own: &Event<'_>) -> Vec<u8> {
             assert_eq!(row.len(), object.width as usize);
             let at = ((object.y + y) as usize * width + object.x as usize) * 4;
             for (to, own_pixel) in all[at..].chunks_mut(4).zip(row) {
-                to.copy_from_slice(&own.palette[usize::from(*own_pixel)]);
+                to.copy_from_slice(&object.palette[usize::from(*own_pixel)]);
             }
         }
         assert_eq!(object.row(object.height), []);
@@ -307,12 +307,10 @@ fn a_part_of_a_picture() {
             colours(0, &[(1, [235, 128, 128, 255]), (2, [16, 128, 128, 9]), (3, [81, 240, 90, 1])]);
         let all = [set((20, 10), 0x80, 0, &[(1, false, place, part)]), list, pixels(1, &own, 999)];
         let event = decoder.packet(&all.concat()).unwrap();
-        assert_eq!(
-            event.palette[..4],
-            [[0; 4], [255, 255, 255, 255], [0, 0, 0, 9], [254, 0, 0, 1]]
-        );
         assert_ne!(event.is_damaged, event.objects().next().is_some());
         let own = event.objects().next()?;
+        let wanted = [[0; 4], [255, 255, 255, 255], [0, 0, 0, 9], [254, 0, 0, 1]];
+        assert_eq!(own.palette[..4], wanted);
         let rows: Vec<_> = (0..own.height).map(|y| own.row(y).to_vec()).collect();
         Some(((own.x, own.y), rows))
     };
@@ -541,7 +539,7 @@ fn what_is_done_with_subtitles_of_dvds() {
     let event = decoder.packet(&dvd(&own, (7, 5), steps)).unwrap();
     let colours =
         [[0x0D, 0, 0xEE, 0], [0xEE, 0x45, 0x0D, 221], [16, 16, 16, 238], [235, 235, 235, 255]];
-    assert_eq!(event.palette[..5], [&colours[..], &[[0; 4]]].concat());
+    assert_eq!(event.objects().next().unwrap().palette[..5], [&colours[..], &[[0; 4]]].concat());
     let times = (event.from, event.until.unwrap());
     assert_eq!(times, (Duration::from_micros(34_133), Duration::from_millis(512)));
     let object = event.objects().next().unwrap();
@@ -599,7 +597,7 @@ fn what_is_done_with_subtitles_of_dvds() {
         let setup = format!("{SETUP}custom colors: {line}\n");
         let mut decoder = Decoder::new(*b"mp4s", setup.as_bytes(), Limits::default()).unwrap();
         let event = decoder.packet(&dvd(&own, (7, 5), steps)).unwrap();
-        assert_eq!(event.palette[..4], wanted, "{line}");
+        assert_eq!(event.objects().next().unwrap().palette[..4], wanted, "{line}");
     }
 
     // Without colours: letters that are white, with a border that is black.
@@ -613,6 +611,437 @@ fn what_is_done_with_subtitles_of_dvds() {
         let own = dvd(&own, (7, 5), steps);
         let event = decoder.packet(&own).unwrap();
         assert_eq!(event.canvas, (720, 576));
-        assert_eq!([0, 1, 2, 3].map(|own| event.palette[own][0]), wanted);
+        assert_eq!([0, 1, 2, 3].map(|own| event.objects().next().unwrap().palette[own][0]), wanted);
     }
+}
+
+/// A segment of a broadcast's subtitles, of page 5.
+fn segment(kind: u8, own: &[u8]) -> Vec<u8> {
+    [&[0x0F, kind, 0, 5], &(own.len() as u16).to_be_bytes()[..], own].concat()
+}
+
+/// A page: for how long it is shown at the most, what it is (0 to 2), and its regions.
+fn page(seconds: u8, state: u8, regions: &[(u8, u16, u16)]) -> Vec<u8> {
+    let mut own = vec![seconds, state << 2];
+    for (id, x, y) in regions {
+        own.extend([*id, 0]);
+        own.extend([*x, *y].iter().flat_map(|own| own.to_be_bytes()));
+    }
+    segment(0x10, &own)
+}
+
+/// A region: its number, its size, its depth (1 to 3), and what it is filled with; and what is drawn into it.
+fn region(id: u8, size: (u16, u16), depth: u8, fill: Option<u8>, things: &[[u16; 3]]) -> Vec<u8> {
+    let mut own = vec![id, u8::from(fill.is_some()) << 3];
+    own.extend([size.0, size.1].iter().flat_map(|own| own.to_be_bytes()));
+    let fill = fill.unwrap_or(0);
+    // (The number of its colours is that of its own and 10.)
+    own.extend([depth << 5 | depth << 2, id + 10, fill, fill << 4 | (fill & 3) << 2]);
+    own.extend(things.iter().flatten().flat_map(|own| own.to_be_bytes()));
+    segment(0x11, &own)
+}
+
+/// Bits, the first of each number first.
+#[derive(Default)]
+struct Written(Vec<bool>);
+
+impl Written {
+    fn put(&mut self, own: usize, count: usize) {
+        self.0.extend((0..count).rev().map(|by| own >> by & 1 == 1));
+    }
+
+    fn bytes(&self) -> impl Iterator<Item = u8> {
+        self.0
+            .chunks(8)
+            .map(|own| (0..8).fold(0, |all, at| all << 1 | u8::from(own.get(at) == Some(&true))))
+    }
+}
+
+/// A line's pixels, with as many bits for each, in the longest runs that are allowed.
+fn line_of(own: &[u8], bits: usize) -> Vec<u8> {
+    let mut to = Written::default();
+    for (mut long, own) in Picture::runs(own) {
+        let own = usize::from(own);
+        while long > 0 {
+            let few = match (bits, long, own) {
+                (2, 29.., _) => {
+                    let few = long.min(284);
+                    to.put(3, 6);
+                    to.put(few - 29, 8);
+                    to.put(own, 2);
+                    few
+                }
+                (2, 12.., _) => {
+                    let few = long.min(27);
+                    to.put(2, 6);
+                    to.put(few - 12, 4);
+                    to.put(own, 2);
+                    few
+                }
+                (2, 3.., _) => {
+                    let few = long.min(10);
+                    to.put(1, 3);
+                    to.put(few - 3, 3);
+                    to.put(own, 2);
+                    few
+                }
+                (2, 2, 0) => {
+                    to.put(1, 6);
+                    2
+                }
+                (2, _, 0) => {
+                    to.put(1, 4);
+                    1
+                }
+                (4, 25.., _) => {
+                    let few = long.min(280);
+                    to.put(0xF, 8);
+                    to.put(few - 25, 8);
+                    to.put(own, 4);
+                    few
+                }
+                (4, 9.., _) => {
+                    let few = long.min(24);
+                    to.put(0xE, 8);
+                    to.put(few - 9, 4);
+                    to.put(own, 4);
+                    few
+                }
+                (4, 3.., 0) => {
+                    let few = long.min(9);
+                    to.put(few - 2, 8);
+                    few
+                }
+                (4, 4.., _) => {
+                    let few = long.min(7);
+                    to.put(2, 6);
+                    to.put(few - 4, 2);
+                    to.put(own, 4);
+                    few
+                }
+                (4, _, 0) => {
+                    to.put(0xC + long - 1, 8);
+                    long
+                }
+                (8, _, 0) => {
+                    let few = long.min(127);
+                    to.put(few, 16);
+                    few
+                }
+                (8, 3.., _) => {
+                    let few = long.min(127);
+                    to.put(0x80 | few, 16);
+                    to.put(own, 8);
+                    few
+                }
+                _ => {
+                    to.put(own, bits);
+                    1
+                }
+            };
+            long -= few;
+        }
+    }
+    to.put(0, if bits == 2 { 6 } else { 2 * bits });
+    to.bytes().collect()
+}
+
+/// Something to draw, with as many bits for each pixel; and tables of numbers before each half.
+fn thing(id: u16, own: &Picture, bits: usize, has_holes: bool, tables: &[u8]) -> Vec<u8> {
+    let half = |from: usize| -> Vec<u8> {
+        let mut all = tables.to_vec();
+        for line in own.pixels.chunks(own.width).skip(from).step_by(2) {
+            all.push(match bits {
+                2 => 0x10,
+                4 => 0x11,
+                _ => 0x12,
+            });
+            all.extend(line_of(line, bits));
+            all.push(0xF0);
+        }
+        all
+    };
+    // (One line alone is there twice, with nothing said of the second.)
+    let (top, bottom) = (half(0), if own.height() > 1 { half(1) } else { Vec::new() });
+    let mut all = id.to_be_bytes().to_vec();
+    all.push(u8::from(has_holes) << 1);
+    all.extend([top.len() as u16, bottom.len() as u16].iter().flat_map(|own| own.to_be_bytes()));
+    all.extend([top, bottom].concat());
+    segment(0x13, &all)
+}
+
+/// Colours of a region: brightness, the two differences, and how much is seen of what is below; with all their bits, or only the highest.
+fn tints(region: u8, depth: u8, all: &[(u8, [u8; 4], bool)]) -> Vec<u8> {
+    let mut own = vec![region + 10, 0];
+    for (which, [y, red, blue, through], is_full) in all {
+        own.extend([*which, 0x100u16.wrapping_shr(depth.into()) as u8 | u8::from(*is_full)]);
+        if *is_full {
+            own.extend([*y, *red, *blue, *through]);
+        } else {
+            let few = u16::from(*y >> 2) << 10
+                | u16::from(*red >> 4) << 6
+                | u16::from(*blue >> 4) << 2
+                | u16::from(*through >> 6);
+            own.extend(few.to_be_bytes());
+        }
+    }
+    segment(0x12, &own)
+}
+
+/// Pages of all kinds, and how many regions each shows; the fifth of each five begins with what is known no more.
+fn pages(lot: &mut Lot) -> Vec<(Vec<u8>, usize)> {
+    let mut all = Vec::new();
+    for turn in 0..6 {
+        let depths = [1 + turn % 3, 1 + lot.below(3)].map(|own| own as u8);
+        let sizes = [0, 1].map(|_| (8 + lot.below(600), 2 + lot.below(100)));
+        let regions = [0, 1].map(|which| {
+            (which as u8 + 1, lot.below(100) as u16, (which * 200 + lot.below(150)) as u16)
+        });
+        let mut first = page(30, 2, &regions[..1]);
+        let mut words = Vec::new();
+        for which in [0, 1] {
+            let (depth, (width, height)) = (depths[which], sizes[which]);
+            let numbers = [0, 4, 16, 256][usize::from(depth)];
+            // Something as large as it, one that is smaller, over it, with fewer bits, and one more.
+            let small = (1 + lot.below(width), 1 + lot.below(height));
+            let bits = [0, 2, 4, 8][usize::from(depth)];
+            let less = [2, 4, 8][lot.below(usize::from(depth))];
+            let place = |lot: &mut Lot| {
+                [lot.below(width - small.0 + 1) as u16, lot.below(height - small.1 + 1) as u16]
+            };
+            let id = which as u16 * 10;
+            let [one, two] = [place(lot), place(lot)];
+            let size = (width as u16, height as u16);
+            let fill = (lot.below(2) == 0).then(|| lot.below(numbers) as u8);
+            let things = [[id, 0, 0], [id + 1, one[0], one[1]], [id + 2, two[0], two[1]]];
+            first.extend(region(which as u8 + 1, size, depth, fill, &things));
+            let some: Vec<_> = (0..numbers)
+                .map(|own| (own as u8, [0; 5].map(|_: u8| lot.below(256) as u8)))
+                .filter(|(_, own)| own[4] > 80)
+                .map(|(one, [y, red, blue, through, _])| (one, [y, red, blue, through]))
+                .collect();
+            let is_full = lot.below(2) == 0;
+            // (The last one twice, as `FFmpeg` forgets the last.)
+            let last = some.last().copied();
+            let some: Vec<_> =
+                some.into_iter().chain(last).map(|(one, own)| (one, own, is_full)).collect();
+            first.extend(tints(which as u8 + 1, depth, &some));
+            words.push(thing(id, &Picture::drawn(lot, (width, height), numbers), bits, false, &[]));
+            // (Another table for the numbers, or the one that is there without.)
+            let table: Vec<u8> = match (less, depth, lot.below(2)) {
+                (2, 2, 0) => vec![0x20, 0x3A, 0x5C],
+                (2, 3, 0) => vec![0x21, 3, 200, 77, 254],
+                (4, 3, 0) => [&[0x22][..], &[9; 7], &[0xEE; 9]].concat(),
+                _ => Vec::new(),
+            };
+            let own = Picture::drawn(lot, small, 1 << less);
+            words.push(thing(id + 1, &own, less, false, &table));
+            words.push(thing(id + 2, &Picture::drawn(lot, small, numbers), bits, false, &[]));
+        }
+        first.extend(words.concat());
+        all.push((first, 1));
+        // The second with it; something new in the first, without a page; other places; and nothing.
+        all.push((page(30, 0, &regions), 2));
+        let (width, height) = sizes[0];
+        let own = Picture::drawn(lot, (width, height), 4);
+        let size = (width as u16, height as u16);
+        all.push((
+            [
+                page(9, 0, &regions),
+                region(1, size, depths[0], None, &[[77, 0, 0]]),
+                thing(77, &own, 2, false, &[]),
+            ]
+            .concat(),
+            2,
+        ));
+        all.push((page(9, 0, &[(2, 3, 5)]), 1));
+        all.push((page(9, 0, &[]), 0));
+    }
+    for (number, (own, _)) in all.iter_mut().enumerate() {
+        // (Another number for each page: `FFmpeg` does not look at one that has the last one's.)
+        own[7] |= (number as u8 & 15) << 4;
+        own.extend(segment(0x80, &[]));
+    }
+    all
+}
+
+/// A film of them as it is broadcast, one each second.
+fn broadcast(all: &[Vec<u8>]) -> Vec<u8> {
+    let mut sent = Vec::new();
+    let mut count = 0u8;
+    let mut packets = |id: u16, own: &[u8]| {
+        for (number, own) in own.chunks(184).enumerate() {
+            let begins = u8::from(number == 0) << 6;
+            count = (count + 1) & 15;
+            sent.extend([0x47, begins | (id >> 8) as u8, id as u8]);
+            let less = 184 - own.len();
+            sent.push(if less > 0 { 0x30 } else { 0x10 } | count);
+            if less > 0 {
+                sent.push(less as u8 - 1);
+                sent.extend([&[0][..], &vec![0xFF; less]].concat().iter().take(less - 1));
+            }
+            sent.extend(own);
+        }
+    };
+    let table = |own: &[u8]| {
+        let mut all = vec![own[0]];
+        all.extend((0xB000 | (own.len() as u16 + 3)).to_be_bytes());
+        all.extend(&own[1..]);
+        // (Its sum: CRC-32 with the highest bit first, ISO/IEC 13818-1, annex A.)
+        let sum = all.iter().fold(u32::MAX, |sum, own| {
+            (0..8).fold(sum ^ u32::from(*own) << 24, |sum, _| {
+                sum << 1 ^ if sum >> 31 == 1 { 0x04C1_1DB7 } else { 0 }
+            })
+        });
+        all.extend(sum.to_be_bytes());
+        [vec![0], all].concat()
+    };
+    for (number, own) in (1u64..).zip(all) {
+        packets(0, &table(&[0, 0, 1, 0xC1, 0, 0, 0, 1, 0xE0, 0x20]));
+        let mut list = vec![2, 0, 1, 0xC1, 0, 0, 0xFF, 0xFF, 0xF0, 0, 6, 0xE1, 0, 0xF0, 10];
+        list.extend([0x59, 8, b'd', b'e', b'u', 0x10, 0, 5, 0, 5]);
+        packets(0x20, &table(&list));
+        let own = [&[0x20, 0], &own[..], &[0xFF]].concat();
+        let time = number * 90_000;
+        let mut piece = vec![0, 0, 1, 0xBD];
+        piece.extend((own.len() as u16 + 8).to_be_bytes());
+        piece.extend([0x84, 0x80, 5, 0x21 | (time >> 29) as u8 & 0xE, (time >> 22) as u8]);
+        piece.extend([(time >> 14) as u8 | 1, (time >> 7) as u8, (time << 1) as u8 | 1]);
+        packets(0x100, &[piece, own].concat());
+    }
+    sent
+}
+
+#[test]
+fn pages_of_broadcasts() {
+    let all = pages(&mut Lot(0x5EED));
+    let data = broadcast(&all.iter().map(|own| own.0.clone()).collect::<Vec<_>>());
+    let theirs = theirs(&[("pages.ts", &data)], 720 * 576 * 4);
+    // As the film has them.
+    let mut reader = Reader::new(data.len() as u64, paranoid_film::Limits::default());
+    while let Some(own) = reader.wants() {
+        reader.give(&data[own.start as usize..own.end as usize]).unwrap();
+    }
+    let film = reader.film();
+    let track = &film.tracks()[0];
+    assert_eq!((track.kind, track.codec, track.language), (Kind::Text, *b"dvbs", Some(*b"deu")));
+    assert_eq!(film.count(0), all.len());
+    let setup = track.setup(*b"priv").unwrap();
+    assert_eq!(setup, [0, 5, 0, 5]);
+    let mut decoder = Decoder::new(track.codec, setup, Limits::default()).unwrap();
+    let mut ours = Vec::new();
+    let mut packets = Vec::new();
+    for (number, (own, count)) in all.iter().enumerate() {
+        let sample = film.sample(0, number).unwrap();
+        let mut packet = Vec::new();
+        let bytes = &data[sample.at as usize..][..sample.size as usize];
+        film.unpack(0, number, bytes, &mut packet).unwrap();
+        assert_eq!(packet, [&[0x20, 0], &own[..], &[0xFF]].concat());
+        // (Without pictures or sound nothing says when the film begins.)
+        assert_eq!(sample.shown, i64::try_from(number + 1).unwrap() * 90_000);
+        assert_eq!(sample.begins, Some(number % 5 == 0));
+        assert_eq!(decoder.begins(&packet), number % 5 == 0);
+        let event = decoder.packet(&packet).unwrap();
+        assert!(!event.is_damaged, "{number}");
+        assert_eq!((event.canvas, event.matrix), ((720, 576), Matrix::Bt601));
+        let seconds = if number % 5 < 2 { 30 } else { 9 };
+        assert_eq!(event.until, Some(Duration::from_secs(seconds)));
+        assert_eq!(event.objects().count(), *count, "{number}");
+        assert!(!event.is_same, "{number}");
+        ours.push(whole(&event));
+        packets.push(packet);
+    }
+    compare("pages", &ours, &theirs, 1);
+    // From any that begins, all is as it was; also without what a broadcast has around it, as Matroska has them.
+    for from in [5, 20] {
+        decoder.reset();
+        for (own, wanted) in all.iter().zip(&ours).skip(from).take(5) {
+            assert!(whole(&decoder.packet(&own.0).unwrap()).eq(wanted));
+        }
+    }
+    decoder.reset();
+    let event = decoder.packet(&packets[1]).unwrap();
+    assert!(event.is_damaged && event.objects().next().is_none());
+}
+
+/// The rows of what is shown, one after the other.
+fn rows(own: &Event<'_>) -> Vec<Vec<u8>> {
+    own.objects().flat_map(|own| (0..own.height).map(move |y| own.row(y).to_vec())).collect()
+}
+
+/// What `FFmpeg` does otherwise than the standard says, or not at all.
+#[test]
+fn what_is_done_with_pages() {
+    let mut decoder = Decoder::new(*b"dvbs", &[0, 5, 0, 9], Limits::default()).unwrap();
+    // The whole picture is 100 by 80, and the page begins at 10, 20 on it. (Its right and lower ends say nothing new.)
+    let sizes = [99u16, 79, 10, 89, 20, 69].map(u16::to_be_bytes).concat();
+    let display = segment(0x14, &[&[8], &sizes[..]].concat());
+    // Pixels of number 1 leave what is there, in runs or alone; `FFmpeg` moves what follows them to the left.
+    let own = Picture { width: 8, pixels: [[2, 1, 3, 1, 1, 1, 1, 2]; 2].concat() };
+    let first = [
+        display.clone(),
+        page(0, 1, &[(1, 3, 4)]),
+        region(1, (8, 3), 1, Some(3), &[[7, 0, 0]]),
+        thing(7, &own, 2, true, &[]),
+    ];
+    let event = decoder.packet(&first.concat()).unwrap();
+    assert_eq!((event.canvas, event.until, event.is_damaged), ((100, 80), None, false));
+    let shown = event.objects().next().unwrap();
+    assert_eq!((shown.x, shown.y), (13, 24));
+    // (The colours that nobody told.)
+    assert_eq!(
+        shown.palette[..5],
+        [[0; 4], [255; 4], [0, 0, 0, 255], [127, 127, 127, 255], [0; 4]]
+    );
+    let row = vec![2, 3, 3, 3, 3, 3, 3, 2];
+    assert_eq!(rows(&event), [row.clone(), row.clone(), vec![3; 8]]);
+    // Other pages are not looked at, but what several share is; the same again is the same; and something of no known kind is damage.
+    let mut other = page(3, 2, &[]);
+    other[3] = 6;
+    assert!(!decoder.begins(&other));
+    let event = decoder.packet(&other).unwrap();
+    assert!(event.is_same && !event.is_damaged && event.objects().count() == 1);
+    let mut shared = tints(1, 1, &[(3, [235, 128, 128, 0], true)]);
+    shared[3] = 9;
+    let event = decoder.packet(&shared).unwrap();
+    assert!(event.is_same && event.objects().next().unwrap().palette[3] == [255; 4]);
+    assert!(decoder.packet(&segment(0x33, &[1, 2])).unwrap().is_damaged);
+    // Past the edge of the region, and of the whole picture; a thing of one line is there twice.
+    let one = Picture { width: 5, pixels: vec![2, 2, 2, 3, 3] };
+    let draw = region(1, (8, 3), 1, Some(1), &[[8, 6, 2], [8, 0, 1]]);
+    let more = [page(1, 0, &[(1, 86, 57)]), draw, thing(8, &one, 2, false, &[])].concat();
+    let event = decoder.packet(&more).unwrap();
+    let shown = event.objects().next().unwrap();
+    assert_eq!((shown.x, shown.y, shown.width, shown.height), (96, 77, 4, 3));
+    assert!(event.is_damaged);
+    assert_eq!(rows(&event), [[1; 4], [2, 2, 2, 3], [2, 2, 2, 3]]);
+    // Without its beginning, and with another that nobody knows, only what is known is shown.
+    let event = decoder.packet(&page(1, 0, &[(1, 0, 0), (2, 0, 9)])).unwrap();
+    assert!(event.is_damaged && event.objects().count() == 1);
+    // A page that begins anew without saying how large the picture is.
+    let event = decoder.packet(&page(1, 2, &[])).unwrap();
+    assert_eq!((event.canvas, event.objects().count()), ((720, 576), 0));
+}
+
+/// What would take more memory or time than allowed is refused.
+#[test]
+fn pages_larger_than_allowed() {
+    let limits = Limits { side: 200, pixels: 10_000, memory: 15_000 };
+    let mut decoder = Decoder::new(*b"dvbs", &[], limits).unwrap();
+    let mut read = |own: Vec<Vec<u8>>| decoder.packet(&own.concat()).map(|own| own.is_damaged);
+    assert_eq!(read(vec![region(1, (100, 100), 3, None, &[])]), Ok(false));
+    assert_eq!(read(vec![region(2, (201, 2), 3, None, &[])]), Err(Error::TooLarge));
+    assert_eq!(read(vec![region(2, (101, 100), 3, None, &[])]), Err(Error::TooLarge));
+    assert_eq!(read(vec![region(2, (100, 51), 3, None, &[])]), Err(Error::TooLarge));
+    assert_eq!(read(vec![region(2, (100, 50), 3, None, &[])]), Ok(false));
+    assert_eq!(read(vec![segment(0x14, &[0, 0, 200, 0, 9])]), Err(Error::TooLarge));
+    // The same pixels again and again.
+    let fill = region(1, (100, 100), 3, Some(2), &[]);
+    assert_eq!(read(vec![fill.clone(); 4]), Ok(false));
+    assert_eq!(read(vec![fill; 5]), Err(Error::TooLarge));
+    let own = Picture { width: 100, pixels: vec![7; 10_000] };
+    let often = |count| region(1, (100, 100), 3, None, &vec![[1, 0, 0]; count]);
+    let own = thing(1, &own, 8, false, &[]);
+    assert_eq!(read(vec![often(3), own.clone()]), Ok(false));
+    assert_eq!(read(vec![often(4), own]), Err(Error::TooLarge));
 }

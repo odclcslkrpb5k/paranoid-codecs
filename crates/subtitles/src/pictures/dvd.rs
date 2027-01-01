@@ -239,13 +239,13 @@ impl Dvd {
         if is_damaged && size(&all) > all.len() {
             self.held = all;
         }
-        let object = area.and_then(|(area, width)| area.of(&self.pixels, width, told.is_forced));
+        let object = area
+            .and_then(|(area, width)| area.of(&self.pixels, width, &self.palette, told.is_forced));
         let mut objects = [None; MOST];
         objects[0] = object;
         let from = told.from.unwrap_or(0);
         Ok(Event {
             canvas: self.canvas,
-            palette: &self.palette,
             matrix: Matrix::None,
             objects,
             from: time(from),

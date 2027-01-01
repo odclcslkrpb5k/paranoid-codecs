@@ -3,6 +3,7 @@
 use crate::boxes::four;
 use crate::facts::Bits;
 use crate::frames::{self, Form, part};
+use crate::lossless;
 use crate::plain::{low_four, low_two};
 use crate::{Kind, Track};
 
@@ -236,14 +237,17 @@ fn dec3(own: &[u8]) -> Option<SoundCoding> {
 
 /// DTS, by its core; if there is more, that may have other channels.
 fn dts(own: &[u8]) -> Option<SoundCoding> {
-    let unsaid = SoundCoding { profile: Some("DTS-HD"), ..SoundCoding::default() };
+    let more = |own: &[u8]| {
+        let (kind, speakers) = lossless::dts(own).unwrap_or_default();
+        Some(SoundCoding { profile: kind.or(Some("DTS-HD")), speakers, speed: None })
+    };
     if own.starts_with(&DTS_MORE) {
-        return Some(unsaid);
+        return more(own);
     }
     let head = Form::Dts.read(own)?;
     let size = usize::try_from(head.size).ok()?;
-    if own.get(size..).is_some_and(|own| own.starts_with(&DTS_MORE)) {
-        return Some(unsaid);
+    if let Some(own) = own.get(size..).filter(|own| own.starts_with(&DTS_MORE)) {
+        return more(own);
     }
     let speakers = of(&DTS, part(four(own, 7)?.into(), 36, 6));
     let low = if head.channels > speakers.count_ones() { LOW } else { 0 };
@@ -314,26 +318,29 @@ impl Track {
             return None;
         }
         let set = |name| self.setup(name);
-        let own = match &self.codec {
-            b"mp4a" => set(*b"esds").and_then(esds),
-            b"adts" => {
-                let kind = part(four(first, 0)?.into(), 48, 2).wrapping_add(1);
-                let speakers = of(&AAC, part(u64::from_be_bytes(*first.first_chunk()?), 23, 3));
-                let profile = Form::Adts.read(first).and_then(|_| aac_profile(kind));
-                profile.map(|_| SoundCoding { profile, speakers, speed: None })
-            }
-            b"ac-3" => ac3(first),
-            b"ec-3" => set(*b"dec3").and_then(dec3).or_else(|| ac3(first)),
-            b"dtsc" | b"dtsh" | b"dtsl" => dts(first),
-            b"mpga" => mpeg(first),
-            b"vorb" => set(*b"priv").and_then(vorbis),
-            b"Opus" => set(*b"dOps").and_then(opus),
-            b"fLaC" => Some(SoundCoding {
-                speakers: of(&COUNTED, self.sound.map_or(0, |own| own.channels)),
-                ..SoundCoding::default()
-            }),
-            _ => None,
-        };
+        let own =
+            match &self.codec {
+                b"mp4a" => set(*b"esds").and_then(esds),
+                b"adts" => {
+                    let kind = part(four(first, 0)?.into(), 48, 2).wrapping_add(1);
+                    let speakers = of(&AAC, part(u64::from_be_bytes(*first.first_chunk()?), 23, 3));
+                    let profile = Form::Adts.read(first).and_then(|_| aac_profile(kind));
+                    profile.map(|_| SoundCoding { profile, speakers, speed: None })
+                }
+                b"ac-3" => ac3(first),
+                b"ec-3" => set(*b"dec3").and_then(dec3).or_else(|| ac3(first)),
+                b"dtsc" | b"dtsh" | b"dtsl" => dts(first),
+                b"mlpa" | b"mlp " => lossless::truehd(first)
+                    .map(|(profile, speakers)| SoundCoding { profile, speakers, speed: None }),
+                b"mpga" => mpeg(first),
+                b"vorb" => set(*b"priv").and_then(vorbis),
+                b"Opus" => set(*b"dOps").and_then(opus),
+                b"fLaC" => Some(SoundCoding {
+                    speakers: of(&COUNTED, self.sound.map_or(0, |own| own.channels)),
+                    ..SoundCoding::default()
+                }),
+                _ => None,
+            };
         let mut own = own.unwrap_or_default();
         // (What the file says itself of the loudspeakers is what someone meant, and of the speed the codec knows better.)
         if self.speakers > 0 {
@@ -425,7 +432,8 @@ mod tests {
             own[..start.len()].copy_from_slice(start);
             let own = own.get(..turn.wrapping_rem(91)).unwrap();
             let _all = (aac(own), esds(own), ac3(own), dec3(own), dts(own), mpeg(own));
-            let _all = (vorbis(own), opus(own), of_wave(own));
+            let _all =
+                (vorbis(own), opus(own), of_wave(own), lossless::dts(own), lossless::truehd(own));
         }
     }
 }

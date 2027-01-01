@@ -1,0 +1,19 @@
+[package]
+name = "paranoid-topng"
+description = "Writes PNG files, held to the Paranoid standard: 1 to 16 bits, palettes, colour facts, row by row or whole."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paranoid-deflate.workspace = true
+paranoid-inflate.workspace = true
+
+[dev-dependencies]
+paranoid-png.workspace = true
+
+[lints]
+workspace = true

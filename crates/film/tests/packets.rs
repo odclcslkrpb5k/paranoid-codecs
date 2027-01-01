@@ -42,10 +42,14 @@ type Piece = (u8, Option<u64>, Vec<u8>);
 /// The head of a piece, as MPEG-2 has it.
 fn head(id: u8, time: Option<u64>, long: usize) -> Vec<u8> {
     let mut own = vec![0, 0, 1, id];
-    let more = if time.is_some() { 5 } else { 0 };
+    // (Of what has a number of its own, that is the last of it.)
+    let number: &[u8] = if id == 0xFD { &[1, 0x81, 0x55] } else { &[] };
+    let more = if time.is_some() { 5 } else { 0 } + number.len();
     own.extend((u16::try_from(long + 3 + more).unwrap()).to_be_bytes());
-    own.extend([0x80, if time.is_some() { 0x80 } else { 0 }, more as u8]);
+    let has = if time.is_some() { 0x80 } else { 0 } | u8::from(!number.is_empty());
+    own.extend([0x80, has, more as u8]);
     own.extend(time.into_iter().flat_map(stamp));
+    own.extend(number);
     own
 }
 
@@ -135,8 +139,8 @@ fn sent(pieces: &[Piece], step: usize) -> Vec<u8> {
         list.extend([if id >= 0xE0 { 2 } else { 3 }, 0xE0 | high, low, 0xF0, 6]);
         list.extend([0x0A, 4, b'd', b'e', b'u', 0]);
     }
-    // (And one that is none of those known.)
-    list.extend([0xEA, 0xE7, 0x77, 0xF0, 0]);
+    // (And one that is none of those known: pictures of VVC.)
+    list.extend([0x33, 0xE7, 0x77, 0xF0, 0]);
     let list = table(&list);
     let first = packet(0x20, true, &list, &mut raw);
     packet(0x20, false, &list[first..], &mut raw);
@@ -521,6 +525,115 @@ fn it_can_be_asked_before_it_is_whole() {
     assert!(counts.len() > 5 && counts.is_sorted());
     assert_eq!((counts[counts.len() / 2] > 8, counts.last()), (true, Some(&samples.len())));
     assert_eq!(reader.film().at(0, 1 << 40), Shown::Sample(samples.len() - 3));
+}
+
+/// Bits as they are written here, to whole bytes.
+fn bits(own: &str) -> Vec<u8> {
+    let own: Vec<u8> = own.bytes().filter(|own| *own != b' ').map(|own| own & 1).collect();
+    own.chunks(8).map(|own| (0..8).fold(0, |to, at| to << 1 | own.get(at).unwrap_or(&0))).collect()
+}
+
+/// A picture of MPEG-4 or VC-1 as far as it is looked at here: 40 by 24, 25 a second.
+fn other_picture(is_vc1: bool, kind: char, long: usize) -> Vec<u8> {
+    let mut own = Vec::new();
+    let mut part = |code: u8, more: &[u8]| {
+        own.extend([0, 0, 1, code]);
+        own.extend(more);
+    };
+    let fill: Vec<u8> =
+        (0..long).map(|i| if i % 5 < 2 { 0 } else { 2 + (i % 200) as u8 }).collect();
+    if is_vc1 {
+        if kind == 'I' {
+            let size = "000000010011 000000001011";
+            let rate = "0 00000010 0001 0";
+            let show = format!("1 {} 0 1 {rate}", "0".repeat(28));
+            part(0x0F, &bits(&format!("11 011 01 000 00000 0 {size} 1 1 0 0 1 0 {show} 1")));
+            part(0x0E, &[0x5A, 0xDF, 0xF8, 0x40]);
+        }
+        let head = match kind {
+            'I' => "0 110 1 0",
+            'P' => "0 0 1 0",
+            _ => "0 10 1 0",
+        };
+        part(0x0D, &[bits(&format!("{head} 11")), fill.clone()].concat());
+        // (A slice is nothing of its own.)
+        part(0x0B, &fill);
+    } else {
+        if kind == 'I' {
+            part(0xB0, &[0xF1]);
+            part(0x00, &[]);
+            let size = "1 0000000101000 1 0000000011000 1";
+            part(
+                0x20,
+                &bits(&format!("0 00000001 0 0001 0 00 1 0000000000011001 1 1 00001 {size}")),
+            );
+            part(0xB3, &[0, 0x10, 7]);
+        }
+        let kind = match kind {
+            'I' => 0x10,
+            'P' => 0x50,
+            _ => 0x90,
+        };
+        part(0xB6, &[vec![kind], fill].concat());
+    }
+    own.push(0x80);
+    own
+}
+
+/// Pictures of MPEG-4 and VC-1: as they are sent, and VC-1 on HD DVDs too.
+#[test]
+fn pictures_of_two_other_codecs() {
+    let kinds = "IBBPBBPBBPBB".repeat(12) + "IP";
+    let turns = turns(&kinds);
+    for (codec, kind) in [(*b"mp4v", 0x10), (*b"vc-1", 0xEA)] {
+        let is_vc1 = codec == *b"vc-1";
+        let of = |(at, kind): (usize, char)| other_picture(is_vc1, kind, 40 + at * 97 % 900);
+        let samples: Vec<_> = kinds.chars().enumerate().map(of).collect();
+        let times: Vec<_> =
+            turns.iter().map(|own| Some(FROM + u64::try_from(own * FRAME).unwrap())).collect();
+        for size in [2000, 170, 3] {
+            let pieces = cut(&samples, &times, size);
+            let listed = |step| {
+                let mut data = sent(&pieces, step);
+                let list = data.windows(5).position(|own| own == [2, 0xE1, 0xE0, 0xF0, 6]).unwrap();
+                data[list] = kind;
+                data
+            };
+            let mut all = vec![listed(188), listed(192)];
+            if is_vc1 {
+                let pieces: Vec<_> =
+                    pieces.into_iter().map(|(_, time, own)| (0xFD, time, own)).collect();
+                all.push(disc(&pieces));
+            }
+            for data in all {
+                let (reader, result) = read(&data, 1 << 20);
+                result.unwrap();
+                let film = reader.film();
+                let track = &film.tracks()[0];
+                assert_eq!((film.tracks().len(), track.codec, track.size), (1, codec, (40, 24)));
+                assert_eq!(film.count(0), samples.len(), "{size}");
+                for (at, (own, kind)) in samples.iter().zip(kinds.chars()).enumerate() {
+                    assert!(sample(film, &data, 0, at) == *own, "{codec:?} {size} {at}");
+                    let told = film.sample(0, at).unwrap();
+                    assert_eq!((told.shown, told.begins), (turns[at] * FRAME, Some(kind == 'I')));
+                }
+                // From any place on.
+                let limits = Limits { range: 1 << 12, ..Limits::default() };
+                let mut first = Reader::new(data.len() as u64, limits);
+                while first.near(0, 0).is_none() {
+                    let own = first.wants().unwrap();
+                    first.give(&data[own.start as usize..own.end as usize]).unwrap();
+                }
+                for turn in turns.iter().step_by(13) {
+                    let mut near = first.near(0, *turn * FRAME).unwrap();
+                    let (shown, ..) = find(&mut near, &data, 0, *turn * FRAME);
+                    let Shown::Sample(at) = shown else { panic!("{turn}: {shown:?}") };
+                    let which = turns.iter().position(|own| own == turn).unwrap();
+                    assert!(sample(near.film(), &data, 0, at) == samples[which], "{turn}");
+                }
+            }
+        }
+    }
 }
 
 /// Cut off anywhere, or with some of it lost: what is there is found, and no more.
@@ -930,6 +1043,8 @@ fn sound_does_not_wait_for_pictures_that_are_not_read() {
 fn films_that_ffmpeg_writes() {
     for (name, how) in [
         ("a.ts", "-c:v mpeg2video -bf 2 -c:a mp2 -f mpegts"),
+        ("o.ts", "-c:v mpeg4 -bf 2 -c:a mp2 -f mpegts"),
+        ("p.ts", "-c:v mpeg4 -bf 1 -flags +ildct -c:a ac3 -f mpegts"),
         ("b.m2ts", "-c:v mpeg2video -bf 2 -c:a ac3 -f mpegts -mpegts_m2ts_mode 1"),
         ("l.m2ts", "-c:v mpeg2video -bf 2 -c:a truehd -strict -2 -f mpegts -mpegts_m2ts_mode 1"),
         ("m.m2ts", "-c:v mpeg2video -bf 2 -c:a dca -strict -2 -f mpegts -mpegts_m2ts_mode 1"),

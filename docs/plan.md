@@ -351,6 +351,11 @@ that a film says of its pictures (`strf`, `stsd`), and where the palette changes
 `HuffYUV` and FFV1 in one crate: both guess each sample from those around it and store what is left, and give planes of one kind. FFV1 is a film (`Run`, on
 `paranoid-reel`), as its coder may go on from picture to picture; `HuffYUV` is not. Decisions are in the crate's README.
 
+### 4.1x5 Writing files: paranoid-deflate, paranoid-topng, paranoid-tojpeg and paranoid-togif (2026-12-31)
+
+Wanted by the owner: PNG, JPEG and GIF, and later video. Each is a crate of its own, so that programs that only read have no writer in them. PNG came first, with a compressor that
+others can use too. What is written is read again by our own decoder and by another program. JPEG came second, baseline and progressive, and GIF third, with its choice of colours. Decisions are in the crates' READMEs.
+
 ### 4.1y paranoid-prores and paranoid-dv (2026-12-28)
 
 What cameras record and editors work with, and the tapes of camcorders. In both every picture stands for itself, so there is no `Run`. Both use the finer
@@ -414,7 +419,8 @@ lot and on some 40,600 pictures of real ones, but for 100 that it refuses or tha
 
 For a player: PGS of discs of high definition, and `VobSub` of DVDs. `paranoid-film` lists them as tracks of text in Matroska, transport streams of discs, program
 streams and `.sup` files, each packet with all that is shown at one time; `paranoid_subtitles::pictures` makes numbers and colours of them. An `.idx`
-and its `.sub` beside a film are read by `Reader::beside`, which has all at once from the text (2026-12-31). Not there: DVB's, which broadcasts have. Decisions:
+and its `.sub` beside a film are read by `Reader::beside`, which has all at once from the text (2026-12-31). DVB's, which broadcasts have, came last
+(2026-12-31), after ETSI EN 300 743. Decisions:
 crates/subtitles/README.md and crates/film/README.md.
 
 ### 4.1y paranoid-speex (C16, 2026-12-29)

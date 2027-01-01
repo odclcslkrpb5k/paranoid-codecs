@@ -8,7 +8,7 @@ held to the Paranoid standard. The crate has no `unsafe` code and no panic sites
 use paranoid_vc1::{Limits, Run};
 
 let mut run = Run::new(Limits::default());
-run.setup(&headers)?;                                    // WVC1: what the container has apart from all samples
+run.setup(&headers)?;                                    // WVC1: what the container has apart from all samples, or `dvc1`
 run.setup_simple(&four_bytes, (width, height))?;         // WMV3: so little is said of those
 let said = run.push(&sample)?;                           // for each: headers only, some microseconds
 let picture = run.picture(which, |i| &samples[i], &stop)?;   // any of them; `stop` may be set by another thread

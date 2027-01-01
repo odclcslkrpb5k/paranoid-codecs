@@ -162,6 +162,7 @@ dependencies = [
  "paranoid-brotli",
  "paranoid-ccitt",
  "paranoid-dds",
+ "paranoid-deflate",
  "paranoid-dsd",
  "paranoid-dts",
  "paranoid-dv",
@@ -207,6 +208,9 @@ dependencies = [
  "paranoid-tga",
  "paranoid-theora",
  "paranoid-tiff",
+ "paranoid-togif",
+ "paranoid-tojpeg",
+ "paranoid-topng",
  "paranoid-truehd",
  "paranoid-tta",
  "paranoid-vc1",
@@ -233,6 +237,10 @@ version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
 ]
+
+[[package]]
+name = "paranoid-deflate"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-dsd"
@@ -542,6 +550,25 @@ dependencies = [
  "paranoid-jpeg",
  "paranoid-lzw",
  "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-togif"
+version = "0.1.0"
+
+[[package]]
+name = "paranoid-tojpeg"
+version = "0.1.0"
+dependencies = [
+ "paranoid-deflate",
+]
+
+[[package]]
+name = "paranoid-topng"
+version = "0.1.0"
+dependencies = [
+ "paranoid-deflate",
+ "paranoid-inflate",
 ]
 
 [[package]]

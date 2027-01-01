@@ -1,6 +1,9 @@
 //! The index of a film in packets: which nothing in the file has, so that all of it is read once.
 
 use crate::coded::Units;
+use crate::entry::put;
+use crate::names::PRIVATE;
+use crate::older::What;
 use crate::packets::{Form, Named, Next, PUT_TOGETHER, Piece, Stream, Taker, Walk};
 use crate::pictures::{Found, HALF_SECOND, Own, Scan, Sequence, Turn};
 use crate::{Container, Error, Kind, Sample, Shown, Track, distance};
@@ -22,6 +25,9 @@ const PICTURES: [u8; 4] = *b"????";
 const AVC: [u8; 4] = *b"avc3";
 /// The kind of a stream of HEVC, as lists of streams have it (ISO/IEC 13818-1, table 2-34).
 const HEVC: u8 = 0x24;
+/// Kinds of streams of pictures that nothing here reads, from the same list: JPEG 2000, VVC, EVC, and the Chinese standards AVS 1 to 3; and Dirac, which has a
+/// number of its own.
+const STRANGE: [u8; 7] = [0x21, 0x33, 0x35, 0x42, 0xD1, 0xD2, 0xD4];
 /// The most streams that are looked at.
 const LINES: usize = 64;
 /// After so many samples of sound, some seconds of it, no picture is waited for to tell when the film begins.
@@ -85,6 +91,8 @@ enum Gather {
     Sets,
     /// DVDs: the first two bytes say how many it has.
     Sized,
+    /// Broadcasts: each piece is a sample.
+    Each,
 }
 
 impl Gather {
@@ -93,10 +101,27 @@ impl Gather {
     /// Where in the first piece of a set it says whether it needs others before it, in the first two bits: 0 if so.
     const STATE: usize = 10;
 
+    /// How many bytes of a piece are looked at, at the most: of a broadcast's these are its head of two, a segment that says how large the whole
+    /// picture is, of 19 at the most, and one of a page, as far as it says whether it begins anew.
+    const FIRST: usize = 29;
+
+    /// Whether a page of a broadcast's subtitles begins anew, or is told again (ETSI EN 300 743, 7.2.0.1 and 7.2.2).
+    fn begins_page(own: &[u8]) -> bool {
+        let mut rest = own.strip_prefix(&[0x20, 0]).unwrap_or(own);
+        while let Some((&[0x0F, kind, _, _, a, b], after)) = rest.split_first_chunk() {
+            if kind == 0x10 {
+                return after.get(1).is_some_and(|own| own & 0x0C != 0);
+            }
+            rest = after.get(usize::from(u16::from_be_bytes([a, b]))..).unwrap_or_default();
+        }
+        false
+    }
+
     const fn of(codec: [u8; 4]) -> Option<Self> {
         match &codec {
             b"pgs " => Some(Self::Sets),
             b"mp4s" => Some(Self::Sized),
+            b"dvbs" => Some(Self::Each),
             _ => None,
         }
     }
@@ -110,14 +135,14 @@ struct Begun {
     long: u64,
     end: u64,
     /// The first of them, and how many were read.
-    first: [u8; Gather::STATE + 1],
+    first: [u8; Gather::FIRST],
     count: usize,
 }
 
 impl Begun {
     fn new(piece: Piece) -> Self {
         let end = piece.at.saturating_add(piece.size);
-        Self { piece, long: piece.size, end, first: [0; Gather::STATE + 1], count: 0 }
+        Self { piece, long: piece.size, end, first: [0; Gather::FIRST], count: 0 }
     }
 
     /// Reads its bytes, or some. Returns whether they are enough to tell what it is.
@@ -128,7 +153,11 @@ impl Begun {
         }
         let needed = match way {
             Gather::Sized => 2,
-            Gather::Sets if self.first[0] == PUT_TOGETHER => self.first.len(),
+            Gather::Each => self
+                .first
+                .len()
+                .min(usize::try_from(self.piece.whole.unwrap_or(u64::MAX)).unwrap_or(usize::MAX)),
+            Gather::Sets if self.first[0] == PUT_TOGETHER => Gather::STATE.saturating_add(1),
             Gather::Sets => 1,
         };
         self.count >= needed
@@ -169,7 +198,7 @@ impl Seeker {
     fn new(codec: [u8; 4]) -> Self {
         Self {
             codec,
-            mpeg: matches!(&codec, b"mpgv" | &PICTURES).then(Scan::default),
+            mpeg: What::of(if codec == PICTURES { *b"mpgv" } else { codec }).map(Scan::new),
             coded: Units::new(if codec == PICTURES { AVC } else { codec }),
             held: 0,
         }
@@ -182,7 +211,8 @@ impl Seeker {
 
     /// For another place of the stream, or its beginning.
     fn again(&self, sequence: Option<Sequence>, is_first: bool) -> Result<Self, Error> {
-        let scan = || if is_first { Scan::default() } else { Scan::within(sequence) };
+        let what = What::of(self.codec).unwrap_or_default();
+        let scan = || if is_first { Scan::new(what) } else { Scan::within(what, sequence) };
         let codec = if self.codec == PICTURES { AVC } else { self.codec };
         let units =
             |own: &Units| if is_first { Ok(Units::new(codec)) } else { own.again().map(Some) };
@@ -266,6 +296,8 @@ struct Line {
     clock: usize,
     codec: [u8; 4],
     language: Option<[u8; 3]>,
+    /// Of a broadcast's subtitles: the numbers of their pages.
+    pages: Option<[u8; 4]>,
     /// What looks for pictures, if it is of pictures.
     scan: Option<Seeker>,
     landing: Landing,
@@ -584,6 +616,7 @@ impl Line {
             if before.abs_diff(about) < now.abs_diff(about) { before } else { now }
         });
         let is_new = match way {
+            Gather::Each => true,
             Gather::Sets => first == Some(PUT_TOGETHER),
             // (Some programs give each piece a time, which can be some milliseconds off.)
             Gather::Sized => self.open.is_none_or(|open| {
@@ -599,9 +632,13 @@ impl Line {
             let begins = match way {
                 Gather::Sets => own.get(Gather::STATE).is_none_or(|own| own & 0xC0 != 0),
                 Gather::Sized => true,
+                Gather::Each => Gather::begins_page(own),
             };
             self.needed = match (way, own.first_chunk()) {
                 (Gather::Sized, Some(own)) => u16::from_be_bytes(*own).into(),
+                (Gather::Each, _) => {
+                    piece.whole.and_then(|own| u32::try_from(own).ok()).unwrap_or(u32::MAX)
+                }
                 _ => u32::MAX,
             };
             let left = u32::try_from(piece.size).unwrap_or(u32::MAX);
@@ -695,10 +732,10 @@ impl Taker for Packed {
                 (0x84 | 0xA1, _) if own.is_disc => *b"ec-3",
                 (0x87, _) => *b"ec-3",
                 (6, Some(sound)) => sound,
+                (0x10, _) => *b"mp4v",
+                (0xEA, _) => *b"vc-1",
                 (kind, _) => {
-                    // (MPEG-4, VC-1: pictures all the same.)
-                    let is_picture = matches!(kind, 0x10 | 0xEA);
-                    if is_picture {
+                    if STRANGE.contains(&kind) {
                         self.skip(stream);
                     }
                     return false;
@@ -709,11 +746,14 @@ impl Taker for Packed {
             (_, 0xC0..=0xDF, _) => *b"mpga",
             (_, 0xBD, 0x20..=0x3F) => *b"mp4s",
             (_, 0xBD, 0x80..=0x87) => *b"ac-3",
-            (_, 0xBD, 0x88..=0x8F) => *b"dtsc",
+            (_, 0xBD, 0x88..=0x9F) => *b"dtsc",
+            (_, 0xBD, 0xB0..=0xBF) => *b"mlpa",
+            (_, 0xBD, 0xC0..=0xCF) => *b"ec-3",
+            (_, 0xFD, _) => *b"vc-1",
             (_, 0xBD, 0xA0..=0xA7) => *b"dvdp",
             _ => return false,
         };
-        let is_picture = matches!(&codec, b"mpgv" | b"hev1" | &AVC | &PICTURES);
+        let is_picture = matches!(&codec, b"mpgv" | b"mp4v" | b"vc-1" | b"hev1" | &AVC | &PICTURES);
         let program = kind.map_or(0, |own| own.program);
         let clock = self.clocks.iter().position(|own| own.program == program);
         let clock = clock.unwrap_or(self.clocks.len());
@@ -733,8 +773,18 @@ impl Taker for Packed {
             own.has_pictures |= scan.as_ref().is_some_and(|own| !own.is_blind());
         }
         let language = kind.and_then(|own| own.language);
+        let pages = kind.and_then(|own| own.pages);
         let gather = Gather::of(codec);
-        self.lines.push(Line { stream, clock, codec, language, scan, gather, ..Line::default() });
+        self.lines.push(Line {
+            stream,
+            clock,
+            codec,
+            language,
+            pages,
+            scan,
+            gather,
+            ..Line::default()
+        });
         true
     }
 
@@ -830,7 +880,7 @@ impl Packed {
             let size = length.saturating_sub(at);
             let kind = (form == Form::Hevc).then(|| Named { kind: HEVC, ..Named::default() });
             if own.wants(whole, kind) {
-                let piece = Piece { at, size, begins: true, time: None };
+                let piece = Piece { at, size, begins: true, time: None, whole: None };
                 let _of_pictures = own.piece(whole, piece);
             }
             own.walk = Walk::within(form, at, whole, size).unwrap_or_default();
@@ -1034,6 +1084,7 @@ impl Packed {
                     _ if matches!(line.scan, Some(Seeker { mpeg: None, .. })) => {
                         if line.codec == PICTURES { AVC } else { line.codec }
                     }
+                    _ if matches!(&line.codec, b"mp4v" | b"vc-1") => line.codec,
                     Some(own) if own.is_two => *b"mpg2",
                     Some(_) => *b"mpg1",
                     None => line.codec,
@@ -1042,6 +1093,9 @@ impl Packed {
                 let mut track = Track::new(kind, codec, size, (SECOND, 1));
                 track.id = u32::from(line.stream.id).wrapping_shl(8) | u32::from(line.stream.part);
                 track.language = line.language;
+                if let Some(own) = line.pages {
+                    put(&mut track, PRIVATE, &own)?;
+                }
                 // (Of each kind the first.)
                 let has_one = if has_pictures { &mut self.has.0 } else { &mut self.has.1 };
                 track.is_default = !is_text && !std::mem::replace(has_one, true);

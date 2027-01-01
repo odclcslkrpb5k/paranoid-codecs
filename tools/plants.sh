@@ -1938,6 +1938,115 @@ plant_ffv1_empty_one_is_before() {
   # A picture after an empty sample goes on from that.
   sed -i 's/Some(own) if !own.said.shows => own.before,/Some(own) if !own.said.shows \&\& own.pixels > 0 => own.before,/' crates/lossless/src/ffv1/mod.rs
 }
+plant_film_headers_dropped() {
+  # The headers before a picture of MPEG-4 or VC-1 are taken for nothing's.
+  sed -i 's/if part == Part::Picture$/if self.mark.take_if(|_| part == Part::Head \&\& self.next.is_none()).is_none()/' crates/film/src/pictures.rs
+}
+plant_film_vc1_never_longer() {
+  sed -i 's/fields = if bits.flag()? { 3 } else { 2 };/fields = if bits.flag()? { 4 } else { 2 };/' crates/film/src/older.rs
+}
+plant_film_page_told_again() {
+  # A broadcast's page that goes on is taken for one that begins.
+  sed -i 's/own \& 0x0C != 0/own \& 0x0C != 4/' crates/film/src/packed.rs
+}
+plant_dvb_any_page() {
+  # Pages of others are looked at too.
+  sed -i 's/self.pages.is_none_or(|own| own.contains(&page))/self.pages.is_none_or(|own| own.contains(\&page) || page < 9)/' crates/subtitles/src/pictures/dvb.rs
+}
+plant_dvb_holes_filled() {
+  sed -i 's/if own != 1 || !has_holes {/if own != 0 || !has_holes {/' crates/subtitles/src/pictures/dvb.rs
+}
+plant_dvb_corner_forgotten() {
+  sed -i 's/y.saturating_add(self.corner.1)/y.saturating_add(self.corner.0)/' crates/subtitles/src/pictures/dvb.rs
+}
+plant_dvb_again_and_again() {
+  # A packet may write the same pixels as often as it likes.
+  sed -i 's/^const AGAIN: u64 = 4;/const AGAIN: u64 = 4_000_000;/' crates/subtitles/src/pictures/dvb.rs
+}
+plant_vc1_box_as_headers() {
+  sed -i 's/^const BOX: usize = 7;/const BOX: usize = 4;/' crates/vc1/src/run.rs
+}
+plant_film_wide_is_nothing() {
+  # Loudspeakers of DTS-HD that WAV files have no name for are left out.
+  sed -i 's/^const FURTHER: u32 = 0xC00;/const FURTHER: u32 = 0x800;/' crates/film/src/lossless.rs
+}
+plant_film_mixes_unskipped() {
+  sed -i 's/for _ in 0..channels {$/for _ in 1..channels {/' crates/film/src/lossless.rs
+}
+plant_film_truehd_of_six() {
+  # Of TrueHD the loudspeakers of the part for six channels are told, though there are more.
+  sed -i 's/_ if more != 0 => more,/_ if more == 0 => more,/' crates/film/src/lossless.rs
+}
+plant_deflate_codes_too_long() {
+  # Codes that would be too long are cut off, and nothing else becomes longer for it.
+  sed -i 's/^    while taken > room {/    while taken > room.saturating_mul(99) {/' crates/deflate/src/codes.rs
+}
+plant_deflate_too_far_back() {
+  # What was there before is not found anew after bytes were forgotten.
+  sed -i 's/own.saturating_sub(0x8000)/own.saturating_sub(0x7FFF)/' crates/deflate/src/find.rs
+}
+plant_deflate_longer_forgotten() {
+  # Something longer that begins one byte later is not taken.
+  sed -i 's/if found.long > kept.long {/if found.long > kept.long \&\& found.long < 99 {/' crates/deflate/src/find.rs
+}
+plant_deflate_raw_grows() {
+  sed -i 's/if self.is_raw \&\& raw <= best {/if self.is_raw \&\& raw < best \/ 2 {/' crates/deflate/src/ways.rs
+}
+plant_topng_paeth_order() {
+  # Where two are as near, the wrong one is taken.
+  sed -i 's/if two <= three { above }/if two < three { above }/' crates/topng/src/filter.rs
+}
+plant_topng_any_colour() {
+  # A number without a colour is written.
+  sed -i 's/if self.numbers < 256 \&\&/if self.numbers < 1 \&\&/' crates/topng/src/lib.rs
+}
+plant_topng_opaque_by_first() {
+  sed -i 's/own.last() == Some(\&full)/own.first() == Some(\&full)/' crates/topng/src/whole.rs
+}
+plant_topng_profile_of_grey() {
+  sed -i 's/(less.is_grey \&\& facts.icc.is_none())/(less.is_grey \&\& facts.icc.is_none_or(|own| own.len() < 99))/' crates/topng/src/whole.rs
+}
+plant_tojpeg_fast_waves_mixed() {
+  sed -i 's/mixed(odd, \[w7, -w5, w3, -w1\])/mixed(odd, [w7, -w5, w5, -w1])/' crates/tojpeg/src/turn.rs
+}
+plant_tojpeg_code_of_ones() {
+  # The code of ones alone is given to a number.
+  sed -i 's/let mut all = \[1u32; 257\];/let mut all = [0u32; 257];/' crates/tojpeg/src/codes.rs
+}
+plant_tojpeg_too_many_empty() {
+  # More empty blocks are told at once than there are numbers for.
+  sed -i 's/^const EMPTY_MOST: u32 = 0x7FFF;/const EMPTY_MOST: u32 = 0xFFFF;/' crates/tojpeg/src/scans.rs
+}
+plant_tojpeg_bits_out_of_order() {
+  # The last bits of a block are written before the number that they come after.
+  sed -i 's/^        to.number(table, number(zeros, 1), u32::from(\*own > 0), 1);/        rest.write(to);\n&/' crates/tojpeg/src/scans.rs
+}
+plant_tojpeg_edge_dark() {
+  sed -i 's/^            fill(light, wide);/            fill(light, whole);/' crates/tojpeg/src/planes.rs
+}
+plant_togif_codes_early() {
+  # Codes become longer one too early.
+  sed -i 's/^        if next == 1u32.wrapping_shl(long) {/        if next.saturating_add(1) == 1u32.wrapping_shl(long) {/' crates/togif/src/lzw.rs
+}
+plant_togif_never_emptied() {
+  # Pixels that are clear again stay as they were.
+  sed -i 's/if is_emptied { 2u8 } else { 1 }/if is_emptied { 3u8 } else { 1 }/' crates/togif/src/lib.rs
+}
+plant_togif_background_shown() {
+  sed -i 's/(is_emptied \&\& palette.count < paint::MOST)/(is_emptied \&\& palette.count < 1)/' crates/togif/src/lib.rs
+}
+plant_togif_dots_all_one_way() {
+  sed -i 's/add(here.get_mut(ahead), left, 7);/add(here.get_mut(ahead), left, 2);/' crates/togif/src/paint.rs
+}
+plant_togif_first_colours_for_all() {
+  sed -i 's/let is_usual = self.usual.as_ref() == Some(\&palette);/let is_usual = self.usual.is_some();/' crates/togif/src/lib.rs
+}
+plant_huffyuv_last_column_read() {
+  sed -i 's/plane.stored = size(info.width.wrapping_shr(across.into()));/plane.stored = plane.width.max(across.into());/' crates/lossless/src/huffyuv.rs
+}
+plant_huffyuv_last_row_dark() {
+  sed -i 's/plane.fill(height, /plane.fill(height.saturating_add(1), /' crates/lossless/src/huffyuv.rs
+}
 plant_huffyuv_corner_whole() {
   # The median of more than 8 bits begins as it should, and not as films are stored.
   sed -i 's/plane.rows.first().copied().unwrap_or(0) & 0xFF;/plane.rows.first().copied().unwrap_or(0);/' crates/lossless/src/huffyuv.rs
