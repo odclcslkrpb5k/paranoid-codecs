@@ -559,6 +559,8 @@ cineform_edge_of_another_channel|tests|FAIL .* a_picture_comes_back_however_it_i
 cineform_alpha_narrow|tests|FAIL .* what_ffmpeg_encodes
 cineform_fields_change_places|tests|FAIL .* a_picture_comes_back_however_it_is_written
 cineform_damage_unsaid|tests|FAIL .* what_is_damaged_says_so
+cineform_near_ones_all_plain|tests|FAIL .* what_is_too_large_for_a_code_comes_from_beside
+cineform_several_too_many|tests|FAIL .* several_at_a_time_are_the_same
 cineform_shows_what_was_there|tests|FAIL .* what_is_damaged_says_so
 film_cineform_of_fields|tests|FAIL .* what_editors_work_with_is_told
 dnxhd_below_the_middle|tests|FAIL .* numbers_are_in_the_middle_of_their_steps

@@ -54,6 +54,68 @@ const fn lay(codes: &[Code]) -> Table {
     all
 }
 
+/// How many numbers are written at once, and how many near nought can stand in an entry for that: from 15 below to 15 above.
+const TOGETHER: usize = 4;
+const NEAR: usize = 32;
+/// Which of these is nought.
+const NOUGHT: u8 = 16;
+
+/// What the next bits begin with, as far as it is whole codes of noughts and of numbers near them: up to four numbers, or a longer run of noughts.
+#[derive(Debug, Clone, Copy)]
+struct Several {
+    /// The numbers, each by its place among the near ones; what is after the last is nought.
+    near: [u8; TOGETHER],
+    /// How many numbers it is for, and how many bits. If there is nothing of the kind, both are 0.
+    count: u16,
+    long: u16,
+}
+
+static NEWER_SEVERAL: [Several; 1 << SHORT] = several(&NEWER);
+static OLDER_SEVERAL: [Several; 1 << SHORT] = several(&OLDER);
+
+/// Puts together what codes come one after the other in the same bits.
+#[expect(
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::as_conversions,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "done by the compiler, which refuses what is out of bounds or too large; all numbers are of few bits"
+)]
+const fn several(table: &Table) -> [Several; 1 << SHORT] {
+    #[expect(clippy::large_stack_arrays, reason = "the compiler's, and not a program's")]
+    let mut all = [Several { near: [NOUGHT; TOGETHER], count: 0, long: 0 }; 1 << SHORT];
+    let mut at = 0;
+    while at < all.len() {
+        let own = &mut all[at];
+        loop {
+            // (What is after the bits is taken for noughts; codes that go beyond them are not taken.)
+            let entry = table[(at << own.long) & ((1 << SHORT) - 1)];
+            let long = own.long + (entry & ((1 << LONG) - 1)) as u16;
+            let run = (entry >> LONG) as u16 & ((1 << RUN) - 1);
+            let value = entry >> (LONG + RUN);
+            let most = NOUGHT as i32;
+            if entry == 0 || long > SHORT as u16 || value >= most || value <= -most {
+                break;
+            }
+            let count = own.count + if value == 0 { run } else { 1 };
+            if count as usize > TOGETHER && own.count > 0 {
+                break;
+            }
+            if value != 0 {
+                own.near[own.count as usize] = (NOUGHT as i32 + value) as u8;
+            }
+            own.count = count;
+            own.long = long;
+            if count as usize >= TOGETHER {
+                break;
+            }
+        }
+        at += 1;
+    }
+    all
+}
+
 /// The bits of a band, the highest of each byte first. What comes after its end is 0.
 #[derive(Debug)]
 struct Bits<'a> {
@@ -149,6 +211,36 @@ fn long(codes: &[Code], next: u64) -> (u32, usize, i32) {
     (long.wrapping_add(1), usize::from(run), if is_less { value.wrapping_neg() } else { value })
 }
 
+/// Reads as many of a band's numbers as can be read several at a time, and gives what is left of `to`. It stops before anything that is not simply so.
+fn fast<'a>(
+    bits: &mut Bits<'_>,
+    table: &[Several; 1 << SHORT],
+    steps: &Steps,
+    mut to: &'a mut [i16],
+) -> &'a mut [i16] {
+    let mut near = [0i16; NEAR];
+    let from = usize::try_from(MOST).unwrap_or(0).saturating_sub(NOUGHT.into());
+    for (own, step) in near.iter_mut().zip(steps.iter().skip(from)) {
+        *own = *step;
+    }
+    loop {
+        bits.fill();
+        // (There are more than 32 bits now, unless it is the end: enough for two.)
+        for _ in 0..2 {
+            let place = usize::try_from(bits.own.wrapping_shr(64 - SHORT)).unwrap_or(0);
+            let Some(own) = table.get(place) else { return to };
+            let (long, count) = (u32::from(own.long), usize::from(own.count));
+            if long == 0 || long > bits.left || count > to.len() {
+                return to;
+            }
+            let Some(four) = to.first_chunk_mut::<TOGETHER>() else { return to };
+            *four = own.near.map(|own| near.get(usize::from(own)).copied().unwrap_or(0));
+            bits.skip(long);
+            to = to.split_at_mut_checked(count).map_or(&mut [][..], |own| own.1);
+        }
+    }
+}
+
 /// Reads the numbers of a band into `to`, which has nothing but noughts; where a number is larger than the first of `large`, the next of the second
 /// is meant. Whether all was there, and no more.
 pub(crate) fn read(
@@ -158,12 +250,21 @@ pub(crate) fn read(
     large: (i32, &[u8]),
     to: &mut [i16],
 ) -> bool {
-    let (table, codes): (_, &[Code]) =
-        if set == Set::Old { (&OLDER, &OLD) } else { (&NEWER, &NEW) };
+    let (table, several, codes): (_, _, &[Code]) = if set == Set::Old {
+        (&OLDER, &OLDER_SEVERAL, &OLD)
+    } else {
+        (&NEWER, &NEWER_SEVERAL, &NEW)
+    };
     let mut bits = Bits { rest: data, own: 0, left: 0 };
     let mut large_ones = large.1.as_chunks::<2>().0.iter();
-    let mut rest = to.iter_mut();
+    // (Where a near number could be one of the large ones, each is looked at by itself.)
+    let is_near = (1..NEAR / 2).zip(steps.iter().skip(COUNT / 2 + 1));
+    let has_near = is_near.into_iter().all(|own| i32::from(*own.1) <= large.0);
+    let mut rest = to;
     loop {
+        if has_near {
+            rest = fast(&mut bits, several, steps, rest);
+        }
         bits.fill();
         let place = usize::try_from(bits.own.wrapping_shr(64 - SHORT)).unwrap_or(0);
         let entry = table.get(place).copied().unwrap_or(0);
@@ -182,15 +283,15 @@ pub(crate) fn read(
         }
         if value == 0 {
             // (That many, of which the last is passed by itself.)
-            if run > 0 && rest.nth(run.wrapping_sub(1)).is_none() {
-                return false;
-            }
+            let Some((_, after)) = rest.split_at_mut_checked(run) else { return false };
+            rest = after;
             continue;
         }
         if value == END {
-            return rest.next().is_none();
+            return rest.is_empty();
         }
-        let Some(own) = rest.next() else { return false };
+        let Some((own, after)) = rest.split_first_mut() else { return false };
+        rest = after;
         let place = usize::try_from(value.wrapping_add(MOST)).unwrap_or(0);
         *own = steps.get(place).copied().unwrap_or(0);
         if i32::from(*own).wrapping_abs() > large.0 {
@@ -255,14 +356,51 @@ mod tests {
         }
     }
 
+    /// A band of near and far numbers, cut off anywhere: all numbers are there whose bits are, and no other.
+    #[test]
+    fn several_at_a_time_are_the_same() {
+        let of = |number: i32| {
+            NEW.iter().find(|own| own.2 <= 1 && i32::from(own.3) == number.abs()).unwrap()
+        };
+        let mut lot = 9u32;
+        let (mut want, mut bits, mut ends) = (Vec::new(), Vec::new(), Vec::new());
+        let mut at = 0;
+        while want.len() < 3000 {
+            lot = lot.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            let far = [2, 4, 18, 300][usize::try_from(lot >> 30).unwrap()];
+            let number = i32::try_from((lot >> 8) % far).unwrap() - i32::try_from(far / 2).unwrap();
+            let own = of(number);
+            bits.push((own.0, own.1));
+            at += own.0;
+            if number != 0 {
+                bits.push((1, u32::from(number < 0)));
+                at += 1;
+            }
+            want.push(i16::try_from(number).unwrap());
+            ends.push(at);
+        }
+        let data = packed(&bits);
+        let steps = Set::Even.steps(1);
+        for cut in (0..data.len()).step_by(4) {
+            let mut got = vec![0; want.len()];
+            assert!(!read(&data[..cut], Set::Even, &steps, (i32::MAX, &[]), &mut got));
+            let count = ends.iter().filter(|own| **own <= u32::try_from(cut * 8).unwrap()).count();
+            assert_eq!(got[..count], want[..count], "{cut}");
+            assert!(got[count..].iter().all(|own| *own == 0), "{cut}");
+        }
+    }
+
     #[test]
     fn what_is_too_large_for_a_code_comes_from_beside() {
         // 1, a 3 which is over 2 and so is not meant, and the end.
         let end = NEW.iter().find(|own| own.3 == 256).unwrap();
-        let bits = packed(&[(2, 2), (1, 0), (5, 0x19), (1, 1), (end.0, end.1)]);
-        let mut got = [0; 2];
+        // (And three more, so that they could be read several at a time.)
+        let one = [(2, 2), (1, 0)];
+        let three = [(5, 0x19), (1, 1)];
+        let bits = packed(&[&one[..], &three, &one, &one, &one, &[(end.0, end.1)]].concat());
+        let mut got = [0; 5];
         assert!(read(&bits, Set::Even, &Set::Even.steps(1), (2, &[0x39, 0x30]), &mut got));
-        assert_eq!(got, [1, 12345]);
+        assert_eq!(got, [1, 12345, 1, 1, 1]);
     }
 
     #[test]

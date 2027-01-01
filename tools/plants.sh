@@ -2315,9 +2315,17 @@ plant_cineform_damage_unsaid() {
   # Bands that break off are taken for whole ones.
   sed -i 's/^    Ok(jobs\.iter()\.all(|own| own\.0))$/    Ok(jobs.iter().all(|own| own.0 || threads > 0))/' crates/cineform/src/frame.rs
 }
+plant_cineform_near_ones_all_plain() {
+  # Near numbers are read several at a time, though one of them may be a large one.
+  sed -i 's/^        if has_near {$/        if has_near || !rest.is_empty() {/' crates/cineform/src/codes.rs
+}
+plant_cineform_several_too_many() {
+  # Of several numbers the last is taken though its bits are not all there.
+  sed -i 's/long == 0 || long > bits\.left || count/long == 0 || long > 64 || count/' crates/cineform/src/codes.rs
+}
 plant_cineform_shows_what_was_there() {
   # Where a band breaks off, what the last picture had there is taken.
-  sed -i 's/^    all\.clear();$/    all.truncate(count);/' crates/cineform/src/frame.rs
+  sed -i 's/^        self\.to\.fill(0);$/        self.to.iter_mut().take(1).for_each(|own| *own = 0);/' crates/cineform/src/frame.rs
 }
 plant_film_cineform_of_fields() {
   # CineForm of whole pictures is said to be of fields.

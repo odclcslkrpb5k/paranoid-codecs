@@ -241,7 +241,7 @@ paranoid-lossless::ffv1 7
 paranoid-lossless::huffyuv 6
 paranoid-lossless::meter 1
 paranoid-prores 1
-paranoid-cineform 10
+paranoid-cineform 11
 paranoid-cineform::conformance 1
 paranoid-cineform::meter 1
 paranoid-dnxhd 16

@@ -32,8 +32,17 @@ enum From<'a> {
 }
 
 impl Task<'_, '_> {
+    /// How many bytes are to be read.
+    fn long(&self) -> usize {
+        match &self.from {
+            From::Low(own) => own.len(),
+            From::Band(own) => own.as_ref().map_or(0, |own| own.data.len()),
+        }
+    }
+
     /// Reads all numbers: whether all were there.
     fn read(self) -> bool {
+        self.to.fill(0);
         let band = match self.from {
             From::Low(all) => {
                 let all = all.as_chunks::<2>().0;
@@ -200,6 +209,9 @@ impl<'a> Work<'a> {
     }
 }
 
+/// How many bands all channels have together at the most: four, each of a pair.
+const MOST: usize = 4 * PAIRED.sizes.len();
+
 /// Makes the planes of a picture, or of one of two: whether all of it was there.
 pub(crate) fn make(
     header: &Header<'_>,
@@ -218,15 +230,13 @@ pub(crate) fn make(
         [count(size, 2), large, pair]
     };
     let all = channels.iter().fold(0usize, |all, own| all.saturating_add(each(own)));
-    clear(&mut room.bands, all)?;
+    // (What was there before stays until a band is read, which clears it first.)
+    let bands = enough(&mut room.bands, all)?;
     let wanted = channels.iter().flat_map(others).fold(0usize, usize::saturating_add);
-    if room.levels.len() < wanted {
-        room.levels = Vec::new();
-        clear(&mut room.levels, wanted)?;
-    }
-    let is_whole = read(channels, (plan, which), (threads, stop), &mut room.bands)?;
-    let (mut works, mut rest) = ([(); 4].map(|()| Work::default()), &mut room.levels[..]);
-    let mut bands = &room.bands[..];
+    let mut rest = enough(&mut room.levels, wanted)?;
+    let is_whole = read(channels, (plan, which), (threads, stop), &mut *bands)?;
+    let mut works = [(); 4].map(|()| Work::default());
+    let mut bands = &*bands;
     for (work, own) in works.iter_mut().zip(channels) {
         let [first, second, other] = others(own);
         let (here, after) = bands.split_at(each(own).min(bands.len()));
@@ -264,7 +274,9 @@ pub(crate) fn make(
         width: plane.width,
         to: &mut plane.samples[..],
     });
-    let put = move |own: i32| u16::try_from(own.max(0).min(most)).unwrap_or(0);
+    // (First made fit for 16 bits, in which processors compare twice as many at once. There are never more than 12.)
+    let most = fit(most);
+    let put = move |own: i32| fit(own).max(0).min(most).cast_unsigned();
     levels(all, (threads, widest.saturating_mul(4)), stop, put)?;
     // (Green is stored before red, and red less light before blue.)
     match header.info.kind {
@@ -294,14 +306,20 @@ fn read(
     });
     // (Of a pair's last level the second picture's bands come first; those of the other picture are passed over.)
     let later = if plan.last == PAIRED.last && which == 0 { 3 } else { 0 };
-    let tasks = parts.map(|(own, by, number)| {
+    let mut tasks = [const { None }; MOST];
+    for (task, (own, by, number)) in tasks.iter_mut().zip(parts) {
         let band = if number >= plan.last { number.saturating_add(later) } else { number };
         let band = band.checked_sub(1).map(|band| own.bands.get(band).copied().flatten());
-        Task {
+        *task = Some(Task {
             from: band.map_or(From::Low(own.low), From::Band),
             width: own.width.saturating_mul(by),
             to: rest.split_off_mut(..count((own.width, own.height), by)).unwrap_or_default(),
-        }
+        });
+    }
+    // (The longest first, so that no thread has to be waited for that began one of them last.)
+    let tasks = std::iter::from_fn(move || {
+        let long = |own: &Option<Task<'_, '_>>| own.as_ref().map(Task::long);
+        tasks.iter_mut().max_by_key(|own| long(own))?.take()
     });
     share(tasks, (threads, 0), stop, |task, _| task.read())
 }
@@ -358,13 +376,12 @@ fn sensor(planes: &mut [Plane; 4], depth: u32) {
     }
 }
 
-/// A list of so many noughts, in the same memory if it is enough.
-fn clear(all: &mut Vec<i16>, count: usize) -> Result<(), Error> {
-    all.clear();
-    if all.capacity() < count {
+/// So many numbers of any kind, in the same memory if it is enough.
+fn enough(all: &mut Vec<i16>, count: usize) -> Result<&mut [i16], Error> {
+    if all.len() < count {
         *all = Vec::new();
         all.try_reserve_exact(count).map_err(|_e| Error::OutOfMemory)?;
+        all.resize(count, 0);
     }
-    all.resize(count, 0);
-    Ok(())
+    Ok(all.get_mut(..count).unwrap_or_default())
 }

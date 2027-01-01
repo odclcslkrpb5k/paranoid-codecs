@@ -31,6 +31,8 @@ pairs, as older programs wrote them.
   bands begin, and a level needs only the one before it. Threads only when the caller asks.
 - **What is damaged is as good as it can be:** of a band up to where it breaks, and without the rest of it, which makes a picture less sharp there;
   `Picture::complete` is false.
+- **Up to four numbers are read at once** by a table of 32 KiB for each set of codes, and singly where one could be too large for its code. *Why:* most are 0, 1 or 2, of 1 to 5 bits.
+- **Threads take the longest bands first.** *Why:* a band cannot be cut, and one that is begun last has all others wait.
 - **`Room` keeps the memory** of bands and levels, and of a picture that is wanted no more, for the next one.
 
 ## How it was tested
@@ -40,3 +42,10 @@ pairs, as older programs wrote them.
 - **Fields** against `FFmpeg` with films whose mark of whole pictures was taken away: both make the same of it. No real film of fields was at hand.
 - **What no program at hand encodes** (pairs, fields, a sensor's) by a small encoder among the tests (`src/made.rs`).
 - On threads the picture is the same (`tests/threads.rs`, and the fuzz target).
+
+Of 3840 by 2160, on an i7-6700T of four cores (2015), in milliseconds a picture (the median of 20):
+
+| | MB a picture | one thread | eight threads |
+|---|---|---|---|
+| 4:2:2, 10 bits, with much noise | 10.8 | 80 | 25 |
+| RGB, 12 bits | 3.6 | 63 | 18 |
