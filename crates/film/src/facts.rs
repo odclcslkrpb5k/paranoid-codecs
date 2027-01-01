@@ -1077,6 +1077,55 @@ fn dnxhd(data: &[u8]) -> Option<Coding> {
     })
 }
 
+/// How many tags of `CineForm` are looked through, at most: all that are of the picture come before its first band.
+const CINEFORM_TAGS: usize = 256;
+
+/// `CineForm`, by the tags before its first band (SMPTE ST 2073-1, 8, and `cineform-sdk`): each is a number and what it is, of 16 bits each, and the number is
+/// less than 0 if it may be passed over. Its number here is that of its kind, and of a sensor's picture it is said that it has all colours, which
+/// it has once it is developed. `None` of a sample whose picture came with the one before it.
+fn cineform(data: &[u8]) -> Option<Coding> {
+    let (mut channels, mut depth, mut kind, mut is_interlaced, mut matrix) = (3, 10, 1, true, 1);
+    let mut is_any = false;
+    for &[a, b, c, d] in data.as_chunks::<4>().0.iter().take(CINEFORM_TAGS) {
+        let value = u16::from_be_bytes([c, d]);
+        match i16::from_be_bytes([a, b]).unsigned_abs() {
+            // (The lowest band comes.)
+            4 if value == 0x0F0F => {
+                is_any = true;
+                break;
+            }
+            12 => channels = value,
+            68 => is_interlaced = value & 1 == 0,
+            // (Of 8 bits two more come out.)
+            70 => depth = u8::try_from(value).ok()?.max(10),
+            84 => kind = u8::try_from(value).ok()?,
+            // (1 stands for BT.601.)
+            91 if value & 3 == 1 => matrix = 6,
+            _ => {}
+        }
+    }
+    let (profile, chroma) = match (kind, channels) {
+        (1, 3) => ("422", Chroma::Half),
+        (2, 4) => ("RAW", Chroma::Full),
+        (3 | 4, 3) => ("444", Chroma::Full),
+        (4, 4) => ("4444", Chroma::Full),
+        _ => return None,
+    };
+    let is_light = kind == 1;
+    let colour = Colour { primaries: 2, transfer: 2, matrix, is_full: Some(false) };
+    is_any.then_some(Coding {
+        profile: Some(profile),
+        number: kind,
+        level: None,
+        is_high_tier: false,
+        depth,
+        chroma,
+        colour: is_light.then_some(colour),
+        is_interlaced: Some(is_interlaced),
+        references: None,
+    })
+}
+
 impl Track {
     /// How many bytes tell the length of a unit within a sample, or `None` if units have start codes.
     fn lengths(&self, family: Family) -> Option<usize> {
@@ -1108,6 +1157,7 @@ impl Track {
             b"mpg1" => return mpeg(first, false),
             b"mpg2" => return mpeg(first, true),
             b"AVdn" | b"AVdh" => return dnxhd(first),
+            b"CFHD" | b"cfhd" => return cineform(first),
             _ => {}
         }
         if let Some(own) = prores(self.codec) {

@@ -16,6 +16,11 @@ alpha, stored as waves or without loss.
 ## Decisions
 
 - **No `Run`, unlike other codecs of films here.** *Why:* each picture stands for itself, so that there is nothing to keep, to plan or to doubt.
+- **4:4:4 that says it is RGB is given as RGB,** also where its blocks hold light and two colours, turned by the numbers of formula 9.2 as they stand. *Why:* so the
+  standard has it, and a film of 2015 that `FFmpeg` cannot have made is stored so. What `FFmpeg` 8.0.1 writes differs from that in two ways, and nothing in a picture tells
+  its films from others. What it makes of light and two colours has the mark of RGB, but its colours span 448 to each side and not 438: so they come out 2% too strong.
+  And what it makes of RGB has no mark, and green, blue and red in place of light and colours, of all of the range: a caller can know these by the range that the
+  film says (`is_full` of `paranoid-film`, from MOV's `ACLR`).
 - **Numbers are put in the middle of their steps,** as formula 10.1 of the standard has it, in all its editions since 2008. `FFmpeg` 8.0.1 puts them at
   three quarters. *Why:* beside that it is the standard: of a picture of noise that `FFmpeg` had encoded at 185 Mbit/s, ours was nearer to what it was made
   of, 39.2 dB instead of 38.5.

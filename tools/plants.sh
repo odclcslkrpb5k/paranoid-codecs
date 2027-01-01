@@ -1958,6 +1958,30 @@ plant_film_avi_empty_takes_no_time() {
   # An empty chunk is passed over, and with it its time.
   sed -i 's/if unit > 0 { size\.into() } else { 1 }/if unit > 0 { size.into() } else { u64::from(size > 0) }/' crates/film/src/avi.rs
 }
+plant_film_range_of_avid_unread() {
+  # What Avid's box says of the range of samples is passed over.
+  sed -i 's/^    range(track);$/    if track.id > 0 \&\& track.pixel.0 == 0 {\n        range(track);\n    }/' crates/film/src/mp4.rs
+}
+plant_film_mxf_open_groups_closed() {
+  # Decoding can begin only where the index says that nothing before is needed, and not with each picture that stands for itself.
+  sed -i 's/let begins = flags & 0x80 > 0 || flags & 0x70 == 0x40;/let begins = flags \& 0x80 > 0;/' crates/film/src/mxf_index.rs
+}
+plant_film_mxf_lost_end_believed() {
+  # The last part is where the first one says, also if the file is cut off before.
+  sed -i 's/if self\.way == Way::Blind {$/if matches!(self.way, Way::Blind | Way::Back) {/' crates/film/src/mxf.rs
+}
+plant_film_mxf_index_believed() {
+  # Whatever an index says of where elements are is taken for true.
+  sed -i 's/if item\.and_then(Item::element) == wanted {/if item.is_some() \&\& wanted.is_some() {/' crates/film/src/mxf.rs
+}
+plant_film_mxf_order_backwards() {
+  # What an index says of the order in which pictures are shown is read the other way round.
+  sed -i 's/number\.checked_add_signed(own\.moved\.into())/number.checked_add_signed(own.moved.saturating_neg().into())/' crates/film/src/mxf.rs
+}
+plant_film_mxf_marks_heard() {
+  # The marks below each number of a tape's sound are taken for part of it.
+  sed -i 's/u32::from_le_bytes(\*own)\.wrapping_shr(4)/u32::from_le_bytes(*own).wrapping_shr(3)/' crates/film/src/mxf.rs
+}
 plant_film_avi_walk_begins_late() {
   # Without an index the first sample is not seen.
   sed -i 's/self\.at = self\.samples\.map_or(0, |own| own\.0);/self.at = self.samples.map_or(0, |own| own.0.saturating_add(4));/' crates/film/src/avi.rs
@@ -2214,6 +2238,38 @@ plant_film_repaint_late() {
 plant_oldvideo_runs_past_the_edge() {
   # A run is followed as far as it says, though nothing of it can be seen: 255 steps for two bytes.
   sed -i 's/\.zip(x\.\.x\.saturating_add(count)\.min(paper\.wide()))$/.zip(x..x.saturating_add(count).max(paper.wide()))/' crates/oldvideo/src/windows.rs
+}
+plant_cineform_bands_of_the_other() {
+  # Of a pair each picture has the finest bands of the other.
+  sed -i 's/plan\.last == PAIRED\.last && which == 0/plan.last == PAIRED.last \&\& which > 0/' crates/cineform/src/frame.rs
+}
+plant_cineform_lines_unfilled() {
+  # Lines of bands are not filled up to eight numbers.
+  sed -i 's/^const FILLED: usize = 8;$/const FILLED: usize = 1;/' crates/cineform/src/frame.rs
+}
+plant_cineform_edge_of_another_channel() {
+  # What is right of a narrow channel comes from a wider one before it.
+  sed -i 's/own\.get_mut(\.\.bands\.width)\.unwrap_or_default()/own.get_mut(..).unwrap_or_default()/' crates/cineform/src/unfold.rs
+}
+plant_cineform_alpha_narrow() {
+  # Alpha is given as it is stored, which is never wholly opaque.
+  sed -i 's/wrapping_sub(256)\.wrapping_mul(8 \* 9400)/wrapping_sub(0).wrapping_mul(8 * 8192)/' crates/cineform/src/frame.rs
+}
+plant_cineform_fields_change_places() {
+  # The lines of each field are put where the other's belong.
+  sed -i 's/put(half(sum\.wrapping_sub(\*far)))/put(half(sum.wrapping_add(*far)))/' crates/cineform/src/unfold.rs
+}
+plant_cineform_damage_unsaid() {
+  # Bands that break off are taken for whole ones.
+  sed -i 's/^    Ok(jobs\.iter()\.all(|own| own\.0))$/    Ok(jobs.iter().all(|own| own.0 || threads > 0))/' crates/cineform/src/frame.rs
+}
+plant_cineform_shows_what_was_there() {
+  # Where a band breaks off, what the last picture had there is taken.
+  sed -i 's/^    all\.clear();$/    all.truncate(count);/' crates/cineform/src/frame.rs
+}
+plant_film_cineform_of_fields() {
+  # CineForm of whole pictures is said to be of fields.
+  sed -i 's/68 => is_interlaced = value & 1 == 0,/68 => is_interlaced = value > 0,/' crates/film/src/facts.rs
 }
 plant_dnxhd_below_the_middle() {
   # Numbers are taken to be the least that is stored so.

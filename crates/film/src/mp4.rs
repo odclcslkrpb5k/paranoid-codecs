@@ -811,6 +811,7 @@ fn describe(track: &mut Track, data: &[u8], own: Span) -> Result<Option<Packet>,
         numbers(track, all)?;
     }
     track.colour = track.setup(*b"colr").and_then(colour);
+    range(track);
     track.fields = track.setup(*b"fiel").and_then(fields);
     let screen = track.setup(*b"mdcv").and_then(facts::screen);
     let screen = screen.or_else(|| track.setup(*b"SmDm").and_then(facts::screen_of_web));
@@ -917,6 +918,19 @@ fn whole(bits: u64) -> u32 {
     let all = bits & ((1 << 52) - 1) | 1 << 52;
     let Some(by) = 52u64.checked_sub(far).and_then(|by| u32::try_from(by).ok()) else { return 0 };
     u32::try_from(all.wrapping_shr(by)).unwrap_or(0)
+}
+
+/// Whether samples use all of their range, as Avid's programs say it, if nothing else does: after its name and version, which are in it once more, 1 for
+/// black at 16 of 255, and 2 for all.
+fn range(track: &mut Track) {
+    let is_full = match track.setup(*b"ACLR").and_then(|own| four(own, 8)) {
+        Some(1) => Some(false),
+        Some(2) => Some(true),
+        _ => return,
+    };
+    let none = Colour { primaries: 2, transfer: 2, matrix: 2, is_full };
+    let own = track.colour.get_or_insert(none);
+    own.is_full = own.is_full.or(is_full);
 }
 
 fn colour(own: &[u8]) -> Option<Colour> {

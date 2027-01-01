@@ -144,6 +144,10 @@ name = "paranoid-ccitt"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-cineform"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-codecs-fuzz"
 version = "0.0.0"
 dependencies = [
@@ -161,6 +165,7 @@ dependencies = [
  "paranoid-bmp",
  "paranoid-brotli",
  "paranoid-ccitt",
+ "paranoid-cineform",
  "paranoid-dds",
  "paranoid-deflate",
  "paranoid-dnxhd",

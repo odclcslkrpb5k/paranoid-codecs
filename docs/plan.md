@@ -362,10 +362,18 @@ What cameras record and editors work with, and the tapes of camcorders. In both 
 transform of paranoid-dct, held to annex A of SMPTE RDD 36. paranoid-film reads `.dv`, and DV that AVI has with its sound inside. Not there: DVCPRO HD,
 and ProRes RAW, which is not published. Decisions: the READMEs of these crates.
 
+### 4.1y paranoid-cineform (2027-01-01)
+
+CineForm, which GoPro's programs and many editors wrote before VC-5 was made of it: written after SMPTE ST 2073 and GoPro's SDK, and the same as `FFmpeg` 8.0.1 to the
+last bit on all films at hand. A wavelet, so every picture stands for itself, but for pairs, of which the first sample has both. paranoid-film names its kinds. Not there:
+smaller pictures, for which fewer levels would be enough; VC-5 in MXF; the notes of cameras about their raw pictures.
+Decisions: the README of the crate.
+
 ### 4.1y paranoid-dnxhd (2027-01-01)
 
 Avid's DNxHD and DNxHR, the other format that editors work with, after SMPTE ST 2019-1:2026. Every picture stands for itself, so there is no `Run`; it has the finer
-transform of paranoid-dct. paranoid-film names its kinds in MOV, AVI and Matroska. Not there yet: MXF, the container that Avid's own programs write.
+transform of paranoid-dct. paranoid-film names its kinds in MOV, AVI and Matroska, and reads MXF, the container that Avid's own programs write (SMPTE ST 377-1 and 379-2): of that,
+films in several files, uncompressed pictures and JPEG 2000 are not there.
 Decisions: the README of the crate.
 
 ### 4.1y paranoid-vc1 (2026-12-28)

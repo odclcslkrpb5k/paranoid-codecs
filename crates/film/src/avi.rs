@@ -163,7 +163,7 @@ fn after(at: u64, size: u32) -> u64 {
 }
 
 /// Whether a picture is whole by itself, by its first bytes: where no index says so.
-fn is_whole(codec: [u8; 4], own: &[u8]) -> bool {
+pub(crate) fn is_whole(codec: [u8; 4], own: &[u8]) -> bool {
     let first = own.first().copied().unwrap_or(0);
     let own = own.get(..LOOKED_AT).unwrap_or(own);
     // The bytes after each start code: which kind of unit it is, and its beginning.
@@ -204,7 +204,7 @@ pub(crate) fn named(name: [u8; 4], more: &[u8]) -> ([u8; 4], [u8; 4]) {
 }
 
 /// What a sample begins with, up to its first slice, if there is what sets the codec up. (After start codes: nothing here says how long a unit is.)
-fn settings(codec: [u8; 4], own: &[u8]) -> Option<([u8; 4], &[u8])> {
+pub(crate) fn settings(codec: [u8; 4], own: &[u8]) -> Option<([u8; 4], &[u8])> {
     let mut is_there = false;
     let mut last = 0;
     for (own, at) in own.windows(4).zip(0..usize::MAX) {

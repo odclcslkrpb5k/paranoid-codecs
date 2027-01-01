@@ -236,6 +236,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-cineform"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-codecs-bench"
 version = "0.1.0"
 dependencies = [

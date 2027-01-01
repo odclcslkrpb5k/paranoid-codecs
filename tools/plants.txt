@@ -552,6 +552,14 @@ mjpeg_b_not_stuffed|tests|FAIL .* quicktimes_format
 jpeg_usual_tables_swapped|tests|FAIL .* tables_that_are_left_out
 jpeg_planes_not_stopped|tests|FAIL .* planes_stop
 film_fields_backwards|tests|FAIL .* a_track_says_what_it_is
+cineform_bands_of_the_other|tests|FAIL .* of_two_pictures_each_is_itself
+cineform_lines_unfilled|tests|FAIL .* a_picture_comes_back_however_it_is_written
+cineform_edge_of_another_channel|tests|FAIL .* a_picture_comes_back_however_it_is_written
+cineform_alpha_narrow|tests|FAIL .* what_ffmpeg_encodes
+cineform_fields_change_places|tests|FAIL .* a_picture_comes_back_however_it_is_written
+cineform_damage_unsaid|tests|FAIL .* what_is_damaged_says_so
+cineform_shows_what_was_there|tests|FAIL .* what_is_damaged_says_so
+film_cineform_of_fields|tests|FAIL .* what_editors_work_with_is_told
 dnxhd_below_the_middle|tests|FAIL .* numbers_are_in_the_middle_of_their_steps
 dnxhd_weights_of_the_table|tests|FAIL .* of_any_size
 dnxhd_fields_change_places|tests|FAIL .* fields_go_where_they_belong
@@ -559,6 +567,12 @@ dnxhd_alpha_straight_on|tests|FAIL .* of_alpha
 dnxhd_damage_unsaid|tests|FAIL .* what_is_damaged_says_so
 dnxhd_shows_what_was_there|tests|FAIL .* what_was_in_its_memory_makes_no_difference
 film_dnxhr_half_of_its_colours|tests|FAIL .* what_editors_work_with_is_told
+film_range_of_avid_unread|tests|FAIL .* what_editors_work_with_is_told
+film_mxf_open_groups_closed|tests|FAIL .* pictures_and_sound_side_by_side
+film_mxf_lost_end_believed|tests|FAIL .* without_an_index
+film_mxf_index_believed|tests|FAIL .* an_index_that_lies
+film_mxf_order_backwards|tests|FAIL .* pictures_and_sound_side_by_side
+film_mxf_marks_heard|tests|FAIL .* sound_of_tapes
 prores_fields_change_places|tests|FAIL .* of_fields
 prores_alpha_from_nothing|tests|FAIL .* of_twelve_bits
 prores_shows_what_was_there|tests|FAIL .* what_was_in_its_memory_makes_no_difference

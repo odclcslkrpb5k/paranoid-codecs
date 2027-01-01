@@ -64,6 +64,9 @@ mod mkv;
 mod monkey;
 mod mp4;
 mod music;
+mod mxf;
+mod mxf_heads;
+mod mxf_index;
 mod names;
 mod near;
 mod note;
@@ -146,6 +149,8 @@ pub enum Container {
     Ogg,
     /// AVI, with one index or many.
     Avi,
+    /// MXF of broadcasters and editors: `.mxf`.
+    Mxf,
     /// Microsoft's ASF: `.wmv`, `.wma`, `.asf`.
     Asf,
     /// Flash's own: `.flv`. (Its later `.f4v` is MP4.)
@@ -460,6 +465,7 @@ enum Source {
     Bare(bare::Bare),
     Music(music::Music),
     Avi(avi::Avi),
+    Mxf(mxf::Mxf),
     Asf(asf::Asf),
     Flv(flv::Flv),
     Real(real::Real),
@@ -492,6 +498,7 @@ impl Film {
             Source::Bare(own) => return own.container(),
             Source::Music(own) => own.container(),
             Source::Avi(_) => Container::Avi,
+            Source::Mxf(_) => Container::Mxf,
             Source::Asf(_) => Container::Asf,
             Source::Flv(_) => Container::Flv,
             Source::Real(own) if own.is_alone() => Container::RealAudio,
@@ -538,6 +545,7 @@ impl Film {
             Source::Bare(own) => Some(&own.notes),
             Source::Music(own) => Some(&own.notes),
             Source::Avi(own) => Some(&own.notes),
+            Source::Mxf(own) => Some(&own.notes),
             Source::Asf(own) => Some(&own.notes),
             Source::Flv(own) => Some(&own.notes),
             Source::Real(own) => Some(&own.notes),
@@ -562,6 +570,7 @@ impl Film {
             Source::Mkv(own) => own.count(track),
             Source::Ogg(own) => own.count(track),
             Source::Avi(own) => own.count(track),
+            Source::Mxf(own) => own.count(track),
             Source::Asf(own) => own.count(track),
             Source::Flv(own) => own.count(track),
             Source::Real(own) => own.count(track),
@@ -596,6 +605,7 @@ impl Film {
             Source::Mkv(own) => own.sample(track, number, self.whole),
             Source::Ogg(own) => own.sample(track, number, self.whole),
             Source::Avi(own) => own.sample(track, number, self.whole),
+            Source::Mxf(own) => own.sample(track, number, self.whole),
             Source::Asf(own) => own.sample(track, number, self.whole),
             Source::Flv(own) => own.sample(track, number, self.whole),
             Source::Real(own) => own.sample(track, number, self.whole),
@@ -624,6 +634,7 @@ impl Film {
             Source::Mkv(own) => own.begin(track, number),
             Source::Ogg(own) => own.begin(track, number),
             Source::Avi(own) => own.begin(track, number),
+            Source::Mxf(own) => own.begin(track, number),
             Source::Asf(own) => own.begin(track, number),
             Source::Flv(own) => own.begin(track, number),
             Source::Real(own) => own.begin(track, number),
@@ -655,6 +666,7 @@ impl Film {
             Source::Mkv(own) => own.skipped,
             Source::Ogg(own) => own.skipped,
             Source::Avi(own) => own.skipped,
+            Source::Mxf(own) => own.skipped,
             Source::Asf(own) => own.skipped,
             Source::Flv(own) => own.skipped,
             Source::Real(own) => own.skipped,
@@ -674,6 +686,7 @@ impl Film {
     pub fn is_packed(&self) -> bool {
         match &self.source {
             Source::Packed(_)
+            | Source::Mxf(_)
             | Source::Ogg(_)
             | Source::Asf(_)
             | Source::Real(_)
@@ -705,6 +718,9 @@ impl Film {
         to: &mut Vec<u8>,
     ) -> Result<(), Error> {
         if let Source::Packed(own) = &self.source {
+            return own.unpack((track, number), bytes, to);
+        }
+        if let Source::Mxf(own) = &self.source {
             return own.unpack((track, number), bytes, to);
         }
         if let Source::Asf(own) = &self.source {
@@ -771,6 +787,7 @@ impl Film {
             Source::Mkv(own) => own.at(track, time, self.whole),
             Source::Ogg(own) => own.at(track, time, self.whole),
             Source::Avi(own) => own.at(track, time, self.whole),
+            Source::Mxf(own) => own.at(track, time, self.whole),
             Source::Asf(own) => own.at(track, time, self.whole),
             Source::Flv(own) => own.at(track, time, self.whole),
             Source::Real(own) => own.at(track, time, self.whole),
@@ -893,6 +910,7 @@ impl Reader {
             | Source::Ivf(_)
             | Source::Mp4(_)
             | Source::Avi(_)
+            | Source::Mxf(_)
             | Source::Dv(_)
             | Source::Plain(_)
             | Source::Music(_)
@@ -956,6 +974,8 @@ impl Reader {
                 Source::Ogg(ogg::Ogg::new(self.limits.index))
             } else if avi::is_one(bytes) {
                 Source::Avi(avi::Avi::new(self.limits.index))
+            } else if mxf::begins(bytes) == Some(0) {
+                Source::Mxf(mxf::Mxf::new(0, self.limits.index))
             } else if asf::is_one(bytes) {
                 Source::Asf(asf::Asf::new(self.limits.index))
             } else if flv::is_one(bytes) {
@@ -981,6 +1001,8 @@ impl Reader {
                 self.is_odd = true;
                 if let Some(own) = plain::Plain::new(own, self.limits.index) {
                     Source::Plain(own)
+                } else if let Some(base) = mxf::begins(own) {
+                    Source::Mxf(mxf::Mxf::new(base, self.limits.index))
                 } else if dv::is_one(own) {
                     Source::Dv(dv::Dv::default())
                 } else if let Some((form, at)) = packets::form(own) {
@@ -1020,6 +1042,7 @@ impl Reader {
             }
             Source::Music(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
             Source::Avi(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
+            Source::Mxf(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
             Source::Asf(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
             Source::Flv(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
             Source::Real(own) => own.read((from, bytes), self.length, &mut self.film.tracks)?,
@@ -1051,6 +1074,7 @@ impl Reader {
             Source::Ogg(_) => ogg::PAGE,
             Source::Plain(_) | Source::Bare(_) | Source::Music(_) => bare::PIECE,
             Source::Avi(_) | Source::Asf(_) | Source::Flv(_) => avi::PIECE,
+            Source::Mxf(_) => mxf::SET,
             Source::Real(_) => real::MOST,
             Source::None
             | Source::Ivf(_)

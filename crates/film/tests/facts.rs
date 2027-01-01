@@ -147,6 +147,26 @@ fn what_editors_work_with_is_told() {
         assert_eq!(own.is_interlaced, Some(is_interlaced), "{name}");
         assert_eq!(own.colour.unwrap().primaries, 1, "{name}");
     }
+    for (name, pixels, wanted) in [
+        ("d.mov", "yuv422p10le", "422 - 10 4:2:2"),
+        ("d.avi", "gbrp12le", "444 - 12 4:4:4"),
+        ("d.mkv", "gbrap12le", "4444 - 12 4:4:4"),
+    ] {
+        let data = made(name, &format!("-c:v cfhd -s 64x48 -pix_fmt {pixels} -frames:v 1"));
+        let (reader, first) = read(&data);
+        let track = &reader.film().tracks()[0];
+        let own = track.coding(&first).unwrap();
+        assert_eq!(told(own), wanted, "{name}");
+        assert_eq!(own.is_interlaced, Some(false), "{name}");
+        assert!(track.coding(&first[..40]).is_none(), "{name}");
+    }
+    // RGB of all of the range has no other mark than this.
+    for (format, is_full) in [("gbrp10le", true), ("yuv444p10le", false)] {
+        let how = format!("{dnxhr}_444 -s 256x120 -pix_fmt {format} -frames:v 1");
+        let (reader, _) = read(&made("c.mov", &how));
+        let own = reader.film().tracks()[0].colour.unwrap();
+        assert_eq!(own.is_full, Some(is_full), "{format}");
+    }
 }
 
 #[cfg(all(feature = "h264", feature = "hevc"))]

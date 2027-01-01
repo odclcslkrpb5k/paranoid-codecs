@@ -2,7 +2,7 @@
 
 Where the pictures and sounds of a film lie in its file, for files that nobody vouches for, held to the Paranoid
 standard: no dependencies but `paranoid-inflate` (and `paranoid-h264` and `-hevc`, if asked for), no `unsafe` code, no panics. It reads MP4 and MOV, whole or in fragments; Matroska and WebM; MPEG
-program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone, and of MPEG-4 and VC-1 (HD DVDs' `.evo` too); AVI; ASF (`.wmv`, `.wma`); Flash (`.flv`); RealMedia (`.rm`, `.rmvb`, `.ra`); DV; Ogg; and IVF. Of files of
+program and transport streams (`.mpg`, `.vob`, `.ts`, `.m2ts`) of MPEG-1, MPEG-2, H.264 and HEVC, and these alone, and of MPEG-4 and VC-1 (HD DVDs' `.evo` too); AVI; ASF (`.wmv`, `.wma`); Flash (`.flv`); RealMedia (`.rm`, `.rmvb`, `.ra`); DV; MXF (`.mxf`); Ogg; and IVF. Of files of
 sound alone it reads WAV (and RF64, BW64, W64), AIFF, CAF, AU, FLAC, and the frames of MP3, AAC, AC-3, E-AC-3, DTS and AMR as they are, WavPack, TTA, Monkey's Audio, Shorten, Musepack, DSDIFF and DSF, and Sony's AEA and OMA.
 
 ```rust
@@ -73,6 +73,21 @@ let film = reader.film();                      // tracks, samples, and which is 
   file's head.
 - **All of a Shorten is one sample.** *Why:* nothing in it says where any sound is, and to find out is to decode it. Its decoder reads it in parts, as they come, so
   a player begins as soon as with any other. What the sound is is read out of the head of the WAV or AIFF file that lies within.
+
+### MXF
+
+- **What is at the end of the file says where its parts are,** and these where samples are: a list and indexes. Where there is no list, each part says where the
+  one before it is; where there is no index that is of use, the whole file is gone through, element by element. *Why:* a film of an hour with eight tracks of
+  sound has 800,000 elements at 25 pictures a second.
+- **An index is not believed until the last sample that it tells of is found there.** *Why:* writers differ in what they count from.
+- **Samples are taken with the key and the length before them,** which `Film::unpack` takes off. *Why:* an index says only where elements begin, and one read for each
+  would be needed to know more.
+- **What a picture is coded with is told by its first bytes,** and not by the file's labels, which differ from writer to writer, and of which some say nothing.
+- **Sound that is in one piece is cut into samples of 4,096 moments,** and its times count these, as in WAV. Sound beside pictures has their times.
+- **Sound of D-10 is given as plain numbers:** it is stored as AES3, eight channels of 32 bits.
+- **An element may have more than one picture** in it, if its writer put a whole group there. Then `Sample::shown` is that of the first.
+- **Not there:** films whose essence is in other files (each of them can be read by itself), uncompressed pictures, JPEG 2000, and headers of AVC-Intra of cameras that
+  leave them out.
 
 ### AVI
 
@@ -336,6 +351,9 @@ let film = reader.film();                      // tracks, samples, and which is 
 
 ## How it was tested
 
+- **MXF:** films that `FFmpeg` writes, whose samples have the bytes, times and marks of `ffmpeg` and `ffprobe`, with their index, with a wrong one, and without;
+  and sound of D-10 (`tests/mxf.rs`). Against `FFmpeg` 8.0.1 (2027-01-01; not part of the tests): ten public files of Avid, Sony, Omneon and others have the same tracks
+  with the same bytes, but for the last picture of one that is cut off. Of a film of 5.3 MB, 170 KB are read for it.
 - **ASF:** four films that `FFmpeg` writes, whose samples have the bytes, times and marks of `ffprobe`, and any time found without the index; and one written by the
   tests with what `FFmpeg` never writes (`tests/asf.rs`). Against `ffprobe` 8.0.1 (2026-12-28; not part of the tests): of 23 public files all samples are the
   same, but for the last of four files that are cut off, which are not whole.
