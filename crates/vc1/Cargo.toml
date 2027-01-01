@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+paranoid-dct.workspace = true
 paranoid-reel.workspace = true
 
 [lints]

@@ -38,7 +38,7 @@ Any picture of a film in any order, decoding only what it needs: made for player
 - **[`paranoid-mpeg4`](crates/mpeg4/README.md)**: MPEG-4 Part 2 video, as DivX and Xvid films have it, H.263 of phones and of Flash, and `RealVideo` 1 and 2: any
   picture of a film in any order.
 - **[`paranoid-realvideo`](crates/realvideo/README.md)**: `RealVideo` 3 and 4, as in `.rmvb` films: any picture of a film in any order. (Patents: see there.)
-- **[`paranoid-vc1`](crates/vc1/README.md)**: VC-1 video, as in WMV films and early Blu-ray discs: any picture of a film in any order. (Patents: see there.)
+- **[`paranoid-vc1`](crates/vc1/README.md)**: VC-1 video, as in WMV films and early Blu-ray discs, and the older WMV 7 and 8 and MS-MPEG4 (DivX 3): any picture of a film in any order. (Patents: see there.)
 - **[`paranoid-dct`](crates/dct/README.md)**: the transform that MPEG-1, MPEG-2 and MPEG-4 Part 2 share, and the finer one of ProRes and DV.
 - **[`paranoid-mjpeg`](crates/mjpeg/README.md)**: Motion JPEG of cameras, television cards, QuickTime (formats A and B) and Avid, with fields and alpha.
 - **[`paranoid-oldvideo`](crates/oldvideo/README.md)**: Cinepak, Microsoft Video 1 and RLE, QuickTime Animation, Video and Graphics, and Flash Screen Video.

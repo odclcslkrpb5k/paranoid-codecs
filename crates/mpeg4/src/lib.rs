@@ -15,7 +15,6 @@
 
 mod bits;
 mod blocks;
-mod edges;
 mod frame;
 mod header;
 mod motion;

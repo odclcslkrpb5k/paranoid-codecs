@@ -423,6 +423,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "older"
+path = "fuzz_targets/older.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "vc1"
 path = "fuzz_targets/vc1.rs"
 test = false

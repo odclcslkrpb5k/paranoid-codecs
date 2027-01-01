@@ -341,6 +341,9 @@ impl Track {
     /// of its pictures. In AVI, and in Matroska with names of Windows, that is `strf`: a `BITMAPINFOHEADER`, and the palette. In MOV it is `stsd`: all
     /// descriptions, one after the other, each with its length and the codec's name. ([`Sample::form`] says which.) Matroska with `QuickTime`'s names
     /// has one such description, in `priv`.
+    ///
+    /// Of MPEG-1, MPEG-2, MPEG-4 and VC-1 in packets `priv` is the first headers that were found, which are before the first picture too: for who begins
+    /// at a picture that has none of its own.
     #[must_use]
     pub fn setup(&self, name: [u8; 4]) -> Option<&[u8]> {
         let all = boxes::Span { from: 0, to: self.setup.len() };

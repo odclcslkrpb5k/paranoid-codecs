@@ -245,6 +245,8 @@
 #
 # Reviewed 2026-12-31, the writers (deflate, topng, tojpeg, togif): each push, extend and extend_from_slice puts in only what a try_reserve before it asked for: deflate's
 # Block::write for all of a block and what is left of the bits, tojpeg's Writer::bytes for eight bytes each time. The sorts are of numbers that are all different, whose order is derived.
+# Reviewed 2026-12-31, the older films in vc1, and the first headers in film: each push and extend_from_slice puts in only what a try_reserve right before it asked for:
+# known.frames and samples in Run::push and Run::add, shown's samples of a plane, and Heads::add (which gives up a header that there is no memory for).
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<([usize; 2], paranoid_aac::apart::Maker)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
@@ -574,11 +576,9 @@ paranoid-film features=h264: <paranoid_film::packed::One as paranoid_film::packe
 paranoid-film features=h264: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-film features=h264: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::wants -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::wants -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
-paranoid-film features=h264: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::wants -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-film features=h264: <paranoid_film::packed::Packed>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: <paranoid_film::packed::Packed>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::packed::Packed>::again -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
-paranoid-film features=h264: <paranoid_film::packed::Packed>::again -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-film features=h264: <paranoid_film::packed::Packed>::find -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::packed::Packed>::finish -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-film features=h264: <paranoid_film::packed::Packed>::tell -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::append)
@@ -599,6 +599,7 @@ paranoid-film features=h264: <paranoid_film::pair::One as paranoid_film::packets
 paranoid-film features=h264: <paranoid_film::pair::Own as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<paranoid_film::pair::Own as core::cmp::PartialOrd>::lt> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
 paranoid-film features=h264: <paranoid_film::pair::Pair>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: <paranoid_film::pair::Pair>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::pictures::Heads>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: <paranoid_film::plain::Plain>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::real::Real>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::real::Real>::alone -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -675,11 +676,9 @@ paranoid-film features=hevc: <paranoid_film::packed::One as paranoid_film::packe
 paranoid-film features=hevc: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-film features=hevc: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::wants -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::wants -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
-paranoid-film features=hevc: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::wants -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-film features=hevc: <paranoid_film::packed::Packed>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=hevc: <paranoid_film::packed::Packed>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: <paranoid_film::packed::Packed>::again -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
-paranoid-film features=hevc: <paranoid_film::packed::Packed>::again -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-film features=hevc: <paranoid_film::packed::Packed>::find -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: <paranoid_film::packed::Packed>::finish -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-film features=hevc: <paranoid_film::packed::Packed>::tell -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::append)
@@ -700,6 +699,7 @@ paranoid-film features=hevc: <paranoid_film::pair::One as paranoid_film::packets
 paranoid-film features=hevc: <paranoid_film::pair::Own as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<paranoid_film::pair::Own as core::cmp::PartialOrd>::lt> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
 paranoid-film features=hevc: <paranoid_film::pair::Pair>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=hevc: <paranoid_film::pair::Pair>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=hevc: <paranoid_film::pictures::Heads>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=hevc: <paranoid_film::plain::Plain>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: <paranoid_film::real::Real>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=hevc: <paranoid_film::real::Real>::alone -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -789,6 +789,7 @@ paranoid-film: <paranoid_film::pair::One as paranoid_film::packets::Taker>::byte
 paranoid-film: <paranoid_film::pair::Own as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<paranoid_film::pair::Own as core::cmp::PartialOrd>::lt> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
 paranoid-film: <paranoid_film::pair::Pair>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: <paranoid_film::pair::Pair>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film: <paranoid_film::pictures::Heads>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film: <paranoid_film::plain::Plain>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <paranoid_film::real::Real>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film: <paranoid_film::real::Real>::alone -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1602,9 +1603,12 @@ paranoid-unicode: <alloc::raw_vec::RawVec<paranoid_unicode::bidi::Run>>::grow_on
 paranoid-unicode: <alloc::raw_vec::RawVec<paranoid_unicode::bidi::Stretch>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-unicode: <paranoid_unicode::bidi::Levels>::order -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-unicode: paranoid_unicode::lines::line_breaks -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-vc1: <alloc::raw_vec::RawVec<paranoid_vc1::older::run::Entry>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-vc1: <paranoid_vc1::older::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vc1: <paranoid_vc1::run::Run>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vc1: <paranoid_vc1::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-vc1: paranoid_vc1::bits::plain -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-vc1: paranoid_vc1::older::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-vc1: paranoid_vc1::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::fill::Line>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-vector: <alloc::raw_vec::RawVec<paranoid_vector::fill::Piece>>::grow_one -> alloc::raw_vec::handle_error

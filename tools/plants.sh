@@ -2578,13 +2578,49 @@ plant_mpeg4_flash_long() {
   # Flash's long numbers are the short ones.
   sed -i 's/if long { 11 } else { 7 }/if long { 7 } else { 11 }/' crates/mpeg4/src/blocks.rs
 }
+plant_vc1_older_patterns_end_with_slices() {
+  # Which blocks have numbers is not foretold over the edge of a slice.
+  sed -i 's/let above = at.checked_sub(self.frame.shape.across);/let above = self.above(0, at);/' crates/vc1/src/older/blocks.rs
+}
+plant_vc1_older_zeros_one_less() {
+  # The second escape of Windows Media Video passes over one less.
+  sed -i 's/Version::Seven | Version::Eight => 0,/Version::Seven | Version::Eight => usize::from(is_made),/' crates/vc1/src/older/blocks.rs
+}
+plant_vc1_older_scale_of_mpeg4() {
+  # Large scales of first numbers are as MPEG-4 has them.
+  sed -i 's/(_, true) => scale.wrapping_add(8),/(_, true) => scale.wrapping_add(8).max(scale.wrapping_mul(2).wrapping_sub(16)),/' crates/vc1/src/older/blocks.rs
+}
+plant_vc1_older_motions_from_anywhere() {
+  # Motions of quarters can begin far out of sight.
+  sed -i 's/first < most \&\& first > least/first < i32::MAX \&\& first > least/' crates/vc1/src/older/blocks.rs
+}
+plant_vc1_older_halves_go_down() {
+  # A flat block that lies between two samples is the lower one.
+  sed -i 's/first.saturating_add(4).wrapping_shr(3)/first.saturating_add(3).wrapping_shr(3)/' crates/vc1/src/older/cut.rs
+}
+plant_vc1_older_cuts_rounded_alike() {
+  # Halves that are 4 wide are rounded as those that are 8 wide.
+  sed -i 's/\[23170, 30274, 12540\]/[23168, 30272, 12536]/' crates/vc1/src/older/cut.rs
+}
+plant_vc1_older_other_kind_unsaid() {
+  # The other kind of pictures is taken for the usual one.
+  sed -i 's/kind == 0 \&\& film.has_others \&\& bits.flag()/kind > 1 \&\& film.has_others \&\& bits.flag()/' crates/vc1/src/older/head.rs
+}
+plant_vc1_older_loss_unsaid() {
+  # Nothing is said of pictures that are made of one that was lost.
+  sed -i 's/let doubt = !is_alone \&\& (self.doubt || is_doubted);/let doubt = !is_alone \&\& is_doubted;/' crates/vc1/src/older/run.rs
+}
+plant_vc1_older_edges_rough() {
+  # Edges of blocks stay as they are.
+  sed -i 's/    if film.is_smoothed {/    if film.is_smoothed \&\& shape.across == 0 {/' crates/vc1/src/older/frame.rs
+}
 plant_mpeg4_real_pieces_without_end() {
   # The same is read for as many pieces as say it.
   sed -i 's/^pub(crate) const TIMES: usize = 2;/pub(crate) const TIMES: usize = 200;/' crates/mpeg4/src/real_blocks.rs
 }
 plant_mpeg4_real_edges_by_the_first() {
   # An edge is smoothed as the block before it has it.
-  sed -i 's/if after > 0 { after } else { before }/if before > 0 { before } else { after }/' crates/mpeg4/src/edges.rs
+  sed -i 's/if after > 0 { after } else { before }/if before > 0 { before } else { after }/' crates/dct/src/edges.rs
 }
 plant_mpeg4_real_long_goes_round() {
   # Long motions go round a step too early.
@@ -3181,4 +3217,8 @@ plant_svg_goes_on_after_its_end() {
 plant_svg_unfinished_unsaid() {
   # A drawing that was not handed over to its end is said to be whole.
   sed -i 's/^        self\.open\.is_some()$/        self.open.is_some_and(|own| own > 9)/' crates/svg/src/document.rs
+}
+plant_film_heads_from_anywhere() {
+  # The first headers are kept with the start code of the picture that comes after them.
+  sed -i 's/all.truncate(all.len().saturating_sub(4))/all.truncate(all.len().saturating_sub(3))/' crates/film/src/pictures.rs
 }

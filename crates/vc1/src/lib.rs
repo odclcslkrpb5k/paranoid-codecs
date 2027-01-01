@@ -11,7 +11,7 @@
 )]
 //! VC-1 video (SMPTE ST 421), as WMV films and early Blu-ray discs have it; held to the Paranoid standard (docs/plan.md): no
 //! `unsafe`, no panics, and all work is known before it is done. [`Run`] gives any picture of a film, and decodes for it only what it
-//! is made of.
+//! is made of. [`older`] has the formats that Microsoft had before it.
 
 mod bits;
 mod blocks;
@@ -23,6 +23,7 @@ mod lines;
 mod made;
 mod mixed;
 mod motion;
+pub mod older;
 mod planes;
 mod run;
 mod tables;

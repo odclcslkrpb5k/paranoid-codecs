@@ -1,8 +1,5 @@
 //! The edges of blocks made smooth, in pictures as others are made of them (ITU-T H.263, annex J).
 
-use crate::frame::{Frame, Shape};
-use crate::real_blocks::colour_scale;
-
 /// How strong that is, by the scale of the block (table J.2).
 const STRENGTH: [i16; 32] = [
     0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 5, 5, 6, 6, 7, 7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 10, 11, 11, 11,
@@ -26,21 +23,29 @@ fn four([a, b, c, d]: [u8; 4], strength: i16) -> [u8; 4] {
 }
 
 /// The scale by which an edge is smoothed: that of the block after it, or, if nothing was told of that, of the one before; 0 if of neither.
-fn strength(before: u8, after: u8, plane: usize) -> i16 {
-    let own = i32::from(if after > 0 { after } else { before });
-    let own = if plane > 0 { colour_scale(own) } else { own };
+fn strength(before: u8, after: u8, of: impl Fn(i32) -> i32) -> i16 {
+    let own = of(i32::from(if after > 0 { after } else { before }));
     usize::try_from(own).ok().and_then(|own| STRENGTH.get(own)).copied().unwrap_or(0)
 }
 
-/// All edges of blocks: first those between rows, then those between columns. `scales` has that of each macroblock, and 0 if nothing was told of it.
-pub(crate) fn smooth(frame: &mut Frame, scales: &[u8]) {
-    let across = frame.shape.across;
-    for plane in 0..3 {
+/// Makes all edges of blocks smooth, in the three planes of a picture that has one sample of each colour for four: first those between rows, then those
+/// between columns. `across` is how many macroblocks a row has; `scales` has the scale of each macroblock, and 0 if nothing was told of it; and `colour`
+/// makes of a scale the one that colours have.
+pub fn smooth(
+    planes: &mut [Vec<u8>; 3],
+    across: usize,
+    scales: &[u8],
+    colour: impl Fn(i32) -> i32,
+) {
+    for (samples, plane) in planes.iter_mut().zip(0..3usize) {
         // Blocks to a macroblock each way, as a power of two.
         let bits = u32::from(plane == 0);
-        let wide = Shape::block(plane);
-        let (step, high) = frame.shape.plane(plane);
-        let Some(samples) = frame.planes.get_mut(plane) else { continue };
+        let wide = if plane == 0 { 16 } else { 8 };
+        let step = across.saturating_mul(wide);
+        let high = samples.len().checked_div(step).unwrap_or(0);
+        let strength = |before, after| {
+            strength(before, after, |own| if plane == 0 { own } else { colour(own) })
+        };
         let of = |row: usize| {
             let start = row.wrapping_shr(bits).saturating_mul(across);
             scales.get(start..).unwrap_or_default()
@@ -51,11 +56,10 @@ pub(crate) fn smooth(frame: &mut Frame, scales: &[u8]) {
             let Some((a, rest)) = lines.split_at_mut_checked(step) else { continue };
             let Some((b, rest)) = rest.split_at_mut_checked(step) else { continue };
             let Some((c, d)) = rest.split_at_mut_checked(step) else { continue };
-            let wide = wide.max(1);
             let all = a.chunks_mut(wide).zip(b.chunks_mut(wide)).zip(c.chunks_mut(wide));
             let all = all.zip(d.chunks_mut(wide)).zip(of(before)).zip(of(row));
             for (((((a, b), c), d), before), after) in all.take(across) {
-                let strength = strength(*before, *after, plane);
+                let strength = strength(*before, *after);
                 if strength == 0 {
                     continue;
                 }
@@ -70,7 +74,7 @@ pub(crate) fn smooth(frame: &mut Frame, scales: &[u8]) {
             let rest = line.get_mut(6..).unwrap_or_default();
             for (eight, block) in rest.as_chunks_mut::<8>().0.iter_mut().zip(0..usize::MAX) {
                 let of = |block: usize| own.get(block.wrapping_shr(bits)).copied().unwrap_or(0);
-                let strength = strength(of(block), of(block.wrapping_add(1)), plane);
+                let strength = strength(of(block), of(block.wrapping_add(1)));
                 if strength > 0 {
                     let [a, b, c, d, ..] = eight;
                     [*a, *b, *c, *d] = four([*a, *b, *c, *d], strength);

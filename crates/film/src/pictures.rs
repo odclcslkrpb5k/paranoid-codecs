@@ -114,6 +114,49 @@ struct Open {
     sequence: Option<Sequence>,
 }
 
+/// Headers that are longer are not kept: what MPEG-2 has with four tables of weights and a few words of the maker's is not 400 bytes long.
+const LONGEST: usize = 1024;
+
+/// The first headers of a stream, with which a codec can be set up that begins further on.
+#[derive(Debug, Default)]
+enum Heads {
+    /// None has come yet.
+    #[default]
+    Awaited,
+    /// They are being read.
+    Coming(Vec<u8>),
+    /// There are no more, or none that are kept.
+    All(Vec<u8>),
+}
+
+impl Heads {
+    /// Adds bytes to those that are being read. (Without memory for them there are none, and the film is read all the same.)
+    fn add(&mut self, own: &[u8]) {
+        let Self::Coming(all) = self else { return };
+        let long = all.len().saturating_add(own.len());
+        if long > LONGEST || all.try_reserve(own.len()).is_err() {
+            *self = Self::All(Vec::new());
+            return;
+        }
+        all.extend_from_slice(own);
+    }
+
+    /// A start code has come, whose bytes are the last that were added: of a header, of a picture, or of something else.
+    fn start(&mut self, code: u8, is_head: bool, is_picture: bool) {
+        match self {
+            Self::Awaited if is_head => {
+                *self = Self::Coming(Vec::new());
+                self.add(&[0, 0, 1, code]);
+            }
+            Self::Coming(all) if is_picture => {
+                all.truncate(all.len().saturating_sub(4));
+                *self = Self::All(std::mem::take(all));
+            }
+            Self::Awaited | Self::Coming(_) | Self::All(_) => {}
+        }
+    }
+}
+
 /// Looks for pictures in the bytes of a stream.
 #[derive(Debug, Default)]
 pub(crate) struct Scan {
@@ -126,6 +169,7 @@ pub(crate) struct Scan {
     after: [u8; WANTED],
     count: usize,
     sequence: Option<Sequence>,
+    heads: Heads,
     /// Where the headers begin of the picture that comes, if some have.
     mark: Option<Mark>,
     /// One of a sequence or a group is among them.
@@ -140,11 +184,17 @@ pub(crate) struct Scan {
 impl Scan {
     /// From anywhere on in a stream, of which this header is known.
     pub(crate) fn within(what: What, sequence: Option<Sequence>) -> Self {
-        Self { what, sequence, is_adrift: true, ..Self::default() }
+        let heads = Heads::All(Vec::new());
+        Self { what, sequence, heads, is_adrift: true, ..Self::default() }
     }
 
     pub(crate) fn new(what: What) -> Self {
         Self { what, ..Self::default() }
+    }
+
+    /// The first headers, from a sequence's on and up to the first picture: none if there were none before it.
+    pub(crate) fn heads(&self) -> &[u8] {
+        if let Heads::All(own) = &self.heads { own } else { &[] }
     }
 
     /// How many bytes after a start code are looked at.
@@ -173,6 +223,7 @@ impl Scan {
                     let (own, after) = rest.split_at_checked(skip).unwrap_or((rest, &[]));
                     let last = own.last_chunk().copied().unwrap_or([1; 4]);
                     self.last = u32::from_be_bytes(last);
+                    self.heads.add(own);
                     self.tape.seen = self.tape.seen.saturating_add(crate::distance(own, &[]));
                     rest = after;
                     continue;
@@ -181,6 +232,7 @@ impl Scan {
             rest = after;
             self.tape.seen = self.tape.seen.saturating_add(1);
             self.last = self.last.wrapping_shl(8) | u32::from(own);
+            self.heads.add(&[own]);
             if self.last.wrapping_shr(8) == 1 {
                 self.header();
                 self.start(own, found)?;
@@ -206,6 +258,13 @@ impl Scan {
         found: &mut impl FnMut(Found, Sequence) -> Result<(), E>,
     ) -> Result<(), E> {
         (self.code, self.count, self.after) = (code, 0, [0; WANTED]);
+        let (is_head, is_picture) = match self.what {
+            What::Mpeg => (code == SEQUENCE, matches!(code, GROUP | PICTURE | 1..=LAST_SLICE)),
+            what @ (What::Mpeg4 | What::Vc1) => {
+                (what.part(code) == Part::Head, what.part(code) == Part::Picture)
+            }
+        };
+        self.heads.start(code, is_head, is_picture);
         if self.what != What::Mpeg {
             return self.start_other(found);
         }

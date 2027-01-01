@@ -13,7 +13,7 @@
 mod films;
 
 use films::{ALL, Film};
-use paranoid_vc1::Limits;
+use paranoid_vc1::{Limits, older};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -81,14 +81,86 @@ fn read(film: &Film) -> u64 {
     units
 }
 
+/// A film from before VC-1: version, size, setup and samples.
+struct Older(older::Version, (u32, u32), Vec<u8>, Vec<Vec<u8>>);
+
+enum Any {
+    New(Film),
+    Old(Older),
+}
+
+impl Any {
+    fn units(&self) -> u64 {
+        let Older(version, size, setup, samples) = match self {
+            Self::New(film) => return read(film),
+            Self::Old(own) => own,
+        };
+        let mut run = older::Run::new(*version, *size, setup, Limits::default()).unwrap();
+        let go = AtomicBool::new(false);
+        let mut units = 0;
+        for sample in samples {
+            let _said = std::hint::black_box(run.push(sample));
+            units += run.spent();
+        }
+        for at in 0..samples.len() {
+            let _own = std::hint::black_box(run.picture(at, |at| &samples[at], &go));
+            units += run.spent();
+        }
+        units
+    }
+}
+
+/// The kept films of each version, and large pictures of them that go on with the same few bytes.
+fn older() -> Vec<(String, Any)> {
+    use older::Version::{Eight, First, Second, Seven, Third};
+    let kinds = [
+        ("first", First),
+        ("second", Second),
+        ("third", Third),
+        ("seven", Seven),
+        ("eight", Eight),
+        ("fine", Eight),
+        ("cuts", Eight),
+    ];
+    let mut all = Vec::new();
+    for (name, version) in kinds {
+        let path = format!("{}/tests/older/{name}.bin", env!("CARGO_MANIFEST_DIR"));
+        let data = std::fs::read(path).unwrap();
+        let size = (u32::from(data[1]) + 1, u32::from(data[2]) + 1);
+        let (mut rest, mut samples) = (&data[7..], Vec::new());
+        while let Some((len, more)) = rest.split_first_chunk() {
+            let (own, more) = more.split_at(u16::from_le_bytes(*len).into());
+            samples.push(own.to_vec());
+            rest = more;
+        }
+        let setup = data[3..7].to_vec();
+        for (what, bytes) in [
+            ("noughts", vec![0]),
+            ("ones", vec![255]),
+            ("halves", vec![0x55]),
+            ("thirds", vec![0x49, 0x24, 0x92]),
+        ] {
+            let long = |own: &Vec<u8>| [&own[..own.len().min(8)], &bytes.repeat(60_000)].concat();
+            let samples = samples.iter().map(long).collect();
+            all.push((
+                format!("{name}, {what}"),
+                Any::Old(Older(version, (640, 480), setup.clone(), samples)),
+            ));
+        }
+        all.push((name.to_owned(), Any::Old(Older(version, size, setup, samples))));
+    }
+    all
+}
+
 #[test]
 fn every_class_of_input_costs_about_the_same_per_unit() {
     if cfg!(debug_assertions) {
         // Timing means nothing unoptimised: the gate's "work meters" step runs this in release.
         return;
     }
+    let all = cases().into_iter().map(|(name, film)| (name.to_owned(), Any::New(film)));
     let mut dear = Vec::new();
-    for (name, film) in cases() {
+    for (name, film) in all.chain(older()) {
         let (mut best, mut units) = (f64::MAX, 0);
         // What is too dear is timed again after a while: the machine may have been busy with something else.
         for round in 0..6 {
@@ -100,11 +172,11 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
             }
             for _ in 0..3 {
                 // (So often that it takes some 10 ms: the time a thread has had is not told more finely.)
-                units = read(&film);
+                units = film.units();
                 let times = (ENOUGH / units).max(1);
                 let start = on_processor();
                 for _ in 0..times {
-                    units = read(&film);
+                    units = film.units();
                 }
                 best = best.min((on_processor() - start) / times as f64);
             }

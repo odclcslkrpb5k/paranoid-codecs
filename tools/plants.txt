@@ -557,6 +557,15 @@ vc1_contrast_lost|tests|FAIL .* half_the_contrast_is_as_ffmpeg_has_it
 vc1_small_pictures_large|tests|FAIL .* small_pictures_are_as_in_a_small_film
 vc1_skipped_without_light|tests|FAIL .* a_picture_shown_again_has_the_light_of_its_second_field
 vc1_damage_in_a_field_unsaid|tests|FAIL .* (chance_of_interlaced|kept_films|damage_stays_where_it_is)
+vc1_older_patterns_end_with_slices|tests|FAIL .* chance_of_version_3_is_as_ffmpeg_has_it
+vc1_older_zeros_one_less|tests|FAIL .* (older_films_are_as_they_were|chance_of_wmv)
+vc1_older_scale_of_mpeg4|tests|FAIL .* chance_of_version_3_is_as_ffmpeg_has_it
+vc1_older_motions_from_anywhere|tests|FAIL .* (older_films_are_as_they_were|chance_of_wmv_8)
+vc1_older_halves_go_down|tests|FAIL .* (older_films_are_as_they_were|chance_of_wmv_8)
+vc1_older_cuts_rounded_alike|tests|FAIL .* chance_of_wmv_8_once_more
+vc1_older_other_kind_unsaid|tests|FAIL .* pictures_of_the_other_kind_are_refused_at_once
+vc1_older_loss_unsaid|tests|FAIL .* what_is_lost_is_said
+vc1_older_edges_rough|tests|FAIL .* (older_films_are_as_they_were|chance_of_wmv_8)
 h264_uses_one_field|tests|FAIL .* what_a_picture_uses_is_said
 dv_date_of_nobody|tests|FAIL .* when_it_was_recorded_is_told
 film_asf_sound_left_strewn|tests|FAIL .* what_ffmpeg_never_writes_is_read_too
@@ -817,6 +826,7 @@ ffv1_slices_over_each_other|tests|FAIL .* damage_is_said
 ffv1_empty_one_is_before|tests|FAIL .* an_empty_sample_changes_nothing
 film_headers_dropped|tests|FAIL .* pictures_of_two_other_codecs
 film_vc1_never_longer|tests|FAIL .* sequences_and_frames_of_vc_1
+film_heads_from_anywhere|tests|FAIL .* pictures_of_two_other_codecs
 film_page_told_again|tests|FAIL .* pages_of_broadcasts
 dvb_any_page|tests|FAIL .* what_is_done_with_pages
 dvb_holes_filled|tests|FAIL .* what_is_done_with_pages

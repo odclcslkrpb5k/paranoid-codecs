@@ -54,9 +54,14 @@ thread_local! {
 }
 
 /// Numbers by chance, the same for the same seed (xorshift64*).
-struct Chance(u64);
+pub(crate) struct Chance(u64);
 
 impl Chance {
+    /// The seed is not 0.
+    pub(crate) fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15))
+    }
+
     fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
@@ -65,25 +70,34 @@ impl Chance {
     }
 
     /// One less than some number.
-    fn below(&mut self, most: u64) -> u64 {
+    pub(crate) fn below(&mut self, most: u64) -> u64 {
         (self.next() >> 32) % most
     }
 
-    fn is(&mut self) -> bool {
+    pub(crate) fn is(&mut self) -> bool {
         self.below(2) == 1
     }
 }
 
 /// Bits, one after the other.
 #[derive(Clone, Default)]
-struct Bits(Vec<bool>);
+pub(crate) struct Bits(Vec<bool>);
 
 impl Bits {
-    fn put(&mut self, count: u32, value: u64) {
+    pub(crate) fn put(&mut self, count: u32, value: u64) {
         self.0.extend((0..count).rev().map(|own| value >> own & 1 == 1));
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Lets go of all but so many.
+    pub(crate) fn cut(&mut self, count: usize) {
+        self.0.truncate(count);
+    }
+
+    pub(crate) fn bytes(&self) -> Vec<u8> {
         self.0
             .chunks(8)
             .map(|own| own.iter().zip(0..).map(|(bit, at)| u8::from(*bit) << (7 - at)).sum())
@@ -91,7 +105,7 @@ impl Bits {
     }
 
     /// Chance from some bit on.
-    fn draw(&mut self, chance: &mut Chance, from: usize) {
+    pub(crate) fn draw(&mut self, chance: &mut Chance, from: usize) {
         self.0.truncate(from);
         while self.0.len() < PART {
             let own = chance.next();

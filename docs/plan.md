@@ -366,7 +366,8 @@ and ProRes RAW, which is not published. Decisions: the READMEs of these crates.
 
 The films of Windows Media Video 9, and of discs and broadcasts of those years: the simple, main and advanced profiles, whole pictures and fields. The same as
 `FFmpeg` 8.0.1 on all public films at hand and on thousands that the tests draw by lot, but for nine things that it does not do as the standard says.
-Not there: the "complex" profile, and WMV 7 and 8, which nobody published. Decisions: the README of the crate. paranoid-film reads the files they come
+Not there: the "complex" profile. Decisions: the README of the crate. Since 2026-12-31 `paranoid_vc1::older` reads what came before: MS-MPEG4 versions 1 to 3, and WMV 7
+and 8, which nobody published; written after a public description and measurements, without the code of others. Of them the "J" pictures of WMV 8 are not there. paranoid-film reads the files they come
 in, ASF (`.wmv`, `.wma`).
 
 ### 4.1y paranoid-wma (2026-12-28)

@@ -18,6 +18,7 @@
 //! the ones `FFmpeg`'s plain transform has, so that what comes out can be compared with it to the last bit; and what it encoded
 //! itself, which is most of what is made today, comes out without the small faults that add up elsewhere.
 
+pub mod edges;
 pub mod fine;
 
 /// `cos(i * pi / 16) * sqrt(2) * 2^14` for `i` from 1 to 7, to the nearest; but the 4th is one less than 2^14, so that sums stay

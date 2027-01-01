@@ -1,6 +1,7 @@
 # paranoid-vc1
 
-VC-1 video (SMPTE ST 421): the films of Windows Media Video 9 (`WMV3`), and of its later kind for discs and broadcasts (`WVC1`), for untrusted files,
+VC-1 video (SMPTE ST 421): the films of Windows Media Video 9 (`WMV3`), and of its later kind for discs and broadcasts (`WVC1`); and what Microsoft had
+before it: Windows Media Video 7 and 8, and the three versions of MS-MPEG4, of which the third is known as DivX 3 too. For untrusted files,
 held to the Paranoid standard. The crate has no `unsafe` code and no panic sites of its own. It charges all work before doing it. It depends on
 `paranoid-reel` from this workspace.
 
@@ -18,11 +19,36 @@ let place = run.place(which);                            // as which of all samp
 It has the simple, the main and the advanced profile with all their tools: pictures between others, four motions to a macroblock, light that changes
 from one picture to the next, slices, and films of fields, whether each field is a picture or both are told together. It has the films of
 the encoder from before the standard too. Pictures that a film of the main profile stores half as wide or half as high come so, for the caller to
-stretch. Not read, and said by name: WMV 9's "complex" profile. WMV 7 and 8 are other formats, of which nothing is published.
+stretch. Not read, and said by name: WMV 9's "complex" profile.
+
+Films from before VC-1 have a reader of their own, `older::Run`, which is used in the same way:
+
+```rust
+use paranoid_vc1::older::{Run, Version};
+
+let version = Version::of(*b"WMV2").ok_or("another codec")?;             // MPG4, MP42, MP43 (DIV3 and others), WMV1, WMV2
+let mut run = Run::new(version, (width, height), &setup, limits)?;       // four bytes of setup for WMV2; the others need none
+```
+
+It reads all of them but for the "J" pictures of WMV 8, a second kind of pictures made of nothing else, which its encoder takes now and then: `push` refuses such
+a picture, and those that are made of it come with `complete` false.
 
 (Patents: VC-1 had many. Whoever distributes a program with it has to look at where that stands.)
 
 ## Decisions
+
+- **The older films without anybody's code.** Microsoft never published these formats. `src/older` was written after a public description in words
+  (Michael Niedermayer's `msmpeg4.txt`), H.263 and MPEG-4 part 2, and measurements: films were made bit by bit and given to `FFmpeg`'s program, of which only the
+  pictures that came out were looked at. All code tables that VC-1 or MPEG-4 do not share were found so; that each is complete, with no code left over, was
+  checked. `FFmpeg`'s source for these formats was never opened.
+- **Where that description is wrong or silent,** measurements decided: version 1's start code has 32 bits; version 3 multiplies first numbers of
+  brightness with the scale and 8 more up to the last scale, and foretells which blocks have numbers over the edges of slices too; only WMV 7 has first numbers that are told
+  by samples; WMV 8's unnamed bit is the smoothing of edges of H.263's annex J; its transform for whole blocks is the whole-number one of MPEG-2's first public decoder,
+  that for halves of blocks the plain one; and its motions of quarters begin no further out than just beside the picture.
+- **Compared with `FFmpeg` by lot too:** `src/older/made.rs` draws films that have all that can be said. 600 of each version came out the same to
+  the last sample, as did all pictures looked at of ten real films. Three things that no encoder writes are left out of it, for there is nothing to say who is right:
+  first numbers outside of what samples can be, numbers that say 0, and very large ones.
+- **A picture in which nothing changes** is shown again, where `FFmpeg` gives none at all.
 
 - **A picture in any order,** and what is lost, as in `paranoid-mpeg2`, whose [decisions](../mpeg2/README.md) hold here too.
 - **The standard, where `FFmpeg` differs.** No encoder of VC-1 is at hand, so all is checked against `FFmpeg` 8.0.1's decoder, its plain path (that with a machine's

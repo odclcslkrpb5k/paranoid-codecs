@@ -6,8 +6,8 @@ use crate::header::{Head, Kind, Sequence};
 use crate::motion::View;
 use crate::moves::{Shift, place_of};
 use crate::real::Real;
-use crate::real_blocks::More;
-use crate::{Error, edges, many};
+use crate::real_blocks::{More, colour_scale};
+use crate::{Error, many};
 use paranoid_dct as dct;
 use std::sync::atomic::AtomicBool;
 
@@ -251,7 +251,7 @@ pub(crate) fn make(
         frame.mend(&done, past.map(|own| own.frame));
     }
     if is_second {
-        edges::smooth(&mut frame, &scales);
+        dct::edges::smooth(&mut frame.planes, shape.across, &scales, colour_scale);
     }
     Ok((frame, Made { whole, lacks }))
 }

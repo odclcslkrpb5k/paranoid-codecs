@@ -587,6 +587,7 @@ version = "0.1.0"
 name = "paranoid-vc1"
 version = "0.1.0"
 dependencies = [
+ "paranoid-dct",
  "paranoid-reel",
 ]
 

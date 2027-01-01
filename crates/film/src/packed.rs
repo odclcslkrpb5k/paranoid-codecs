@@ -1093,6 +1093,10 @@ impl Packed {
                 let mut track = Track::new(kind, codec, size, (SECOND, 1));
                 track.id = u32::from(line.stream.id).wrapping_shl(8) | u32::from(line.stream.part);
                 track.language = line.language;
+                let heads = line.scan.as_ref().and_then(|own| own.mpeg.as_ref()).map(Scan::heads);
+                if let Some(own) = heads.filter(|own| !own.is_empty()) {
+                    put(&mut track, PRIVATE, own)?;
+                }
                 if let Some(own) = line.pages {
                     put(&mut track, PRIVATE, &own)?;
                 }

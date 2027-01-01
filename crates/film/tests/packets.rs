@@ -289,6 +289,10 @@ fn pictures_are_found_wherever_they_are_cut() {
                 (1, Kind::Picture, *b"mpg2")
             );
             assert_eq!((track.size, track.second), ((720, 576), (90_000, 1)));
+            // (Its first headers, up to the group or the picture.)
+            let heads = track.setup(*b"priv").unwrap();
+            assert!(heads.starts_with(&[0, 0, 1, 0xB3]) && samples[0].starts_with(heads));
+            assert!(matches!(samples[0][heads.len()..], [0, 0, 1, 0xB8 | 0, ..]));
             assert_eq!(film.count(0), samples.len(), "{name} {size}");
             let last = turns.iter().max().unwrap();
             for (at, own) in samples.iter().enumerate() {
@@ -611,6 +615,11 @@ fn pictures_of_two_other_codecs() {
                 let film = reader.film();
                 let track = &film.tracks()[0];
                 assert_eq!((film.tracks().len(), track.codec, track.size), (1, codec, (40, 24)));
+                // (Its first headers, from that of the sequence on, and up to the picture.)
+                let codes = if is_vc1 { [0x0F, 0x0D] } else { [0xB0, 0xB6] };
+                let [from, to] =
+                    codes.map(|code| samples[0].windows(4).position(|own| own == [0, 0, 1, code]));
+                assert_eq!(track.setup(*b"priv"), Some(&samples[0][from.unwrap()..to.unwrap()]));
                 assert_eq!(film.count(0), samples.len(), "{size}");
                 for (at, (own, kind)) in samples.iter().zip(kinds.chars()).enumerate() {
                     assert!(sample(film, &data, 0, at) == *own, "{codec:?} {size} {at}");

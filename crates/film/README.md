@@ -264,7 +264,7 @@ let film = reader.film();                      // tracks, samples, and which is 
   see that.
 - **Codecs are named as in MP4 where they are there:** `mpg1`, `mpg2`, `mpga` (layers 1 to 3), `ac-3`, `ec-3`, `dtsc`, `dvdp`
   and `blup` (plain numbers, as DVDs and as Blu-rays have them), `adts` and `latm` (AAC). Pictures of H.264 are `avc3` and those of HEVC `hev1`, which have their parameters among them, and
-  start codes: there is no `avcC` or `hvcC`. Those of MPEG-4 are `mp4v` and those of VC-1 `vc-1`, with their headers among them too. Those of other codecs are counted by `Film::skipped`.
+  start codes: there is no `avcC` or `hvcC`. Those of MPEG-4 are `mp4v` and those of VC-1 `vc-1`, with their headers among them too. The first headers of these, and of MPEG-1 and MPEG-2, are the track's `priv` as well. *Why:* a film may have them only once, and who begins further on could not read a picture. Those of other codecs are counted by `Film::skipped`.
 - **Subtitles that are pictures are tracks of text:** `pgs ` of discs of high definition, `mp4s` of DVDs, and `dvbs` of broadcasts,
   whose `priv` has the numbers of their pages. Each sample is all that is shown at one time, put
   together from its pieces, as in Matroska; `begins` says whether it needs others before it. They are told of before there are any, and with those of other
