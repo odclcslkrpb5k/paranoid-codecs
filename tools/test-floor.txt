@@ -39,7 +39,7 @@ paranoid-subtitles::pictures 9
 paranoid-subtitles::read 8
 paranoid-mpeg2 0
 paranoid-h264 6
-paranoid-reel 13
+paranoid-reel 14
 paranoid-pixels 0
 paranoid-png 0
 paranoid-pnm 0

@@ -352,6 +352,7 @@ hevc_samples_too_cheap|tests|FAIL .* limits_are_kept
 hevc_vectors_as_if_nearer|tests|FAIL .* films_are_what_their_encoder_says
 hevc_mean_rounded_down|tests|FAIL .* films_are_what_their_encoder_says
 hevc_doubt_not_handed_on|tests|FAIL .* a_lost_sample_leaves_doubt_until_the_next_key
+reel_piece_at_the_end|tests|FAIL .* a_piece_is_put_back_in_its_place
 reel_begun_twice|tests|FAIL .* what_is_begun_ahead_is_as_if_it_were_not
 reel_ahead_for_nothing|tests|FAIL .* what_is_begun_ahead_is_as_if_it_were_not
 reel_free_ahead|tests|FAIL .* threads_change_nothing_but_time

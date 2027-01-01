@@ -735,6 +735,10 @@ plant_h264_worth_not_heard() {
   # What the caller wants to keep is not looked at.
   sed -i 's/let own = |own| worth(self\.known\.sample(own));/let own = |own| worth(self.known.sample(own)).min(1);/' crates/h264/src/run.rs
 }
+plant_reel_piece_at_the_end() {
+  # A piece that waits is put behind all others, also those that wait for it.
+  sed -i 's/^        if piece < \*own {$/        if piece < *own \&\& *own == u32::MAX {/' crates/reel/src/crew.rs
+}
 plant_reel_stop_not_heard() {
   # Whoever wants the picture no more waits for it all the same.
   sed -i 's/stop\.load(Ordering::Relaxed)/stop.load(Ordering::Acquire) \&\& usize::MAX == 9/' crates/reel/src/crew.rs

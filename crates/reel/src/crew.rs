@@ -423,10 +423,7 @@ impl<C: Craft> Board<C> {
             Came::Piece(which, is_all) => {
                 own.readers = own.readers.saturating_sub(1);
                 if !is_all {
-                    // (There is room, as it was among them.)
-                    own.apart.push_back(which);
-                    // (The first of them first: one may wait for what those before it have.)
-                    own.apart.make_contiguous().sort_unstable();
+                    back(&mut own.apart, which);
                 }
                 own.is_free = own.apart.is_empty() && own.readers == 0;
             }
@@ -435,6 +432,18 @@ impl<C: Craft> Board<C> {
             Came::Failed(why) => own.failed = own.failed.or(Some(why)),
         }
     }
+}
+
+/// Puts a piece back where it belongs among those that wait: the first of them is read first, as one may wait for what those before it have.
+fn back(all: &mut VecDeque<u32>, mut piece: u32) {
+    // (It takes the place of the first that comes after it, that the next one's, and so on. No sort: std's may end the program.)
+    for own in all.iter_mut() {
+        if piece < *own {
+            std::mem::swap(own, &mut piece);
+        }
+    }
+    // (There is room, as it was among them.)
+    all.push_back(piece);
 }
 
 /// Threads at the pictures of a board.
@@ -880,5 +889,18 @@ impl<C: Craft> Lead<'_, '_, C> {
         board.put(own)?;
         self.crew.call(board);
         Ok(Some(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_piece_is_put_back_in_its_place() {
+        for which in 0..6 {
+            let mut all: std::collections::VecDeque<u32> =
+                (0..6).filter(|own| *own != which).collect();
+            super::back(&mut all, which);
+            assert_eq!(all, [0, 1, 2, 3, 4, 5]);
+        }
     }
 }

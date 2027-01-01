@@ -249,7 +249,8 @@
 # known.frames and samples in Run::push and Run::add, shown's samples of a plane, and Heads::add (which gives up a header that there is no memory for).
 # Reviewed 2027-01-01, slices of H.264 and rows of HEVC read at once, 16 bits of PNG, and TIFF's Exif: each push, extend, resize and extend_from_slice puts in only what a
 # try_reserve before it asked for (cuts, opens and starts for all of them at once; groups, spares and pieces one at a time); `shared` and clones of an Arc are as before; the
-# numbers of pieces that wait are u32 in a VecDeque, whose order is total, and there are as many as were put in; metered is the same code under another name.
+# numbers of pieces that wait are put back with swaps of neighbours and a push_back, for which there is room as they were among them (a sort of them was eliminated);
+# metered is the same code under another name. `settle` of a film's line and `slice` of HEVC's coded pictures are as they were: each push after a try_reserve.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<([usize; 2], paranoid_aac::apart::Maker)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
@@ -539,7 +540,6 @@ paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::avi::Stream>
 paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::packets::Stream>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::pair::Line>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::pair::Own>>::grow_one -> alloc::raw_vec::handle_error
-paranoid-film features=h264: <alloc::raw_vec::RawVec<paranoid_film::pictures::Own>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-film features=h264: <paranoid_film::Film>::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: <paranoid_film::Track as core::clone::Clone>::clone -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::clone::Clone>::clone)
 paranoid-film features=h264: <paranoid_film::Track>::encoder::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
@@ -574,6 +574,7 @@ paranoid-film features=h264: <paranoid_film::ogg::Ogg>::starts -> alloc::raw_vec
 paranoid-film features=h264: <paranoid_film::ogg::Ogg>::time -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::ogg::Ogg>::unpack -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: <paranoid_film::packed::Line>::found -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-film features=h264: <paranoid_film::packed::Line>::settle -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::packed::Line>::show -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-film features=h264: <paranoid_film::packed::One as paranoid_film::packets::Taker>::bytes -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-film features=h264: <paranoid_film::packed::Packed as paranoid_film::packets::Taker>::bytes -> core::panicking::panic_fmt (through core::ptr::drop_glue)
@@ -997,11 +998,6 @@ paranoid-heic features=threads: <paranoid_reel::Reel<alloc::sync::Arc<paranoid_h
 paranoid-heic features=threads: <paranoid_reel::Reel<alloc::sync::Arc<paranoid_hevc::frame::Frame>>>::put::<paranoid_hevc::run::Known> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-heic features=threads: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::next -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
 paranoid-heic features=threads: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::put -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
-paranoid-heic features=threads: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::tell -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
-paranoid-heic features=threads: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::tell -> core::panicking::panic (through <alloc::collections::vec_deque::VecDeque>::make_contiguous)
-paranoid-heic features=threads: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::tell -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[u32]>::sort_unstable)
-paranoid-heic features=threads: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::tell -> llvm.trap (through <[u32]>::sort_unstable)
-paranoid-heic features=threads: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::tell::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
 paranoid-heic features=threads: <paranoid_reel::crew::Lead<paranoid_hevc::run::Known>>::begin -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-heic features=threads: <paranoid_reel::crew::Lead<paranoid_hevc::run::Known>>::begin -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-heic features=threads: <paranoid_reel::crew::Lead<paranoid_hevc::run::Known>>::begin -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
@@ -1053,11 +1049,6 @@ paranoid-heic: <paranoid_reel::Reel<alloc::sync::Arc<paranoid_hevc::frame::Frame
 paranoid-heic: <paranoid_reel::Reel<alloc::sync::Arc<paranoid_hevc::frame::Frame>>>::put::<paranoid_hevc::run::Known> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-heic: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::next -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
 paranoid-heic: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::put -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
-paranoid-heic: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::tell -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
-paranoid-heic: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::tell -> core::panicking::panic (through <alloc::collections::vec_deque::VecDeque>::make_contiguous)
-paranoid-heic: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::tell -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through <[u32]>::sort_unstable)
-paranoid-heic: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::tell -> llvm.trap (through <[u32]>::sort_unstable)
-paranoid-heic: <paranoid_reel::crew::Board<paranoid_hevc::run::Known>>::tell::{closure#1} -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
 paranoid-heic: <paranoid_reel::crew::Lead<paranoid_hevc::run::Known>>::begin -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-heic: <paranoid_reel::crew::Lead<paranoid_hevc::run::Known>>::begin -> core::panicking::panic_fmt (through core::ptr::drop_glue)
 paranoid-heic: <paranoid_reel::crew::Lead<paranoid_hevc::run::Known>>::begin -> llvm.trap (through <alloc::sync::Arc as core::clone::Clone>::clone)
@@ -1150,6 +1141,7 @@ paranoid-hevc features=threads: <alloc::raw_vec::RawVec<paranoid_hevc::works::Wo
 paranoid-hevc features=threads: <paranoid_hevc::Still>::picture -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-hevc features=threads: <paranoid_hevc::Still>::picture -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-hevc features=threads: <paranoid_hevc::coded::Reading>::slice -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-hevc features=threads: <paranoid_hevc::coded::Reading>::slice -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-hevc features=threads: <paranoid_hevc::frame::Bands<u16>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-hevc features=threads: <paranoid_hevc::frame::Bands<u16>>::new -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
 paranoid-hevc features=threads: <paranoid_hevc::frame::Bands<u8>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1235,6 +1227,7 @@ paranoid-hevc: <alloc::raw_vec::RawVec<paranoid_hevc::works::Work>>::grow_one ->
 paranoid-hevc: <paranoid_hevc::Still>::picture -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-hevc: <paranoid_hevc::Still>::picture -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-hevc: <paranoid_hevc::coded::Reading>::slice -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-hevc: <paranoid_hevc::coded::Reading>::slice -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-hevc: <paranoid_hevc::frame::Bands<u16>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-hevc: <paranoid_hevc::frame::Bands<u16>>::new -> core::panicking::panic_fmt (through <alloc::vec::Vec>::push)
 paranoid-hevc: <paranoid_hevc::frame::Bands<u8>>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1532,6 +1525,7 @@ paranoid-realaudio: paranoid_realaudio::grow::<u8> -> alloc::raw_vec::handle_err
 paranoid-realvideo: <paranoid_realvideo::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-realvideo: paranoid_realvideo::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-reel: <paranoid_reel::places::Places>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-reel: paranoid_reel::crew::back -> alloc::raw_vec::handle_error (through <alloc::collections::vec_deque::VecDeque>::push_back)
 paranoid-shorten: <paranoid_shorten::Decoder>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-speex: <paranoid_speex::Voice>::hand -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-speex: <paranoid_speex::Voice>::hand -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
