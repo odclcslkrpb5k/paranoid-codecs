@@ -368,6 +368,11 @@ What cameras record and editors work with, and the tapes of camcorders. In both 
 transform of paranoid-dct, held to annex A of SMPTE RDD 36. paranoid-film reads `.dv`, and DV that AVI has with its sound inside. Not there: DVCPRO HD,
 and ProRes RAW, which is not published. Decisions: the READMEs of these crates.
 
+### 4.1y paranoid-apv (2027-01-01)
+
+APV, Samsung's format for films that are to be edited, which its phones record: written after RFC 9924, and the same to the last bit as `FFmpeg` 8.0.1 and the reference decoder on
+the 13 streams that come with that. Every picture stands for itself, and tiles are threads' work. paranoid-film names its kinds. Decisions: the README of the crate.
+
 ### 4.1y paranoid-cineform (2027-01-01)
 
 CineForm, which GoPro's programs and many editors wrote before VC-5 was made of it: written after SMPTE ST 2073 and GoPro's SDK, and the same as `FFmpeg` 8.0.1 to the

@@ -47,6 +47,8 @@ paranoid-lossless features=threads
 paranoid-oldvideo
 paranoid-prores
 paranoid-prores features=threads
+paranoid-apv
+paranoid-apv features=threads
 paranoid-cineform
 paranoid-cineform features=threads
 paranoid-dnxhd

@@ -33,7 +33,8 @@ pairs, as older programs wrote them.
   `Picture::complete` is false.
 - **Up to four numbers are read at once** by a table of 32 KiB for each set of codes, and singly where one could be too large for its code. *Why:* most are 0, 1 or 2, of 1 to 5 bits.
 - **Threads take the longest bands first.** *Why:* a band cannot be cut, and one that is begun last has all others wait.
-- **`Room` keeps the memory** of bands and levels, and of a picture that is wanted no more, for the next one.
+- **`Room` keeps the memory** of bands and levels, and of a picture that is wanted no more, for the next one. Keep one for a whole film: a player with a new one for each
+  picture of 2160p spent 42 to 60 ms on it instead of 17, most of it on memory.
 
 ## How it was tested
 

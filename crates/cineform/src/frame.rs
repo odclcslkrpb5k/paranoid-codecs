@@ -262,8 +262,9 @@ pub(crate) fn make(
         }
     }
     let mut planes = std::mem::take(&mut room.planes);
-    for (plane, number) in planes.iter_mut().zip(0..header.count) {
-        let (width, height) = header.shown(number);
+    for (plane, number) in planes.iter_mut().zip(0..) {
+        // (What was there is of another picture, which may have had more.)
+        let (width, height) = if number < header.count { header.shown(number) } else { (0, 0) };
         *plane = std::mem::take(plane).again(width, height)?;
     }
     let most = 1i32.wrapping_shl(header.info.depth).wrapping_sub(1);

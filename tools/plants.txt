@@ -32,6 +32,7 @@ places: font_components_free > 3
 places: jxl_colours_smaller_twice > 3
 places: wma_lossless_says_nothing_of_the_unknown > 2
 places: toffv1_end_untold > 2
+places: apv_small_when_large > 2
 
 # With the first in place, the second's pattern is gone.
 strand: misspelled_lint > lint_without_canary
@@ -559,8 +560,16 @@ cineform_edge_of_another_channel|tests|FAIL .* a_picture_comes_back_however_it_i
 cineform_alpha_narrow|tests|FAIL .* what_ffmpeg_encodes
 cineform_fields_change_places|tests|FAIL .* a_picture_comes_back_however_it_is_written
 cineform_damage_unsaid|tests|FAIL .* what_is_damaged_says_so
+apv_run_past_the_end|tests|FAIL .* tests::every_kind_is_as_ffmpeg_has_it
+apv_tail_read|tests|FAIL .* tests::what_is_after_a_tile_is_passed_over
+apv_tile_of_another|tests|FAIL .* tests::what_is_damaged_says_so
+apv_planes_of_before|tests|FAIL .* tests::memory_used_again_has_nothing_of_before
+apv_small_when_large|tests|FAIL .* tests::all_is_as_the_standard_has_it
+apv_fourth_as_few|tests|FAIL .* tests::every_kind_is_as_ffmpeg_has_it
+film_apv_level|tests|FAIL .* tests::apv_is_told_by_its_first_frame
 cineform_near_ones_all_plain|tests|FAIL .* what_is_too_large_for_a_code_comes_from_beside
 cineform_several_too_many|tests|FAIL .* several_at_a_time_are_the_same
+cineform_planes_of_before|tests|FAIL .* memory_used_again_has_nothing_of_before
 cineform_shows_what_was_there|tests|FAIL .* what_is_damaged_says_so
 film_cineform_of_fields|tests|FAIL .* what_editors_work_with_is_told
 dnxhd_below_the_middle|tests|FAIL .* numbers_are_in_the_middle_of_their_steps

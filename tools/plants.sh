@@ -2315,6 +2315,34 @@ plant_cineform_damage_unsaid() {
   # Bands that break off are taken for whole ones.
   sed -i 's/^    Ok(jobs\.iter()\.all(|own| own\.0))$/    Ok(jobs.iter().all(|own| own.0 || threads > 0))/' crates/cineform/src/frame.rs
 }
+plant_apv_run_past_the_end() {
+  # A block whose last noughts end it is taken for a damaged one.
+  sed -i 's/^                if at > 64 {$/                if at >= 64 {/' crates/apv/src/frame.rs
+}
+plant_apv_tail_read() {
+  # The last plane of a tile begins where it would if nothing came after it.
+  sed -i 's/^    let data = tile\.get(from\.\.)?;$/    let data = tile.get(from.max(tile.len().saturating_sub(long(sizes.get(plane)?)))..)?;/' crates/apv/src/frame.rs
+}
+plant_apv_tile_of_another() {
+  # A tile's own number is not looked at.
+  sed -i 's/if usize::from(u16::from_be_bytes(\[c, d\])) != number {/if usize::from(u16::from_be_bytes([c, d])) > number.max(99) {/' crates/apv/src/frame.rs
+}
+plant_apv_planes_of_before() {
+  # Planes that a picture has not keep what was in the memory.
+  sed -i 's/in planes\.iter_mut()\.zip(0\.\.) {/in planes.iter_mut().zip(0..info.kind.planes()) {/' crates/apv/src/frame.rs
+}
+plant_apv_small_when_large() {
+  # Numbers that do not fit into 16 bits are cut off.
+  sed -i 's/let to = if has_all {/let to = if has_all || shift > 0 {/; s/^        let pairs = between/        let shift = self.shift;\n&/' crates/apv/src/transform.rs
+}
+plant_apv_fourth_as_few() {
+  # A block with a wave just beyond the first four is made without it.
+  sed -i 's/const FEW: usize = 10;/const FEW: usize = 11;/' crates/apv/src/frame.rs
+}
+plant_film_apv_level() {
+  # The level is told as it is stored.
+  sed -i 's/Level::Number(level \/ 30, level % 30 \/ 3)/Level::Number(level \/ 10, level % 10)/' crates/film/src/facts.rs
+}
 plant_cineform_near_ones_all_plain() {
   # Near numbers are read several at a time, though one of them may be a large one.
   sed -i 's/^        if has_near {$/        if has_near || !rest.is_empty() {/' crates/cineform/src/codes.rs
@@ -2322,6 +2350,10 @@ plant_cineform_near_ones_all_plain() {
 plant_cineform_several_too_many() {
   # Of several numbers the last is taken though its bits are not all there.
   sed -i 's/long == 0 || long > bits\.left || count/long == 0 || long > 64 || count/' crates/cineform/src/codes.rs
+}
+plant_cineform_planes_of_before() {
+  # A plane that a picture has not keeps what was in the memory.
+  sed -i 's/in planes\.iter_mut()\.zip(0\.\.) {/in planes.iter_mut().zip(0..header.count) {/' crates/cineform/src/frame.rs
 }
 plant_cineform_shows_what_was_there() {
   # Where a band breaks off, what the last picture had there is taken.

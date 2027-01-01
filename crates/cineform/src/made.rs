@@ -283,6 +283,19 @@ fn what_a_sensor_saw_becomes_its_four_pixels() {
     }
 }
 
+/// Of a picture with four planes nothing is left in the next one, which has three and its memory.
+#[test]
+fn memory_used_again_has_nothing_of_before() {
+    let mut room = Room::default();
+    room.take(picture(
+        &sample(&[&[500; 4].map(|own| (vec![own; 32 * 24], 32))], How { format: 2, ..PLAIN }),
+        0,
+    ));
+    let data = sample(&[&colours(0)], PLAIN);
+    let (decoder, go) = (Decoder::new(Limits::default()), AtomicBool::new(false));
+    assert_eq!(decoder.picture_in(&data, 0, &go, &mut room).unwrap(), picture(&data, 0));
+}
+
 #[test]
 fn what_is_damaged_says_so() {
     let made = colours(0);

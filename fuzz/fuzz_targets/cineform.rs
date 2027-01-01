@@ -7,12 +7,20 @@ use paranoid_cineform::{Decoder, Kind, Limits, Room};
 use std::num::NonZeroUsize;
 use std::sync::atomic::AtomicBool;
 
+/// A picture with four planes.
+const MOST: &[u8] = include_bytes!("../seeds/cineform/gbrap12le.bin");
+
 fuzz_target!(|data: &[u8]| {
     let limits = Limits { max_side: 2048, max_pixels: 1 << 16, max_work: 1 << 24 };
     let go = AtomicBool::new(false);
     let decoder = Decoder::new(limits);
     let info = decoder.info(data);
+    // (Of a larger picture with all planes there can be, of which nothing may be left.)
     let mut room = Room::default();
+    if let Ok(mut before) = decoder.picture(MOST, 0, &go) {
+        before.planes.iter_mut().flat_map(|own| &mut own.samples).for_each(|own| *own = 0xABCD);
+        room.take(before);
+    }
     for which in [0, 1] {
         let own = decoder.picture(data, which, &go);
         if let Ok(own) = &own {

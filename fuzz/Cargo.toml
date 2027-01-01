@@ -55,6 +55,7 @@ paranoid-mpeg4 = { path = "../crates/mpeg4" }
 paranoid-realvideo = { path = "../crates/realvideo" }
 paranoid-vc1 = { path = "../crates/vc1" }
 paranoid-dv = { path = "../crates/dv" }
+paranoid-apv = { path = "../crates/apv", features = ["threads"] }
 paranoid-cineform = { path = "../crates/cineform", features = ["threads"] }
 paranoid-dnxhd = { path = "../crates/dnxhd", features = ["threads"] }
 paranoid-prores = { path = "../crates/prores", features = ["threads"] }
@@ -379,6 +380,13 @@ bench = false
 [[bin]]
 name = "prores"
 path = "fuzz_targets/prores.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "apv"
+path = "fuzz_targets/apv.rs"
 test = false
 doc = false
 bench = false

@@ -262,6 +262,8 @@
 # Reviewed 2027-01-01, toffv1, tomkv and the planes of tojpeg: each push, resize and extend_from_slice comes after a reservation for it (the coder of toffv1 reserves
 #   the dearest case line by line; the writer of tomkv all of a sample before it changes anything; `name` and `length` what `head` reserved). With threads the rest is how the
 #   standard library starts scoped threads, as in the other crates: room for them is tried before.
+# Reviewed 2027-01-01, apv: Plane::again resizes to a length that its capacity was compared with, or that was reserved right before it; the tiles that are pushed are no more
+#   than were reserved, and the jobs are as many; `parallel` is that of cineform. A rounding up that could go over was eliminated.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<([usize; 2], paranoid_aac::apart::Maker)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
@@ -314,6 +316,27 @@ paranoid-ape: <paranoid_ape::Decoder>::new -> alloc::raw_vec::handle_error (thro
 paranoid-ape: <paranoid_ape::channel::Channel>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-ape: paranoid_ape::reserve::<f32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ape: paranoid_ape::reserve::<i32> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-apv features=threads: <paranoid_apv::Plane>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-apv features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_apv::parallel::run<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
+paranoid-apv features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_apv::parallel::run<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
+paranoid-apv features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_apv::parallel::run<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> std::process::abort
+paranoid-apv features=threads: paranoid_apv::frame::make -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-apv features=threads: paranoid_apv::frame::make -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync> -> alloc::alloc::handle_alloc_error (through std::thread::scoped::scope)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync> -> core::panicking::panic_cannot_unwind (through std::thread::scoped::scope)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync> -> core::panicking::panic_fmt (through std::thread::scoped::scope)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync> -> std::panic::resume_unwind (through std::thread::scoped::scope)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync>::{closure#0} -> alloc::alloc::handle_alloc_error (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync>::{closure#0} -> core::panicking::panic_cannot_unwind (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync>::{closure#0} -> core::panicking::panic_cannot_unwind (through core::ptr::drop_glue)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync>::{closure#0} -> core::slice::index::slice_index_fail (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync>::{closure#0} -> core::slice::index::slice_index_fail (through core::ptr::drop_glue)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync>::{closure#0} -> llvm.trap (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync>::{closure#0} -> std::process::abort (through <std::thread::builder::Builder>::spawn_scoped)
+paranoid-apv features=threads: paranoid_apv::parallel::run::<bool, &dyn for<'a> core::ops::function::Fn<(&'a mut bool,), Output = ()> + core::marker::Sync>::{closure#0} -> std::process::abort (through core::ptr::drop_glue)
+paranoid-apv: <paranoid_apv::Plane>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-apv: paranoid_apv::frame::make -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-apv: paranoid_apv::frame::make -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-atrac: <paranoid_atrac::Decoder>::frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-atrac: <paranoid_atrac::Decoder>::frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-atrac: <paranoid_atrac::Decoder>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)

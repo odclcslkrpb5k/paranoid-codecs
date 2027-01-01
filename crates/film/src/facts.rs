@@ -1126,6 +1126,64 @@ fn cineform(data: &[u8]) -> Option<Coding> {
     })
 }
 
+/// APV's profiles by their numbers (RFC 9924, 9.3).
+const APV: [(u8, &str); 7] = [
+    (33, "422-10"),
+    (44, "422-12"),
+    (55, "444-10"),
+    (66, "444-12"),
+    (77, "4444-10"),
+    (88, "4444-12"),
+    (99, "400-10"),
+];
+
+/// APV, by the header of the first frame that is a film's picture (RFC 9924, 5.3): a sample is units, each with its length before it.
+fn apv(data: &[u8]) -> Option<Coding> {
+    /// Units that are looked at for it, at most: there may be notes before it.
+    const UNITS: usize = 64;
+    // (Its length may come first.)
+    let (first, rest) = data.split_first_chunk::<4>()?;
+    let mut rest = if first == b"aPv1" { rest } else { rest.strip_prefix(b"aPv1")? };
+    for _ in 0..UNITS {
+        let (long, after) = rest.split_first_chunk::<4>()?;
+        let long = usize::try_from(u32::from_be_bytes(*long)).ok()?;
+        let Some((&[1, _, _, 0], head)) = after.split_first_chunk::<4>() else {
+            rest = after.get(long..)?;
+            continue;
+        };
+        let (head, rest) = head.split_first_chunk::<13>()?;
+        let (number, level) = (head[0], head[1]);
+        let chroma = match head[9] >> 4 {
+            0 => Chroma::None,
+            2 => Chroma::Half,
+            3 | 4 => Chroma::Full,
+            _ => return None,
+        };
+        // (After a bit that says that they are there; then each is of eight, and the range of one.)
+        let after = u32::from_be_bytes(*rest.first_chunk::<4>()?);
+        let byte = |from: u32| u16::from(after.wrapping_shr(from).to_le_bytes()[0]);
+        let colour = Colour {
+            primaries: byte(23),
+            transfer: byte(15),
+            matrix: byte(7),
+            is_full: Some(after & 0x40 > 0),
+        };
+        return Some(Coding {
+            profile: APV.iter().find(|own| own.0 == number).map(|own| own.1),
+            number,
+            // (30 times as much as its name.)
+            level: Some(Level::Number(level / 30, level % 30 / 3)),
+            is_high_tier: false,
+            depth: (head[9] & 15).saturating_add(8),
+            chroma,
+            colour: (after >> 31 > 0).then_some(colour),
+            is_interlaced: Some(false),
+            references: None,
+        });
+    }
+    None
+}
+
 impl Track {
     /// How many bytes tell the length of a unit within a sample, or `None` if units have start codes.
     fn lengths(&self, family: Family) -> Option<usize> {
@@ -1158,6 +1216,7 @@ impl Track {
             b"mpg2" => return mpeg(first, true),
             b"AVdn" | b"AVdh" => return dnxhd(first),
             b"CFHD" | b"cfhd" => return cineform(first),
+            b"apv1" => return apv(first),
             _ => {}
         }
         if let Some(own) = prores(self.codec) {
@@ -1329,5 +1388,39 @@ mod tests {
         let data = bits("010 000010011 1111");
         let mut own = Bits { data: &data, at: 0 };
         assert_eq!((avc_steps(&mut own, 16), own.at), (Some(()), 12));
+    }
+}
+
+#[cfg(test)]
+mod apv_tests {
+    use super::{Chroma, apv};
+
+    /// The beginning of a sample, as `FFmpeg` stores it: notes, and a frame of 4:2:2 and 10 bits.
+    #[test]
+    fn apv_is_told_by_its_first_frame() {
+        let head = [33, 123, 0x40, 0, 7, 128, 0, 4, 56, 0x22, 0, 0, 0, 0x84, 0x88, 0x04, 0xC0, 0];
+        let own = |units: &[&[u8]]| -> Vec<u8> {
+            let all = units.iter().flat_map(|own| {
+                u32::try_from(own.len())
+                    .unwrap()
+                    .to_be_bytes()
+                    .into_iter()
+                    .chain(own.iter().copied())
+            });
+            b"aPv1".iter().copied().chain(all).collect()
+        };
+        let notes: &[u8] = &[66, 0, 1, 0, 9, 9, 9];
+        let frame = [&[1, 0, 1, 0][..], &head].concat();
+        let data = own(&[notes, &frame]);
+        let coding = apv(&data).unwrap();
+        let level = coding.level.unwrap().to_string();
+        assert_eq!((coding.profile, level.as_str(), coding.depth), (Some("422-10"), "4.1", 10));
+        let colour = coding.colour.unwrap();
+        assert_eq!((coding.chroma, colour.primaries, colour.transfer), (Chroma::Half, 9, 16));
+        assert_eq!((colour.matrix, colour.is_full), (9, Some(true)));
+        let long = [&[0, 0, 1, 0][..], &data].concat();
+        assert_eq!(apv(&long), Some(coding));
+        assert_eq!(apv(&data[..data.len() - 2]), None);
+        assert_eq!(apv(&own(&[notes])), None);
     }
 }

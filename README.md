@@ -44,6 +44,7 @@ Any picture of a film in any order, decoding only what it needs: made for player
 - **[`paranoid-oldvideo`](crates/oldvideo/README.md)**: Cinepak, Microsoft Video 1 and RLE, QuickTime Animation, Video and Graphics, and Flash Screen Video.
 - **[`paranoid-lossless`](crates/lossless/README.md)**: `HuffYUV` of capture cards and FFV1 of archives, which lose nothing, up to 16 bits a sample.
 - **[`paranoid-prores`](crates/prores/README.md)**: Apple ProRes, 422 Proxy to 4444 XQ, with alpha, on several threads if asked.
+- **[`paranoid-apv`](crates/apv/README.md)**: APV (RFC 9924), in which phones and cameras record what is to be edited: 4:2:2, 4:4:4, alpha and grey, 10 to 16 bits, on several threads if asked.
 - **[`paranoid-cineform`](crates/cineform/README.md)**: CineForm (`CFHD`, near SMPTE VC-5): 4:2:2, RGB with and without alpha, camera raw, and pictures in pairs, on several threads if asked.
 - **[`paranoid-dnxhd`](crates/dnxhd/README.md)**: DNxHD and DNxHR (SMPTE VC-3), all kinds up to 4:4:4 of 12 bits, with alpha, on several threads if asked.
 - **[`paranoid-dv`](crates/dv/README.md)**: DV of camcorders, DVCAM, DVCPRO and DVCPRO50: picture, sound, time code and when it was recorded.

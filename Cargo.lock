@@ -191,6 +191,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-apv"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-atrac"
 version = "0.1.0"
 
