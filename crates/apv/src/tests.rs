@@ -75,6 +75,17 @@ fn what_is_after_a_tile_is_passed_over() {
     assert_eq!(of(5), of(0));
 }
 
+/// Whatever the bits look like that are not there: a block that lacks one is none.
+#[test]
+fn a_cut_tile_says_so_wherever_it_is_cut() {
+    let mut lot = Lot(9);
+    let data = sample(&[(1, 1, &frame(&mut lot, How { size: (64, 32), ..PLAIN }))]);
+    assert!(picture(&data).unwrap().complete);
+    for less in 1..200 {
+        assert!(!picture(&data[..data.len() - less]).unwrap().complete, "{less}");
+    }
+}
+
 /// Of damaged samples as much is there as can be, and the rest is grey, whatever was in the memory before.
 #[test]
 fn what_is_damaged_says_so() {

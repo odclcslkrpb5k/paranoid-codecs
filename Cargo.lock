@@ -161,6 +161,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-7z"
+version = "0.1.0"
+dependencies = [
+ "paranoid-bzip2",
+ "paranoid-inflate",
+ "paranoid-lzma",
+ "paranoid-paths",
+ "paranoid-ppmd",
+ "paranoid-unicode",
+ "paranoid-zstd",
+]
+
+[[package]]
 name = "paranoid-aac"
 version = "0.1.0"
 
@@ -230,6 +243,13 @@ name = "paranoid-brotli"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "paranoid-bzip2"
+version = "0.1.0"
+dependencies = [
+ "paranoid-window",
 ]
 
 [[package]]
@@ -356,6 +376,14 @@ name = "paranoid-gsm"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-gzip"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "paranoid-inflate",
+]
+
+[[package]]
 name = "paranoid-h264"
 version = "0.1.0"
 dependencies = [
@@ -452,6 +480,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-lzma"
+version = "0.1.0"
+dependencies = [
+ "paranoid-inflate",
+ "paranoid-window",
+]
+
+[[package]]
 name = "paranoid-lzw"
 version = "0.1.0"
 dependencies = [
@@ -511,6 +547,10 @@ name = "paranoid-opus"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-paths"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-pcm"
 version = "0.1.0"
 
@@ -540,6 +580,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-ppmd"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-prores"
 version = "0.1.0"
 dependencies = [
@@ -567,6 +611,17 @@ version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
  "proptest",
+]
+
+[[package]]
+name = "paranoid-rar"
+version = "0.1.0"
+dependencies = [
+ "paranoid-inflate",
+ "paranoid-paths",
+ "paranoid-ppmd",
+ "paranoid-unicode",
+ "paranoid-window",
 ]
 
 [[package]]
@@ -649,6 +704,14 @@ version = "0.1.0"
 dependencies = [
  "paranoid-inflate",
  "paranoid-reel",
+]
+
+[[package]]
+name = "paranoid-tar"
+version = "0.1.0"
+dependencies = [
+ "paranoid-paths",
+ "paranoid-unicode",
 ]
 
 [[package]]
@@ -804,6 +867,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-window"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-wma"
 version = "0.1.0"
 
@@ -830,6 +897,26 @@ name = "paranoid-xml"
 version = "0.1.0"
 dependencies = [
  "proptest",
+]
+
+[[package]]
+name = "paranoid-zip"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "paranoid-bzip2",
+ "paranoid-inflate",
+ "paranoid-lzma",
+ "paranoid-paths",
+ "paranoid-unicode",
+ "paranoid-zstd",
+]
+
+[[package]]
+name = "paranoid-zstd"
+version = "0.1.0"
+dependencies = [
+ "paranoid-window",
 ]
 
 [[package]]

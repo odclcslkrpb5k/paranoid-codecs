@@ -1,0 +1,15 @@
+[package]
+name = "paranoid-zstd"
+description = "Zstandard for untrusted files: all frames, each held to its size and its checksum."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paranoid-window.workspace = true
+
+[lints]
+workspace = true

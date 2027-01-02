@@ -389,6 +389,12 @@ has. Films have a sum over each picture, and ours agrees: a proof that does not 
 Indeo 4 and 5, which came after Indeo 3 in films of Windows. The wiki of multimedia.cx describes its heads; tables, steps and transforms were measured. Films have sums over their bands, and ours agree;
 in the two films at hand whose light is in four bands they also show that `FFmpeg` decodes these wrongly, each in another way. Decisions: crates/indeo5/README.md.
 
+### 4.1zc Archives: paranoid-zip, -tar, -gzip, -zstd, -lzma, -bzip2, -ppmd, -7z, -rar, with -paths and -window (2027-01-01)
+Zip archives. The strict part is Mainsheet's `mainsheet-zip`, which the owner decided to adapt; `Ordinary` is new and opens the archives that the strict rules refuse, telling what is odd. `paranoid-tar` lists tar archives; `paranoid-paths` judges the names for both. `paranoid-gzip` is the frame that most of them come in.
+`paranoid-zstd` is written after RFC 8878, `paranoid-lzma` (XZ, LZMA alone, and the processors' filters) after the specifications in the public domain, `paranoid-bzip2` after Joe Tsai's
+description; `paranoid-window` is the output that Zstandard and LZMA copy from. `paranoid-7z` opens 7z archives, also with `paranoid-ppmd` and the deflate with 64 KB that paranoid-inflate has. `paranoid-rar` reads what RAR 3 to 6 make.
+Decisions: the README of each crate.
+
 ### 4.1y paranoid-apv (2027-01-01)
 
 APV, Samsung's format for films that are to be edited, which its phones record: written after RFC 9924, and the same to the last bit as `FFmpeg` 8.0.1 and the reference decoder on

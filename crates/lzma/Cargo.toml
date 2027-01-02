@@ -1,0 +1,16 @@
+[package]
+name = "paranoid-lzma"
+description = "LZMA, LZMA2 and XZ for untrusted files: all of it, held to its sizes and checksums."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paranoid-inflate.workspace = true
+paranoid-window.workspace = true
+
+[lints]
+workspace = true

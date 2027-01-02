@@ -270,6 +270,11 @@
 #   width that was reserved for; rows of a plane are as long as it is wide, or 1 if it has none. A counter that could go over was eliminated.
 # Reviewed 2027-01-01, indeo5: planes and pictures are reserved whole before they are filled, rows are cut to the picture's sides, and an earlier plane is only copied if it is as
 # large; the list of frames has room for one more before each push.
+paranoid-7z: <alloc::raw_vec::RawVec<paranoid_7z::head::Folder>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-7z: <alloc::raw_vec::RawVec<paranoid_7z::head::Part>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-7z: <paranoid_7z::SevenZip>::look_at_names -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-7z: paranoid_7z::files::name -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
+paranoid-7z: paranoid_7z::files::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<([usize; 2], paranoid_aac::apart::Maker)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
@@ -541,6 +546,8 @@ paranoid-brotli: <paranoid_brotli::output::Output>::grow -> alloc::raw_vec::hand
 paranoid-brotli: <paranoid_brotli::prefix::Codes>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-brotli: <paranoid_brotli::prefix::Codes>::add -> core::panicking::panic_const::panic_const_add_overflow (through <core::iter::adapters::filter::Filter as core::iter::traits::iterator::Iterator>::next)
 paranoid-brotli: <paranoid_brotli::prefix::Codes>::of_one -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-bzip2: paranoid_bzip2::block::symbols -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-bzip2: paranoid_bzip2::block::symbols -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::begin_row -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-ccitt: <paranoid_ccitt::Decoder>::finish -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-cineform features=threads: <paranoid_cineform::Plane>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
@@ -966,6 +973,7 @@ paranoid-font: paranoid_font::vary::numbers -> alloc::raw_vec::handle_error (thr
 paranoid-gif: <paranoid_gif::State>::image -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-gif: <paranoid_gif::State>::image -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-gsm: <paranoid_gsm::Decoder>::frame -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-gzip: paranoid_gzip::member -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-h264 features=threads: <*mut [paranoid_h264::frame::Band<u16>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
 paranoid-h264 features=threads: <*mut [paranoid_h264::frame::Band<u8>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
 paranoid-h264 features=threads: <*mut [paranoid_reel::Held<alloc::sync::Arc<paranoid_h264::frame::Frame>>]>::drop_in_place -> core::panicking::panic_fmt (through core::ptr::drop_in_place)
@@ -1554,6 +1562,7 @@ paranoid-lossless: paranoid_lossless::huffyuv::codes::<core::iter::adapters::cop
 paranoid-lossless: paranoid_lossless::huffyuv::codes::<core::iter::adapters::inspect::Inspect<core::iter::adapters::flatten::FlatMap<core::slice::iter::Iter<[u8; 4]>, [u8; 4], paranoid_lossless::codes::turned::{closure#0}>, <paranoid_lossless::huffyuv::Decoder>::picture_in::{closure#0}>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-lossless: paranoid_lossless::lines::<u16, paranoid_lossless::finish<core::iter::adapters::map::Map<core::slice::iter::Iter<paranoid_lossless::huffyuv::Plane>, <paranoid_lossless::huffyuv::Decoder>::picture_in::{closure#2}>>::{closure#3}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-lossless: paranoid_lossless::lines::<u8, paranoid_lossless::finish<core::iter::adapters::map::Map<core::slice::iter::Iter<paranoid_lossless::huffyuv::Plane>, <paranoid_lossless::huffyuv::Decoder>::picture_in::{closure#2}>>::{closure#4}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-lzma: <alloc::raw_vec::RawVec<paranoid_lzma::xz::Sizes>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-lzw: <paranoid_lzw::Output>::long -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-lzw: paranoid_lzw::run::<false> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-lzw: paranoid_lzw::run::<true> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
@@ -1605,6 +1614,8 @@ paranoid-oldvideo: paranoid_oldvideo::run::shown -> alloc::raw_vec::handle_error
 paranoid-opus: <[paranoid_opus::head::Channel]>::sort_unstable_by_key::<paranoid_opus::head::Place, <paranoid_opus::head::Head>::set::{closure#0}> -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-opus: <paranoid_opus::Decoder>::of -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-opus: <paranoid_opus::head::Channel as core::slice::sort::shared::smallsort::UnstableSmallSortFreezeTypeImpl>::small_sort::<<[paranoid_opus::head::Channel]>::sort_unstable_by_key<paranoid_opus::head::Place, <paranoid_opus::head::Head>::set::{closure#0}>::{closure#0}> -> core::slice::sort::shared::smallsort::panic_on_ord_violation (through core::slice::sort::shared::smallsort::small_sort_general)
+paranoid-paths: paranoid_paths::clean -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
+paranoid-paths: paranoid_paths::clean -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-pcm: <paranoid_pcm::Decoder>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-pixels: <paranoid_pixels::pyramid::Pyramid>::level_for -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-pixels: paranoid_pixels::pyramid::halve -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
@@ -1619,6 +1630,7 @@ paranoid-png: paranoid_png::pixels::stored -> alloc::raw_vec::handle_error (thro
 paranoid-png: paranoid_png::pixels::strip_in_place -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-png: paranoid_png::push::<core::ops::range::Range<usize>> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-png: paranoid_png::push::<paranoid_png::FoundFrame> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-ppmd: paranoid_ppmd::all -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-prores features=threads: <paranoid_prores::Plane>::again -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-prores features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_prores::parallel::run<bool, paranoid_prores::frame::make::{closure#7}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::panicking::panic_cannot_unwind
 paranoid-prores features=threads: <std::thread::lifecycle::spawn_unchecked<paranoid_prores::parallel::run<bool, paranoid_prores::frame::make::{closure#7}>::{closure#0}::{closure#0}, ()>::{closure#1} as core::ops::function::FnOnce<()>>::call_once::{shim:vtable#0} -> core::slice::index::slice_index_fail
@@ -1644,6 +1656,20 @@ paranoid-qdm: <paranoid_qdm::Decoder>::new -> alloc::raw_vec::handle_error (thro
 paranoid-qdm: <paranoid_qdm::Decoder>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-qdm: <paranoid_qdm::Decoder>::packet -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-qdm: <paranoid_qdm::first::First>::read_tones -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-rar: <alloc::raw_vec::RawVec<paranoid_rar::Stored>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-rar: <alloc::raw_vec::RawVec<paranoid_rar::filters::Filter>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-rar: <alloc::raw_vec::RawVec<paranoid_rar::list::Block>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-rar: <alloc::raw_vec::RawVec<paranoid_rar::list::Packed>>::grow_one -> alloc::raw_vec::handle_error
+paranoid-rar: <paranoid_rar::Rar>::look_at_names -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-rar: <paranoid_rar::list::List>::name_as::<<paranoid_rar::list::List>::name::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
+paranoid-rar: <paranoid_rar::list::List>::name_as::<<paranoid_rar::list::List>::old_name::{closure#2}> -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
+paranoid-rar: <paranoid_rar::list::List>::old_name -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
+paranoid-rar: <paranoid_rar::list::List>::old_name::{closure#4} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-rar: <paranoid_rar::list::List>::versioned -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
+paranoid-rar: <paranoid_rar::lz3::State>::filter::<&mut <paranoid_rar::lz3::State>::by_model::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-rar: <paranoid_rar::lz3::State>::filter::<<paranoid_rar::lz3::State>::symbols::{closure#0}> -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-rar: paranoid_rar::lz3::program -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-rar: paranoid_rar::unpack::data -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-raw: <paranoid_raw::Search>::preview -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-realaudio: <alloc::raw_vec::RawVec<paranoid_realaudio::cook::Channel>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-realaudio: <alloc::raw_vec::RawVec<paranoid_realaudio::cook::Part>>::grow_one -> alloc::raw_vec::handle_error
@@ -1729,6 +1755,13 @@ paranoid-svq1: <paranoid_svq1::run::Run>::push -> alloc::raw_vec::handle_error (
 paranoid-svq1: paranoid_svq1::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-svq3: <paranoid_svq3::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-svq3: paranoid_svq3::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tar: <paranoid_tar::Name>::join -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tar: <paranoid_tar::Name>::join -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-tar: <paranoid_tar::Tar>::look_at_names -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-tar: <paranoid_tar::Tar>::look_at_names -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-tar: <paranoid_tar::Tar>::open -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-tar: paranoid_tar::text -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
+paranoid-tar: paranoid_tar::text -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-theora: <alloc::raw_vec::RawVec<paranoid_theora::run::Entry>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-theora: <paranoid_theora::read::Read>::flags -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-theora: <paranoid_theora::read::Read>::numbers -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
@@ -1930,6 +1963,7 @@ paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handl
 paranoid-webp: <paranoid_webp::lossless::Tables>::build -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-webp: <paranoid_webp::lossy::Header>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-webp: paranoid_webp::lossless::decode -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-window: <paranoid_window::Out>::begin_block -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-wma: <paranoid_wma::bits::Kept>::add -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-wma: <paranoid_wma::lossless::Channel>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-wma: <paranoid_wma::lossless::Lossless>::hand -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
@@ -1979,3 +2013,11 @@ paranoid-xml: <paranoid_xml::reader::Reader>::declare -> alloc::raw_vec::handle_
 paranoid-xml: <paranoid_xml::reader::Reader>::start -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-xml: paranoid_xml::encoding::push -> alloc::raw_vec::handle_error (through <alloc::string::String>::push)
 paranoid-xml: paranoid_xml::reader::append -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
+paranoid-zip: <paranoid_zip::Archive>::read -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-zip: <paranoid_zip::directory::Directory>::entries -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-zip: <paranoid_zip::ordinary::Ordinary>::open -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-zip: paranoid_zip::local::check -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-zip: paranoid_zip::path::text -> alloc::raw_vec::handle_error (through <alloc::string::String as core::iter::traits::collect::Extend>::extend)
+paranoid-zip: paranoid_zip::path::text -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
+paranoid-zstd: <paranoid_zstd::block::Tables>::unpack_literals -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+# Reviewed 2027-01-02, archives (paths, zip, tar, gzip, window, zstd, lzma, bzip2, ppmd, 7z, rar): every push, resize and extend comes after a reservation, in the same function, of at least as much: names at three bytes for each byte or unit that is read, orders and lists by their counts, the rest by what is added. What bzip2 adds is compared with the size of a block first, and the literals of zstd are at most as many as were reserved when the tables were made.

@@ -1,0 +1,19 @@
+[package]
+name = "paranoid-rar"
+description = "RAR archives for untrusted files, read only: what is in them, what is odd, and their content."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paranoid-inflate.workspace = true
+paranoid-paths.workspace = true
+paranoid-ppmd.workspace = true
+paranoid-unicode.workspace = true
+paranoid-window.workspace = true
+
+[lints]
+workspace = true

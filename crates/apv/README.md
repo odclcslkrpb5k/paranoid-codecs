@@ -41,9 +41,8 @@ preview, how far things are, and how opaque they are.
 - **The transform** against the standard's matrix, for 10 to 16 bits. Above 12 bits no other program at hand was compared.
 - On threads the picture is the same, also of damaged samples.
 
-Of 3840 by 2160, 4:2:2 and 10 bits, on an i7-6700T of four cores (2015), in milliseconds a picture (the median of 12):
+Of 3840 by 2160, 4:2:2 and 10 bits, on an i7-6700T of four cores (2015), in milliseconds a picture (2027-01-02):
 
-| MB a picture | one thread | eight threads |
-|---|---|---|
-| 2.9 | 81 | 21 |
-| 14.5 | 239 | 58 |
+| MB a picture | one thread | four threads | eight threads |
+|---|---|---|---|
+| 8.0 (1.5 Gbit/s at 24 pictures a second) | 124 | 48 | 46 |

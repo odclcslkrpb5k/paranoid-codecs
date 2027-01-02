@@ -2357,7 +2357,7 @@ plant_cineform_damage_unsaid() {
 }
 plant_apv_run_past_the_end() {
   # A block whose last noughts end it is taken for a damaged one.
-  sed -i 's/^                if at > 64 {$/                if at >= 64 {/' crates/apv/src/frame.rs
+  sed -i 's/^\( *\)if at > 64 {$/\1if at >= 64 {/' crates/apv/src/frame.rs
 }
 plant_apv_tail_read() {
   # The last plane of a tile begins where it would if nothing came after it.
@@ -2378,6 +2378,18 @@ plant_apv_small_when_large() {
 plant_apv_fourth_as_few() {
   # A block with a wave just beyond the first four is made without it.
   sed -i 's/const FEW: usize = 10;/const FEW: usize = 11;/' crates/apv/src/frame.rs
+}
+plant_apv_pair_behind_the_end() {
+  # Noughts to the end of a block are taken together with a number that is of the next block.
+  sed -i 's/at\.wrapping_add(pair\.1) < 64/at.wrapping_add(pair.1) < 65/' crates/apv/src/frame.rs
+}
+plant_apv_cut_unseen() {
+  # Bits that are not there are taken for noughts.
+  sed -i 's/if bits\.is_over() {/if bits.is_over() \&\& last == 99 {/' crates/apv/src/frame.rs
+}
+plant_apv_pair_kinds() {
+  # The kind of the next number is lost where two codes are looked up at once.
+  sed -i 's/LEVELS as i32 + (level >> 8 & 255)/LEVELS as i32/' crates/apv/src/codes.rs
 }
 plant_film_apv_level() {
   # The level is told as it is stored.
@@ -3645,4 +3657,260 @@ plant_svg_unfinished_unsaid() {
 plant_film_heads_from_anywhere() {
   # The first headers are kept with the start code of the picture that comes after them.
   sed -i 's/all.truncate(all.len().saturating_sub(4))/all.truncate(all.len().saturating_sub(3))/' crates/film/src/pictures.rs
+}
+plant_zip_first_shared() {
+  # The first of two that share bytes is not marked.
+  sed -i 's/other.odd.add(Oddity::Overlaps)/other.odd.add(Oddity::HeadersDisagree)/' crates/zip/src/ordinary.rs
+}
+plant_zip_farthest() {
+  # How far entries reached is forgotten at each one.
+  sed -i 's/if its_end >= end {/if its_end >= end || end > 0 {/' crates/zip/src/ordinary.rs
+}
+plant_zip_shared_read() {
+  # Entries that share bytes are unpacked.
+  sed -i 's/item.odd.has(Oddity::Overlaps)/item.odd.has(Oddity::SameName)/' crates/zip/src/ordinary.rs
+}
+plant_zip_unclaimed() {
+  # Bytes that no entry has are not told.
+  sed -i 's/unclaimed > 0/unclaimed > 9/' crates/zip/src/ordinary.rs
+}
+plant_zip_shift() {
+  # What stands before the archive does not shift the entries.
+  sed -i 's/item.at.saturating_add(shift)/item.at.saturating_add(shift.min(1))/' crates/zip/src/ordinary.rs
+}
+plant_zip_sizes_lack() {
+  # Sizes of 0 beside the data never disagree.
+  sed -i 's/(may_lack \&\& own == 0)/(may_lack || own == 0)/' crates/zip/src/ordinary.rs
+}
+plant_zip_names_unpaid() {
+  # Comparing names is not paid by how many there are.
+  sed -i 's/usize::BITS\.saturating_sub(self\.items\.len()\.leading_zeros())/self.items.len().leading_zeros() > 999/' crates/zip/src/ordinary.rs
+}
+plant_zip_up() {
+  # A name may lead out of the folder.
+  sed -i 's/part == b".."/part == b"..."/' crates/paths/src/lib.rs
+}
+plant_zip_drive() {
+  # A drive in a name is not seen.
+  sed -i 's/matches!(name, \[letter, b'\'':'\'', ..\]/matches!(name, [letter, b'\'':'\'', b'\'':'\'', ..]/' crates/paths/src/lib.rs
+}
+plant_zip_ibm() {
+  # Old names are read one place off.
+  sed -i 's/usize::from(at % 32)/usize::from(at % 31)/' crates/zip/src/path.rs
+}
+plant_zip_capitals() {
+  # Names that differ in capitals are two.
+  sed -i 's/u8::to_ascii_lowercase/u8::to_owned/' crates/paths/src/lib.rs
+}
+plant_zip_checksum() {
+  # The checksum is not looked at.
+  sed -i 's/!= crc {/!= crc \&\& crc == 0 {/' crates/zip/src/lib.rs
+}
+plant_zip_strict_gap() {
+  # Something between two entries of a document passes.
+  sed -i 's/return refused("something lies between two entries");/return refused("something lies before the directory");/' crates/zip/src/local.rs
+}
+plant_ppmd_join() {
+  # Free pieces are never joined.
+  sed -i 's#if self\.until_join == 0 {#if self.until_join == 7_000 {#' crates/ppmd/src/model.rs
+}
+plant_ppmd_halve() {
+  # Bytes that fall to nothing are kept.
+  sed -i 's#if left != count {#if left == 0 {#' crates/ppmd/src/model.rs
+}
+plant_ppmd_more() {
+  # A byte is found too easily in contexts with many.
+  sed -i 's#reaches(15)#reaches(99)#' crates/ppmd/src/model.rs
+}
+plant_ppmd_end() {
+  # What is left at the end is not looked at.
+  sed -i 's#None if range\.is_done() => Ok(()),#None if range.is_done() || size > 0 => Ok(()),#' crates/ppmd/src/lib.rs
+}
+plant_ppmd_memory() {
+  # All memory that is said is taken.
+  sed -i 's#\.unwrap_or(usize::MAX)\.min(needed);#.unwrap_or(usize::MAX).max(needed / usize::MAX);#' crates/ppmd/src/lib.rs
+}
+plant_zip_behind() {
+  # Data behind the end of deflate64 is let through.
+  sed -i 's#None if used != packed\.len() =>#None if used > packed.len() =>#' crates/zip/src/packing.rs
+}
+plant_inflate_64() {
+  # Deflate64 has no longer distances.
+  sed -i 's#symbol\.checked_sub(30)#symbol.checked_sub(32)#' crates/inflate/src/lib.rs
+}
+plant_window_before() {
+  # A copy from before the beginning is taken for one of nothing.
+  sed -i 's#back == 0 || back > written || back#back == 0 || back > written.max(back) || back#' crates/window/src/lib.rs
+}
+plant_window_frames() {
+  # A copy may reach into the frame before.
+  sed -i 's#let written = self\.at\.wrapping_sub(self\.frame);#let written = self.at;#' crates/window/src/lib.rs
+}
+plant_tar_holes() {
+  # The blocks with more holes are taken for heads.
+  sed -i 's#field(482, 483) != \[0\]#field(482, 483) == [9]#' crates/tar/src/head.rs
+}
+plant_tar_two_sizes() {
+  # The size that is said before an entry does not count.
+  sed -i 's#before\.own\.size\.or(head\.size)#head.size.or(before.own.size)#' crates/tar/src/lib.rs
+}
+plant_tar_unpaid() {
+  # Heads are free.
+  sed -i 's#const HEAD_WORK: u64 = 1500;#const HEAD_WORK: u64 = 0;#' crates/tar/src/lib.rs
+}
+plant_gzip_sum() {
+  # The checksum is not looked at.
+  sed -i 's#u32::from_le_bytes(\*said) != sum ||#u32::from_le_bytes(*said) == !sum ||#' crates/gzip/src/lib.rs
+}
+plant_gzip_members() {
+  # Members with nothing in them are free.
+  sed -i 's#spend(MEMBER_WORK)?;#spend(MEMBER_WORK / 4000)?;#' crates/gzip/src/lib.rs
+}
+plant_bzip2_sum() {
+  # The checksum of a block is not looked at.
+  sed -i 's#sum::crc32(out\.from(begin)) != sum#sum::crc32(out.from(begin)) == 1#' crates/bzip2/src/lib.rs
+}
+plant_bzip2_all_sums() {
+  # That of a stream is not looked at.
+  sed -i 's#if sum == all {#if sum == all || all != 0 {#' crates/bzip2/src/lib.rs
+}
+plant_bzip2_run() {
+  # A run of four is told wrong.
+  sed -i 's#const RUN: u32 = 4;#const RUN: u32 = 5;#' crates/bzip2/src/block.rs
+}
+plant_bzip2_unpaid() {
+  # Streams with nothing in them are free.
+  sed -i 's#const STREAM_WORK: u64 = 500;#const STREAM_WORK: u64 = 0;#' crates/bzip2/src/lib.rs
+}
+plant_lzma_index() {
+  # The index is not compared with the blocks.
+  sed -i 's#if said != \*own {#if said != *own \&\& blocks.is_empty() {#' crates/lzma/src/xz.rs
+}
+plant_lzma_check() {
+  # The checksum of a block is not looked at.
+  sed -i 's#if is_right { Ok(()) } else { Err(Error::Sum) }#if is_right || !content.is_empty() { Ok(()) } else { Err(Error::Sum) }#' crates/lzma/src/xz.rs
+}
+plant_lzma_sparc() {
+  # Calls of SPARC lead elsewhere.
+  sed -i 's#\.wrapping_add(0x0100_0000)#.wrapping_add(0x0080_0000)#' crates/lzma/src/branch.rs
+}
+plant_lzma_order() {
+  # The filters are undone in the order in which they were used.
+  sed -i 's#head\.filters\.iter()\.rev()\.flatten()#head.filters.iter().flatten()#' crates/lzma/src/xz.rs
+}
+plant_lzma_bcj2_rest() {
+  # Parts of BCJ2 that are too short pass.
+  sed -i 's#if left == 0 && range\.is_done()#if left == 0 || range.is_done()#' crates/lzma/src/branch.rs
+}
+plant_zstd_sum() {
+  # The checksum is not looked at.
+  sed -i 's#if head\.has_sum {#if head.has_sum \&\& head.window == 1 {#' crates/zstd/src/lib.rs
+}
+plant_zstd_size() {
+  # The size that a head says is not compared.
+  sed -i 's#head\.size\.is_some_and(|said| said != size)#head.size.is_some_and(|said| said != size \&\& size > 1_000_000)#' crates/zstd/src/lib.rs
+}
+plant_zstd_frames() {
+  # Frames with nothing in them are free.
+  sed -i 's#meter\.spend(1, FRAME_WORK)?;#meter.spend(0, FRAME_WORK)?;#' crates/zstd/src/lib.rs
+}
+plant_seven_ring() {
+  # Two steps may lead to one.
+  sed -i 's#^\( *\)if std::mem::replace(is_joined, true) || std::mem::replace(is_used, true) {#\1*is_joined = true;\n\1if std::mem::replace(is_used, true) {#' crates/7z/src/head.rs
+}
+plant_seven_sum() {
+  # The checksum of a file is not looked at.
+  sed -i 's#part\.sum\.is_some_and(|sum| sum != crc32(&\[own\]))#part.sum.is_some_and(|sum| sum == 0)#' crates/7z/src/lib.rs
+}
+plant_seven_parts() {
+  # Files may reach behind the end of their block.
+  sed -i 's#\.filter(|end| \*end <= all)#.filter(|end| *end <= u64::MAX / 2)#' crates/7z/src/head.rs
+}
+plant_seven_kinds() {
+  # A link is a device.
+  sed -i 's#10 => Kind::Link#12 => Kind::Link#' crates/7z/src/files.rs
+}
+plant_rar_head_sum() {
+  # The checksum of a head is not looked at.
+  sed -i 's#if crc32(&\[all.get(..len).unwrap_or_default()\]) != sum {#if all.is_empty() \&\& crc32(\&[all]) != sum {#' crates/rar/src/head5.rs
+}
+plant_rar_old_head_sum() {
+  # That of an older one.
+  sed -i 's#if wanted != \[low, high\] {#if wanted != [low, high] \&\& len == 0 {#' crates/rar/src/head3.rs
+}
+plant_rar_blake() {
+  # The newer checksum is taken for right.
+  sed -i 's#Sum::Blake(sum) => sum == blake::blake2sp(own),#Sum::Blake(sum) => sum != [0; 32] || sum == blake::blake2sp(own),#' crates/rar/src/lib.rs
+}
+plant_rar_solid() {
+  # Each file begins with nothing before it.
+  sed -i 's#is_packed && file.is_solid#is_packed \&\& file.is_solid \&\& file.data.is_empty()#' crates/rar/src/list.rs
+}
+plant_rar_volumes() {
+  # The first part of a file is all of it.
+  sed -i 's#packed.parts.1 = self.parts.len();#packed.parts.1 = packed.parts.1.min(self.parts.len());#' crates/rar/src/list.rs
+}
+plant_rar_cut() {
+  # A file whose end is in no volume is not told.
+  sed -i 's#if self.waits {#if self.waits \&\& self.items.is_empty() {#' crates/rar/src/list.rs
+}
+plant_rar_far() {
+  # Copies from far are as long as they say.
+  sed -i 's#usize::from(far > 0x4_0000)#usize::from(far > 0x8_0000)#' crates/rar/src/lz5.rs
+}
+plant_rar_old_far() {
+  # And in RAR 3.
+  sed -i 's#usize::from(far >= 0x4_0000)#usize::from(far >= 0x4_0001)#' crates/rar/src/lz3.rs
+}
+plant_rar_escape() {
+  # What means no byte is forgotten where nothing is said of it.
+  sed -i 's#^\( *\)if flags & 0x40 != 0 {#\1if flags \& 0x40 == 0 {\n\1    self.escape = 2;\n\1} else {#' crates/rar/src/lz3.rs
+}
+plant_rar_low_times() {
+  # The low bits of a distance are not repeated.
+  sed -i 's#self.low_times = LOW_TIMES;#self.low_times = LOW_TIMES / 32;#' crates/rar/src/lz3.rs
+}
+plant_rar_picture() {
+  # The colour between the others is not added to the third.
+  sed -i 's#\*c = c.wrapping_add(\*b);#*c = c.wrapping_add(*b \& 127);#' crates/rar/src/filters.rs
+}
+plant_rar_sound() {
+  # A weight is looked at once more often.
+  sed -i 's#const PERIOD: u8 = 32;#const PERIOD: u8 = 31;#' crates/rar/src/filters.rs
+}
+plant_rar_calls() {
+  # Jumps are not changed.
+  sed -i 's#\*op == 0xE8 || jumps#*op == 0xE8 || !jumps#' crates/rar/src/filters.rs
+}
+plant_rar_arm() {
+  # Places are those of the piece, not of the file.
+  sed -i 's#at.wrapping_add(place.wrapping_mul(4)) / 4#(at % 4).wrapping_add(place.wrapping_mul(4)) / 4#' crates/rar/src/filters.rs
+}
+plant_rar_made_free() {
+  # What is copied is free.
+  sed -i 's#self.spend(bytes, MADE_WORK)#self.spend(bytes, MADE_WORK - 1)#' crates/rar/src/lib.rs
+}
+plant_rar_filters_free() {
+  # Filters are free.
+  sed -i 's#const BYTE_WORK: u64 = 3;#const BYTE_WORK: u64 = 0;#' crates/rar/src/filters.rs
+}
+plant_rar_before() {
+  # It is looked for behind any program.
+  sed -i 's#const MOST_BEFORE: usize = 1 <<#const MOST_BEFORE: usize = 2 <<#' crates/rar/src/lib.rs
+}
+plant_rar_old_versions() {
+  # An older state has the name of the newest.
+  sed -i 's#write!(self.names, ";{version}")#write!(self.names, ";{}", version / 1000)#' crates/rar/src/list.rs
+}
+plant_rar_unicode() {
+  # A name has no upper halves.
+  sed -i 's#u16::from_le_bytes(\[low, high\])),#u16::from_le_bytes([low, high \& 15])),#' crates/rar/src/head3.rs
+}
+plant_rar_remark() {
+  # The sum of an old head is of its remark too.
+  sed -i 's#FILE if flags & REMARK != 0 =>#FILE if flags \& REMARK != 0 \&\& len == 0 =>#' crates/rar/src/head3.rs
+}
+plant_ppmd_rar_ends() {
+  # Bytes that are not there are not counted.
+  sed -i 's#^\( *\)self\.at = self\.at\.saturating_add(1);#\1self.at = self.at.saturating_add(usize::from(self.at < self.data.len()));#' crates/ppmd/src/decode.rs
 }

@@ -115,7 +115,7 @@ pub fn inflate(input: &[u8], limit: usize) -> Decoded {
 /// stream.
 #[must_use]
 pub fn inflate_metered(input: &[u8], limit: usize, max_work: u64, work: &mut u64) -> Decoded {
-    inflate_parts(&[input], Raw { limit, reserve: 0, max_work }, work).0
+    inflate_parts(&[input], Raw { limit, reserve: 0, max_work }, work, false).0
 }
 
 /// How [`inflate_used`] inflates.
@@ -134,16 +134,31 @@ pub struct Raw {
 /// far the stream was read.
 #[must_use]
 pub fn inflate_used(input: &[u8], how: Raw, work: &mut u64) -> (Decoded, usize) {
-    inflate_parts(&[input], how, work)
+    inflate_parts(&[input], how, work, false)
+}
+
+/// [`inflate_used`] for deflate64 (method 9 of zip, and a method of 7z): deflate that reaches 64 KB back, and may repeat as much at once.
+///
+/// # Examples
+/// ```
+/// use paranoid_inflate::{Raw, inflate64_used};
+/// // One fixed block: an `a`, and 65,538 more from one byte back.
+/// let how = Raw { limit: 1 << 20, reserve: 0, max_work: 1000 };
+/// let (out, used) = inflate64_used(&[0x4B, 0x1C, 0xFD, 0xFF, 0x03, 0x00], how, &mut 0);
+/// assert_eq!((out.data.len(), out.problem, used), (65_539, None, 6));
+/// ```
+#[must_use]
+pub fn inflate64_used(input: &[u8], how: Raw, work: &mut u64) -> (Decoded, usize) {
+    inflate_parts(&[input], how, work, true)
 }
 
 /// [`inflate_used`] over a stream split into `parts`, read in order as if joined. (The bytes used are those of the last part that was read.)
-fn inflate_parts(parts: &[&[u8]], how: Raw, work: &mut u64) -> (Decoded, usize) {
+fn inflate_parts(parts: &[&[u8]], how: Raw, work: &mut u64, is_64: bool) -> (Decoded, usize) {
     let out = match Output::new(how.limit, how.reserve) {
         Ok(out) => out,
         Err(e) => return (Decoded { data: Vec::new(), problem: Some(e) }, 0),
     };
-    let mut inflater = Inflater::new(parts, out, how.max_work);
+    let mut inflater = Inflater::new(parts, out, how.max_work, is_64);
     let problem = inflater.run().err();
     let used = inflater.bits.used();
     *work = work.saturating_add(inflater.spent);
@@ -206,7 +221,7 @@ pub fn zlib_parts(parts: &[&[u8]], options: Options, work: &mut u64) -> Decoded 
         return Decoded { data: Vec::new(), problem: Some(Error::BadZlibHeader) };
     }
     if !is_zlib {
-        let raw = inflate_parts(parts, Raw { limit, reserve: 0, max_work }, work).0;
+        let raw = inflate_parts(parts, Raw { limit, reserve: 0, max_work }, work, false).0;
         return match raw.problem {
             None => raw,
             Some(_) => Decoded { data: raw.data, problem: Some(Error::BadZlibHeader) },
@@ -219,7 +234,7 @@ pub fn zlib_parts(parts: &[&[u8]], options: Options, work: &mut u64) -> Decoded 
         Ok(out) => out,
         Err(e) => return Decoded { data: Vec::new(), problem: Some(e) },
     };
-    let mut inflater = Inflater::new(parts, out, max_work);
+    let mut inflater = Inflater::new(parts, out, max_work, false);
     // The two header bytes, read above.
     let ran = inflater.bits.take(16).and_then(|_header| inflater.run());
     *work = work.saturating_add(inflater.spent);
@@ -375,7 +390,7 @@ impl<'a> Bits<'a> {
         self.count = self.count.saturating_sub(n);
     }
 
-    /// The next `n` (at most 13) extra bits, as a number: read straight from the buffer when it
+    /// The next `n` (at most 16) extra bits, as a number: read straight from the buffer when it
     /// holds them, as it does after a refill; otherwise through [`Bits::take`].
     #[inline]
     fn extra(&mut self, n: u32) -> Result<usize, Error> {
@@ -410,8 +425,8 @@ impl<'a> Bits<'a> {
 /// A decoding table entry, or a decoded code: what the code means, ready to use.
 ///
 /// - Bits 0–3: the code's length in bits (1 to 15).
-/// - Bits 4–6: its kind ([`LITERAL`], [`LENGTH`], [`END`], [`DISTANCE`] or [`SYMBOL`]).
-/// - Bits 8–11: the extra bits a length or distance takes.
+/// - Bits 4–6: its kind ([`LITERAL`], [`LENGTH`], [`END`], [`DISTANCE`], [`SYMBOL`] or [`LONG`]).
+/// - Bits 8–12: the extra bits a length or distance takes.
 /// - Bits 16–31: the literal's byte, the length's or distance's base, or the symbol.
 ///
 /// Zero is no entry: the code is longer than the fast table, or no symbol has it, or its symbol
@@ -432,6 +447,12 @@ const END: Entry = 0x30;
 const DISTANCE: Entry = 0x40;
 /// A plain symbol (the code-length alphabet's).
 const SYMBOL: Entry = 0x50;
+/// A length or distance that takes more extra bits than the fast loop keeps, as only deflate64 has: left to the checked step.
+const LONG: Entry = 0x60;
+/// The last length code of deflate64: from 3, with 16 extra bits.
+const LENGTH_64: Entry = LONG | 3 << 16 | 16 << 8;
+/// The two distance codes that only deflate64 has: from 32,769 and from 49,153, with 14 extra bits.
+const DISTANCES_64: [Entry; 2] = [LONG | 32_769 << 16 | 14 << 8, LONG | 49_153 << 16 | 14 << 8];
 
 /// The bits of `entry`'s code.
 #[inline]
@@ -442,7 +463,7 @@ fn code_bits(entry: Entry) -> u32 {
 /// The extra bits `entry` (a length or distance) takes.
 #[inline]
 fn extra_bits(entry: Entry) -> u32 {
-    entry.wrapping_shr(8) & 0x0f
+    entry.wrapping_shr(8) & 0x1f
 }
 
 /// `entry`'s value: a literal's byte, a length's or distance's base, a symbol.
@@ -454,8 +475,8 @@ fn value(entry: Entry) -> usize {
 /// An alphabet: what each of its symbols' entries holds.
 trait Alphabet {
     /// The entry of `symbol`, whose code is `len` bits; zero if the symbol is outside the
-    /// alphabet.
-    fn entry(symbol: usize, len: u32) -> Entry;
+    /// alphabet. `is_64`: of [`inflate64_used`].
+    fn entry(symbol: usize, len: u32, is_64: bool) -> Entry;
 }
 
 /// Literal/length symbols (RFC 1951 §3.2.5): 0–255 literals, 256 the end, 257–285 lengths.
@@ -471,10 +492,11 @@ fn based(base: u16, extra: u8) -> Entry {
 }
 
 impl Alphabet for LiteralLength {
-    fn entry(symbol: usize, len: u32) -> Entry {
+    fn entry(symbol: usize, len: u32, is_64: bool) -> Entry {
         let kind = match symbol {
             0..=255 => LITERAL | Entry::try_from(symbol).unwrap_or(0).wrapping_shl(16),
             256 => END,
+            285 if is_64 => LENGTH_64,
             _ => match symbol.checked_sub(257).and_then(|i| LENGTHS.get(i)) {
                 Some(&(base, extra)) => LENGTH | based(base, extra),
                 None => return 0,
@@ -485,16 +507,20 @@ impl Alphabet for LiteralLength {
 }
 
 impl Alphabet for Distance {
-    fn entry(symbol: usize, len: u32) -> Entry {
+    fn entry(symbol: usize, len: u32, is_64: bool) -> Entry {
         match DISTANCES.get(symbol) {
             Some(&(base, extra)) => DISTANCE | based(base, extra) | len,
+            None if is_64 => {
+                let entry = symbol.checked_sub(30).and_then(|at| DISTANCES_64.get(at));
+                entry.map_or(0, |entry| entry | len)
+            }
             None => 0,
         }
     }
 }
 
 impl Alphabet for CodeLength {
-    fn entry(symbol: usize, len: u32) -> Entry {
+    fn entry(symbol: usize, len: u32, _: bool) -> Entry {
         SYMBOL | Entry::try_from(symbol).unwrap_or(0).wrapping_shl(16) | len
     }
 }
@@ -514,6 +540,7 @@ struct Table<A, const FAST: usize> {
     /// Symbols in canonical order: by code length, then by symbol. At most 288 (the fixed
     /// literal/length code's); a table holds no heap memory, so building one allocates nothing.
     symbols: [u16; MAX_SYMBOLS],
+    is_64: bool,
     alphabet: std::marker::PhantomData<A>,
 }
 
@@ -545,7 +572,7 @@ impl<A: Alphabet, const FAST: usize> Table<A, FAST> {
     /// Builds the canonical Huffman code for `lengths` (RFC 1951 §3.2.2). Incomplete codes are
     /// allowed (the spec permits them, e.g. a single distance code); a pattern no symbol has
     /// fails as [`Error::BadSymbol`] if it ever appears. Over-subscribed codes are refused.
-    fn build(lengths: &[u8]) -> Result<Self, Error> {
+    fn build(lengths: &[u8], is_64: bool) -> Result<Self, Error> {
         let mut count = [0u16; 16];
         for &len in lengths {
             let slot = count.get_mut(usize::from(len)).ok_or(Error::BadCodeLengths)?;
@@ -605,7 +632,7 @@ impl<A: Alphabet, const FAST: usize> Table<A, FAST> {
                 continue;
             }
             let reversed = code.reverse_bits().checked_shr(32u32.saturating_sub(bits)).unwrap_or(0);
-            let entry = A::entry(symbol, bits);
+            let entry = A::entry(symbol, bits, is_64);
             let step = 1usize.checked_shl(bits).ok_or(Error::BadCodeLengths)?;
             let start = usize::try_from(reversed).map_err(|_ignored| Error::BadCodeLengths)?;
             // Every index whose low `bits` bits are the code: `start`, then every `step`.
@@ -615,7 +642,7 @@ impl<A: Alphabet, const FAST: usize> Table<A, FAST> {
                 index = index.saturating_add(step);
             }
         }
-        Ok(Self { fast, count, symbols, alphabet: std::marker::PhantomData })
+        Ok(Self { fast, count, symbols, is_64, alphabet: std::marker::PhantomData })
     }
 
     /// The fast-table entry for the next bits of `buf` (zero for a code longer than the table, or
@@ -655,7 +682,7 @@ impl<A: Alphabet, const FAST: usize> Table<A, FAST> {
             if let Some(position) = code.checked_sub(first).filter(|&p| p < count) {
                 let at = index.saturating_add(usize::try_from(position).unwrap_or(usize::MAX));
                 let symbol = self.symbols.get(at).copied().ok_or(Error::BadSymbol)?;
-                let entry = A::entry(usize::from(symbol), len);
+                let entry = A::entry(usize::from(symbol), len, self.is_64);
                 if entry == 0 {
                     return Err(Error::BadSymbol);
                 }
@@ -717,11 +744,12 @@ struct Inflater<'a> {
     /// Work charged for blocks, and the allowance.
     spent: u64,
     max_work: u64,
+    is_64: bool,
 }
 
 impl<'a> Inflater<'a> {
-    fn new(parts: &'a [&'a [u8]], out: Output, max_work: u64) -> Self {
-        Self { bits: Bits::new(parts), out, fixed: None, spent: 0, max_work }
+    fn new(parts: &'a [&'a [u8]], out: Output, max_work: u64, is_64: bool) -> Self {
+        Self { bits: Bits::new(parts), out, fixed: None, spent: 0, max_work, is_64 }
     }
 
     /// Charges `units` before the step they pay for.
@@ -791,6 +819,11 @@ impl<'a> Inflater<'a> {
         Ok(())
     }
 
+    /// How many distance codes there are.
+    const fn distances(&self) -> usize {
+        if self.is_64 { 32 } else { 30 }
+    }
+
     fn fixed(&mut self) -> Result<(), Error> {
         let tables = if let Some(tables) = self.fixed.take() {
             tables
@@ -803,7 +836,10 @@ impl<'a> Inflater<'a> {
                     _ => 8,
                 };
             }
-            (Literals::build(&lengths)?, Distances::build(&[5u8; 30])?)
+            let all = [5u8; 32];
+            let own = all.get(..self.distances()).unwrap_or_default();
+            let distances = Distances::build(own, self.is_64)?;
+            (Literals::build(&lengths, self.is_64)?, distances)
         };
         let result = self.codes(&tables.0, &tables.1);
         self.fixed = Some(tables);
@@ -814,7 +850,7 @@ impl<'a> Inflater<'a> {
         let literal_count = usize::try_from(self.bits.take(5)?).unwrap_or(0).saturating_add(257);
         let distance_count = usize::try_from(self.bits.take(5)?).unwrap_or(0).saturating_add(1);
         let code_length_count = usize::try_from(self.bits.take(4)?).unwrap_or(0).saturating_add(4);
-        if literal_count > 286 || distance_count > 30 {
+        if literal_count > 286 || distance_count > self.distances() {
             return Err(Error::BadCodeLengths);
         }
         let mut code_lengths = [0u8; 19];
@@ -824,11 +860,11 @@ impl<'a> Inflater<'a> {
                 *slot = len;
             }
         }
-        let code_length_table = Table::<CodeLength, CODE_LENGTH_FAST>::build(&code_lengths)?;
+        let code_length_table = Table::<CodeLength, CODE_LENGTH_FAST>::build(&code_lengths, false)?;
 
         let total = literal_count.saturating_add(distance_count);
-        // At most 286 + 30 lengths, on the stack: an empty block allocates nothing.
-        let mut all = [0u8; 316];
+        // At most 286 + 32 lengths, on the stack: an empty block allocates nothing.
+        let mut all = [0u8; 318];
         let mut filled = 0usize;
         while filled < total {
             let symbol = value(code_length_table.decode(&mut self.bits)?);
@@ -861,8 +897,8 @@ impl<'a> Inflater<'a> {
         if literal_lengths.get(256).copied().unwrap_or(0) == 0 {
             return Err(Error::BadCodeLengths);
         }
-        let literals = Literals::build(literal_lengths)?;
-        let distances = Distances::build(distance_lengths)?;
+        let literals = Literals::build(literal_lengths, self.is_64)?;
+        let distances = Distances::build(distance_lengths, self.is_64)?;
         self.codes(&literals, &distances)
     }
 
@@ -1069,7 +1105,7 @@ fn codes(
         let entry = literals.decode(bits)?;
         match entry & KIND {
             LITERAL => out.push(u8::try_from(value(entry)).map_err(|_e| Error::BadSymbol)?)?,
-            LENGTH => {
+            LENGTH | LONG => {
                 let length = value(entry).saturating_add(bits.extra(extra_bits(entry))?);
                 let entry = distances.decode(bits)?;
                 let distance = value(entry).saturating_add(bits.extra(extra_bits(entry))?);

@@ -55,6 +55,15 @@ paranoid-mpeg4 = { path = "../crates/mpeg4" }
 paranoid-realvideo = { path = "../crates/realvideo" }
 paranoid-indeo3 = { path = "../crates/indeo3" }
 paranoid-indeo5 = { path = "../crates/indeo5" }
+paranoid-zip = { path = "../crates/zip" }
+paranoid-zstd = { path = "../crates/zstd" }
+paranoid-7z = { path = "../crates/7z" }
+paranoid-rar = { path = "../crates/rar" }
+paranoid-bzip2 = { path = "../crates/bzip2" }
+paranoid-ppmd = { path = "../crates/ppmd" }
+paranoid-lzma = { path = "../crates/lzma" }
+paranoid-gzip = { path = "../crates/gzip" }
+paranoid-tar = { path = "../crates/tar" }
 paranoid-svq1 = { path = "../crates/svq1" }
 paranoid-svq3 = { path = "../crates/svq3" }
 paranoid-vc1 = { path = "../crates/vc1" }
@@ -489,6 +498,69 @@ bench = false
 [[bin]]
 name = "indeo3"
 path = "fuzz_targets/indeo3.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tar"
+path = "fuzz_targets/tar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gzip"
+path = "fuzz_targets/gzip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bzip2"
+path = "fuzz_targets/bzip2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ppmd"
+path = "fuzz_targets/ppmd.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rar"
+path = "fuzz_targets/rar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "seven"
+path = "fuzz_targets/seven.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zstd"
+path = "fuzz_targets/zstd.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lzma"
+path = "fuzz_targets/lzma.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zip"
+path = "fuzz_targets/zip.rs"
 test = false
 doc = false
 bench = false

@@ -1,6 +1,6 @@
 //! The tiles of a frame: each has its planes one after the other, and each plane its blocks (RFC 9924, 5.3.12 to 5.3.16, and 6).
 
-use crate::codes::{Bits, LEVELS, RUNS};
+use crate::codes::{Bits, KINDS};
 use crate::header::{Header, PIECE};
 use crate::transform::{Depth, Square};
 use crate::{Error, Kind, Plane, Room, parallel, size};
@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 /// How much one more in how rough a tile is makes of each wave; six more make twice as much (6.3.1).
-const STEPS: [i64; 6] = [40, 45, 51, 57, 64, 71];
+const STEPS: [i32; 6] = [40, 45, 51, 57, 64, 71];
 /// Which place the waves of a block have that are stored one after the other, by lines: aslant, from the slowest on (4.4.1).
 const ORDER: [u8; 64] = order();
 
@@ -42,36 +42,37 @@ const fn order() -> [u8; 64] {
 /// The plane of a tile while its blocks are read.
 struct Reader<'a> {
     bits: Bits<'a>,
-    /// What each wave is times, in the order in which they are stored, and how many bits are cut off then.
-    steps: [i64; 64],
+    /// What each wave is times, in the order in which they are stored, with its place; and how many bits are cut off then.
+    steps: [(i32, u8); 64],
     shift: u32,
     depth: Depth,
-    /// The first number of the block before, and by how much it was off that of the one before that; and that block's first other number.
+    /// The first number of the block before, and by how much it was off that of the one before that; and of which kind the first other number
+    /// of a block is, by that of the last block that had one.
     before: i32,
     off: u32,
-    level: usize,
+    kind: u8,
 }
 
 impl<'a> Reader<'a> {
     fn new(data: &'a [u8], rough: &[u8; 64], quality: u8, bits: u32) -> Self {
         let step = STEPS.get(usize::from(quality % 6)).copied().unwrap_or(0);
         let step = step.wrapping_shl(u32::from(quality / 6));
-        let mut steps = [0; 64];
+        let mut steps = [(0, 0); 64];
         for (own, place) in steps.iter_mut().zip(ORDER) {
             let rough = rough.get(usize::from(place)).copied().unwrap_or(0);
-            *own = i64::from(rough).wrapping_mul(step);
+            *own = (i32::from(rough).wrapping_mul(step), place);
         }
         let shift = bits.saturating_sub(2);
         let (bits, depth) = (Bits::new(data), Depth::new(bits));
-        Self { bits, steps, shift, depth, before: 0, off: 20, level: 0 }
+        Self { bits, steps, shift, depth, before: 0, off: 20, kind: 0 }
     }
 
     /// How much there is of a wave (6.3.1).
     #[inline]
-    fn scaled(&self, own: i32, at: usize) -> i16 {
-        let step = self.steps.get(at).copied().unwrap_or(0);
+    fn scaled(&self, own: i32, step: i32) -> i16 {
         let half = 1i64.wrapping_shl(self.shift.wrapping_sub(1));
-        let own = i64::from(own).wrapping_mul(step).wrapping_add(half).wrapping_shr(self.shift);
+        let own = i64::from(own).wrapping_mul(step.into()).wrapping_add(half);
+        let own = own.wrapping_shr(self.shift);
         i16::try_from(own.max(i16::MIN.into()).min(i16::MAX.into())).unwrap_or(0)
     }
 
@@ -80,36 +81,54 @@ impl<'a> Reader<'a> {
     fn block(&mut self) -> Option<Square<u16>> {
         /// Waves of which all of the first so many are among the first four each way.
         const FEW: usize = 10;
-        let off = self.bits.code((self.off >> 1).min(5))?;
-        let by = if off > 0 { self.bits.signed(off)? } else { 0 };
+        let (mut bits, off) = self.bits.code((self.off >> 1).min(5))?;
+        let mut by = 0;
+        if off > 0 {
+            (bits, by) = bits.signed(off);
+        }
         let first = self.before.checked_add(by)?;
         i16::try_from(first).ok()?;
         (self.before, self.off) = (first, off);
-        let first = self.scaled(first, 0);
+        let first = self.scaled(first, self.steps[0].0);
         let mut waves = [[0i16; 8]; 8];
-        let (mut at, mut last, mut run) = (1usize, 0, 0usize);
-        let mut level = self.level;
+        let (mut at, mut last) = (1usize, 0);
+        let mut kinds = self.kind;
         while at < 64 {
-            run = self.bits.run((run >> 2).min(RUNS - 1))?;
-            at = at.checked_add(run)?;
-            if at >= 64 {
-                if at > 64 {
-                    return None;
+            // (Enough for two short codes, and a long one fills up again.)
+            bits = bits.filled();
+            let (run, own);
+            // (Noughts to the end have no number after them.)
+            let pair = bits.pair(kinds).filter(|pair| at.wrapping_add(pair.1) < 64);
+            if let Some(pair) = pair {
+                (bits, run, own, kinds) = pair;
+                at = at.wrapping_add(run);
+            } else {
+                let runs;
+                (bits, run, runs) = bits.run(kinds / KINDS)?;
+                at = at.wrapping_add(run);
+                if at >= 64 {
+                    if at > 64 {
+                        return None;
+                    }
+                    break;
                 }
-                break;
+                let levels;
+                (bits, own, levels) = bits.level(kinds % KINDS)?;
+                kinds = runs.wrapping_mul(KINDS).wrapping_add(levels);
             }
-            let own = self.bits.level((level >> 2).min(LEVELS - 1))?;
-            i16::try_from(own).ok()?;
-            level = usize::try_from(own.unsigned_abs()).unwrap_or(0);
             if last == 0 {
-                self.level = level;
+                self.kind = kinds % KINDS;
             }
             last = at;
-            let place = ORDER.get(at).copied().map_or(0, usize::from);
-            if let Some(to) = waves.as_flattened_mut().get_mut(place) {
-                *to = self.scaled(own, at);
+            let (step, place) = self.steps.get(at).copied().unwrap_or_default();
+            if let Some(to) = waves.as_flattened_mut().get_mut(usize::from(place)) {
+                *to = self.scaled(own, step);
             }
             at = at.wrapping_add(1);
+        }
+        self.bits = bits;
+        if bits.is_over() {
+            return None;
         }
         if last == 0 {
             return Some([[self.depth.flat(first); 8]; 8]);

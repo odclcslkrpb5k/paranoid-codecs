@@ -69,12 +69,61 @@ fn pass<T: Copy + Into<i32>, const FEW: bool>(
     to
 }
 
-/// Rows for columns.
+/// The numbers of two lines by turns.
 #[inline]
-fn turned<T: Copy + Default>(own: &Square<T>) -> Square<T> {
+fn mixed(a: &[i16; 8], b: &[i16; 8]) -> [[i16; 8]; 2] {
+    [
+        [a[0], b[0], a[1], b[1], a[2], b[2], a[3], b[3]],
+        [a[4], b[4], a[5], b[5], a[6], b[6], a[7], b[7]],
+    ]
+}
+
+/// The numbers of each line and of the one four below it by turns: processors have an instruction for that.
+/// (Never within the code around it: of three in a row the compiler makes something worse.)
+#[inline(never)]
+fn all_mixed(own: &Square<i16>) -> Square<i16> {
+    let mut out = [[0; 8]; 8];
+    let [above @ .., _, _, _, _] = own;
+    let [_, _, _, _, below @ ..] = own;
+    for ((above, below), to) in above.iter().zip(below).zip(out.as_chunks_mut::<2>().0) {
+        *to = mixed(above, below);
+    }
+    out
+}
+
+/// Rows for columns: that is the same as [`all_mixed`] three times.
+#[inline]
+fn turned(own: &Square<i16>) -> Square<i16> {
+    all_mixed(&all_mixed(&all_mixed(own)))
+}
+
+/// The same for 32 bits, which is seldom needed.
+fn turned_large(own: &Square<i32>) -> Square<i32> {
     std::array::from_fn(|y| {
         std::array::from_fn(|x| own.get(x).and_then(|own| own.get(y)).copied().unwrap_or_default())
     })
+}
+
+/// The lower 16 bits of each.
+#[inline]
+fn cut(own: &Square<i32>) -> Square<i16> {
+    let mut out = [[0; 8]; 8];
+    for (to, own) in out.as_flattened_mut().iter_mut().zip(own.as_flattened()) {
+        let [a, b, _, _] = own.to_le_bytes();
+        *to = i16::from_le_bytes([a, b]);
+    }
+    out
+}
+
+/// Each, or the nearest that 16 bits can have.
+#[inline]
+fn fitted(own: &Square<i32>) -> Square<i16> {
+    let mut out = [[0; 8]; 8];
+    for (to, own) in out.as_flattened_mut().iter_mut().zip(own.as_flattened()) {
+        let [a, b, _, _] = (*own).max(i16::MIN.into()).min(i16::MAX.into()).to_le_bytes();
+        *to = i16::from_le_bytes([a, b]);
+    }
+    out
 }
 
 /// How samples are made of what the transform gives: of so many bits, of which the middle is what nothing at all gives.
@@ -115,32 +164,25 @@ impl Depth {
     }
 
     fn both<const FEW: bool>(self, waves: &Square<i16>) -> Square<u16> {
-        let between = turned(&pass::<_, FEW>(waves, 1 << (FIRST - 1), FIRST));
+        let between = pass::<_, FEW>(waves, 1 << (FIRST - 1), FIRST);
         // (Nearly always they fit into 16 bits, in which processors multiply faster.)
-        let small = between.map(|own| {
-            own.map(|own| {
-                let [a, b, _, _] = own.to_le_bytes();
-                i16::from_le_bytes([a, b])
-            })
-        });
+        let small = cut(&between);
         let pairs = between.as_flattened().iter().zip(small.as_flattened());
         let has_all = pairs.fold(0, |all, (own, small)| all | (*own ^ i32::from(*small))) == 0;
         let to = if has_all {
-            pass::<_, FEW>(&small, self.more, self.shift)
+            pass::<_, FEW>(&turned(&small), self.more, self.shift)
         } else {
-            pass::<_, FEW>(&between, self.more, self.shift)
+            pass::<_, FEW>(&turned_large(&between), self.more, self.shift)
         };
-        let to = turned(&to);
         // (With fewer than 16 bits a sample they are made fit for 16 first, in which processors compare twice as many at once.)
         let Ok(most) = i16::try_from(self.most) else {
-            return to.map(|own| own.map(|own| self.fit(own)));
+            return turned_large(&to).map(|own| own.map(|own| self.fit(own)));
         };
-        to.map(|own| {
-            own.map(|own| {
-                let own = own.max(i16::MIN.into()).min(i16::MAX.into());
-                i16::try_from(own).unwrap_or(0).max(0).min(most).cast_unsigned()
-            })
-        })
+        let mut to = fitted(&to);
+        for own in to.as_flattened_mut() {
+            *own = (*own).max(0).min(most);
+        }
+        turned(&to).map(|own| own.map(i16::cast_unsigned))
     }
 }
 

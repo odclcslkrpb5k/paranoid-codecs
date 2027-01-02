@@ -41,6 +41,17 @@ paranoid-mpeg4
 paranoid-realvideo
 paranoid-indeo3
 paranoid-indeo5
+paranoid-zip
+paranoid-gzip
+paranoid-7z
+paranoid-rar
+paranoid-bzip2
+paranoid-ppmd
+paranoid-lzma
+paranoid-window
+paranoid-zstd
+paranoid-tar
+paranoid-paths
 paranoid-svq1
 paranoid-svq3
 paranoid-vc1

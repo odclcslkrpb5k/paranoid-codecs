@@ -63,6 +63,15 @@ owner() { # path
     fuzz/seeds/realvideo/*) echo paranoid-realvideo ;;
     fuzz/seeds/indeo3/*) echo paranoid-indeo3 ;;
     fuzz/seeds/indeo5/*) echo paranoid-indeo5 ;;
+    fuzz/seeds/zip/*) echo paranoid-zip ;;
+    fuzz/seeds/gzip/*) echo paranoid-gzip ;;
+    fuzz/seeds/bzip2/*) echo paranoid-bzip2 ;;
+    fuzz/seeds/ppmd/*) echo paranoid-ppmd ;;
+    fuzz/seeds/seven/*) echo paranoid-7z ;;
+    fuzz/seeds/rar/*) echo paranoid-rar ;;
+    fuzz/seeds/lzma/*) echo paranoid-lzma ;;
+    fuzz/seeds/zstd/*) echo paranoid-zstd ;;
+    fuzz/seeds/tar/*) echo paranoid-tar ;;
     fuzz/seeds/svq1/*) echo paranoid-svq1 ;;
     fuzz/seeds/svq3/*) echo paranoid-svq3 ;;
     fuzz/seeds/vc1/*) echo paranoid-vc1 ;;

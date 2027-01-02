@@ -85,6 +85,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-7z"
+version = "0.1.0"
+dependencies = [
+ "paranoid-bzip2",
+ "paranoid-inflate",
+ "paranoid-lzma",
+ "paranoid-paths",
+ "paranoid-ppmd",
+ "paranoid-unicode",
+ "paranoid-zstd",
+]
+
+[[package]]
 name = "paranoid-aac"
 version = "0.1.0"
 
@@ -144,6 +157,13 @@ name = "paranoid-brotli"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-bzip2"
+version = "0.1.0"
+dependencies = [
+ "paranoid-window",
+]
+
+[[package]]
 name = "paranoid-ccitt"
 version = "0.1.0"
 
@@ -157,6 +177,7 @@ version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "miniz_oxide",
+ "paranoid-7z",
  "paranoid-aac",
  "paranoid-ac3",
  "paranoid-adpcm",
@@ -169,6 +190,7 @@ dependencies = [
  "paranoid-avif",
  "paranoid-bmp",
  "paranoid-brotli",
+ "paranoid-bzip2",
  "paranoid-ccitt",
  "paranoid-cineform",
  "paranoid-dds",
@@ -183,6 +205,7 @@ dependencies = [
  "paranoid-font",
  "paranoid-gif",
  "paranoid-gsm",
+ "paranoid-gzip",
  "paranoid-h264",
  "paranoid-hdr",
  "paranoid-heic",
@@ -194,6 +217,7 @@ dependencies = [
  "paranoid-jpeg",
  "paranoid-jxl",
  "paranoid-lossless",
+ "paranoid-lzma",
  "paranoid-lzw",
  "paranoid-mjpeg",
  "paranoid-mpa",
@@ -207,10 +231,12 @@ dependencies = [
  "paranoid-pixels",
  "paranoid-png",
  "paranoid-pnm",
+ "paranoid-ppmd",
  "paranoid-prores",
  "paranoid-psd",
  "paranoid-qdm",
  "paranoid-qoi",
+ "paranoid-rar",
  "paranoid-raw",
  "paranoid-realaudio",
  "paranoid-realvideo",
@@ -220,6 +246,7 @@ dependencies = [
  "paranoid-svg",
  "paranoid-svq1",
  "paranoid-svq3",
+ "paranoid-tar",
  "paranoid-tga",
  "paranoid-theora",
  "paranoid-tiff",
@@ -242,6 +269,8 @@ dependencies = [
  "paranoid-woff",
  "paranoid-xcf",
  "paranoid-xml",
+ "paranoid-zip",
+ "paranoid-zstd",
 ]
 
 [[package]]
@@ -320,6 +349,13 @@ dependencies = [
 [[package]]
 name = "paranoid-gsm"
 version = "0.1.0"
+
+[[package]]
+name = "paranoid-gzip"
+version = "0.1.0"
+dependencies = [
+ "paranoid-inflate",
+]
 
 [[package]]
 name = "paranoid-h264"
@@ -407,6 +443,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-lzma"
+version = "0.1.0"
+dependencies = [
+ "paranoid-inflate",
+ "paranoid-window",
+]
+
+[[package]]
 name = "paranoid-lzw"
 version = "0.1.0"
 
@@ -461,6 +505,10 @@ name = "paranoid-opus"
 version = "0.1.0"
 
 [[package]]
+name = "paranoid-paths"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-pcm"
 version = "0.1.0"
 
@@ -482,6 +530,10 @@ version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
 ]
+
+[[package]]
+name = "paranoid-ppmd"
+version = "0.1.0"
 
 [[package]]
 name = "paranoid-prores"
@@ -509,6 +561,17 @@ name = "paranoid-qoi"
 version = "0.1.0"
 dependencies = [
  "paranoid-pixels",
+]
+
+[[package]]
+name = "paranoid-rar"
+version = "0.1.0"
+dependencies = [
+ "paranoid-inflate",
+ "paranoid-paths",
+ "paranoid-ppmd",
+ "paranoid-unicode",
+ "paranoid-window",
 ]
 
 [[package]]
@@ -579,6 +642,14 @@ version = "0.1.0"
 dependencies = [
  "paranoid-inflate",
  "paranoid-reel",
+]
+
+[[package]]
+name = "paranoid-tar"
+version = "0.1.0"
+dependencies = [
+ "paranoid-paths",
+ "paranoid-unicode",
 ]
 
 [[package]]
@@ -700,6 +771,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-window"
+version = "0.1.0"
+
+[[package]]
 name = "paranoid-wma"
 version = "0.1.0"
 
@@ -722,6 +797,25 @@ dependencies = [
 [[package]]
 name = "paranoid-xml"
 version = "0.1.0"
+
+[[package]]
+name = "paranoid-zip"
+version = "0.1.0"
+dependencies = [
+ "paranoid-bzip2",
+ "paranoid-inflate",
+ "paranoid-lzma",
+ "paranoid-paths",
+ "paranoid-unicode",
+ "paranoid-zstd",
+]
+
+[[package]]
+name = "paranoid-zstd"
+version = "0.1.0"
+dependencies = [
+ "paranoid-window",
+]
 
 [[package]]
 name = "r-efi"

@@ -67,11 +67,12 @@ try() {
     done < <(ways "$crate")
   fi
   if [[ -z "$caught" ]]; then
-    only=()
+    # (Not those that time a release build: here they fail if the machine is busy.)
+    only=(-E 'not test(units_are_nanoseconds)')
     while IFS= read -r way; do
       # (Two words or more: a package, and its features.)
       # shellcheck disable=SC2086
-      if ! cargo nextest run --no-fail-fast --package $way >try.log 2>&1; then
+      if ! cargo nextest run --no-fail-fast --package $way "${only[@]}" >try.log 2>&1; then
         caught=$way
         break
       fi

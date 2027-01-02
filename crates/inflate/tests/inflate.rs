@@ -7,7 +7,7 @@
 use miniz_oxide::deflate::{compress_to_vec, compress_to_vec_zlib};
 use paranoid_inflate::{
     BLOCK_WORK, DYNAMIC_BLOCK_WORK, Error, Options, Raw, adler32, crc32, inflate, inflate_metered,
-    inflate_used, zlib, zlib_metered, zlib_parts, zlib_with,
+    inflate_used, inflate64_used, zlib, zlib_metered, zlib_parts, zlib_with,
 };
 use proptest::prelude::*;
 
@@ -588,4 +588,44 @@ proptest! {
 fn crc32_matches_the_known_value() {
     assert_eq!(crc32(&[b"123456789"]), 0xCBF4_3926);
     assert_eq!(crc32(&[]), 0);
+}
+
+#[test]
+#[expect(clippy::as_conversions, reason = "single bits and bytes")]
+fn far_and_long_copies_of_deflate64() {
+    // 65,535 bytes as they are (the two ends of the longest distances are of other bytes), then one copy of fixed codes, then the end.
+    let begin: Vec<u8> =
+        (0..65_535u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
+    let stream = |is_last: u8, length: u32, code: u32, extra: u32| {
+        let mut bits = vec![1, 1, 0];
+        // Symbol 285, highest bit first; 16 more bits, lowest first; then the distance in the same way.
+        bits.extend((0..8).rev().map(|i| (0b1100_0101u32 >> i & 1) as u8));
+        bits.extend((0..16).map(|i| (length >> i & 1) as u8));
+        bits.extend((0..5).rev().map(|i| (code >> i & 1) as u8));
+        bits.extend((0..14).map(|i| (extra >> i & 1) as u8));
+        bits.extend([0; 7]);
+        [&[is_last, 0xFF, 0xFF, 0, 0][..], &begin, &pack_bits(&bits)].concat()
+    };
+    let how = Raw { limit: BIG, reserve: 0, max_work: u64::MAX };
+    for (length, code, extra, distance) in [
+        (0u32, 30, 0, 32_769usize),
+        (65_535, 30, 16_383, 49_152),
+        (70, 31, 0, 49_153),
+        (40_000, 31, 16_382, 65_535),
+    ] {
+        let input = stream(0, length, code, extra);
+        let (out, used) = inflate64_used(&input, how, &mut 0);
+        assert_eq!((out.problem, used), (None, input.len()), "{distance}");
+        let mut wanted = begin.clone();
+        for _ in 0..length + 3 {
+            wanted.push(wanted[wanted.len() - distance]);
+        }
+        assert!(out.data == wanted, "{distance}");
+        // Deflate itself has no such codes.
+        assert_ne!(inflate_used(&input, how, &mut 0).0.data.len(), wanted.len());
+    }
+    // One further back than there is.
+    let (out, _) = inflate64_used(&stream(0, 0, 31, 16_383), how, &mut 0);
+    let wanted = Error::DistanceTooFar { distance: 65_536, available: 65_535 };
+    assert_eq!((out.problem, out.data.len()), (Some(wanted), 65_535));
 }

@@ -1,0 +1,24 @@
+[package]
+name = "paranoid-zip"
+description = "ZIP archives for untrusted files: those of documents, where every byte is accounted for, and ordinary ones, whose oddities are told."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paranoid-bzip2.workspace = true
+paranoid-inflate.workspace = true
+paranoid-lzma.workspace = true
+paranoid-paths.workspace = true
+paranoid-unicode.workspace = true
+paranoid-zstd.workspace = true
+
+[dev-dependencies]
+# Tests only: compresses what the tests put in archives.
+miniz_oxide.workspace = true
+
+[lints]
+workspace = true

@@ -156,6 +156,15 @@ What the others are built on, and Mainsheet's PDF filters.
   shrinking rasters (from Cartouche).
 - **[`paranoid-inflate`](crates/inflate/README.md)**: inflate (RFC 1951) and zlib (RFC 1950), with bounded output and
   partial results kept; differentially tested and fuzzed against `miniz_oxide` (from Mainsheet).
+- **[`paranoid-zip`](crates/zip/README.md)**: zip archives: those that documents are kept in, by strict rules (from Mainsheet), and
+  ordinary ones, of which it tells what is odd.
+- **[`paranoid-gzip`](crates/gzip/README.md)**: gzip, all members of a file, each held to its checksum.
+- **[`paranoid-bzip2`](crates/bzip2/README.md)**, **[`paranoid-lzma`](crates/lzma/README.md)**, **[`paranoid-zstd`](crates/zstd/README.md)**: bzip2, XZ and LZMA, and Zstandard.
+- **[`paranoid-ppmd`](crates/ppmd/README.md)**: `PPMd`, as some 7z archives have it.
+- **[`paranoid-7z`](crates/7z/README.md)**: 7z archives, and what is odd in them.
+- **[`paranoid-rar`](crates/rar/README.md)**: RAR archives of RAR 3 to 6, read only.
+- **[`paranoid-tar`](crates/tar/README.md)**: tar archives of all kinds (ustar, pax, GNU), and what is odd in them.
+- **[`paranoid-paths`](crates/paths/README.md)**: names of things in archives: where they lead, and when two are one.
 - **[`paranoid-deflate`](crates/deflate/README.md)**: the other way round: makes deflate and zlib, in pieces or at once.
 - **[`paranoid-brotli`](crates/brotli/README.md)**: Brotli (RFC 7932), with bounded output, metered work and partial
   results kept; compared with `google/brotli` (from Mainsheet).

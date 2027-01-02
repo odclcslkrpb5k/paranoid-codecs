@@ -1,0 +1,12 @@
+[package]
+name = "paranoid-paths"
+description = "Names of things in archives: where they lead, a path that is fit to unpack to, and when two are one."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

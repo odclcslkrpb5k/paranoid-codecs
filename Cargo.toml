@@ -34,6 +34,17 @@ default-members = [
     "crates/subtitles",
     "crates/indeo3",
     "crates/indeo5",
+    "crates/7z",
+    "crates/bzip2",
+    "crates/ppmd",
+    "crates/rar",
+    "crates/gzip",
+    "crates/lzma",
+    "crates/paths",
+    "crates/tar",
+    "crates/window",
+    "crates/zip",
+    "crates/zstd",
     "crates/svq1",
     "crates/svq3",
     "crates/vorbis",
@@ -129,6 +140,17 @@ paranoid-alac = { path = "crates/alac" }
 paranoid-subtitles = { path = "crates/subtitles" }
 paranoid-indeo3 = { path = "crates/indeo3" }
 paranoid-indeo5 = { path = "crates/indeo5" }
+paranoid-zip = { path = "crates/zip" }
+paranoid-zstd = { path = "crates/zstd" }
+paranoid-7z = { path = "crates/7z" }
+paranoid-bzip2 = { path = "crates/bzip2" }
+paranoid-ppmd = { path = "crates/ppmd" }
+paranoid-lzma = { path = "crates/lzma" }
+paranoid-rar = { path = "crates/rar" }
+paranoid-window = { path = "crates/window" }
+paranoid-gzip = { path = "crates/gzip" }
+paranoid-tar = { path = "crates/tar" }
+paranoid-paths = { path = "crates/paths" }
 paranoid-svq1 = { path = "crates/svq1" }
 paranoid-svq3 = { path = "crates/svq3" }
 paranoid-vorbis = { path = "crates/vorbis" }
