@@ -624,3 +624,28 @@ fn small_rules_of_tiles_and_markers_hold() {
     );
     assert_eq!(row(&image, 0, 5), "rrrr.");
 }
+
+/// What costs time again for each shape is paid for at each, wherever it was said.
+#[test]
+fn what_is_said_once_is_paid_for_wherever_it_is_used() {
+    let work = |around: &str, each: &str| {
+        let mut work = 0;
+        let file = format!("{around}{}</g>", each.repeat(100));
+        try_draw(&file, Limits::default(), &mut work).unwrap();
+        work
+    };
+    let line = "<path d='M0 0h9'/>";
+    let dashes = |spaces: usize| {
+        work(&format!("<g stroke='red' stroke-dasharray='1{}1'>", " ".repeat(spaces)), line)
+    };
+    assert!(dashes(10_000) - dashes(1) > 8 * 100 * 9_999);
+    let gradient = |how: &str| {
+        let stops = "<stop stop-color='#123'/><stop offset='1' stop-color='#fed'/>";
+        let around = format!(
+            "<linearGradient id='l' color-interpolation='{how}'>{stops}</linearGradient><g>"
+        );
+        work(&around, "<rect width='1' height='1' fill='url(#l)'/>")
+    };
+    // (Three powers for each of 1,024 colours.)
+    assert!(gradient("linearRGB") - gradient("sRGB") > 50 * 100 * 1024);
+}

@@ -1594,6 +1594,34 @@ plant_webp_pixels_unpaid() {
   sed -i 's/^const PIXEL_WORK: u64 = 12;$/const PIXEL_WORK: u64 = 12 >> 4;/' crates/webp/src/lossless.rs
   sed -i 's/^        meter\.each(count, 4)?;$/        meter.each(count, 4 >> 3)?;/' crates/webp/src/lib.rs
 }
+plant_svg_inherited_for_nothing() {
+  # Dashes said once, far around, are read for each line for nothing.
+  sed -i 's#^            self\.meter\.spend(read_work(list))?;$#            self.meter.spend(read_work(list) >> 20)?;#' crates/svg/src/draw.rs
+}
+plant_svg_light_is_cheap() {
+  # A gradient mixed as light costs what any other does.
+  sed -i 's#^const LIGHT_WORK: u64 = 100;$#const LIGHT_WORK: u64 = 100 >> 4;#' crates/svg/src/gradient.rs
+}
+plant_svg_tiles_grow() {
+  # A pattern within a pattern is as large as that allows, not as the picture does.
+  sed -i 's#self\.picture\.0)#self.side.0)#; s#self\.picture\.1)#self.side.1)#' crates/svg/src/paint.rs
+}
+plant_svg_text_without_end() {
+  # One text may have as many characters as its work allows.
+  sed -i 's#^const MAX_CHARS: usize = 1 << 20;$#const MAX_CHARS: usize = 1 << 40;#' crates/svg/src/text.rs
+}
+plant_webp_far_codes() {
+  # Pixels whose codes lie all over the memory cost no more than others.
+  sed -i 's#^        self\.meter\.each(count, far)?;$#        self.meter.each(count, far >> 20)?;#' crates/webp/src/lossless.rs
+}
+plant_webp_chunks_unpaid() {
+  # Any number of chunks is walked for nothing.
+  sed -i 's#^const BYTE_WORK: u64 = 1;$#const BYTE_WORK: u64 = 1 >> 1;#' crates/webp/src/container.rs
+}
+plant_webp_alpha_fades() {
+  # Alpha that is not there is made up from what is.
+  sed -i 's#samples\.chunks_mut(line)\.take(rows)#samples.chunks_mut(line).take(rows.max(height))#' crates/webp/src/container.rs
+}
 plant_gif_interlace_misordered() {
   sed -i 's/&\[(0, 8), (4, 8), (2, 4), (1, 2)\]/\&[(0, 8), (2, 4), (4, 8), (1, 2)]/' crates/gif/src/lib.rs
 }
@@ -1787,7 +1815,7 @@ plant_svg_values_read_for_nothing() {
 }
 plant_svg_fonts_sought_for_nothing() {
   # The caller goes through all its fonts for each character that none has, for nothing.
-  sed -i 's/^            self\.meter\.spend(WITH_WORK)?;$/            self.meter.spend(WITH_WORK >> 12)?;/' crates/svg/src/text.rs
+  sed -i 's/^const WITH_WORK: u64 = 1 << 18;$/const WITH_WORK: u64 = 1 << 6;/' crates/svg/src/text.rs
 }
 plant_svg_missing_letters_in_silence() {
   # A letter no font has is left out, and the picture is called whole.

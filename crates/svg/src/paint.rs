@@ -309,15 +309,15 @@ impl<'s> Drawing<'s> {
             self.missing.add(Missing::LIMITED);
             return Ok(None);
         }
-        // The tile in whole pixels, no more than twice the picture each way.
+        // The tile in whole pixels, no more than twice the picture each way; also of a pattern within another.
         let pixels = |long: f64, scale: f64, most: usize| {
             let most = most.saturating_mul(2);
             let want = (long * scale).round().max(1.0);
             let own = crate::effects::whole(want, most.max(1));
             (own, want > f64::from(u32::try_from(most).unwrap_or(u32::MAX)))
         };
-        let (across, wide) = pixels(size.0, to_pixels.a.hypot(to_pixels.b), self.side.0);
-        let (down, high) = pixels(size.1, to_pixels.c.hypot(to_pixels.d), self.side.1);
+        let (across, wide) = pixels(size.0, to_pixels.a.hypot(to_pixels.b), self.picture.0);
+        let (down, high) = pixels(size.1, to_pixels.c.hypot(to_pixels.d), self.picture.1);
         // (Larger, it is drawn coarser than it should be.)
         self.missing.add(Missing::LIMITED.when(wide || high));
         let count = |v: usize| f64::from(u32::try_from(v).unwrap_or(u32::MAX));

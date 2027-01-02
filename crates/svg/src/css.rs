@@ -608,3 +608,9 @@ impl<'s> Given<'s> {
         Ok(meter.spend(length.saturating_mul(VALUE_BYTE_WORK))?)
     }
 }
+
+/// Units of work for reading a value again that a [`Style`](crate::style::Style) holds as text. [`Given::of`] is paid
+/// where it is said; what is inherited is read wherever it is used.
+pub(crate) fn read_work(value: &str) -> u64 {
+    u64::try_from(value.len()).unwrap_or(u64::MAX).saturating_mul(VALUE_BYTE_WORK)
+}

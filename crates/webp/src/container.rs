@@ -5,6 +5,9 @@ use crate::{Animation, Blend, Dispose, Error, Meter, long, lossless, lossy};
 
 /// Units of work a pixel whose alpha is put in.
 const ALPHA_WORK: u64 = 6;
+/// Units of work a byte of the file: its chunks, of eight bytes at least, are walked up to three times, and what it
+/// says of itself is copied.
+const BYTE_WORK: u64 = 1;
 
 /// A chunk: its name, what is in it, and whether that is all there.
 type Chunk<'a> = ([u8; 4], &'a [u8], bool);
@@ -96,7 +99,7 @@ impl<'a> Piece<'a> {
 }
 
 impl<'a> File<'a> {
-    pub(crate) fn read(data: &'a [u8]) -> Result<Self, Error> {
+    pub(crate) fn read(data: &'a [u8], meter: &mut Meter) -> Result<Self, Error> {
         let (head, chunks) = data.split_first_chunk::<12>().ok_or(Error::Truncated)?;
         let [r, i, f, f2, len0, len1, len2, len3, name @ ..] = *head;
         if &[r, i, f, f2] != b"RIFF" || &name != b"WEBP" {
@@ -105,6 +108,7 @@ impl<'a> File<'a> {
         // (What is past the length it says is not of it; one that is too long is let be.)
         let len = long(u32::from_le_bytes([len0, len1, len2, len3])).saturating_sub(4);
         let chunks = chunks.get(..len).unwrap_or(chunks);
+        meter.each(chunks.len(), BYTE_WORK)?;
         let mut rest = chunks;
         let (name, inside, _) = chunk(&mut rest).ok_or(Error::Truncated)?;
         let nothing = Piece { data: &[], lossless: false, alpha: None, whole: false };
@@ -210,7 +214,7 @@ impl<'a> Iterator for Pieces<'a> {
     }
 }
 
-/// Puts the alpha a chunk has into pixels of four bytes; whether all of it was there.
+/// Puts the alpha a chunk has into pixels of four bytes, as many whole rows as are there; whether that was all.
 pub(crate) fn see_through(
     chunk: &[u8],
     (width, height): (usize, usize),
@@ -221,12 +225,14 @@ pub(crate) fn see_through(
     meter.each(count, ALPHA_WORK)?;
     let Some((&how, data)) = chunk.split_first() else { return Ok(false) };
     let line = width.saturating_mul(4).max(1);
-    let whole = match how & 3 {
+    let rows = match how & 3 {
         0 => {
-            for (pixel, &alpha) in samples.as_chunks_mut::<4>().0.iter_mut().zip(data) {
+            let rows = data.len().checked_div(width).unwrap_or(0);
+            let own = data.iter().take(rows.saturating_mul(width));
+            for (pixel, &alpha) in samples.as_chunks_mut::<4>().0.iter_mut().zip(own) {
                 pixel[3] = alpha;
             }
-            data.len() >= count
+            rows
         }
         1 => {
             let decoded = match lossless::decode(data, (width, height), meter) {
@@ -240,17 +246,18 @@ pub(crate) fn see_through(
             for (pixel, alpha) in pixels.zip(own) {
                 pixel[3] = alpha.to_le_bytes()[1];
             }
-            decoded.rows >= height
+            decoded.rows
         }
         _ => return Ok(false),
     };
     // Each may be what it is more than a guess by those before.
     let kind = how.wrapping_shr(2) & 3;
     if kind == 0 {
-        return Ok(whole);
+        return Ok(rows >= height);
     }
     let mut before: Option<&mut [u8]> = None;
-    for row in samples.chunks_mut(line) {
+    // (Rows that are not there stay opaque.)
+    for row in samples.chunks_mut(line).take(rows) {
         let above = before.as_deref().map(|row| row.as_chunks::<4>().0).unwrap_or_default();
         let own = row.as_chunks_mut::<4>().0;
         let mut left = above.first().map_or(0, |pixel| pixel[3]);
@@ -273,5 +280,5 @@ pub(crate) fn see_through(
         }
         before = Some(row);
     }
-    Ok(whole)
+    Ok(rows >= height)
 }

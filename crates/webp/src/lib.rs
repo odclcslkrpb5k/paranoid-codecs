@@ -151,12 +151,9 @@ pub(crate) struct Meter {
 
 impl Meter {
     pub(crate) fn spend(&mut self, units: u64) -> Result<(), Error> {
-        let spent = self.spent.saturating_add(units);
-        if spent > self.max {
-            return Err(Error::WorkLimit);
-        }
-        self.spent = spent;
-        Ok(())
+        // (What is refused counts too: who shares one budget among many files must see that it is used up.)
+        self.spent = self.spent.saturating_add(units);
+        if self.spent > self.max { Err(Error::WorkLimit) } else { Ok(()) }
     }
 
     pub(crate) fn each(&mut self, count: usize, units: u64) -> Result<(), Error> {
@@ -188,9 +185,9 @@ impl Limits {
 /// What a file says of itself, without its pixels.
 ///
 /// # Errors
-/// As [`Error`] says; the limits are applied as for [`decode`].
+/// As [`Error`] says; the limits are applied as for [`decode`]. It costs a unit of work for each byte of the file.
 pub fn probe(data: &[u8], limits: Limits) -> Result<Info, Error> {
-    let file = File::read(data)?;
+    let file = File::read(data, &mut Meter { spent: 0, max: limits.max_work })?;
     limits.allow(file.size)?;
     about(&file)
 }
@@ -222,7 +219,8 @@ pub fn decode(data: &[u8], limits: Limits) -> Result<Image, Error> {
     decode_metered(data, limits, &mut 0)
 }
 
-/// [`decode`], which also says how much work it was, or as much as was asked for.
+/// [`decode`], which also says how much work it was. After [`Error::WorkLimit`] that is more than the limit: what
+/// was refused is counted.
 ///
 /// # Errors
 /// As [`decode`].
@@ -234,7 +232,7 @@ pub fn decode_metered(data: &[u8], limits: Limits, work: &mut u64) -> Result<Ima
 }
 
 fn first(data: &[u8], limits: Limits, meter: &mut Meter) -> Result<Image, Error> {
-    let file = File::read(data)?;
+    let file = File::read(data, meter)?;
     let size = limits.allow(file.size)?;
     if file.animation.is_none() {
         let each = if file.alpha { 4 } else { 3 };
@@ -347,11 +345,11 @@ impl<D: AsRef<[u8]>> Frames<D> {
     /// # Errors
     /// As [`probe`].
     pub fn new(data: D, limits: Limits) -> Result<Self, Error> {
-        let file = File::read(data.as_ref())?;
+        let mut meter = Meter { spent: 0, max: limits.max_work };
+        let file = File::read(data.as_ref(), &mut meter)?;
         limits.allow(file.size)?;
         let info = about(&file)?;
         let (end, left, still) = (file.end, file.rest.len(), file.animation.is_none());
-        let meter = Meter { spent: 0, max: limits.max_work };
         Ok(Self { data, info, end, left, still, limits, meter })
     }
 
@@ -367,7 +365,7 @@ impl<D: AsRef<[u8]>> Frames<D> {
         (self.info.width, self.info.height)
     }
 
-    /// The work done so far.
+    /// The work done so far; more than the limit once any was refused.
     #[must_use]
     pub fn spent(&self) -> u64 {
         self.meter.spent
@@ -382,7 +380,8 @@ impl<D: AsRef<[u8]>> Frames<D> {
         if self.still {
             // (Frames that a picture which is no animation has beside it are none of it.)
             (self.still, self.left) = (false, 0);
-            let image = picture(&File::read(data)?.first, size, 4, self.limits, &mut self.meter)?;
+            let first = File::read(data, &mut self.meter)?.first;
+            let image = picture(&first, size, 4, self.limits, &mut self.meter)?;
             let (dispose, blend) = (Dispose::Keep, Blend::Source);
             return Ok(Some(Frame { x: 0, y: 0, image, duration: 0, dispose, blend }));
         }

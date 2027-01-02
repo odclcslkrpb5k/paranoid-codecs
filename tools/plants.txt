@@ -445,6 +445,9 @@ webp_guess_off_by_one|tests|FAIL .* paranoid-webp::conformance
 webp_end_not_seen|tests|FAIL .* a_picture_whose_data_stops
 webp_tables_without_end|tests|FAIL .*codes_take_no_more_memory
 webp_pixels_unpaid|tests|FAIL .* paranoid-webp::decode
+webp_far_codes|tests|FAIL .* pixels_cost_more_where
+webp_chunks_unpaid|tests|FAIL .* a_file_of_many_chunks
+webp_alpha_fades|tests|FAIL .* alpha_that_stops_early
 gif_interlace_misordered|tests|indices differ
 gif_surplus_data_damages|tests|damaged_data_decodes_to_where_it_breaks_and_says_so
 gif_pixels_unpaid|tests|work_is_charged_before_each_image
@@ -488,6 +491,10 @@ svg_undrawn_in_silence|tests|FAIL .* what_is_not_drawn_yet
 svg_clip_loops|tests|FAIL .* (clips_and_masks|resvgs_drawings_look)
 svg_clipped_twice|tests|FAIL .* clips_and_masks_let_through
 svg_values_read_for_nothing|work meters (release timing)|a gradient of long values
+svg_inherited_for_nothing|tests|FAIL .* what_is_said_once_is_paid_for
+svg_light_is_cheap|tests|FAIL .* what_is_said_once_is_paid_for
+svg_tiles_grow|tests|FAIL .* no_drawing_takes_memory_without_end
+svg_text_without_end|tests|FAIL .* no_drawing_takes_memory_without_end
 svg_fonts_sought_for_nothing|tests|FAIL .* fonts_are_asked_for_once_and_no_more
 svg_missing_letters_in_silence|tests|FAIL .* fonts_are_asked_for_once_and_no_more
 svg_matrix_costs_as_one|tests|FAIL .* size_is_not_paid_for_and_numbers_are

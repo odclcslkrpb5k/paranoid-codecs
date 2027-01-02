@@ -5,6 +5,7 @@
 //! not whole.
 
 use crate::canvas::Mask;
+use crate::css::read_work;
 use crate::document::Tag;
 use crate::draw::{Drawing, Letter as Alone, Place, TOLERANCE, render_letter};
 use crate::fonts::{Family, Query};
@@ -37,6 +38,11 @@ const MAX_RUN: usize = 500;
 const MAX_AXES: usize = 64;
 /// The most families asked for at a time.
 const MAX_FAMILIES: usize = 16;
+/// The most characters of one text, each of which takes 72 bytes before it is set: a book of 500 pages. (A `tref`
+/// brings in the same ones any number of times, so that the file's length is no bound.)
+const MAX_CHARS: usize = 1 << 20;
+/// So many bytes of two names of fonts are compared for a unit of work.
+const COMPARED: u64 = 8;
 /// Units a font opened: its tables and names are read.
 const OPEN_WORK: u64 = 1 << 14;
 
@@ -612,6 +618,10 @@ impl<'s> Drawing<'s> {
             if space && all.space && !preserve {
                 continue;
             }
+            if all.chars.len() >= MAX_CHARS {
+                self.missing.add(Missing::LIMITED);
+                break;
+            }
             all.space = space;
             all.loose = space && !preserve;
             let none = Char { c, span, x: None, y: None, dx: 0.0, dy: 0.0, rotate: 0.0 };
@@ -689,11 +699,14 @@ impl<'s> Drawing<'s> {
                 && (!a.varies
                     || ((a.size - style.font_size).abs() < f64::EPSILON && a.axes == style.axes))
         };
-        self.meter.spend(count(self.faces.asked.len()).saturating_mul(4))?;
+        let names = count(style.families.map_or(0, str::len));
+        let each = Self::compare_work(style).saturating_add(names / COMPARED);
+        self.meter.spend(count(self.faces.asked.len()).saturating_mul(each))?;
         if let Some(i) = self.faces.asked.iter().position(alike) {
             return Ok(self.faces.asked.get(i).map(|asked| (i, asked.found)));
         }
-        self.meter.spend(FIND_WORK)?;
+        self.meter
+            .spend(FIND_WORK.saturating_add(read_work(style.families.unwrap_or_default())))?;
         let (names, len) = families(style.families.unwrap_or_default());
         let query = Self::query(style, names.get(..len).unwrap_or_default());
         let found = self.sources.fonts.find(&query);
@@ -713,6 +726,11 @@ impl<'s> Drawing<'s> {
         };
         push(&mut self.faces.asked, asked)?;
         Ok(Some((i, found)))
+    }
+
+    /// Units of work for comparing a style with one asked for before, besides the names of its fonts.
+    fn compare_work(style: &Style<'_>) -> u64 {
+        (count(style.axes.map_or(0, str::len)) / COMPARED).saturating_add(4)
     }
 
     fn query<'q>(style: &Style<'_>, families: &'q [Family<'q>]) -> Query<'q> {
@@ -737,7 +755,7 @@ impl<'s> Drawing<'s> {
                 && open.index == font.index
                 && open.form.is_none_or(|form| form == wanted)
         };
-        self.meter.spend(count(self.faces.open.len()).saturating_mul(4))?;
+        self.meter.spend(count(self.faces.open.len()).saturating_mul(Self::compare_work(style)))?;
         if let Some(i) = self.faces.open.iter().position(same) {
             return Ok(Some(i));
         }
@@ -777,7 +795,8 @@ impl<'s> Drawing<'s> {
         let other = if let Some(known) = known {
             known.2
         } else {
-            self.meter.spend(WITH_WORK)?;
+            self.meter
+                .spend(WITH_WORK.saturating_add(read_work(style.families.unwrap_or_default())))?;
             let (names, len) = families(style.families.unwrap_or_default());
             let query = Self::query(style, names.get(..len).unwrap_or_default());
             let found = self.sources.fonts.with(c, &query);

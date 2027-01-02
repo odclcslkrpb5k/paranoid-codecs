@@ -1079,7 +1079,8 @@ impl<'s> Drawing<'s> {
             return None;
         }
         // (At a steep slant what shows may be spread over far more.)
-        let most = (4.0 * width * height + 65536.0)
+        // (Of the picture itself: in a frame within a frame it would be four times as much at each.)
+        let most = (4.0 * side(self.picture.0) * side(self.picture.1) + 65536.0)
             .min(f64::from(u32::try_from(self.limits.max_pixels).unwrap_or(u32::MAX)));
         if across * down > most {
             self.missing.add(Missing::LIMITED);

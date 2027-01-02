@@ -151,8 +151,8 @@ pub(crate) struct Element<'a> {
 pub(crate) struct Document<'a> {
     pub(crate) elements: Vec<Element<'a>>,
     attributes: Vec<Attribute<'a>>,
-    /// Identifiers in order, each with its element.
-    ids: Vec<(&'a str, usize)>,
+    /// The elements that have an identifier, in its order, each with the place of that attribute.
+    ids: Vec<(usize, usize)>,
     /// The characters in elements that may be text.
     pub(crate) texts: Vec<Cow<'a, str>>,
     /// The text of each style sheet.
@@ -403,24 +403,28 @@ impl<'a> Document<'a> {
         for (i, element) in (0..).zip(&self.elements) {
             let (from, to) = element.attributes;
             let own = self.attributes.get(from..to).unwrap_or_default();
-            // (One that had to be changed as it was read, by a reference in it, is not found.)
-            if let Some(Attribute { value: Cow::Borrowed(id), .. }) =
-                own.iter().find(|a| a.key == Some(Key::Id))
-            {
-                push(&mut self.ids, (*id, i))?;
+            if let Some((at, _)) = (from..to).zip(own).find(|(_, a)| a.key == Some(Key::Id)) {
+                push(&mut self.ids, (i, at))?;
             }
         }
         let count = u64::try_from(self.ids.len()).unwrap_or(u64::MAX);
         let deep = u64::from(count.checked_ilog2().unwrap_or(0)).saturating_add(1);
         meter.spend(count.saturating_mul(deep).saturating_mul(32))?;
-        paranoid_unicode::sort(&mut self.ids, |a, b| a <= b);
+        let mut ids = std::mem::take(&mut self.ids);
+        paranoid_unicode::sort(&mut ids, |a, b| (self.name(a), a) <= (self.name(b), b));
+        self.ids = ids;
         Ok(())
     }
 
     /// The element named `id`.
     pub(crate) fn find(&self, id: &str) -> Option<usize> {
-        let i = self.ids.partition_point(|known| known.0 < id);
-        self.ids.get(i).filter(|known| known.0 == id).map(|known| known.1)
+        let i = self.ids.partition_point(|known| self.name(known) < id);
+        self.ids.get(i).filter(|known| self.name(known) == id).map(|known| known.0)
+    }
+
+    /// The identifier that stands at a place of `ids`.
+    fn name(&self, known: &(usize, usize)) -> &str {
+        self.attributes.get(known.1).map_or("", |own| own.value.as_ref())
     }
 
     pub(crate) fn attributes(&self, element: usize) -> &[Attribute<'a>] {

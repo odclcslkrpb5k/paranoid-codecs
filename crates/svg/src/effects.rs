@@ -5,7 +5,7 @@ use crate::Error;
 use crate::blur::{self, NOTHING, Wide, level, lines};
 use crate::canvas::{divisions, part};
 use crate::colour::byte;
-use crate::gradient::{from_light, to_light};
+use crate::gradient::{FROM_LIGHT, TO_LIGHT};
 use paranoid_vector::Meter;
 
 /// RGBA, colours multiplied by alpha.
@@ -34,6 +34,8 @@ const FLOAT_WORK: u64 = 32;
 const BLUR_WORK: u64 = 24;
 /// Units of work a pixel blurred on a smaller copy, both ways.
 const WIDE_WORK: u64 = 24;
+/// Units of work for the tables by which pixels are changed, whatever the number of pixels: two of 256.
+const TABLES_WORK: u64 = 512;
 
 fn count(n: usize) -> u64 {
     u64::try_from(n).unwrap_or(u64::MAX)
@@ -175,7 +177,7 @@ impl Plane {
 
     /// From colours as they are written to light's own amounts, or back.
     pub(crate) fn change_light(&mut self, to_linear: bool, meter: &mut Meter) -> Result<(), Error> {
-        let curve = if to_linear { table(to_light) } else { table(from_light) };
+        let curve = if to_linear { TO_LIGHT } else { FROM_LIGHT };
         self.transfer(&[curve, curve, curve, table(|v| v)], meter)
     }
 
@@ -185,6 +187,7 @@ impl Plane {
         meter: &mut Meter,
     ) -> Result<(), Error> {
         self.spend(meter, PLAIN_WORK)?;
+        meter.spend(TABLES_WORK)?;
         let shares = divisions();
         // (Pixels are often those before them again.)
         let mut last = [0; 4];

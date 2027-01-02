@@ -54,7 +54,7 @@ paranoid-vp6 4
 paranoid-vp6::lots 5
 paranoid-vp6::meter 1
 paranoid-vp6::run 13
-paranoid-svg 0
+paranoid-svg 1
 paranoid-tga 0
 paranoid-tiff 0
 paranoid-unicode 0
@@ -144,7 +144,7 @@ paranoid-qoi::conformance 2
 paranoid-qoi::decode 3
 paranoid-qoi::meter 1
 paranoid-webp::conformance 3
-paranoid-webp::decode 14
+paranoid-webp::decode 17
 paranoid-webp::meter 1
 paranoid-inflate::generated 2
 paranoid-inflate::inflate 34
@@ -190,11 +190,11 @@ paranoid-xml::reader 13
 paranoid-vector::coverage 13
 paranoid-vector::meter 1
 paranoid-speex::sound 6
-paranoid-svg::elements 5
+paranoid-svg::elements 6
 paranoid-svg::filters 20
 paranoid-svg::memory 1
 paranoid-svg::meter 1
-paranoid-svg::painted 17
+paranoid-svg::painted 18
 paranoid-svg::render 28
 paranoid-svg::suite 2
 paranoid-svg::text 23

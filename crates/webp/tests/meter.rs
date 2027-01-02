@@ -17,9 +17,11 @@
 mod clock;
 #[expect(dead_code, reason = "this file does not run the reference decoder")]
 mod common;
+mod scattered;
 
 use clock::Clock;
 use paranoid_webp::{Limits, decode_metered};
+use scattered::scattered;
 use std::process::Command;
 
 /// A picture of 1024 by 1024: noise, a shade, or one colour, made a WebP so.
@@ -64,6 +66,8 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
         ("all transforms", known("dual_transform.webp")),
         ("the largest cache", known("color_cache_bits_11.webp")),
         ("alpha", known("alpha_filter_3_method_1.webp")),
+        ("codes in many places", scattered(2048, 4090)),
+        ("codes in some places", scattered(1024, 300)),
     ];
     let small = made(2, "-q 80 -resize 16 16");
     classes.push(("small", small));
@@ -72,8 +76,9 @@ fn every_class_of_input_costs_about_the_same_per_unit() {
         let (mut best, mut units) = (f64::MAX, 0);
         for _ in 0..5 {
             let start = Clock::now();
-            let _image = std::hint::black_box(decode_metered(data, Limits::default(), &mut units));
+            let image = std::hint::black_box(decode_metered(data, Limits::default(), &mut units));
             best = best.min(start.elapsed().as_nanos() as f64);
+            assert!(image.unwrap().complete, "{name}");
         }
         let ns = best / units as f64;
         eprintln!("{name:32} {units:>12} units {ns:>8.3} ns/unit");

@@ -4,7 +4,7 @@ use crate::Sources;
 use crate::blend::Blend;
 use crate::canvas::{Area, Canvas, How, Mask};
 use crate::colour::colour;
-use crate::css::{Given, Sheet};
+use crate::css::{Given, Sheet, read_work};
 use crate::document::{Document, Tag};
 use crate::fonts::Fonts;
 use crate::image::NoPictures;
@@ -80,6 +80,8 @@ pub(crate) struct Drawing<'s> {
     pub(crate) faces: Faces<'s>,
     pub(crate) meter: Meter,
     pub(crate) side: (usize, usize),
+    /// The side of the picture asked for, whatever is being painted on now: what bounds all others.
+    pub(crate) picture: (usize, usize),
     /// The layers being painted, the last on top.
     pub(crate) layers: Vec<Canvas>,
     /// The elements `use` is bringing in, one within the other.
@@ -230,6 +232,7 @@ pub(crate) fn paint(
         faces: Faces::default(),
         meter: *meter,
         side,
+        picture: side,
         layers: Vec::new(),
         used: Vec::new(),
         measured: None,
@@ -750,6 +753,8 @@ impl<'s> Drawing<'s> {
         let flat = path.flatten(&Transform::IDENTITY, tolerance, &mut self.meter);
         let Some(mut outline) = self.held(flat)? else { return Ok(()) };
         if let Some(list) = style.dashes {
+            // (It may have been said once, far around, and is read for each line.)
+            self.meter.spend(read_work(list))?;
             let measure = place.measure();
             let mut dashes = Vec::new();
             let mut values = Values::new(list);

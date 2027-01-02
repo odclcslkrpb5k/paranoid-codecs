@@ -2020,4 +2020,3 @@ paranoid-zip: paranoid_zip::local::check -> alloc::raw_vec::handle_error (throug
 paranoid-zip: paranoid_zip::path::text -> alloc::raw_vec::handle_error (through <alloc::string::String as core::iter::traits::collect::Extend>::extend)
 paranoid-zip: paranoid_zip::path::text -> alloc::raw_vec::handle_error (through <alloc::string::String>::push_str)
 paranoid-zstd: <paranoid_zstd::block::Tables>::unpack_literals -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
-# Reviewed 2027-01-02, archives (paths, zip, tar, gzip, window, zstd, lzma, bzip2, ppmd, 7z, rar): every push, resize and extend comes after a reservation, in the same function, of at least as much: names at three bytes for each byte or unit that is read, orders and lists by their counts, the rest by what is added. What bzip2 adds is compared with the size of a block first, and the literals of zstd are at most as many as were reserved when the tables were made.

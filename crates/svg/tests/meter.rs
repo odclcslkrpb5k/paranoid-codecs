@@ -81,6 +81,22 @@ fn classes() -> Vec<(&'static str, String)> {
             format!("<path d='M0 0h9' stroke='red' stroke-dasharray='{}'/>", many(300_000, "1 ")),
         ),
         (
+            "long dashes, inherited",
+            format!(
+                "<g stroke='red' stroke-dasharray='1{}1'>{}</g>",
+                many(1_000_000, " "),
+                many(1000, "<path d='M0 0h9'/>")
+            ),
+        ),
+        (
+            "long names of fonts, inherited",
+            format!(
+                "<g font-family='{}'>{}</g>",
+                many(200_000, "serif,"),
+                (100..900).map(|i| format!("<text font-weight='{i}'>A</text>")).collect::<Vec<_>>().concat()
+            ),
+        ),
+        (
             "many transforms",
             many(100_000, "<g transform='scale(1) rotate(5 5 5) matrix(1 0 0 1 0 0)'/>"),
         ),
@@ -137,6 +153,13 @@ fn classes() -> Vec<(&'static str, String)> {
         (
             "gradients on small shapes",
             format!("{linear}{}", many(10_000, "<rect width='1' height='1' fill='url(#l)'/>")),
+        ),
+        (
+            "small gradients mixed as light",
+            format!(
+                "<linearGradient id='l' color-interpolation='linearRGB'><stop stop-color='#123'/><stop offset='1' stop-color='#fed'/></linearGradient>{}",
+                many(10_000, "<rect width='1' height='1' fill='url(#l)'/>")
+            ),
         ),
         (
             "a gradient of many stops",
@@ -408,6 +431,21 @@ fn classes() -> Vec<(&'static str, String)> {
             "small filters",
             format!(
                 "<filter id='f'><feGaussianBlur stdDeviation='.1'/></filter>{}",
+                many(5000, "<rect width='1' height='1' filter='url(#f)'/>")
+            ),
+        ),
+        (
+            "small merges",
+            format!(
+                "<filter id='f'><feMerge>{}</feMerge></filter>{}",
+                many(10_000, "<feMergeNode in='SourceGraphic'/>"),
+                many(10, "<rect width='1' height='1' filter='url(#f)'/>")
+            ),
+        ),
+        (
+            "small steps of every kind",
+            format!(
+                "<filter id='f'><feColorMatrix/><feMorphology radius='1'/><feComponentTransfer><feFuncR type='gamma' exponent='3'/><feFuncG type='gamma' exponent='3'/></feComponentTransfer><feDiffuseLighting><feDistantLight/></feDiffuseLighting><feConvolveMatrix kernelMatrix='1 1 1 1 1 1 1 1 1'/><feTile/><feFlood/><feBlend in2='SourceGraphic'/><feDisplacementMap in2='SourceGraphic'/></filter>{}",
                 many(5000, "<rect width='1' height='1' filter='url(#f)'/>")
             ),
         ),

@@ -125,3 +125,13 @@ fn what_is_no_drawing_is_refused() {
     let image = own.finish().unwrap().render(size(), sources, &mut 0);
     assert_eq!(image, Err(Error::TooLarge { width: 2, height: 1 }));
 }
+
+/// Names that are not borrowed from the file, as where a reference had to be read in them.
+#[test]
+fn names_that_were_changed_are_found() {
+    let green = "<path id='a&amp;b' fill='#0f0' d='M0 0h2v1h-2z'/>";
+    let file =
+        format!("{HEAD}<defs><g id='z'/>{green}<g id='b'/></defs><use href='#a&amp;b'/></svg>");
+    let (samples, missing) = shown(&file, &NoPictures, Limits::default());
+    assert_eq!((samples, missing.is_nothing()), ([0, 255, 0, 255].repeat(2), true));
+}

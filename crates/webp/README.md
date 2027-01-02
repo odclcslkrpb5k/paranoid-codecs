@@ -26,7 +26,8 @@ the first frame where it stands. Putting frames on each other is the caller's, a
   files, 246 pictures its encoder makes in 82 ways, and animations.
 - **Written from the two RFCs** (9649 and 6386). The tables of numbers were taken from their text by script.
 - **A picture that breaks off is shown as far as it goes,** in whole rows; what is not there is 0, and
-  `Image::complete` is false. A lossy image whose alpha is damaged is shown without it.
+  `Image::complete` is false. A lossy image whose alpha is damaged is shown without it, or, where
+  the alpha stops early, opaque from there on.
 - **Tables have a bound of their own** (64 MB). *Why:* an image may have 65,536 groups of prefix codes, each
   described by a few bytes and looked up in a few thousand.
 - **A lossy picture is made whole, then smoothed, then coloured.** *Why:* guesses are made from what is not yet

@@ -93,6 +93,25 @@ fn no_drawing_takes_memory_without_end() {
         ("colours of a filter", kept("feFlood flood-opacity='.5'")),
         ("groups seen through", within("g opacity='.9'")),
         (
+            "patterns in patterns",
+            // (Each ten times as large as what it is painted on.)
+            many(9, |out, i| {
+                let (own, next) = ("9".repeat(4 + i), i + 1);
+                let size = format!("width='{own}' height='{own}'");
+                write!(out, "<pattern id='p{i}' patternUnits='userSpaceOnUse' {size}>").unwrap();
+                write!(out, "<rect {size} fill='url(#p{next})'/></pattern>").unwrap();
+            }) + all
+                + "style='fill:url(#p0)'/>",
+        ),
+        (
+            "one text brought in often",
+            format!(
+                "<text id='a'>{}</text><text>{}</text>",
+                "abcdefgh".repeat(10_000),
+                "<tref href='#a'/>".repeat(1000)
+            ),
+        ),
+        (
             "names for everything",
             format!("<style>*{{{}}}</style>{}", many(1000, name), "<g/>".repeat(100_000)),
         ),

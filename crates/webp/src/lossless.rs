@@ -7,6 +7,10 @@ use crate::{Error, Meter, zeroed};
 /// Units of work a pixel decoded; and one that a transform is undone for.
 const PIXEL_WORK: u64 = 12;
 const UNDO_WORK: u64 = 8;
+/// So many entries of all tables together make each pixel a unit dearer: 128 kB of them. The pixels of an image
+/// whose parts have codes of their own are looked up all over the tables; where those are larger than what a
+/// processor keeps near, each look-up waits for the memory. (Measured: some 330 ns a pixel for 64 MB.)
+const ENTRIES_A_UNIT: usize = 1 << 15;
 /// Units of work a prefix code, and each entry of its table and symbol it is for.
 const CODE_WORK: u64 = 256;
 const ENTRY_WORK: u64 = 4;
@@ -498,6 +502,8 @@ impl Decoder<'_, '_> {
             }
         }
         let (tables, all) = self.groups(groups, cache_size)?;
+        let far = u64::try_from(tables.entries.len() / ENTRIES_A_UNIT).unwrap_or(u64::MAX);
+        self.meter.each(count, far)?;
         let cache = Cache { colours: zeroed(cache_size, 0u32)?, bits: cache_bits };
         let codes = Codes { tables, all, parts, part_bits };
         self.walk((width, height), &codes, cache)

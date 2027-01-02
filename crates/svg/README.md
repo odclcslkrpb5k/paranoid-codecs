@@ -16,6 +16,13 @@ A drawing in another document, as in a chapter of a book, is handed over by who 
 begins and ends, and gives a `Drawing` to be sized and drawn. `render_with` and `Drawing::render` also take `Pictures`: files by the
 addresses a drawing has for them.
 
+`Limits::max_work` holds for each call by itself: taking in `Elements`, each `Drawing::probe` and each `Drawing::render`. Who draws many, or
+one many times, adds up `work` and hands in what is left.
+
+A drawing is stretched to the `Size` asked for; `preserveAspectRatio` of the outermost element says how its `viewBox` lies in its own
+`width` and `height`, not in that. To have it fitted, ask for a size of the shape `probe` gives, or write the size it is laid out at on
+its `svg`.
+
 `image.complete` is false when something is missing, and `image.missing` says why. More than one may be so:
 
 | | |
@@ -71,6 +78,13 @@ The scoreboard is resvg's own test suite: 1820 small drawings, each with its pic
 - **A gradient is 1024 colours,** mixed once, with its first and last beside them. *Why:* a pixel then costs a
   place in a table, however many stops there are. Stops nearer than that show as one step, which no
   picture up to 1000 pixels wide can tell.
+- **What is inherited as text is paid for where it is read.** *Why:* dashes and names of fonts are said once and read for each line or
+  letter. Found by Mainsheet: 46 ns a unit, for 4 allowed.
+- **The two tables between light and what is stored are written down,** not made. *Why:* a filter of one pixel with ten thousand
+  inputs made them ten thousand times (40 ns a unit).
+- **What is painted on beside the picture is bounded by the picture,** not by what it is within: a pattern in a pattern in a pattern would
+  be twice as large at each.
+- **A text has at most a million characters,** then it is `limited`. *Why:* `tref` brings in the same ones any number of times.
 - **A gradient takes its parts from at most 32 others,** one linking to the next, and from none twice.
 - **A clipped group is drawn on a layer,** a shape that is painted once is not. *Why:* shapes over each other
   at the clip's edge would each let some of the ground through, and show it too little.

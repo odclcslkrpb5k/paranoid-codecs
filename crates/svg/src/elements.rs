@@ -52,7 +52,7 @@ impl<'a> Elements<'a> {
     }
 
     /// An element begins: its namespace, its name without a prefix, and its attributes, each with its namespace, name and value.
-    /// Those that declare namespaces are left out. (An `id` whose value is not borrowed is not found.)
+    /// Those that declare namespaces are left out.
     ///
     /// Of more elements than [`Limits::max_elements`], and of those after the drawing's end, no notice is taken.
     ///

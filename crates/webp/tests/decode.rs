@@ -9,6 +9,8 @@
     reason = "a test: small files made here, where a failure is a test failure"
 )]
 
+mod scattered;
+
 use paranoid_webp::{Channels, Error, Frames, Limits, decode, decode_metered, probe};
 
 fn chunk(name: [u8; 4], data: &[u8]) -> Vec<u8> {
@@ -382,7 +384,9 @@ fn limits_are_as_exact_as_they_say() {
         let pixels = u64::from(info.width) * u64::from(info.height);
         assert!(work > pixels * 4, "{work} for {pixels}");
         let mut frames = Frames::new(&data, Limits::default()).unwrap();
-        assert_eq!((frames.size(), frames.spent()), ((info.width, info.height), 0));
+        // (A unit a byte to find what is in the file; its first twelve are its head.)
+        assert_eq!(frames.size(), (info.width, info.height));
+        assert_eq!(frames.spent(), data.len() as u64 - 12);
         frames.next_frame().unwrap().unwrap();
         assert!(frames.spent() > pixels * 4);
         assert_eq!(frames.next_frame(), Ok(None));
@@ -488,5 +492,54 @@ fn frames_may_own_their_data() {
         assert_eq!(player.frames.next_frame(), Ok(None));
         assert_eq!(seen.len(), count);
         assert!(count == 1 || seen == [(0, 40), (4, 50), (2, 60)], "{seen:?}");
+    }
+}
+
+#[test]
+fn a_file_of_many_chunks_is_paid_for() {
+    // Nothing but chunks of nothing, and behind them a picture.
+    let picture = plain(3, 2, [1, 2, 3, 255])[12..].to_vec();
+    let data = riff(&[chunk(*b"none", &[]).repeat(10_000), picture]);
+    let with = |max_work| Limits { max_work, ..Limits::default() };
+    assert!(probe(&data, with(80_100)).is_ok());
+    assert_eq!(probe(&data, with(70_000)), Err(Error::WorkLimit));
+    assert_eq!(Frames::new(&data, with(70_000)).err(), Some(Error::WorkLimit));
+    // What was refused is counted, so that one budget for many files is used up.
+    let mut work = 0;
+    assert_eq!(decode_metered(&data, with(70_000), &mut work), Err(Error::WorkLimit));
+    assert!(work > 70_000, "{work}");
+}
+
+#[test]
+fn pixels_cost_more_where_the_codes_lie_far_apart() {
+    let work = |side| {
+        let mut work = 0;
+        decode_metered(&scattered::scattered(side, 200), Limits::default(), &mut work).unwrap();
+        work
+    };
+    // The codes are the same, so the difference is the pixels'. Tables of 3 MB make each 25 units dearer than the 16
+    // or so that one costs.
+    let each = (work(256) - work(64)) / (256 * 256 - 64 * 64);
+    assert!((38..60).contains(&each), "{each}");
+}
+
+#[test]
+fn alpha_that_stops_early_is_opaque_from_there_on() {
+    let data = known("vp80-00-comprehensive-003.webp");
+    let info = probe(&data, Limits::default()).unwrap();
+    let (width, height) = (info.width as usize, info.height as usize);
+    let side = |v: u32| (v - 1).to_le_bytes()[..3].to_vec();
+    let sizes = [vec![0x10, 0, 0, 0], side(info.width), side(info.height)].concat();
+    // Not compressed; each is what it is more than the one before it, or than the one above: all are 100.
+    for filter in [1, 2, 3] {
+        let mut alpha = vec![0; 1 + width * 10 + 3];
+        (alpha[0], alpha[1]) = (filter << 2, 100);
+        let chunks = [chunk(*b"VP8X", &sizes), chunk(*b"ALPH", &alpha), data[12..].to_vec()];
+        let image = decode(&riff(&chunks), Limits::default()).unwrap();
+        assert!(!image.complete);
+        let own: Vec<u8> = image.raster.samples().chunks(4).map(|pixel| pixel[3]).collect();
+        assert_eq!(own.len(), width * height);
+        assert!(own[..width * 10].iter().all(|&v| v == 100), "filter {filter}");
+        assert!(own[width * 10..].iter().all(|&v| v == 255), "filter {filter}");
     }
 }
