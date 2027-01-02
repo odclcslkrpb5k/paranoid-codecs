@@ -91,7 +91,7 @@ impl Default for Limits {
 }
 
 /// The size of a picture. Samples are of 8 bits, and there is one of each colour for each square of 16 pixels (4:1:0, with half a sample too many at the
-/// right and at the bottom where it does not come out even). They use the values from 16 to 235, with the colours of ITU-R BT.601.
+/// right and at the bottom where it does not come out even). They use all 256 values, as far as films show, with the colours of ITU-R BT.601.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Info {
     pub width: u32,

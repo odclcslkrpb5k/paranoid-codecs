@@ -188,6 +188,7 @@ dependencies = [
  "paranoid-heic",
  "paranoid-hevc",
  "paranoid-ico",
+ "paranoid-indeo3",
  "paranoid-inflate",
  "paranoid-jpeg",
  "paranoid-jxl",
@@ -362,6 +363,13 @@ dependencies = [
  "paranoid-bmp",
  "paranoid-pixels",
  "paranoid-png",
+]
+
+[[package]]
+name = "paranoid-indeo3"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
 ]
 
 [[package]]

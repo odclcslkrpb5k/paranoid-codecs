@@ -3206,6 +3206,30 @@ plant_film_first_form() {
   # A track of two descriptions tells of the first, whatever its samples have.
   sed -i 's/chunks\.filter(|_| count > 1)/chunks.filter(|_| count > 2)/' crates/film/src/mp4.rs
 }
+plant_indeo3_not_rounded() {
+  # The line above a cell stays as it is.
+  sed -i 's/filter(|_| steps > 7)/filter(|_| steps > 70)/' crates/indeo3/src/cell.rs
+}
+plant_indeo3_halves() {
+  # Of samples that are there twice only the left one counts for each block, and not for a cell.
+  sed -i 's/let mut from = if is_first { evened(above) } else { above };/let mut from = if is_first || y % 8 == 0 { evened(above) } else { above };/' crates/indeo3/src/cell.rs
+}
+plant_indeo3_behind() {
+  # What is behind the end of a sample is read.
+  sed -i 's/own\.get(\.\.long)\.unwrap_or(own)/own.get(..long.saturating_add(99)).unwrap_or(own)/' crates/indeo3/src/head.rs
+}
+plant_indeo3_half() {
+  # A side of 8 is not cut into 4 and 4.
+  sed -i 's/if side <= 8 {/if side < 8 {/' crates/indeo3/src/frame.rs
+}
+plant_indeo3_place() {
+  # A picture is made of what is in its own place.
+  sed -i 's/if head\.place == 0 { second } else { first }/if head.place == 0 { first } else { second }/' crates/indeo3/src/run.rs
+}
+plant_indeo3_left_unseen() {
+  # What is left as it is counts as known.
+  sed -i 's/has_motion || block\.left == 4/has_motion || block.left <= 4/' crates/indeo3/src/cell.rs
+}
 plant_svq1_from_outside() {
   # A block may come from one sample too far on the right.
   sed -i 's/let most = all\.saturating_sub(N)\.saturating_sub(at)\.saturating_mul(2);/let most = all.saturating_sub(N).saturating_sub(at).saturating_mul(2).saturating_sub(1);/' crates/svq1/src/frame.rs

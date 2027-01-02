@@ -781,6 +781,12 @@ realvideo_joined_once|tests|FAIL .* pieces_that_go_on
 realvideo_read_twice|tests|FAIL .* pieces_that_tell_the_same
 film_index_given_up|tests|FAIL .* an_index_that_was_given_up
 film_first_form|tests|FAIL .* a_track_tells_of_what_most
+indeo3_not_rounded|tests|FAIL .* films_are_as_ffmpeg
+indeo3_halves|tests|FAIL .* films_are_as_ffmpeg
+indeo3_behind|tests|FAIL .* what_is_behind
+indeo3_half|tests|FAIL .* films_are_as_ffmpeg
+indeo3_place|tests|FAIL .* films_are_as_ffmpeg
+indeo3_left_unseen|tests|FAIL .* what_is_left
 svq1_from_outside|tests|FAIL .* films_are_as_ffmpeg
 svq1_colours_cut|tests|FAIL .* colours_are_rounded_up
 svq1_motion_goes_on|tests|FAIL .* films_are_as_ffmpeg

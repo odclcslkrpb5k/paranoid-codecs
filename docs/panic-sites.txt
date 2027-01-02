@@ -266,6 +266,8 @@
 #   than were reserved, and the jobs are as many; `parallel` is that of cineform. A rounding up that could go over was eliminated.
 # Reviewed 2027-01-01, svq1 and svq3: each push comes after a reservation of one in the same function, which is made before anything is changed; a plane takes over only one of the same
 #   size, and is reserved whole; rows are cut to the width that was reserved for. Two counters that could go over were eliminated.
+# Reviewed 2027-01-01, indeo3: a plane is reserved whole before it is copied and resized; push comes after a reservation of one, made before anything is changed; rows are cut to the
+#   width that was reserved for; rows of a plane are as long as it is wide, or 1 if it has none. A counter that could go over was eliminated.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<([usize; 2], paranoid_aac::apart::Maker)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
@@ -1398,6 +1400,11 @@ paranoid-hevc: paranoid_reel::crew::shared::<paranoid_hevc::frame::Frame> -> cor
 paranoid-hevc: paranoid_reel::crew::shared::<paranoid_hevc::wave::Lane> -> alloc::alloc::handle_alloc_error (through <alloc::sync::Arc>::new)
 paranoid-ico: paranoid_ico::decode_metered -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-ico: paranoid_ico::list -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-indeo3: <paranoid_indeo3::frame::Plane>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-indeo3: <paranoid_indeo3::frame::Plane>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-indeo3: <paranoid_indeo3::frame::Plane>::take -> core::panicking::panic_const::panic_const_div_by_zero (through <core::slice::iter::ChunksMut as core::iter::traits::iterator::Iterator>::zip)
+paranoid-indeo3: <paranoid_indeo3::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-indeo3: paranoid_indeo3::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
 paranoid-inflate: <paranoid_inflate::Output>::grow_to -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-jpeg features=threads: <alloc::raw_vec::RawVec<paranoid_jpeg::Plane>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-jpeg features=threads: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::Plane>>::grow_one -> alloc::raw_vec::handle_error

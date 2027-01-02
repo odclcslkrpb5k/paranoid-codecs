@@ -218,6 +218,8 @@ paranoid-realvideo 0
 paranoid-realvideo::conformance 5
 paranoid-realvideo::meter 1
 paranoid-realvideo::run 16
+paranoid-indeo3 15
+paranoid-indeo3::meter 1
 paranoid-svq1 13
 paranoid-svq1::meter 1
 paranoid-svq3 16

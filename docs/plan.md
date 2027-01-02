@@ -379,6 +379,11 @@ Sorenson Video 1, the codec of `QuickTime` films before version 3. The wiki of m
 measured with `FFmpeg` as a closed box: pictures of 16 by 16 whose bits were chosen, and what came of them. All codes fill what there is exactly, which shows that none is missing. The same as
 `FFmpeg` on films drawn by lot and six real ones; where it differs on a seventh, the film shows that it is wrong. Decisions: crates/svq1/README.md.
 
+### 4.1za paranoid-indeo3 (2027-01-01)
+
+Indeo 3, the codec of early films of Windows. Intel's patent and the wiki of multimedia.cx describe it but for its tables, which were measured as those of Sorenson Video 1 were; and a rule came to light that neither
+has. Films have a sum over each picture, and ours agrees: a proof that does not rest on another decoder. Decisions: crates/indeo3/README.md.
+
 ### 4.1y paranoid-apv (2027-01-01)
 
 APV, Samsung's format for films that are to be edited, which its phones record: written after RFC 9924, and the same to the last bit as `FFmpeg` 8.0.1 and the reference decoder on
