@@ -150,6 +150,8 @@ struct Lookup<'a> {
     table: &'a [u8],
     kind: u16,
     flags: u16,
+    /// It is done from the end of the row to its beginning: as its first part says for all.
+    is_backward: bool,
     /// Which marks it sees, when not all.
     marks: Option<u16>,
     mask: u16,
@@ -239,7 +241,9 @@ impl<'a> Buffer<'a> {
         } else {
             None
         };
-        Some(Lookup { which, table, kind, flags, marks, mask })
+        let first = (which == Which::Forms).then(|| part(table, kind, 0, 7)).flatten();
+        let is_backward = first.is_some_and(|(_, kind)| kind == 8);
+        Some(Lookup { which, table, kind, flags, is_backward, marks, mask })
     }
 
     /// The class the font gives a glyph.
@@ -273,11 +277,7 @@ impl<'a> Buffer<'a> {
         fuel: &mut Fuel,
     ) -> Result<(), Error> {
         let Some(lookup) = self.lookup(which, number, mask) else { return Ok(()) };
-        let backward = which == Which::Forms && {
-            let first = part(lookup.table, lookup.kind, 0, 7);
-            first.is_some_and(|(_, kind)| kind == 8)
-        };
-        if backward {
+        if lookup.is_backward {
             for i in (0..self.items.len()).rev() {
                 self.apply(&lookup, i, 0, fuel)?;
             }
@@ -494,9 +494,11 @@ impl<'a> Buffer<'a> {
                 (Which::Forms, 6) | (Which::Places, 8) => {
                     self.context(lookup, table, i, true, depth, fuel)?
                 }
-                // (Its way is backward along the whole row, so no other can ask for it.)
-                (Which::Forms, 8) if depth == 0 => self.reverse(lookup, table, i, fuel)?,
-                (Which::Places, 1) => self.adjust(table, i),
+                // (Its way is backward along the whole row, so no other can ask for it, and it is no part of one that goes forward.)
+                (Which::Forms, 8) if depth == 0 && lookup.is_backward => {
+                    self.reverse(lookup, table, i, fuel)?
+                }
+                (Which::Places, 1) => self.adjust(table, i, fuel),
                 (Which::Places, 2) => self.pair(lookup, table, i, fuel)?,
                 (Which::Places, 3) => self.link(lookup, table, i, fuel)?,
                 (Which::Places, 4..=6) => self.mark(lookup, table, kind, i, fuel)?,
@@ -987,11 +989,12 @@ impl<'a> Buffer<'a> {
 
     /// How much more a number is where the font stands on its axes, by what the word at `at` leads to
     /// from the beginning of `table`. (Changes for sizes in pixels, which it may be too, are nothing here.)
-    fn varied(&self, table: &[u8], at: usize) -> i32 {
+    /// (When the fuel runs out it is nothing; there is then none left, and the run fails at its next step.)
+    fn varied(&self, table: &[u8], at: usize, fuel: &mut Fuel) -> i32 {
         if self.layout.place.is_empty() {
             return 0;
         }
-        let find = || {
+        let mut find = || {
             let device = follow(table, at)?;
             if word(device, 4)? != 0x8000 {
                 return None;
@@ -999,13 +1002,13 @@ impl<'a> Buffer<'a> {
             let row = (usize::from(word(device, 0)?), usize::from(word(device, 2)?));
             let store =
                 vary::far(self.layout.gdef, 14).filter(|_| word(self.layout.gdef, 2) >= Some(3))?;
-            vary::from_store(store, row, self.layout.place)
+            vary::from_store(store, row, self.layout.place, fuel)
         };
         find().map_or(0, to_units)
     }
 
     /// Adds what a value record says to a glyph.
-    fn value(&mut self, table: &[u8], at: usize, format: u16, i: usize) {
+    fn value(&mut self, (table, at): (&[u8], usize), format: u16, i: usize, fuel: &mut Fuel) {
         let mut words = Words { table, at };
         let mut found = [0i32; 4];
         for (slot, bit) in found.iter_mut().zip([1u16, 2, 4, 8]) {
@@ -1015,7 +1018,7 @@ impl<'a> Buffer<'a> {
         }
         for (slot, bit) in found.iter_mut().zip([0x10u16, 0x20, 0x40, 0x80]) {
             if format & bit != 0 {
-                *slot = slot.saturating_add(self.varied(table, words.at));
+                *slot = slot.saturating_add(self.varied(table, words.at, fuel));
                 words.at = words.at.saturating_add(2);
             }
         }
@@ -1027,17 +1030,18 @@ impl<'a> Buffer<'a> {
     }
 
     /// A point of a glyph, at an offset of `table`.
-    fn anchor(&self, table: &[u8], at: usize) -> Option<(i32, i32)> {
+    fn anchor(&self, table: &[u8], at: usize, fuel: &mut Fuel) -> Option<(i32, i32)> {
         let anchor = follow(table, at)?;
         let of = |at| word(anchor, at).map(|v| i32::from(v.cast_signed()));
         let (x, y) = (of(2)?, of(4)?);
         if word(anchor, 0)? != 3 {
             return Some((x, y));
         }
-        Some((x.saturating_add(self.varied(anchor, 6)), y.saturating_add(self.varied(anchor, 8))))
+        let (right, up) = (self.varied(anchor, 6, fuel), self.varied(anchor, 8, fuel));
+        Some((x.saturating_add(right), y.saturating_add(up)))
     }
 
-    fn adjust(&mut self, table: &[u8], i: usize) -> Option<usize> {
+    fn adjust(&mut self, table: &[u8], i: usize, fuel: &mut Fuel) -> Option<usize> {
         let covered = self.covered(table, 2, i)?;
         let format = word(table, 4)?;
         let at = match word(table, 0)? {
@@ -1045,7 +1049,7 @@ impl<'a> Buffer<'a> {
             2 if covered < usize::from(word(table, 6)?) => nth(8, covered, size_of_value(format)),
             _ => return None,
         };
-        self.value(table, at, format, i);
+        self.value((table, at), format, i, fuel);
         i.checked_add(1)
     }
 
@@ -1091,8 +1095,8 @@ impl<'a> Buffer<'a> {
             }
         };
         let Some((table, at, one, two)) = find() else { return Ok(None) };
-        self.value(table, at, one, i);
-        self.value(table, at.saturating_add(size_of_value(one)), two, next);
+        self.value((table, at), one, i, fuel);
+        self.value((table, at.saturating_add(size_of_value(one))), two, next, fuel);
         // (One that is moved itself is not the first of the next pair.)
         Ok(Some(if two == 0 { next } else { next.saturating_add(1) }))
     }
@@ -1105,17 +1109,17 @@ impl<'a> Buffer<'a> {
         i: usize,
         fuel: &mut Fuel,
     ) -> Result<Option<usize>, Error> {
-        let point = |at: usize, which: usize| -> Option<(i32, i32)> {
+        let point = |at: usize, which: usize, fuel: &mut Fuel| -> Option<(i32, i32)> {
             let covered = self
                 .covered(table, 2, at)
                 .filter(|&c| word(table, 4).is_some_and(|count| c < usize::from(count)))?;
-            self.anchor(table, nth(nth(6, covered, 4), which, 2))
+            self.anchor(table, nth(nth(6, covered, 4), which, 2), fuel)
         };
-        let Some(entry) = point(i, 0) else { return Ok(None) };
+        let Some(entry) = point(i, 0, fuel) else { return Ok(None) };
         let Some(before) = self.beside(lookup, i, true, false, fuel, |_| false)? else {
             return Ok(None);
         };
-        let Some(exit) = point(before, 1) else { return Ok(None) };
+        let Some(exit) = point(before, 1, fuel) else { return Ok(None) };
         let backward = self.backward;
         if let Some(first) = self.items.get_mut(before) {
             if backward {
@@ -1222,7 +1226,7 @@ impl<'a> Buffer<'a> {
                 return Ok(None);
             }
         }
-        let find = || -> Option<((i32, i32), (i32, i32))> {
+        let mut find = || -> Option<((i32, i32), (i32, i32))> {
             let on = self.covered(table, 4, base)?;
             let classes = usize::from(word(table, 6)?);
             let (marks, bases) = (follow(table, 8)?, follow(table, 10)?);
@@ -1234,7 +1238,7 @@ impl<'a> Buffer<'a> {
             if class >= classes {
                 return None;
             }
-            let from = self.anchor(marks, record.saturating_add(2))?;
+            let from = self.anchor(marks, record.saturating_add(2), fuel)?;
             let to = if kind == 5 {
                 let ligature = follow(bases, nth(2, on, 2))?;
                 let parts = usize::from(word(ligature, 0)?);
@@ -1242,10 +1246,10 @@ impl<'a> Buffer<'a> {
                 let known = own.ligature > 0 && own.ligature == under.ligature && own.part > 0;
                 let part = if known { own.part.min(parts) } else { parts }.checked_sub(1)?;
                 let row = nth(2, part, classes.saturating_mul(2));
-                self.anchor(ligature, nth(row, class, 2))?
+                self.anchor(ligature, nth(row, class, 2), fuel)?
             } else {
                 let row = nth(2, on, classes.saturating_mul(2));
-                self.anchor(bases, nth(row, class, 2))?
+                self.anchor(bases, nth(row, class, 2), fuel)?
             };
             Some((from, to))
         };

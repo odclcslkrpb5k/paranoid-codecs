@@ -36,6 +36,10 @@ fn per_unit(read: Read<'_>) -> (f64, u64) {
     (best / units as f64, units)
 }
 
+fn words(all: &[u16]) -> Vec<u8> {
+    all.iter().flat_map(|v| v.to_be_bytes()).collect()
+}
+
 /// A TrueType font of these glyphs.
 fn truetype(glyphs: &[Vec<u8>]) -> truetype::Font<Vec<u8>> {
     let mut glyf = Vec::new();
@@ -126,6 +130,11 @@ fn no_class_of_glyph_costs_more_than_its_fuel() {
     let (steps, curves) = (truetype(&[simple(0x37, 1, 2)]), truetype(&[simple(0x36, 1, 2)]));
     let small = truetype(&[simple(0x37, points / 2, 2)]);
     let (tree, of_points) = (truetype(&tree), truetype(&of_points));
+    // One point and next to nothing else, 2,000 times.
+    let point = [words(&[1, 0, 0, 0, 0, 0, 0]), vec![0x37, 1, 1, 0]].concat();
+    let mut many = words(&[0xFFFF, 0, 0, 0, 0]);
+    many.extend((1..=2000).flat_map(|i| words(&[if i < 2000 { 0x22 } else { 2 }, 0, 0])));
+    let tiny = truetype(&[point, many]);
     let numbers = |n: usize, op: u8| [vec![140; n], vec![op]].concat();
     let start = [140, 140, 21];
     let glyph = |body: Vec<u8>| cff(&[vec![14], [&start[..], &body, &[14]].concat()], &[]);
@@ -134,7 +143,7 @@ fn no_class_of_glyph_costs_more_than_its_fuel() {
     let calls: Vec<Vec<u8>> =
         (1..=9).map(call).chain([[numbers(48, 5), vec![11]].concat()]).collect();
     let calls = cff(&[vec![14], [&start[..], &[139 - 107, 29, 14]].concat()], &calls);
-    let classes: [(&str, Read<'_>); 11] = [
+    let classes: [(&str, Read<'_>); 12] = [
         ("points on the curve", &|fuel| steps.outline(0, fuel)),
         ("points off the curve", &|fuel| curves.outline(0, fuel)),
         ("contours of two points", &|fuel| small.outline(0, fuel)),
@@ -162,6 +171,7 @@ fn no_class_of_glyph_costs_more_than_its_fuel() {
             move |fuel| font.outline(1, fuel)
         }),
         ("calls in calls", &|fuel| calls.outline(1, fuel)),
+        ("components of a point each", &|fuel| tiny.outline(1, fuel)),
     ];
     let mut dearest = (0.0, "");
     for (name, read) in classes {

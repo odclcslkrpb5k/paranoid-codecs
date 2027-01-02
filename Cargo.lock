@@ -412,6 +412,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paranoid-indeo5"
+version = "0.1.0"
+dependencies = [
+ "paranoid-reel",
+]
+
+[[package]]
 name = "paranoid-inflate"
 version = "0.1.0"
 dependencies = [

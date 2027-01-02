@@ -33,6 +33,7 @@ default-members = [
     "crates/alac",
     "crates/subtitles",
     "crates/indeo3",
+    "crates/indeo5",
     "crates/svq1",
     "crates/svq3",
     "crates/vorbis",
@@ -127,6 +128,7 @@ paranoid-flac = { path = "crates/flac" }
 paranoid-alac = { path = "crates/alac" }
 paranoid-subtitles = { path = "crates/subtitles" }
 paranoid-indeo3 = { path = "crates/indeo3" }
+paranoid-indeo5 = { path = "crates/indeo5" }
 paranoid-svq1 = { path = "crates/svq1" }
 paranoid-svq3 = { path = "crates/svq3" }
 paranoid-vorbis = { path = "crates/vorbis" }

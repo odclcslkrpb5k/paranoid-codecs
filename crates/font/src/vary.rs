@@ -7,6 +7,12 @@ use crate::{Error, Fuel, push, reserved};
 
 /// The most axes a font may have here.
 const MAX_AXES: usize = 64;
+/// The most bends of an axis that are looked at: fonts have some ten.
+const MAX_BENDS: usize = 1 << 10;
+/// How many numbers of a row of a store are one unit of work,
+const ROW_PER_UNIT: usize = 8;
+/// and how many axes of a region.
+const AXES_PER_UNIT: usize = 4;
 
 /// A font's tables of variation.
 #[derive(Debug, Clone, Copy, Default)]
@@ -72,7 +78,7 @@ fn bend(avar: &[u8], at: &mut usize, v: f64) -> f64 {
     let from = at.saturating_add(2);
     *at = nth(from, count, 4);
     let mut last: Option<(f64, f64)> = None;
-    for i in 0..count {
+    for i in 0..count.min(MAX_BENDS) {
         let k = nth(from, i, 4);
         let (Some(a), Some(b)) = (small(avar, k), small(avar, k.saturating_add(2))) else { break };
         if v <= a {
@@ -106,8 +112,8 @@ fn share(at: f64, start: f64, peak: f64, end: f64) -> f64 {
     }
 }
 
-/// How much wider a glyph is at a place, if `HVAR` says; `None` when there is none.
-pub(crate) fn wider(hvar: &[u8], glyph: u16, place: &[f64]) -> Option<f64> {
+/// How much wider a glyph is at a place, if `HVAR` says; `None` when there is none, or the fuel ran out.
+pub(crate) fn wider(hvar: &[u8], glyph: u16, place: &[f64], fuel: &mut Fuel) -> Option<f64> {
     let store = far(hvar, 4)?;
     // Which row of which part: by the glyph's number, or by a map.
     let (mut outer, mut inner) = (0usize, usize::from(glyph));
@@ -124,14 +130,16 @@ pub(crate) fn wider(hvar: &[u8], glyph: u16, place: &[f64]) -> Option<f64> {
         let shift = u32::try_from(bits).ok()?;
         (outer, inner) = (entry.wrapping_shr(shift), entry & !(usize::MAX.wrapping_shl(shift)));
     }
-    from_store(store, (outer, inner), place)
+    from_store(store, (outer, inner), place, fuel)
 }
 
-/// What a store of variation says for one of its rows at a place.
+/// What a store of variation says for one of its rows at a place; `None` when it says nothing, or the fuel ran out (which is then
+/// empty: whatever comes next fails).
 pub(crate) fn from_store(
     store: &[u8],
     (outer, inner): (usize, usize),
     place: &[f64],
+    fuel: &mut Fuel,
 ) -> Option<f64> {
     let regions = far(store, 2)?;
     if outer >= usize::from(word(store, 6)?) {
@@ -148,6 +156,9 @@ pub(crate) fn from_store(
         words.checked_mul(wide)?.checked_add(count.checked_sub(words)?.checked_mul(narrow)?)?;
     let mut r = Reader::at(part, nth(nth(6, count, 2), inner, row)).ok()?;
     let axes = usize::from(word(regions, 0)?);
+    // (A row may be as long as the table, and each glyph may ask for it again.)
+    fuel.spend_usize((count / ROW_PER_UNIT).saturating_add(1)).ok()?;
+    let region_work = (axes.min(place.len()) / AXES_PER_UNIT).saturating_add(1);
     let mut sum = 0.0;
     for k in 0..count {
         let delta = match (long, k < words) {
@@ -157,6 +168,7 @@ pub(crate) fn from_store(
         };
         let region = usize::from(word(part, nth(6, k, 2))?);
         if delta != 0.0 && region < usize::from(word(regions, 2)?) {
+            fuel.spend_usize(region_work).ok()?;
             let from = nth(4, region, axes.checked_mul(6)?);
             let mut own = 1.0;
             for (axis, &at) in (0..axes).zip(place) {
@@ -185,6 +197,8 @@ fn numbers(r: &mut Reader<'_>, fuel: &mut Fuel) -> Result<Option<Vec<u16>>, Erro
     let mut out = reserved(count)?;
     let mut at = 0u16;
     while out.len() < count {
+        // (A run may go on past the last that is wanted.)
+        fuel.spend(2)?;
         let how = r.u8()?;
         for _ in 0..=(how & 0x7F) {
             let step = if how & 0x80 == 0 { u16::from(r.u8()?) } else { r.u16_be()? };
@@ -202,6 +216,7 @@ fn changes(r: &mut Reader<'_>, count: usize, fuel: &mut Fuel) -> Result<Vec<f64>
     fuel.spend_usize(count)?;
     let mut out = reserved(count)?;
     while out.len() < count {
+        fuel.spend(1)?;
         let how = r.u8()?;
         for _ in 0..=(how & 0x3F) {
             let v = match how & 0xC0 {
@@ -226,6 +241,11 @@ pub(crate) struct Vary<'v> {
 }
 
 impl Vary<'_> {
+    /// Whether anything of a glyph is moved.
+    pub(crate) fn moves(&self, glyph: u16) -> bool {
+        self.data(glyph).is_some()
+    }
+
     fn data(&self, glyph: u16) -> Option<(&[u8], usize)> {
         let table = self.gvar;
         let axes = usize::from(word(table, 4)?);
@@ -255,17 +275,22 @@ impl Vary<'_> {
         fuel: &mut Fuel,
     ) -> Result<(), Error> {
         let Some((data, axes)) = self.data(glyph) else { return Ok(()) };
-        let mut own = reserved(points.len())?;
-        own.extend_from_slice(points);
         let mut head = Reader::new(data);
         let (count, from) = (head.u16_be()?, usize::from(head.u16_be()?));
+        // (The lower 12 bits are how many there are.)
+        if count.trailing_zeros() >= 12 {
+            return Ok(());
+        }
+        let mut own = reserved(points.len())?;
+        own.extend_from_slice(points);
         let mut body = Reader::at(data, from)?;
         let shared = if count & 0x8000 != 0 { numbers(&mut body, fuel)? } else { None };
         // How far each point is moved by one form, and whether the form says so itself.
         let mut moved: Vec<(f64, f64)> = reserved(points.len())?;
         let mut told: Vec<bool> = reserved(points.len())?;
         for _ in 0..count & 0x0FFF {
-            fuel.spend(4)?;
+            // (Each has up to five lists of its own.)
+            fuel.spend(8)?;
             let (size, how) = (usize::from(head.u16_be()?), head.u16_be()?);
             let mut part = Reader::new(body.take(size)?);
             let mut row = |has: bool| -> Result<Option<&[u8]>, Error> {

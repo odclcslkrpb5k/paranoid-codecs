@@ -268,6 +268,8 @@
 #   size, and is reserved whole; rows are cut to the width that was reserved for. Two counters that could go over were eliminated.
 # Reviewed 2027-01-01, indeo3: a plane is reserved whole before it is copied and resized; push comes after a reservation of one, made before anything is changed; rows are cut to the
 #   width that was reserved for; rows of a plane are as long as it is wide, or 1 if it has none. A counter that could go over was eliminated.
+# Reviewed 2027-01-01, indeo5: planes and pictures are reserved whole before they are filled, rows are cut to the picture's sides, and an earlier plane is only copied if it is as
+# large; the list of frames has room for one more before each push.
 paranoid-aac: <[paranoid_aac::config::Place]>::sort_unstable -> llvm.trap (through core::slice::sort::unstable::sort)
 paranoid-aac: <alloc::raw_vec::RawVec<([usize; 2], paranoid_aac::apart::Maker)>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-aac: <alloc::raw_vec::RawVec<paranoid_aac::coupling::Coupler>>::grow_one -> alloc::raw_vec::handle_error
@@ -1405,6 +1407,12 @@ paranoid-indeo3: <paranoid_indeo3::frame::Plane>::new -> alloc::raw_vec::handle_
 paranoid-indeo3: <paranoid_indeo3::frame::Plane>::take -> core::panicking::panic_const::panic_const_div_by_zero (through <core::slice::iter::ChunksMut as core::iter::traits::iterator::Iterator>::zip)
 paranoid-indeo3: <paranoid_indeo3::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-indeo3: paranoid_indeo3::run::shown::{closure#0} -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-indeo5: <paranoid_indeo5::frame::Plane>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-indeo5: <paranoid_indeo5::frame::Plane>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
+paranoid-indeo5: <paranoid_indeo5::run::Run>::push -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-indeo5: paranoid_indeo5::frame::layer -> alloc::raw_vec::handle_error (through <alloc::vec::Vec as core::iter::traits::collect::Extend>::extend)
+paranoid-indeo5: paranoid_indeo5::frame::light -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-indeo5: paranoid_indeo5::frame::old_light -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-inflate: <paranoid_inflate::Output>::grow_to -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-jpeg features=threads: <alloc::raw_vec::RawVec<paranoid_jpeg::Plane>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-jpeg features=threads: <alloc::raw_vec::RawVec<paranoid_jpeg::decoder::Plane>>::grow_one -> alloc::raw_vec::handle_error

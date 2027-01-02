@@ -21,6 +21,16 @@ pub const MAX_SUBR_DEPTH: u32 = 10;
 /// The most operators a DICT may have.
 const MAX_OPERATORS: usize = 256;
 
+/// The most bytes the Private DICTs of a font's up to 256 font DICTs may have together, which may be one and the same: real ones have
+/// some hundred each.
+const MAX_PRIVATE: usize = 1 << 20;
+
+/// The most subroutines they may have together: four times as many as a font has glyphs.
+const MAX_SUBRS: usize = 1 << 18;
+
+/// The farthest a point may be from the origin, in glyph units: as far as the numbers of a font go, and some.
+const FARTHEST: f64 = 4_294_967_296.0;
+
 /// The transient array's size (#5177: 32 elements).
 const TRANSIENT: usize = 32;
 
@@ -246,7 +256,8 @@ fn real(r: &mut Reader<'_>) -> Result<f64, Error> {
                 }
                 0xe => add(b'-')?,
                 0xf => break 'number,
-                _ => {}
+                // (Nothing stands for it; passed over, a number could go on for ever.)
+                _ => return Err(Error::Malformed),
             }
         }
     }
@@ -291,20 +302,28 @@ struct Private {
     subrs: Index,
 }
 
-fn private(data: &[u8], base: usize, top: &Dict) -> Private {
-    let read = || -> Option<Private> {
+/// What the Private DICTs still to be read may have together.
+struct Left {
+    bytes: usize,
+    subrs: usize,
+}
+
+/// The Private DICT a DICT names, or an empty one if there is none that can be read.
+fn private(data: &[u8], base: usize, top: &Dict, left: &mut Left) -> Result<Private, Error> {
+    let find = || -> Option<(usize, &[u8])> {
         let p = top.get(18)?;
         let (size, at) = (offset(*p.first()?)?, offset(*p.get(1)?)?);
         let start = base.checked_add(at)?;
-        let d = Dict::read(data.get(start..start.checked_add(size)?)?).ok()?;
-        let subrs = d
-            .first(19)
-            .and_then(offset)
-            .and_then(|o| Index::read(data, start.checked_add(o)?).ok())
-            .map_or_else(Index::default, |(i, _)| i);
-        Some(Private { subrs })
+        Some((start, data.get(start..start.checked_add(size)?)?))
     };
-    read().unwrap_or_default()
+    let Some((start, own)) = find() else { return Ok(Private::default()) };
+    left.bytes = left.bytes.checked_sub(own.len()).ok_or(Error::Malformed)?;
+    let Ok(own) = Dict::read(own) else { return Ok(Private::default()) };
+    let at = own.first(19).and_then(offset).and_then(|o| start.checked_add(o));
+    let Some(at) = at else { return Ok(Private::default()) };
+    let count = Reader::at(data, at).and_then(|mut r| r.u16_be()).unwrap_or(0);
+    left.subrs = left.subrs.checked_sub(count.into()).ok_or(Error::Malformed)?;
+    Ok(Private { subrs: Index::read(data, at).map_or_else(|_e| Index::default(), |(own, _)| own) })
 }
 
 /// A parsed CFF font over its bytes `D`.
@@ -373,6 +392,7 @@ impl<D: AsRef<[u8]>> Font<D> {
         }
         let cid = top.get(1230).is_some();
         let mut privates = Vec::new();
+        let mut left = Left { bytes: MAX_PRIVATE, subrs: MAX_SUBRS };
         let mut fd_select = None;
         let mut fd_matrices = Vec::new();
         let top_matrix = top.font_matrix();
@@ -383,7 +403,7 @@ impl<D: AsRef<[u8]>> Font<D> {
                 .map_or_else(Index::default, |(i, _)| i);
             for i in 0..fds.len().min(256) {
                 let fd = Dict::read(fds.get(bytes, i).ok_or(Error::Malformed)?)?;
-                push(&mut privates, private(bytes, base, &fd))?;
+                push(&mut privates, private(bytes, base, &fd, &mut left)?)?;
                 // A font DICT's matrix comes before the top one's (TN 5176 §18, as FreeType):
                 // with a top matrix, relative to it the FD's is its own; without one, the font
                 // reports the default 0.001 scale, which the FD's matrix replaces (× 1000).
@@ -395,7 +415,7 @@ impl<D: AsRef<[u8]>> Font<D> {
             }
             fd_select = at(1237).map(|o| read_fd_select(bytes, o, glyphs)).transpose()?;
         } else {
-            push(&mut privates, private(bytes, base, &top))?;
+            push(&mut privates, private(bytes, base, &top, &mut left)?)?;
         }
         let charset = match top.first(15).and_then(offset) {
             _ if cid => Vec::new(),
@@ -462,6 +482,17 @@ impl<D: AsRef<[u8]>> Font<D> {
                     Op::Close => Op::Close,
                 };
             }
+        }
+        // (A font can multiply until a number is none.)
+        let near = |p: &Point| p.x.abs() <= FARTHEST && p.y.abs() <= FARTHEST;
+        let is_near = |op: &Op| match op {
+            Op::MoveTo(p) | Op::LineTo(p) => near(p),
+            Op::QuadTo(q, p) => near(q) && near(p),
+            Op::CurveTo(q, r, p) => near(q) && near(r) && near(p),
+            Op::Close => true,
+        };
+        if !ops.iter().all(is_near) {
+            return Err(Error::Malformed);
         }
         Ok(Outline { ops })
     }

@@ -3,7 +3,9 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use paranoid_font::{Char, Error, Face, Fuel, Outline, Picture, Shaping, cff, truetype};
+use paranoid_font::{
+    Char, Error, Face, Fuel, Glyph, Op, Outline, Picture, Point, Shaping, cff, truetype,
+};
 
 fn check(read: impl Fn(&mut Fuel) -> Result<Outline, Error>) {
     let mut fuel = Fuel::new(1 << 12);
@@ -13,8 +15,21 @@ fn check(read: impl Fn(&mut Fuel) -> Result<Outline, Error>) {
         // A unit draws 24 lines at most: an operator with all its arguments.
         let spent = (1usize << 12) - fuel.remaining() as usize;
         assert!(outline.ops.len() <= spent * 25 + 2, "{} for {spent}", outline.ops.len());
+        let near = |p: &Point| p.x.abs() <= 4_294_967_296.0 && p.y.abs() <= 4_294_967_296.0;
+        assert!(outline.ops.iter().all(|op| match op {
+            Op::MoveTo(p) | Op::LineTo(p) => near(p),
+            Op::QuadTo(q, p) => near(q) && near(p),
+            Op::CurveTo(q, r, p) => near(q) && near(r) && near(p),
+            Op::Close => true,
+        }));
     }
     assert_eq!(read(&mut Fuel::new(1 << 12)), outline);
+}
+
+/// No glyph moves the next, or stands from its place, farther than the crate says.
+fn are_near(all: &[Glyph]) -> bool {
+    let near = |v: i32| v.unsigned_abs() <= 1 << 21;
+    all.iter().all(|own| near(own.advance) && near(own.offset.0) && near(own.offset.1))
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -68,6 +83,7 @@ fuzz_target!(|data: &[u8]| {
             assert!(
                 shaped.len() <= text.len() * 16 + 256
                     && shaped.iter().all(|g| g.cluster < text.len())
+                    && are_near(shaped)
             );
         }
         assert_eq!(glyphs(&face, &mut Fuel::new(1 << 13)), shaped);
@@ -83,7 +99,8 @@ fuzz_target!(|data: &[u8]| {
         face.set(&[(*b"wght", f64::from(a) * 5.0), (*b"wdth", f64::from(b))]).unwrap();
         let _ = (face.advance(gid), face.down(gid));
         check(|fuel| face.outline(gid, fuel));
-        let _ = glyphs(&face, &mut Fuel::new(1 << 13));
+        let shaped = glyphs(&face, &mut Fuel::new(1 << 13));
+        assert!(shaped.is_err() || shaped.is_ok_and(|own| are_near(&own)));
     }
     if let Ok(font) = cff::Font::parse(data) {
         assert!(font.matrix().iter().all(|v| v.is_finite()));

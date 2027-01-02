@@ -262,10 +262,10 @@ fn components_are_paid_for_however_little_they_draw() {
     let data = tiny(&glyphs, None);
     let font = Font::parse(&data).unwrap();
     assert_eq!(font.outline(0, &mut Fuel::new(10_000)), Err(Error::Exhausted));
-    // The last but one: itself, and eight components each read and drawn.
+    // The last but one: itself (8), and eight components, each read (1) and looked for (8).
     let mut fuel = Fuel::new(100);
     assert_eq!(font.outline(7, &mut fuel), Ok(Outline::default()));
-    assert_eq!(fuel.remaining(), 100 - 17);
+    assert_eq!(fuel.remaining(), 100 - 80);
 }
 
 // --- simple glyphs, encoded and expected from the spec ----------------------------------------

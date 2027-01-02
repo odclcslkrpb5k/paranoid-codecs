@@ -7,7 +7,8 @@ use crate::truetype::{CmapKind, Tables};
 use crate::vary::{self, Vary};
 use crate::{Error, Fuel, Outline, cff, truetype};
 
-/// The most fuel finding one glyph's width by its points may take.
+/// The most fuel finding one glyph's width at a place on the axes may take. (More than the largest real fonts need; one that asks for more
+/// has the width it has without axes.)
 const ADVANCE_FUEL: u64 = 1 << 12;
 /// The most names of a font that are looked at.
 const MAX_NAMES: u16 = 1024;
@@ -18,6 +19,8 @@ pub struct Metrics {
     /// The highest letters reach, and the lowest (less than 0).
     pub ascent: i16,
     pub descent: i16,
+    /// What the font wants left free between two lines, besides.
+    pub line_gap: i16,
     /// The height of an `x`.
     pub x_height: i16,
     /// The middle of the underline, and how thick it is.
@@ -216,15 +219,29 @@ impl<'a> Face<'a> {
             .or_else(|| self.font.lookup(CmapKind::MacRoman, code).filter(|_| c.is_ascii()))
     }
 
-    /// How far a glyph moves the next, in font units.
+    /// How far a glyph moves the next, in font units. (In a font set on its axes this is some work, but never much.)
     #[must_use]
     pub fn advance(&self, glyph: u16) -> u16 {
+        self.advance_with(glyph, &mut Fuel::new(ADVANCE_FUEL))
+    }
+
+    /// The same, paid for; what comes after fails if the fuel ran out.
+    fn advance_paid(&self, glyph: u16, fuel: &mut Fuel) -> Result<u16, Error> {
+        let most = fuel.remaining().min(ADVANCE_FUEL);
+        let mut own = Fuel::new(most);
+        let wide = self.advance_with(glyph, &mut own);
+        fuel.spend(most.saturating_sub(own.remaining()))?;
+        Ok(wide)
+    }
+
+    fn advance_with(&self, glyph: u16, fuel: &mut Fuel) -> u16 {
         let own = self.font.advance(glyph).unwrap_or(0);
         let Some(vary) = self.at_place() else { return own };
-        let wide = vary::wider(self.vary.hvar, glyph, vary.place).map(|more| f64::from(own) + more);
+        let wide = vary::wider(self.vary.hvar, glyph, vary.place, fuel);
+        let wide = wide.map(|more| f64::from(own) + more);
         let wide = wide.or_else(|| {
             // (By the glyph's own points; a font without `HVAR` is small.)
-            self.font.advance_at(glyph, vary, &mut Fuel::new(ADVANCE_FUEL)).ok()
+            self.font.advance_at(glyph, vary, fuel).ok()
         });
         wide.map_or(own, to_width)
     }
@@ -276,7 +293,13 @@ impl<'a> Face<'a> {
     /// [`Error::Exhausted`]; a table that is wrong changes nothing.
     pub fn shape(&self, text: &[Char], how: Shaping, fuel: &mut Fuel) -> Result<Vec<Glyph>, Error> {
         let layout = Layout { place: &self.place, ..self.layout };
-        layout.shape(text, how, &|c| self.nearest(c), &|glyph| self.advance(glyph), fuel)
+        layout.shape(
+            text,
+            how,
+            &|c| self.nearest(c),
+            &|glyph, fuel| self.advance_paid(glyph, fuel),
+            fuel,
+        )
     }
 
     /// A character's glyph; for a space or a hyphen that keeps a line together, that of the plain one if the font
@@ -307,17 +330,14 @@ fn metrics(data: &[u8], tables: &Tables, em: u16) -> Metrics {
         (tables.bytes(data, *b"OS/2"), tables.bytes(data, *b"hhea"), tables.bytes(data, *b"post"));
     let em = i16::try_from(em).unwrap_or(i16::MAX);
     let part = |tenths: i16| em.saturating_div(10).saturating_mul(tenths);
-    let typographic = (word(os2, 68), word(os2, 70));
-    let across = (word(hhea, 4), word(hhea, 6));
+    let typographic = (word(os2, 68), word(os2, 70), word(os2, 72));
+    let across = (word(hhea, 4), word(hhea, 6), word(hhea, 8));
     // The first that says anything; and the typographic ones when the font asks for them.
     let asks = word(os2, 62) & 0x80 != 0;
-    let known = |(up, down): (i16, i16)| up != 0 || down != 0;
-    let (ascent, descent) = if asks || !known(across) { typographic } else { across };
-    let (ascent, descent) = if known((ascent, descent)) {
-        (ascent, descent)
-    } else {
-        (part(8), part(2).saturating_neg())
-    };
+    let known = |(up, down, _): (i16, i16, i16)| up != 0 || down != 0;
+    let heights = if asks || !known(across) { typographic } else { across };
+    let (ascent, descent, line_gap) =
+        if known(heights) { heights } else { (part(8), part(2).saturating_neg(), 0) };
     let or = |v: i16, other: i16| if v == 0 { other } else { v };
     let underline_thickness = or(word(post, 10), em.saturating_div(12));
     let high = ascent.saturating_sub(descent);
@@ -326,6 +346,7 @@ fn metrics(data: &[u8], tables: &Tables, em: u16) -> Metrics {
     Metrics {
         ascent,
         descent,
+        line_gap: line_gap.max(0),
         x_height,
         underline: or(word(post, 8), em.saturating_div(9).saturating_neg()),
         underline_thickness,

@@ -199,6 +199,7 @@ paranoid-svg::render 28
 paranoid-svg::suite 2
 paranoid-svg::text 23
 paranoid-font::cff 26
+paranoid-font::hostile 8
 paranoid-font::meter 2
 paranoid-font::picture 6
 paranoid-font::shaping 27
@@ -220,6 +221,8 @@ paranoid-realvideo::meter 1
 paranoid-realvideo::run 16
 paranoid-indeo3 15
 paranoid-indeo3::meter 1
+paranoid-indeo5 22
+paranoid-indeo5::meter 1
 paranoid-svq1 13
 paranoid-svq1::meter 1
 paranoid-svq3 16

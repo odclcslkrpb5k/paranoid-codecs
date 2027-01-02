@@ -39,6 +39,7 @@ Any picture of a film in any order, decoding only what it needs: made for player
   picture of a film in any order.
 - **[`paranoid-realvideo`](crates/realvideo/README.md)**: `RealVideo` 3 and 4, as in `.rmvb` films: any picture of a film in any order. (Patents: see there.)
 - **[`paranoid-indeo3`](crates/indeo3/README.md)**: Indeo 3, as in films of Windows and `QuickTime` from 1992 on: any picture of a film in any order. (Patents: see there.)
+- **[`paranoid-indeo5`](crates/indeo5/README.md)**: Indeo 4 and 5, as in films of Windows from the 1990s on: any picture of a film in any order. (Patents: see there.)
 - **[`paranoid-svq1`](crates/svq1/README.md)**: Sorenson Video 1, as in `QuickTime` films of 1998 to 2002: any picture of a film in any order. (Patents: see there.)
 - **[`paranoid-svq3`](crates/svq3/README.md)**: Sorenson Video 3, as in `QuickTime` films of 2001 to 2005: any picture of a film in any order. (Patents: see there.)
 - **[`paranoid-vc1`](crates/vc1/README.md)**: VC-1 video, as in WMV films and early Blu-ray discs, and the older WMV 7 and 8 and MS-MPEG4 (DivX 3): any picture of a film in any order. (Patents: see there.)

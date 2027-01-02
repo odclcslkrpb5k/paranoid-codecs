@@ -54,6 +54,7 @@ paranoid-amr = { path = "../crates/amr" }
 paranoid-mpeg4 = { path = "../crates/mpeg4" }
 paranoid-realvideo = { path = "../crates/realvideo" }
 paranoid-indeo3 = { path = "../crates/indeo3" }
+paranoid-indeo5 = { path = "../crates/indeo5" }
 paranoid-svq1 = { path = "../crates/svq1" }
 paranoid-svq3 = { path = "../crates/svq3" }
 paranoid-vc1 = { path = "../crates/vc1" }
@@ -488,6 +489,13 @@ bench = false
 [[bin]]
 name = "indeo3"
 path = "fuzz_targets/indeo3.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "indeo5"
+path = "fuzz_targets/indeo5.rs"
 test = false
 doc = false
 bench = false

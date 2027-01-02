@@ -366,6 +366,13 @@ fn advances(font: &[u8], ids: &[u16], kerning: bool) -> Vec<i32> {
 
 #[test]
 fn heights_are_those_the_font_means() {
+    let gaps = |across: i16, typographic: i16, flags: i16| {
+        let os2 = table(96, &[(0, 4), (62, flags), (68, 700), (70, -100), (72, typographic)]);
+        let hhea = table(36, &[(4, 900), (6, -200), (8, across), (34, 1)]);
+        let font = with(&[(b"OS/2", os2), (b"hhea", hhea)]);
+        Face::parse(&font, 0).unwrap().metrics().line_gap
+    };
+    assert_eq!((gaps(90, 50, 0), gaps(90, 50, 0x80), gaps(-5, 50, 0)), (90, 50, 0));
     let heights = |hhea: (i16, i16), typographic: (i16, i16), flags: i16| {
         let os2 = table(96, &[(0, 4), (62, flags), (68, typographic.0), (70, typographic.1)]);
         let hhea = table(36, &[(4, hhea.0), (6, hhea.1), (34, 1)]);

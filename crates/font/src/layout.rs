@@ -13,6 +13,11 @@ use paranoid_unicode::{
 const MAX_LOOKUPS: usize = 4096;
 /// The most glyphs a run may become, for each of its characters, and some.
 const GROWTH: usize = 16;
+/// The most scripts of a font that are looked at: `OpenType` names under 200.
+const MAX_SCRIPTS: usize = 512;
+/// The farthest a glyph moves the next or stands from its place, in font units: 32 times the largest square a glyph is designed in. A
+/// thousand of them still add up to less than an `i32` holds.
+const FARTHEST: i32 = 1 << 21;
 
 /// A character to be set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -412,7 +417,7 @@ impl<'a> Layout<'a> {
     /// Whether the table of forms has rules for a script by this tag.
     pub(crate) fn has_script(&self, tag: [u8; 4]) -> bool {
         let scripts = follow(self.gsub, 4).unwrap_or_default();
-        let count = usize::from(word(scripts, 0).unwrap_or(0));
+        let count = usize::from(word(scripts, 0).unwrap_or(0)).min(MAX_SCRIPTS);
         let mut all = (0..count).map(|i| scripts.get(nth(2, i, 6)..).unwrap_or_default());
         all.any(|one| one.starts_with(&tag))
     }
@@ -540,7 +545,7 @@ impl<'a> Layout<'a> {
         text: &[Char],
         how: Shaping,
         glyph: &impl Fn(char) -> Option<u16>,
-        advance: &impl Fn(u16) -> u16,
+        advance: &impl Fn(u16, &mut Fuel) -> Result<u16, Error>,
         fuel: &mut Fuel,
     ) -> Result<Vec<Glyph>, Error> {
         let most = text.len().saturating_mul(GROWTH).saturating_add(256);
@@ -557,7 +562,7 @@ impl<'a> Layout<'a> {
             let marks_are_wide = matches!(rules, Rules::Indic(_) | Rules::Khmer);
             for item in &mut buffer.items {
                 let wide = marks_are_wide || item.class != 3;
-                let own = i32::from(advance(item.id));
+                let own = i32::from(advance(item.id, fuel)?);
                 item.advance = if wide { own } else { 0 };
                 // (In a font that says of no place marks are drawn as letters are, after what they are on.)
                 if !wide && self.gpos.is_empty() {
@@ -595,7 +600,7 @@ impl<'a> Layout<'a> {
         }
         self.substitute(&mut buffer, how, joins, fuel)?;
         for item in &mut buffer.items {
-            item.advance = i32::from(advance(item.id));
+            item.advance = i32::from(advance(item.id, fuel)?);
         }
         self.place(&mut buffer, how, joins, fuel)?;
         self.finish(buffer, how, fuel)
@@ -753,11 +758,12 @@ impl<'a> Layout<'a> {
         out.try_reserve_exact(items.len()).map_err(|_e| Error::OutOfMemory)?;
         // (What shows nothing is left out, unless it has become something.)
         let shown = items.iter().filter(|item| !item.ignorable);
+        let near = |own: i32| own.clamp(-FARTHEST, FARTHEST);
         out.extend(shown.map(|item| Glyph {
             id: item.id,
             cluster: item.cluster,
-            advance: item.advance,
-            offset: item.offset,
+            advance: near(item.advance),
+            offset: (near(item.offset.0), near(item.offset.1)),
             mark: item.class == 3,
         }));
         if how.backward {

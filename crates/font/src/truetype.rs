@@ -12,6 +12,9 @@ use crate::reader::Reader;
 use crate::vary::Vary;
 use crate::{Error, Fuel, Op, Outline, Point, push, reserved};
 
+/// Units of work to look for a glyph and make room for it, beside its points.
+const GLYPH_FUEL: u64 = 8;
+
 /// How deep composite glyphs may nest. Real fonts use one or two levels (an accented letter is a
 /// base and an accent); a cycle is caught here.
 pub const MAX_COMPOSITE_DEPTH: u32 = 8;
@@ -277,7 +280,11 @@ impl<D: AsRef<[u8]>> Font<D> {
                 }
             }
         };
+        if !vary.moves(gid) {
+            return Ok(own);
+        }
         // (Where they are does not matter to those named, and the last four stand by themselves.)
+        fuel.spend_usize(count.saturating_add(4))?;
         let mut points = reserved(count.saturating_add(4))?;
         points.resize(count.saturating_add(4), (0.0, 0.0));
         vary.move_points(gid, &mut points, &[], fuel)?;
@@ -295,7 +302,8 @@ impl<D: AsRef<[u8]>> Font<D> {
         if depth > MAX_COMPOSITE_DEPTH {
             return Err(Error::TooDeep);
         }
-        making.fuel.spend(1)?;
+        // (Each has lists of its own, however few its points.)
+        making.fuel.spend(GLYPH_FUEL)?;
         let data = self.glyph_data(gid)?;
         if data.is_empty() {
             return Ok(());

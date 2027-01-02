@@ -1717,6 +1717,46 @@ plant_svg_specificity_ignored() {
   # Of two rules the later wins, however little its selector says.
   sed -i 's/^\( *\)let weight = (d\.important, 1, rule\.specificity);$/\1let weight = (d.important, 1, rule.specificity >> 31);/' crates/svg/src/css.rs
 }
+plant_font_row_unpaid() {
+  # A row of a store costs nothing.
+  sed -i 's/fuel.spend_usize(region_work).ok()?;/fuel.spend_usize(region_work.min(1)).ok()?;/' crates/font/src/vary.rs
+}
+plant_font_widths_unpaid() {
+  # Whoever sets text does not pay for widths.
+  sed -i 's/fuel.spend(most.saturating_sub(own.remaining()))?;/fuel.spend(most.saturating_sub(own.remaining()).min(1))?;/' crates/font/src/face.rs
+}
+plant_font_points_unpaid() {
+  # Room is made for points before they are paid.
+  sed -i 's/^        fuel.spend_usize(count.saturating_add(4))?;/        fuel.spend_usize(count.min(4))?;/' crates/font/src/truetype.rs
+}
+plant_font_private_again() {
+  # Each font DICT may have a whole Private DICT of the largest size.
+  sed -i 's/left.bytes = left.bytes.checked_sub/left.bytes = MAX_PRIVATE.checked_sub/' crates/font/src/cff.rs
+}
+plant_font_subrs_again() {
+  # And all the subroutines there can be.
+  sed -i 's/left.subrs = left.subrs.checked_sub/left.subrs = MAX_SUBRS.checked_sub/' crates/font/src/cff.rs
+}
+plant_font_nibble_passed() {
+  # A nibble that stands for nothing is passed over.
+  sed -i '/Nothing stands for it/,+1s/_ => return Err(Error::Malformed),/_ => {}/' crates/font/src/cff.rs
+}
+plant_font_points_nowhere() {
+  # Points may be no numbers.
+  sed -i 's/let near = |p: &Point| p.x.abs() <= FARTHEST/let near = |p: \&Point| p.x.abs() <= f64::INFINITY/' crates/font/src/cff.rs
+}
+plant_font_far_places() {
+  # Glyphs may stand anywhere.
+  sed -i 's/^const FARTHEST: i32 = 1 << 21;/const FARTHEST: i32 = i32::MAX;/' crates/font/src/layout.rs
+}
+plant_font_two_ways() {
+  # A part that goes backward is done in a lookup that goes forward.
+  sed -i 's/if depth == 0 \&\& lookup.is_backward => {/if depth == 0 || lookup.is_backward => {/' crates/font/src/apply.rs
+}
+plant_font_line_gap() {
+  # A font may want its lines closer than they are high.
+  sed -i 's/line_gap: line_gap.max(0),/line_gap,/' crates/font/src/face.rs
+}
 plant_svg_drawing_not_as_listed() {
   sed -i '/^shapes\/rect\/ch-values/d' crates/svg/tests/suite-differs.txt
 }
@@ -1830,7 +1870,7 @@ plant_font_grammar_looks_for_nothing() {
 }
 plant_font_components_free() {
   # A glyph within a glyph costs nothing, so that eight deep multiply without end.
-  sed -i 's/^        making\.fuel\.spend(1)?;$/        making.fuel.spend(u64::from(depth == 0))?;/;s/^\( *\)    making\.fuel\.spend(1)?;$/\1    making.fuel.spend(0)?;/' crates/font/src/truetype.rs
+  sed -i 's/^        making\.fuel\.spend(GLYPH_FUEL)?;$/        making.fuel.spend(GLYPH_FUEL.min(u64::from(depth == 0)))?;/;s/^\( *\)    making\.fuel\.spend(1)?;$/\1    making.fuel.spend(0)?;/' crates/font/src/truetype.rs
 }
 plant_font_paints_cut_in_silence() {
   # Paints too deep within each other are left out, and the letter called whole.
@@ -3229,6 +3269,58 @@ plant_indeo3_place() {
 plant_indeo3_left_unseen() {
   # What is left as it is counts as known.
   sed -i 's/has_motion || block\.left == 4/has_motion || block.left <= 4/' crates/indeo3/src/cell.rs
+}
+plant_indeo5_all_steps() {
+  # Blocks with nothing stored have steps in all bands.
+  sed -i 's/has_all_steps && number == 0/has_all_steps \&\& number < 9/' crates/indeo5/src/frame.rs
+}
+plant_indeo5_empty_stays() {
+  # A band that is empty does not move.
+  sed -i 's/if is_empty && !(own.as_first && first.len() == count)/if is_empty \&\& (!own.as_first || !first.is_empty())/' crates/indeo5/src/band.rs
+}
+plant_indeo5_chain() {
+  # A picture of the first kind is made of the last, whatever that is.
+  sed -i 's/Kind::Chain => chain,/Kind::Chain => side.or(chain),/' crates/indeo5/src/run.rs
+}
+plant_indeo5_sum_of_all() {
+  # The sum is over what is not to be seen too.
+  sed -i 's/for own in row.iter().take(width) {/for own in row.iter().take(width.max(self.width)) {/' crates/indeo5/src/frame.rs
+}
+plant_indeo5_halves() {
+  # Motions of smaller bands are cut and not rounded.
+  sed -i 's/saturating_add(ratio.wrapping_shr(1))/saturating_add(ratio.wrapping_shr(9))/' crates/indeo5/src/band.rs
+}
+plant_indeo5_second_band() {
+  # What is high downwards counts a little more.
+  sed -i 's/\[1, -6, 1\]/[1, -7, 1]/' crates/indeo5/src/frame.rs
+}
+plant_indeo5_outside() {
+  # Beyond the last row is nothing.
+  sed -i 's/y.min(last).max(0)/y.min(last.wrapping_add(1)).max(0)/' crates/indeo5/src/moved.rs
+}
+plant_indeo5_old_first() {
+  # Only blocks of both ways go on from the one before.
+  sed -i 's/is_small, is_carried: true, order }/is_small, is_carried: !is_small, order }/' crates/indeo5/src/tables.rs
+}
+plant_indeo5_old_step() {
+  # Steps are a little smaller.
+  sed -i 's/^const PARTS: u32 = 9;/const PARTS: u32 = 10;/' crates/indeo5/src/tables.rs
+}
+plant_indeo5_old_quarter() {
+  # No quarter of a block counts twice.
+  sed -i 's/let half = if is_small { 2 } else { 4 };/let half = if is_small { 0 } else { 4 };/' crates/indeo5/src/haar.rs
+}
+plant_indeo5_old_rounds() {
+  # Four bands are cut and not rounded.
+  sed -i 's/low.wrapping_add(upright).wrapping_add(2)/low.wrapping_add(upright).wrapping_add(1)/' crates/indeo5/src/frame.rs
+}
+plant_indeo5_old_ways() {
+  # What blocks are is not kept for the next picture.
+  sed -i 's/own.is_old \&\& number != 0/own.is_old \&\& number == 9/' crates/indeo5/src/old.rs
+}
+plant_indeo5_steps_taken() {
+  # A band has the steps of the first though it has none.
+  sed -i 's/own.steps_as_first \&\& own.has_steps/own.steps_as_first/' crates/indeo5/src/band.rs
 }
 plant_svq1_from_outside() {
   # A block may come from one sample too far on the right.

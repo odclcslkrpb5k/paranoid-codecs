@@ -17,6 +17,12 @@ let glyphs = face.shape(&text, how, &mut fuel)?;        // each in its place, as
   drawing uses a few; and one damaged glyph then costs itself, not the font.
 - **Every glyph is paid for from the caller's `Fuel`,** a unit a point or operator. *Why:* a composite glyph
   or a subroutine may name others, eight and ten deep, and so multiply. Depth alone does not bound that.
+- **What tables can ask for again and again is paid each time:** a row of a store of variations (`HVAR`, `GDEF`), by its length and the axes of its regions, and the points a glyph says it has. *Why:* a file of
+  194 KB took 5.6 seconds to set one letter, as each of a few lookups asked for the same long row. Found by a review for Mainsheet.
+- **`Face::advance` has no fuel but a limit of its own:** a glyph that asks for more than 4,096 units has the width it has without axes. *Why:* whoever lays out text asks for it often, and it then has an
+  answer always, the same as `Face::shape`'s.
+- **What up to 256 font DICTs may share has a limit for all together:** a mebibyte of Private DICTs, 262,144 subroutines. *Why:* each keeps its own, so 68 KB of a font came to 134 MB.
+- **No glyph goes farther than 2,097,152 units,** and no point of a CFF glyph is infinite or no number. *Why:* the caller adds them up.
 - **No hinting.** A font's programs are never run. *Why:* they are a virtual machine for hostile input to
   drive, and matter only at sizes smaller than screens now show.
 - **A CFF argument stack is an array of 48,** the format's limit, not a list. *Why:* nothing then to
