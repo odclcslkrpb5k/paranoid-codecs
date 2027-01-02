@@ -6,7 +6,7 @@ use crate::Repaint;
 use crate::entry::put;
 use crate::line::{Line, One};
 use crate::note::{About, Head, Letters, Notes};
-use crate::plain::{list, low_eight, low_four, low_two, wave};
+use crate::plain::{Rows, list, low_eight, low_four, low_two, wave};
 use crate::{Error, Kind, Sample, Shown, Track, wide};
 
 /// So much is wanted at least where chunks are read: more than any head of a stream has but for its colours and what sets its codec up.
@@ -21,6 +21,9 @@ const FIRST: usize = 1 << 12;
 const STREAMS: usize = 100;
 /// The most parts of an index that one stream can have: of a gigabyte each, as they are written.
 const PARTS: usize = 1 << 14;
+/// A stream's rate that is off by no more than one part in so many of what its sound's description says is that one, rounded. (The farthest in 69
+/// real files is off by one in 650. One that is farther off is meant so, or the description is wrong.)
+const ROUNDED: u128 = 100;
 /// In the old index: decoding can begin here.
 const KEY: u32 = 0x10;
 /// In the new one: it can not.
@@ -61,14 +64,52 @@ pub(crate) const WINDOWS: [u8; 4] = *b"strf";
 /// What a stream's samples are counted by.
 #[derive(Debug, Clone, Copy, Default)]
 struct Count {
-    /// So many units of time each second, over so many.
-    rate: u32,
+    /// So many units each second, over so many.
+    rate: u64,
     scale: u32,
     /// How many bytes one unit has, or 0 where each chunk is one.
     size: u32,
     /// The rate that is counted by here.
     second: (u32, u32),
-    start: u32,
+    /// When the stream begins, by that rate.
+    start: u64,
+}
+
+impl Count {
+    /// When something begins before which there are so many units.
+    fn time(&self, units: u64) -> u64 {
+        let over = u128::from(self.rate).saturating_mul(self.second.1.into()).max(1);
+        let all = u128::from(units).saturating_mul(self.scale.into());
+        let all = all.saturating_mul(self.second.0.into());
+        u64::try_from(all.checked_div(over).unwrap_or(0)).unwrap_or(u64::MAX)
+    }
+
+    /// Counts by what the sound's own description says, if that is nearly the same: so many bytes for so many samples, of which there are `rate`
+    /// each second. (The head of the stream has a rounded number there, which is off by up to a few seconds in an hour.)
+    fn refine(&mut self, (bytes, moments): (u32, u32), rate: u32) {
+        let own = u64::from(rate).saturating_mul(bytes.into());
+        // (Both as bytes each second, times both scales.)
+        let here = u128::from(own).saturating_mul(self.scale.into());
+        let there = u128::from(self.rate).saturating_mul(self.size.into());
+        let there = there.saturating_mul(moments.into());
+        if here > 0 && here.abs_diff(there).saturating_mul(ROUNDED) <= here {
+            (self.rate, self.scale, self.size) = (own, moments, 1);
+        }
+    }
+}
+
+/// How many bytes are how many samples of sound, if its description says so.
+fn block(own: &[u8], rows: &Rows) -> Option<(u32, u32)> {
+    if let Rows::Same { bytes, moments, .. } = rows {
+        return Some((*bytes, *moments));
+    }
+    // MP3 whose frames all have one size (2: none is a byte longer): that size in bytes, and how many frames that is, of 1152 samples, or of
+    // half as many where there are less than 32,000 a second.
+    let is_one = low_two(own, 0) == Some(0x55) && low_four(own, 20) == Some(2);
+    let (bytes, frames) = (low_two(own, 24)?, low_two(own, 26)?);
+    let each = if low_four(own, 4)? < 32_000 { 576 } else { 1152 };
+    (is_one && bytes > 0 && frames > 0)
+        .then(|| (bytes.into(), u32::from(frames).saturating_mul(each)))
 }
 
 /// One of the streams.
@@ -184,7 +225,7 @@ pub(crate) fn is_whole(codec: [u8; 4], own: &[u8]) -> bool {
 /// DV with its sound in the same samples ("type 1"). What describes it is what the tape says, and all of that is in each sample too.
 fn taped(count: &Count) -> Option<Track> {
     // (It has 25 pictures a second of 576 lines, or a little less than 30 of 480.)
-    let is_25 = count.rate.checked_div(count.scale)? <= 25;
+    let is_25 = count.rate.checked_div(count.scale.into())? <= 25;
     let size = (720, if is_25 { 576 } else { 480 });
     (count.rate > 0).then(|| Track::new(Kind::Picture, *b"dvc ", size, count.second))
 }
@@ -398,8 +439,9 @@ impl Avi {
             let read = |at| low_four(own, at).unwrap_or(0);
             let (scale, rate) = (read(20), read(24));
             let kind = own.first_chunk().copied().unwrap_or_default();
-            let count =
-                Count { rate, scale, size: read(44), second: (rate, scale), start: read(28) };
+            // (A unit for a unit, so it begins as many of them late as it says. What sound is counted by comes later.)
+            let (second, start) = ((rate, scale), read(28).into());
+            let count = Count { rate: rate.into(), scale, size: read(44), second, start };
             self.streams.try_reserve(1).map_err(|_unavailable| Error::OutOfMemory)?;
             self.streams.push(Stream { kind, count, ..Stream::default() });
             return Ok(());
@@ -408,10 +450,14 @@ impl Avi {
         let Some(stream) = self.streams.last_mut() else { return Ok(()) };
         match &name {
             b"strf" if stream.track.is_none() => {
+                let mut bytes = None;
                 let track = match &stream.kind {
                     b"vids" => picture(own, stream.count.second)?,
                     b"iavs" => taped(&stream.count),
-                    b"auds" => wave(own)?.map(|own| own.0),
+                    b"auds" => wave(own)?.map(|(track, rows)| {
+                        bytes = block(own, &rows);
+                        track
+                    }),
                     _ => None,
                 };
                 let Some(mut track) =
@@ -421,8 +467,12 @@ impl Avi {
                     return Ok(());
                 };
                 stream.count.second = track.second;
+                stream.count.start = stream.count.time(stream.count.start);
                 if stream.kind != *b"auds" {
                     stream.count.size = 0;
+                }
+                if let Some(own) = bytes.filter(|_| track.second.1 == 1) {
+                    stream.count.refine(own, track.second.0);
                 }
                 track.id = u32::try_from(number).unwrap_or(0);
                 stream.track = Some(tracks.len());
@@ -469,13 +519,11 @@ impl Avi {
         let Some(own) = self.streams.get_mut(which).filter(|own| own.track.is_some()) else {
             return Ok(());
         };
-        let Count { rate, scale, size: unit, second, start } = own.count;
-        // How many units there were before, in seconds, by what is counted here.
+        let Count { size: unit, start, .. } = own.count;
+        // How many units there were before.
         let units = own.all.checked_div(unit.into()).unwrap_or(own.all);
-        let units = u128::from(units.saturating_add(start.into()));
-        let over = u128::from(rate).saturating_mul(second.1.into()).max(1);
-        let all = units.saturating_mul(scale.into()).saturating_mul(second.0.into());
-        let shown = i64::try_from(all.checked_div(over).unwrap_or(0)).unwrap_or(i64::MAX);
+        let shown = start.saturating_add(own.count.time(units));
+        let shown = i64::try_from(shown).unwrap_or(i64::MAX);
         let is_first = own.line.count() == 0;
         own.all = own.all.saturating_add(if unit > 0 { size.into() } else { 1 });
         // (An empty one says that the last picture stays.)

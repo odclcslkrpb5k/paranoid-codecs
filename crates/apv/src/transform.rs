@@ -9,6 +9,9 @@ const B: i32 = 84;
 const C: i32 = 35;
 const D: [i32; 4] = [89, 75, 50, 18];
 
+/// Waves below this, a power of two, are no more than 16 bits hold after the first pass: eight of them times 89, of which [`FIRST`] bits are cut off.
+const SMALL: i16 = 4096;
+
 /// How many bits are cut off after the first pass.
 const FIRST: u32 = 7;
 
@@ -104,20 +107,9 @@ fn turned_large(own: &Square<i32>) -> Square<i32> {
     })
 }
 
-/// The lower 16 bits of each.
-#[inline]
-fn cut(own: &Square<i32>) -> Square<i16> {
-    let mut out = [[0; 8]; 8];
-    for (to, own) in out.as_flattened_mut().iter_mut().zip(own.as_flattened()) {
-        let [a, b, _, _] = own.to_le_bytes();
-        *to = i16::from_le_bytes([a, b]);
-    }
-    out
-}
-
 /// Each, or the nearest that 16 bits can have.
 #[inline]
-fn fitted(own: &Square<i32>) -> Square<i16> {
+pub(crate) fn fitted(own: &Square<i32>) -> Square<i16> {
     let mut out = [[0; 8]; 8];
     for (to, own) in out.as_flattened_mut().iter_mut().zip(own.as_flattened()) {
         let [a, b, _, _] = (*own).max(i16::MIN.into()).min(i16::MAX.into()).to_le_bytes();
@@ -165,12 +157,11 @@ impl Depth {
 
     fn both<const FEW: bool>(self, waves: &Square<i16>) -> Square<u16> {
         let between = pass::<_, FEW>(waves, 1 << (FIRST - 1), FIRST);
-        // (Nearly always they fit into 16 bits, in which processors multiply faster.)
-        let small = cut(&between);
-        let pairs = between.as_flattened().iter().zip(small.as_flattened());
-        let has_all = pairs.fold(0, |all, (own, small)| all | (*own ^ i32::from(*small))) == 0;
-        let to = if has_all {
-            pass::<_, FEW>(&turned(&small), self.more, self.shift)
+        // (Nearly always they fit into 16 bits, in which processors multiply faster. They do if every wave is below `SMALL`.)
+        let far =
+            waves.as_flattened().iter().fold(0, |all, own| all | (own ^ own.wrapping_shr(15)));
+        let to = if far < SMALL {
+            pass::<_, FEW>(&turned(&fitted(&between)), self.more, self.shift)
         } else {
             pass::<_, FEW>(&turned_large(&between), self.more, self.shift)
         };

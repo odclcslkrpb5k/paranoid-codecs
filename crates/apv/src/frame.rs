@@ -1,14 +1,14 @@
 //! The tiles of a frame: each has its planes one after the other, and each plane its blocks (RFC 9924, 5.3.12 to 5.3.16, and 6).
 
-use crate::codes::{Bits, KINDS};
+use crate::codes::{Bits, Kinds};
 use crate::header::{Header, PIECE};
-use crate::transform::{Depth, Square};
+use crate::transform::{Depth, Square, fitted};
 use crate::{Error, Kind, Plane, Room, parallel, size};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 /// How much one more in how rough a tile is makes of each wave; six more make twice as much (6.3.1).
-const STEPS: [i32; 6] = [40, 45, 51, 57, 64, 71];
+const STEPS: [i16; 6] = [40, 45, 51, 57, 64, 71];
 /// Which place the waves of a block have that are stored one after the other, by lines: aslant, from the slowest on (4.4.1).
 const ORDER: [u8; 64] = order();
 
@@ -42,9 +42,11 @@ const fn order() -> [u8; 64] {
 /// The plane of a tile while its blocks are read.
 struct Reader<'a> {
     bits: Bits<'a>,
-    /// What each wave is times, in the order in which they are stored, with its place; and how many bits are cut off then.
-    steps: [(i32, u8); 64],
-    shift: u32,
+    /// What each wave is times, place by place, before all are times 2^`up`; and what is added before `down` bits are cut off.
+    steps: Square<i16>,
+    more: i32,
+    down: u32,
+    up: u32,
     depth: Depth,
     /// The first number of the block before, and by how much it was off that of the one before that; and of which kind the first other number
     /// of a block is, by that of the last block that had one.
@@ -55,29 +57,51 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn new(data: &'a [u8], rough: &[u8; 64], quality: u8, bits: u32) -> Self {
+        // (At most 255 * 71, which 16 bits hold.)
         let step = STEPS.get(usize::from(quality % 6)).copied().unwrap_or(0);
-        let step = step.wrapping_shl(u32::from(quality / 6));
-        let mut steps = [(0, 0); 64];
-        for (own, place) in steps.iter_mut().zip(ORDER) {
-            let rough = rough.get(usize::from(place)).copied().unwrap_or(0);
-            *own = (i32::from(rough).wrapping_mul(step), place);
+        let mut steps = [[0; 8]; 8];
+        for (own, rough) in steps.as_flattened_mut().iter_mut().zip(rough) {
+            *own = i16::from(*rough).wrapping_mul(step);
         }
-        let shift = bits.saturating_sub(2);
+        // (The standard has the step times 2^twice, and then cuts off two bits less than a sample has: of both only what is left counts.)
+        let (twice, cut) = (u32::from(quality / 6), bits.saturating_sub(2));
+        let (down, up) = (cut.saturating_sub(twice), twice.saturating_sub(cut));
+        let more = 1i32.wrapping_shl(down).wrapping_shr(1);
         let (bits, depth) = (Bits::new(data), Depth::new(bits));
-        Self { bits, steps, shift, depth, before: 0, off: 20, kind: 0 }
+        Self { bits, steps, more, down, up, depth, before: 0, off: 20, kind: 0 }
     }
 
-    /// How much there is of a wave (6.3.1).
+    /// How much there is of a wave (6.3.1), before it is times 2^`up`.
     #[inline]
-    fn scaled(&self, own: i32, step: i32) -> i16 {
-        let half = 1i64.wrapping_shl(self.shift.wrapping_sub(1));
-        let own = i64::from(own).wrapping_mul(step.into()).wrapping_add(half);
-        let own = own.wrapping_shr(self.shift);
-        i16::try_from(own.max(i16::MIN.into()).min(i16::MAX.into())).unwrap_or(0)
+    fn scaled(&self, own: i16, step: i16) -> i32 {
+        // (Less than 2^30 in all.)
+        let own = i32::from(own).wrapping_mul(step.into());
+        own.wrapping_add(self.more).wrapping_shr(self.down)
+    }
+
+    /// The same for all waves of a block at once.
+    #[inline]
+    fn all_scaled(&self, own: &Square<i16>) -> Square<i16> {
+        let mut to = [[0; 8]; 8];
+        for ((to, own), steps) in to.iter_mut().zip(own).zip(&self.steps) {
+            for ((to, own), step) in to.iter_mut().zip(own).zip(steps) {
+                *to = self.scaled(*own, *step);
+            }
+        }
+        let mut to = fitted(&to);
+        if self.up > 0 {
+            // (What was too large before is so after it too.)
+            to = fitted(&to.map(|own| own.map(|own| i32::from(own).wrapping_shl(self.up))));
+        }
+        to
     }
 
     /// The next block's samples; `None` if it is not there, or cannot be so.
     #[inline]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "every place is below 64, which the compiler sees: it makes no check"
+    )]
     fn block(&mut self) -> Option<Square<u16>> {
         /// Waves of which all of the first so many are among the first four each way.
         const FEW: usize = 10;
@@ -87,53 +111,58 @@ impl<'a> Reader<'a> {
             (bits, by) = bits.signed(off);
         }
         let first = self.before.checked_add(by)?;
-        i16::try_from(first).ok()?;
         (self.before, self.off) = (first, off);
-        let first = self.scaled(first, self.steps[0].0);
         let mut waves = [[0i16; 8]; 8];
+        let places: &mut [i16; 64] = waves.as_flattened_mut().first_chunk_mut()?;
+        places[0] = i16::try_from(first).ok()?;
         let (mut at, mut last) = (1usize, 0);
-        let mut kinds = self.kind;
-        while at < 64 {
-            // (Enough for two short codes, and a long one fills up again.)
+        let mut kinds = Kinds::new(0, self.kind);
+        'all: while at < 64 {
+            // (Enough for three short pairs, and then for another or for two short codes. Long codes fill up again.)
             bits = bits.filled();
-            let (run, own);
-            // (Noughts to the end have no number after them.)
-            let pair = bits.pair(kinds).filter(|pair| at.wrapping_add(pair.1) < 64);
-            if let Some(pair) = pair {
-                (bits, run, own, kinds) = pair;
-                at = at.wrapping_add(run);
-            } else {
-                let runs;
-                (bits, run, runs) = bits.run(kinds / KINDS)?;
-                at = at.wrapping_add(run);
-                if at >= 64 {
-                    if at > 64 {
-                        return None;
+            for _ in 0..4 {
+                let own;
+                // (Noughts to the end have no number after them.)
+                let (after, run, number, next) = bits.pair(kinds);
+                let to = at.wrapping_add(run);
+                if to < 64 {
+                    (bits, own, kinds, at) = (after, number, next, to);
+                } else {
+                    let (run, runs, levels);
+                    let both = kinds.both();
+                    (bits, run, runs) = bits.run(both.0)?;
+                    at = at.wrapping_add(run);
+                    if at >= 64 {
+                        if at > 64 {
+                            return None;
+                        }
+                        break 'all;
                     }
-                    break;
+                    (bits, own, levels) = bits.level(both.1)?;
+                    kinds = Kinds::new(runs, levels);
+                    bits = bits.filled();
                 }
-                let levels;
-                (bits, own, levels) = bits.level(kinds % KINDS)?;
-                kinds = runs.wrapping_mul(KINDS).wrapping_add(levels);
+                if last == 0 {
+                    self.kind = kinds.both().1;
+                }
+                last = at;
+                places[usize::from(ORDER[at & 63] & 63)] = own;
+                at = at.wrapping_add(1);
+                if at >= 64 {
+                    break 'all;
+                }
             }
-            if last == 0 {
-                self.kind = kinds % KINDS;
-            }
-            last = at;
-            let (step, place) = self.steps.get(at).copied().unwrap_or_default();
-            if let Some(to) = waves.as_flattened_mut().get_mut(usize::from(place)) {
-                *to = self.scaled(own, step);
-            }
-            at = at.wrapping_add(1);
         }
         self.bits = bits;
         if bits.is_over() {
             return None;
         }
-        if last == 0 {
+        let waves = if last == 0 {
+            let first = self.all_scaled(&waves)[0][0];
             return Some([[self.depth.flat(first); 8]; 8]);
-        }
-        waves[0][0] = first;
+        } else {
+            self.all_scaled(&waves)
+        };
         Some(self.depth.samples(&waves, last < FEW))
     }
 }
@@ -220,12 +249,18 @@ impl Row<'_, '_> {
 /// Puts a block where it belongs; what is beyond the picture is left out.
 #[inline]
 fn put(own: &Square<u16>, to: &mut [u16], width: usize, x: usize) {
-    for (line, own) in to.chunks_mut(width.max(1)).zip(own) {
-        let Some(line) = line.get_mut(x..) else { return };
-        if let Some(to) = line.first_chunk_mut::<8>() {
-            *to = *own;
-        } else {
-            line.iter_mut().zip(own).for_each(|(to, own)| *to = *own);
+    let lines = to.get_mut(x..).unwrap_or_default().chunks_mut(width.max(1));
+    if x.saturating_add(8) <= width {
+        for (to, own) in lines.zip(own) {
+            if let Some(to) = to.first_chunk_mut::<8>() {
+                *to = *own;
+            }
+        }
+    } else {
+        // (After what is left of a line comes the next one.)
+        let here = width.saturating_sub(x);
+        for (to, own) in lines.zip(own) {
+            to.iter_mut().zip(own).take(here).for_each(|(to, own)| *to = *own);
         }
     }
 }
@@ -310,4 +345,34 @@ pub(crate) fn make(
     });
     let is_whole = share(rows, threads, stop)?;
     Ok((planes, is_whole))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Reader, STEPS};
+
+    /// Every quality of every depth, with the smallest and the largest numbers there are: as the standard has it, in numbers that nothing is too large for.
+    #[test]
+    fn waves_are_scaled_as_the_standard_says() {
+        let sizes =
+            [0, 1, 2, 3, 5, 100, 1023, 9999, 32_767, -1, -2, -3, -77, -4096, -32_767, i16::MIN];
+        let own: [[i16; 8]; 8] =
+            std::array::from_fn(|y| std::array::from_fn(|x| sizes[(y * 8 + x) % 16]));
+        for bits in 10..=16u32 {
+            for quality in 0..=u8::try_from(51 + 6 * (bits - 8)).unwrap() {
+                for rough in [1, 16, 255] {
+                    let reader = Reader::new(&[], &[rough; 64], quality, bits);
+                    let step = i64::from(STEPS[usize::from(quality % 6)]) << (quality / 6);
+                    let want = own.map(|own| {
+                        own.map(|own| {
+                            let all = i64::from(own) * i64::from(rough) * step;
+                            let all = (all + (1 << (bits - 3))) >> (bits - 2);
+                            i16::try_from(all.clamp(i16::MIN.into(), i16::MAX.into())).unwrap()
+                        })
+                    });
+                    assert_eq!(reader.all_scaled(&own), want, "{bits} {quality} {rough}");
+                }
+            }
+        }
+    }
 }

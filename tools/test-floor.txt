@@ -17,7 +17,7 @@ paranoid-lzw 0
 paranoid-brotli 0
 paranoid-film 24
 paranoid-film::facts 8
-paranoid-film::mxf 7
+paranoid-film::mxf 8
 paranoid-aac 18
 paranoid-aac::unified 6
 paranoid-ac3 5
@@ -209,7 +209,7 @@ paranoid-adpcm 0
 paranoid-adpcm::sound 5
 paranoid-dct 3
 paranoid-dct::formula 3
-paranoid-film::avi 7
+paranoid-film::avi 8
 paranoid-film::asf 6
 paranoid-gsm 0
 paranoid-gsm::sound 3
@@ -250,7 +250,7 @@ paranoid-lossless::ffv1 7
 paranoid-lossless::huffyuv 6
 paranoid-lossless::meter 1
 paranoid-prores 1
-paranoid-apv 11
+paranoid-apv 12
 paranoid-apv::meter 1
 paranoid-cineform 12
 paranoid-cineform::conformance 1

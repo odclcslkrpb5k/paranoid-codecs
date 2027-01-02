@@ -32,7 +32,6 @@ places: font_components_free > 3
 places: jxl_colours_smaller_twice > 3
 places: wma_lossless_says_nothing_of_the_unknown > 2
 places: toffv1_end_untold > 2
-places: apv_small_when_large > 2
 
 # With the first in place, the second's pattern is gone.
 strand: misspelled_lint > lint_without_canary
@@ -584,7 +583,6 @@ apv_pair_kinds|tests|FAIL .* codes::tests::pairs_are_as_their_codes_one_by_one
 apv_tail_read|tests|FAIL .* tests::what_is_after_a_tile_is_passed_over
 apv_tile_of_another|tests|FAIL .* tests::what_is_damaged_says_so
 apv_planes_of_before|tests|FAIL .* tests::memory_used_again_has_nothing_of_before
-apv_small_when_large|tests|FAIL .* tests::all_is_as_the_standard_has_it
 apv_fourth_as_few|tests|FAIL .* tests::every_kind_is_as_ffmpeg_has_it
 film_apv_level|tests|FAIL .* tests::apv_is_told_by_its_first_frame
 cineform_near_ones_all_plain|tests|FAIL .* what_is_too_large_for_a_code_comes_from_beside
@@ -1054,3 +1052,11 @@ imc_empty_level|tests|FAIL .* blocks_by_lot
 imc_reset_keeps|tests|FAIL .* packets_can_be_cut
 imc_any_first|tests|FAIL .* a_block_that_goes_by
 film_intel_half|tests|FAIL .* sound_of_intel_is_where_it_is
+film_avi_drifts|tests|FAIL .* sound_does_not_drift
+film_avi_any_rate|tests|FAIL .* sound_does_not_drift
+film_avi_mp3_uneven|tests|FAIL .* sound_does_not_drift
+film_avi_late|tests|FAIL .* sound_does_not_drift
+apv_refill|tests|FAIL .* every_kind_is_as_ffmpeg_has_it
+apv_small|tests|FAIL .* all_is_as_the_standard_has_it
+apv_scale_up|tests|FAIL .* waves_are_scaled_as_the_standard_says
+film_mxf_beyond|tests|FAIL .* a_part_of_no_size

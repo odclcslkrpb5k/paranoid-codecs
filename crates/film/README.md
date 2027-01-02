@@ -95,6 +95,9 @@ let film = reader.film();                      // tracks, samples, and which is 
   file says no more. Where a codec stores pictures before others that are shown earlier, only the codec knows the order: `Track::is_counted` says
   so, and `Run::place` of `paranoid-mpeg4`, `-h264` and `-hevc` tells which time each has. An empty chunk is no sample but takes its time, as programs mean it.
 - **Sound is counted in samples or bytes,** by the head of its stream, or in chunks where that says so. The three ways are all there are.
+- **How long so many bytes of sound are, its own description says,** where it tells how many samples a block has, or MP3 has frames of one size. *Why:* the head of the stream
+  has that as a rounded number of bytes each second: in most real files with ADPCM, GSM and Intel's two it is off, by up to 5 seconds in an hour. Where the two are more than a
+  hundredth apart, which is no rounding, the head of the stream counts.
 - **The old index, the new one in parts, or none.** With none, or one that breaks off, or of a film larger than a gigabyte that has only the
   old one, the heads of all samples are read, a few KB at a time; the film is the same, which a test holds. *Why:* films that were cut off while they were
   made are common, and mostly whole but for their index.

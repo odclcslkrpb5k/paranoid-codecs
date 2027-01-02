@@ -240,3 +240,19 @@ fn any_damage_ends() {
         }
     }
 }
+
+/// A first part that says to have nothing in it is no part, however much of what comes after it is at hand.
+#[test]
+fn a_part_of_no_size() {
+    let mut own = vec![6, 0x0E, 0x2B, 0x34, 2, 5, 1, 1, 0x0D, 1, 2, 1, 1, 2, 0, 0, 0];
+    own.resize(400, 0);
+    let want = Err(Error::Invalid("the first part of a film in MXF"));
+    assert_eq!(read(&own, 0).1, want);
+    // (All of it at once, which is more than is wanted.)
+    let mut reader = Reader::new(400, Limits::default());
+    assert!(reader.wants().is_some_and(|own| own.start == 0 && own.end < 100));
+    assert_eq!(reader.give(&own), want);
+    // (And with its size it is one, in which there is nothing.)
+    own[16] = 88;
+    assert_eq!(read(&own, 0).1, Err(Error::Invalid("a film without tracks")));
+}

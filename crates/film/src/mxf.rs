@@ -358,8 +358,8 @@ impl Mxf {
     /// Reads what a part begins with.
     fn part(&mut self, own: &[u8], item: Option<Item>, length: u64) -> Result<(), Error> {
         let known = item.filter(|own| own.is_part()).and_then(|item| {
-            let own = own.get(usize::try_from(item.lead).ok()?..)?;
-            Some((item, pack(own)?))
+            // (Nothing beyond its own size, for how much of that is at hand differs.)
+            Some((item, pack(inside(own, item))?))
         });
         let Some((item, pack)) = known else {
             if self.parts.is_empty() {

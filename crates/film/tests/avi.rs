@@ -354,3 +354,66 @@ fn pictures_that_go_by_a_palette() {
         assert_eq!((reader.film().repaints(1), reader.film().repaints(9)), (&[][..], &[][..]));
     }
 }
+
+/// An AVI with nothing but sound, in chunks of so many bytes: its stream's rate and scale, how many bytes a unit has, and when it begins; and what describes it.
+fn heard(head: [u32; 4], wave: &[u8], chunks: &[usize]) -> Vec<u8> {
+    let chunk = |name: &[u8; 4], own: &[u8]| {
+        let mut to = [name.as_slice(), &(own.len() as u32).to_le_bytes(), own].concat();
+        to.resize(to.len().next_multiple_of(2), 0);
+        to
+    };
+    let [rate, scale, size, start] = head;
+    let mut numbers = [0u32; 14];
+    (numbers[5], numbers[6], numbers[7], numbers[11]) = (scale, rate, start, size);
+    let mut stream: Vec<u8> = numbers.iter().flat_map(|own| own.to_le_bytes()).collect();
+    stream[..4].copy_from_slice(b"auds");
+    let stream = [b"strl".to_vec(), chunk(b"strh", &stream), chunk(b"strf", wave)].concat();
+    let heads = [b"hdrl".to_vec(), chunk(b"LIST", &stream)].concat();
+    let all = chunks.iter().flat_map(|own| chunk(b"00wb", &vec![0; *own]));
+    let samples: Vec<u8> = b"movi".iter().copied().chain(all).collect();
+    let own = [b"AVI ".to_vec(), chunk(b"LIST", &heads), chunk(b"LIST", &samples)].concat();
+    chunk(b"RIFF", &own)
+}
+
+/// What describes sound: its number, channels, rate, bytes of a block, and what comes after the first 18 bytes.
+fn wave(number: u16, channels: u16, rate: u32, block: u16, more: &[u16]) -> Vec<u8> {
+    let mut to = [number.to_le_bytes(), channels.to_le_bytes()].concat();
+    to.extend([rate, 0].iter().flat_map(|own| own.to_le_bytes()));
+    to.extend([block, 4, more.len() as u16 * 2].iter().flat_map(|own| own.to_le_bytes()));
+    to.extend(more.iter().flat_map(|own| own.to_le_bytes()));
+    to
+}
+
+/// The head of a stream has a rounded rate; what describes the sound says how long it really is.
+#[test]
+fn sound_does_not_drift() {
+    let intel = wave(0x0402, 2, 22_050, 128, &[]);
+    let adpcm = wave(2, 1, 11_025, 256, &[500]);
+    let phone = wave(0x31, 1, 44_100, 65, &[320]);
+    // (MP3 with frames of 52 bytes, and no longer ones between them: 995.26 bytes each second. And where there may be longer ones.)
+    let even = wave(0x55, 1, 11_025, 1, &[1, 2, 0, 52, 1, 0]);
+    let uneven = wave(0x55, 1, 11_025, 1, &[1, 0, 0, 52, 1, 0]);
+    for (head, wave, chunk, want) in [
+        ([344, 4, 128, 0], &intel, 300 * 128, [0, 76_800]),
+        // (It begins 86 units late, which are a second by the rate that they are told in.)
+        ([344, 4, 128, 86], &intel, 300 * 128, [22_050, 98_850]),
+        ([5644, 256, 256, 0], &adpcm, 1000 * 256, [0, 500_000]),
+        ([8957, 65, 65, 0], &phone, 1000 * 65, [0, 320_000]),
+        ([995, 1, 1, 0], &even, 52_000, [0, 576_000]),
+        // (Here nothing says it, and the head counts.)
+        ([995, 1, 1, 0], &uneven, 52_000, [0, 576_180]),
+        // (Twice as fast: that is no rounding.)
+        ([172, 1, 128, 0], &intel, 172 * 128, [0, 22_050]),
+    ] {
+        let data = heard(head, wave, &[chunk, chunk]);
+        let (reader, ended) = read(&data, 1 << 20);
+        ended.unwrap();
+        let film = reader.film();
+        let own: Vec<i64> = (0..2).map(|own| film.sample(0, own).unwrap().shown).collect();
+        assert_eq!(
+            (film.tracks()[0].second, own),
+            ((film.tracks()[0].second.0, 1), want.to_vec()),
+            "{head:?}"
+        );
+    }
+}

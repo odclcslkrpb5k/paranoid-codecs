@@ -128,7 +128,7 @@ fn blocks(kind: Kind, flags: usize, count: usize, seed: u32) -> Vec<u8> {
     all
 }
 
-/// All but a few blocks: where two bands want a bit as much as each other but for how a number is rounded, it goes the other way; and some blocks by lot
+/// All but a few blocks: where two bands want a bit nearly as much as each other, it may go the other way (README.md); and some blocks by lot
 /// need more bits than they have, those of Intel Music Coder more often.
 #[test]
 fn blocks_by_lot_sound_the_same() {

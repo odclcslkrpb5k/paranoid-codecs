@@ -2399,17 +2399,13 @@ plant_apv_planes_of_before() {
   # Planes that a picture has not keep what was in the memory.
   sed -i 's/in planes\.iter_mut()\.zip(0\.\.) {/in planes.iter_mut().zip(0..info.kind.planes()) {/' crates/apv/src/frame.rs
 }
-plant_apv_small_when_large() {
-  # Numbers that do not fit into 16 bits are cut off.
-  sed -i 's/let to = if has_all {/let to = if has_all || shift > 0 {/; s/^        let pairs = between/        let shift = self.shift;\n&/' crates/apv/src/transform.rs
-}
 plant_apv_fourth_as_few() {
   # A block with a wave just beyond the first four is made without it.
   sed -i 's/const FEW: usize = 10;/const FEW: usize = 11;/' crates/apv/src/frame.rs
 }
 plant_apv_pair_behind_the_end() {
   # Noughts to the end of a block are taken together with a number that is of the next block.
-  sed -i 's/at\.wrapping_add(pair\.1) < 64/at.wrapping_add(pair.1) < 65/' crates/apv/src/frame.rs
+  sed -i 's/if to < 64 {/if to < 65 {/' crates/apv/src/frame.rs
 }
 plant_apv_cut_unseen() {
   # Bits that are not there are taken for noughts.
@@ -3981,4 +3977,36 @@ plant_imc_any_first() {
 plant_film_intel_half() {
   # A block of Intel's sound is half as long.
   sed -i 's#\.saturating_mul(4)#.saturating_mul(2)#' crates/film/src/plain.rs
+}
+plant_film_avi_drifts() {
+  # Sound goes by the rounded rate of its stream.
+  sed -i 's#^const ROUNDED: u128 = 100;#const ROUNDED: u128 = 100_000;#' crates/film/src/avi.rs
+}
+plant_film_avi_any_rate() {
+  # What describes the sound counts however far off it is.
+  sed -i 's#^const ROUNDED: u128 = 100;#const ROUNDED: u128 = 1;#' crates/film/src/avi.rs
+}
+plant_film_avi_mp3_uneven() {
+  # MP3 whose frames differ is counted as if they did not.
+  sed -i 's#low_four(own, 20) == Some(2)#low_four(own, 20) < Some(3)#' crates/film/src/avi.rs
+}
+plant_film_avi_late() {
+  # The beginning is told by the sound, not by its stream.
+  sed -i 's#count\.time(stream\.count\.start);#count.time(0);#' crates/film/src/avi.rs
+}
+plant_apv_refill() {
+  # Bits are not filled up often enough.
+  sed -i 's#for _ in 0\.\.4 {#for _ in 0..8 {#' crates/apv/src/frame.rs
+}
+plant_apv_small() {
+  # Waves are taken for small that are not.
+  sed -i 's#^const SMALL: i16 = 4096;#const SMALL: i16 = 16_384;#' crates/apv/src/transform.rs
+}
+plant_apv_scale_up() {
+  # The roughest tiles are not made larger.
+  sed -i 's#if self\.up > 0 {#if self.up > 8 {#' crates/apv/src/frame.rs
+}
+plant_film_mxf_beyond() {
+  # The head of a part is read beyond its size.
+  sed -i 's#Some((item, pack(inside(own, item))?))#Some((item, pack(inside(own, Item { size: 88, ..item }))?))#' crates/film/src/mxf.rs
 }

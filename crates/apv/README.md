@@ -29,7 +29,9 @@ preview, how far things are, and how opaque they are.
 - **Each plane of each row of tiles is a job** of its own, which writes only its own lines; threads take the next that nobody has. Threads only when the caller asks. *Why not
   each tile:* tiles beside each other share lines, which safe code does not give to two threads.
 - **Depth 8 and 9 are refused,** as the standard has none below 10.
-- **Codes are read one at a time,** by tables of 9 bits. *Why:* a look-up of two at once was tried, and gained nothing that could be measured.
+- **Two codes are read at once where both are short,** how many noughts come and the number after them, by a table of 11 bits; longer ones by tables of 9 bits, and the longest
+  are worked out. Bits are filled up once for four such pairs, and all waves of a block are scaled side by side when it is read. *Why:* reading codes is three quarters of all
+  the time of a film with many bits.
 - **`Room` keeps the memory** of a picture that is wanted no more for the next one. Keep one for a whole film: new memory for each picture can cost more than to decode it.
 
 ## How it was tested

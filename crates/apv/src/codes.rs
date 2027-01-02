@@ -8,7 +8,7 @@ const MOST: u32 = 20;
 const RUNS: usize = 3;
 const LEVELS: usize = 5;
 /// The kinds of a pair are one number: so many times that of the noughts, and that of the number.
-pub(crate) const KINDS: u8 = 5;
+const KINDS: u8 = 5;
 /// The last of each.
 const LAST_RUN: u32 = 2;
 const LAST_LEVEL: u32 = 4;
@@ -32,11 +32,15 @@ const fn kind(own: u32, most: u32) -> u32 {
 /// How many bits are looked up for a pair of both: how many noughts, and the number after them.
 const PAIR: u32 = 11;
 
-/// What the next bits begin with, if that is a whole pair; or else 0. The number is in the upper 16 bits, with its sign; then in 8 bits how many
-/// noughts come before it; in 4 the kinds that the next two codes have together, as they stand in [`PAIRS`]; and in 4 how long the pair is.
-type Both = [i32; 1 << PAIR];
-/// By the kinds that both codes have: first that of the noughts.
-static PAIRS: [Both; RUNS * LEVELS] = pairs();
+/// How many entries all tables of pairs have: one table more than there are kinds, so that no four bits for the kinds lead beyond them.
+const ALL: usize = 16 << PAIR;
+/// So many noughts are told where the next bits do not begin with a whole pair: more than a block has room for.
+const NO_PAIR: i32 = 64;
+/// What the next bits begin with, if that is a whole pair; or else [`NO_PAIR`]. The number is in the upper 16 bits, with its sign; then, from bit
+/// [`PAIR`] on, the kinds that the next two codes have together, so that they stand where a place in this table has them; in 7 bits how many noughts
+/// come before the number; and in 4 how long the pair is.
+/// A table after the other, by the kinds that both codes have: first that of the noughts.
+static PAIRS: [i32; ALL] = pairs();
 
 #[expect(
     clippy::indexing_slicing,
@@ -47,8 +51,8 @@ static PAIRS: [Both; RUNS * LEVELS] = pairs();
     clippy::large_stack_arrays,
     reason = "done by the compiler, which refuses what is out of bounds or too large; all numbers are of few bits"
 )]
-const fn pairs() -> [Both; RUNS * LEVELS] {
-    let mut all = [[0; 1 << PAIR]; RUNS * LEVELS];
+const fn pairs() -> [i32; ALL] {
+    let mut all = [NO_PAIR << 4; ALL];
     let mut kinds = 0;
     while kinds < RUNS * LEVELS {
         let mut at = 0;
@@ -61,7 +65,8 @@ const fn pairs() -> [Both; RUNS * LEVELS] {
             let both = long + (level & 255);
             if long > 0 && level & 255 > 0 && both <= PAIR as i32 {
                 let next = (run >> 8 & 255) * LEVELS as i32 + (level >> 8 & 255);
-                all[kinds][at] = level >> 16 << 16 | (run >> 16) << 8 | next << 4 | both;
+                all[kinds << PAIR | at] =
+                    level >> 16 << 16 | next << PAIR | (run >> 16) << 4 | both;
             }
             at += 1;
         }
@@ -111,6 +116,27 @@ const fn lay(k: u32, is_signed: bool) -> Table {
         at += 1;
     }
     all
+}
+
+/// The kinds that the next two codes have: 5 times that of the noughts, and that of the number, from bit [`PAIR`] on. What is in the other bits means nothing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Kinds(u16);
+
+impl Kinds {
+    /// The bits that count.
+    const ALL: u16 = 15 << PAIR;
+
+    #[inline]
+    pub(crate) fn new(run: u8, level: u8) -> Self {
+        Self(u16::from(run.wrapping_mul(KINDS).wrapping_add(level)).wrapping_shl(PAIR))
+    }
+
+    /// That of the noughts, and that of the number.
+    #[inline]
+    pub(crate) fn both(self) -> (u8, u8) {
+        let own = u8::try_from((self.0 & Self::ALL).wrapping_shr(PAIR)).unwrap_or(0);
+        (own / KINDS, own % KINDS)
+    }
 }
 
 /// The bits of a part of a tile, the highest of each byte first. What comes after its end is 0.
@@ -205,17 +231,20 @@ impl<'a> Bits<'a> {
         table.get(place).copied().unwrap_or(0)
     }
 
-    /// How many noughts come before the next number, that number, and the kinds of the next pair, all at once if both are short. At least
-    /// [`PAIR`] bits have to be there.
+    /// What is left after the next pair; how many noughts come before its number, that number, and the kinds of the next pair: all at once if both
+    /// codes are short. Or else 64 noughts or more, and the rest means nothing. At least [`PAIR`] bits have to be there.
     #[inline]
-    pub(crate) fn pair(self, kinds: u8) -> Option<(Self, usize, i32, u8)> {
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "every place is below `ALL`, which the compiler sees: it makes no check"
+    )]
+    pub(crate) fn pair(self, kinds: Kinds) -> (Self, usize, i16, Kinds) {
         let place = usize::try_from(self.own.wrapping_shr(64 - PAIR)).unwrap_or(0);
-        let own = PAIRS.get(usize::from(kinds))?.get(place).copied()?;
-        let [long, run, _, _] = own.to_le_bytes();
-        if long == 0 {
-            return None;
-        }
-        Some((self.skip((long & 15).into()), run.into(), own.wrapping_shr(16), long >> 4))
+        let own = PAIRS[usize::from(kinds.0 & Kinds::ALL).wrapping_add(place) & (ALL - 1)];
+        let [low, high, a, b] = own.to_le_bytes();
+        let low = u16::from_le_bytes([low, high]);
+        let run = usize::from(low.wrapping_shr(4) & 127);
+        (self.skip((low & 15).into()), run, i16::from_le_bytes([a, b]), Kinds(low))
     }
 
     /// How many noughts come before the next number, and of which kind the next such code is. At least 18 bits have to be there, as after
@@ -236,18 +265,17 @@ impl<'a> Bits<'a> {
 
     /// A number other than nought, and of which kind the next one is.
     #[inline]
-    pub(crate) fn level(self, k: u8) -> Option<(Self, i32, u8)> {
+    pub(crate) fn level(self, k: u8) -> Option<(Self, i16, u8)> {
         let own = self.look(LEVEL.get(usize::from(k))?);
-        let [long, next, _, _] = own.to_le_bytes();
+        let [long, next, a, b] = own.to_le_bytes();
         if long > 0 {
-            return Some((self.skip(long.into()), own.wrapping_shr(16), next));
+            return Some((self.skip(long.into()), i16::from_le_bytes([a, b]), next));
         }
         let (bits, own) = self.code(k.into())?;
         let own = own.wrapping_add(1);
         let (bits, signed) = bits.signed(own);
         // (So large a number cannot be meant.)
-        i16::try_from(signed).ok()?;
-        Some((bits, signed, u8::try_from(kind(own, LAST_LEVEL)).unwrap_or(0)))
+        Some((bits, i16::try_from(signed).ok()?, u8::try_from(kind(own, LAST_LEVEL)).unwrap_or(0)))
     }
 
     /// A number whose sign comes next.
@@ -261,7 +289,7 @@ impl<'a> Bits<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Bits, KINDS, LEVELS, RUNS};
+    use super::{Bits, KINDS, Kinds, LEVELS, RUNS};
     use crate::made::Writer;
 
     /// Each number is read as it was written, short or long, and nothing is left.
@@ -305,7 +333,7 @@ mod tests {
                     let (short, level, next) =
                         bits.filled().level(u8::try_from(k).unwrap()).unwrap();
                     let kind = u8::try_from(want.unsigned_abs() / 4).unwrap_or(9).min(4);
-                    assert_eq!((level, next), (want, kind));
+                    assert_eq!((i32::from(level), next), (want, kind));
                     assert_eq!(short.filled().own, after.filled().own);
                 } else if k < LEVELS {
                     assert!(bits.filled().level(u8::try_from(k).unwrap()).is_none());
@@ -325,10 +353,13 @@ mod tests {
             let data = [bits.to_be_bytes(), [0xA5; 2], [0x5A; 2], [0xFF; 2]].concat();
             let bits = Bits::new(&data).filled();
             for kinds in 0..15 {
-                let Some((pair, run, level, next)) = bits.pair(kinds) else { continue };
+                let (pair, run, level, next) = bits.pair(Kinds::new(kinds / KINDS, kinds % KINDS));
+                if run >= 64 {
+                    continue;
+                }
                 let (one, want_run, runs) = bits.run(kinds / KINDS).unwrap();
                 let (two, want, levels) = one.level(kinds % KINDS).unwrap();
-                assert_eq!((run, level, next), (want_run, want, runs * KINDS + levels));
+                assert_eq!((run, level, next.both()), (want_run, want, (runs, levels)));
                 assert_eq!((pair.own, pair.left), (two.own, two.left));
                 found += 1;
             }
