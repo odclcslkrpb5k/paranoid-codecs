@@ -998,11 +998,14 @@ pub(crate) fn wave(own: &[u8]) -> Result<Option<(Track, Rows)>, Error> {
         if let Some(own) = own.get(18..).filter(|own| codec == *b"mp4a" && !own.is_empty()) {
             put(&mut track, *b"esds", own)?;
         }
-        // Microsoft's and IMA's ADPCM, and GSM, say how much sound a block has.
+        // Microsoft's and IMA's ADPCM, and GSM, say how much sound a block has. (Intel's two have 64 bytes for 256 samples of a channel.)
         let moments = match &codec {
             b"atr3" => sony::THREE,
             b"at3p" => sony::PLUS,
             _ if matches!(number, 0x02 | 0x11 | 0x31) => read(18).into(),
+            _ if matches!(number, 0x0401 | 0x0402) => {
+                block.checked_div(channels).unwrap_or(0).saturating_mul(4)
+            }
             _ => 0,
         };
         return Ok(Some((track, same(block, moments))));

@@ -384,6 +384,11 @@ measured with `FFmpeg` as a closed box: pictures of 16 by 16 whose bits were cho
 Indeo 3, the codec of early films of Windows. Intel's patent and the wiki of multimedia.cx describe it but for its tables, which were measured as those of Sorenson Video 1 were; and a rule came to light that neither
 has. Films have a sum over each picture, and ours agrees: a proof that does not rest on another decoder. Decisions: crates/indeo3/README.md.
 
+### 4.1zd paranoid-imc (2027-01-02)
+
+Intel Music Coder and Indeo Audio, the sound of films with Indeo and of others. The wiki of multimedia.cx describes their heads; codes, tables and how bits are shared out were measured, with `FFmpeg` as a closed box,
+and hold on 27 films and files: all but one block in 1500 are alike. In one rare case `FFmpeg` is shown to be wrong. Decisions: crates/imc/README.md.
+
 ### 4.1zb paranoid-indeo5 (2027-01-01)
 
 Indeo 4 and 5, which came after Indeo 3 in films of Windows. The wiki of multimedia.cx describes its heads; tables, steps and transforms were measured. Films have sums over their bands, and ours agree;

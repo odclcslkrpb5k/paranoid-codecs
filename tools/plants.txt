@@ -1044,3 +1044,13 @@ rar_old_versions|tests|FAIL .* names_in_all_ways
 rar_unicode|tests|FAIL .* names_in_all_ways
 rar_remark|tests|FAIL .* what_is_not_read_is_told
 ppmd_rar_ends|tests|FAIL .* data_that_ends_too_early_is_told
+imc_up|tests|FAIL .* blocks_by_lot
+imc_near|tests|FAIL .* blocks_by_lot
+imc_tries|tests|FAIL .* blocks_by_lot
+imc_low|tests|FAIL .* blocks_by_lot
+imc_most|tests|FAIL .* blocks_by_lot
+imc_fine|tests|FAIL .* a_tone_is_as_high
+imc_empty_level|tests|FAIL .* blocks_by_lot
+imc_reset_keeps|tests|FAIL .* packets_can_be_cut
+imc_any_first|tests|FAIL .* a_block_that_goes_by
+film_intel_half|tests|FAIL .* sound_of_intel_is_where_it_is

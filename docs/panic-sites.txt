@@ -270,6 +270,8 @@
 #   width that was reserved for; rows of a plane are as long as it is wide, or 1 if it has none. A counter that could go over was eliminated.
 # Reviewed 2027-01-01, indeo5: planes and pictures are reserved whole before they are filled, rows are cut to the picture's sides, and an earlier plane is only copied if it is as
 # large; the list of frames has room for one more before each push.
+# Reviewed 2027-01-02, imc: Decoder::new pushes as many waves as it reserved, and moment adds 256 samples for each channel of as many whole blocks as frame reserved for.
+#   Eliminated: an open-ended counter, and the size of the smallest number.
 paranoid-7z: <alloc::raw_vec::RawVec<paranoid_7z::head::Folder>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-7z: <alloc::raw_vec::RawVec<paranoid_7z::head::Part>>::grow_one -> alloc::raw_vec::handle_error
 paranoid-7z: <paranoid_7z::SevenZip>::look_at_names -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
@@ -1410,6 +1412,8 @@ paranoid-hevc: paranoid_reel::crew::shared::<paranoid_hevc::frame::Frame> -> cor
 paranoid-hevc: paranoid_reel::crew::shared::<paranoid_hevc::wave::Lane> -> alloc::alloc::handle_alloc_error (through <alloc::sync::Arc>::new)
 paranoid-ico: paranoid_ico::decode_metered -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-ico: paranoid_ico::list -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
+paranoid-imc: <paranoid_imc::Decoder>::moment -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
+paranoid-imc: <paranoid_imc::Decoder>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::push)
 paranoid-indeo3: <paranoid_indeo3::frame::Plane>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::extend_from_slice)
 paranoid-indeo3: <paranoid_indeo3::frame::Plane>::new -> alloc::raw_vec::handle_error (through <alloc::vec::Vec>::resize)
 paranoid-indeo3: <paranoid_indeo3::frame::Plane>::take -> core::panicking::panic_const::panic_const_div_by_zero (through <core::slice::iter::ChunksMut as core::iter::traits::iterator::Iterator>::zip)

@@ -77,6 +77,7 @@ Packets, frames or bytes in any pieces go in, samples come out.
 - **[`paranoid-pcm`](crates/pcm/README.md)**: sound that is stored as plain numbers, of films, WAV files, DVDs and Blu-rays.
 - **[`paranoid-adpcm`](crates/adpcm/README.md)**: sound of which differences are stored (ADPCM), Microsoft's and the IMA's, of WAV, AVI and QuickTime.
 - **[`paranoid-wma`](crates/wma/README.md)**: Windows Media Audio, versions 1 and 2, Professional, Lossless and Voice, of `.wma` and `.wmv` files.
+- **[`paranoid-imc`](crates/imc/README.md)**: Intel Music Coder and Indeo Audio, the sound of many AVI films of the 1990s.
 - **[`paranoid-nellymoser`](crates/nellymoser/README.md)**: the sound that Flash recorded from microphones, and many of its early films have.
 - **[`paranoid-realaudio`](crates/realaudio/README.md)**: the sound of RealMedia files: Cook (RealAudio G2 and after), 14.4 and 28.8, and Sipro's four kinds for speech.
 - **[`paranoid-shorten`](crates/shorten/README.md)**: Shorten, in which concerts were shared around the year 2000, every sample as it was.

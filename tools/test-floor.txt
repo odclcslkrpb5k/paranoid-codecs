@@ -167,7 +167,7 @@ paranoid-film::ogg 5
 paranoid-film::disc 3
 paranoid-film::real 9
 paranoid-film::pack 3
-paranoid-film::plain 20
+paranoid-film::plain 21
 paranoid-ac3::conformance 13
 paranoid-mpa::conformance 7
 paranoid-h264::meter 1
@@ -274,6 +274,8 @@ paranoid-dsd 4
 paranoid-dsd::sound 7
 paranoid-musepack 7
 paranoid-realaudio 15
+paranoid-imc 0
+paranoid-imc::sound 6
 paranoid-nellymoser 1
 paranoid-nellymoser::sound 3
 paranoid-tta 0

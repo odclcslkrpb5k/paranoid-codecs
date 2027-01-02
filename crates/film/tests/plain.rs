@@ -781,3 +781,32 @@ fn sound_of_sony_is_where_it_is() {
     let film = reader.film();
     assert_eq!((result, &film.tracks()[0].codec, film.count(0)), (Ok(()), b"enca", 0));
 }
+
+/// Intel's two: a block of 64 bytes for each channel is 256 samples of it, and no head says so.
+#[test]
+fn sound_of_intel_is_where_it_is() {
+    for (number, channels) in [(0x0401u16, 1u16), (0x0402, 1), (0x0402, 2)] {
+        let (block, blocks) = (channels * 64, 1000);
+        let mut own = b"RIFF\0\0\0\0WAVEfmt \x12\0\0\0".to_vec();
+        own.extend([number, channels].iter().flat_map(|own| own.to_le_bytes()));
+        own.extend(
+            [22_050, 22_050 * u32::from(block) / 256].iter().flat_map(|own| own.to_le_bytes()),
+        );
+        own.extend([block, 2, 0].iter().flat_map(|own| own.to_le_bytes()));
+        own.extend(b"data");
+        own.extend((u32::from(block) * blocks).to_le_bytes());
+        own.resize(own.len() + usize::from(block) * 1000, 7);
+        let size = own.len() as u32 - 8;
+        own[4..8].copy_from_slice(&size.to_le_bytes());
+        let (reader, ended) = read(&own, 1 << 20);
+        ended.unwrap();
+        let film = reader.film();
+        assert_eq!(film.tracks()[0].codec, [b'm', b's', 4, number.to_le_bytes()[0]]);
+        let (bytes, times) = all(film, &own);
+        assert!(
+            bytes.len() == usize::from(block) * 1000 && times.last().unwrap().1 == Some(256_000),
+            "{:?}",
+            times.last()
+        );
+    }
+}

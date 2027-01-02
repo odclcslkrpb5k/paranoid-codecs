@@ -48,6 +48,7 @@ paranoid-woff = { path = "../crates/woff" }
 paranoid-gsm = { path = "../crates/gsm" }
 paranoid-dsd = { path = "../crates/dsd" }
 paranoid-musepack = { path = "../crates/musepack" }
+paranoid-imc = { path = "../crates/imc" }
 paranoid-nellymoser = { path = "../crates/nellymoser" }
 paranoid-realaudio = { path = "../crates/realaudio" }
 paranoid-amr = { path = "../crates/amr" }
@@ -449,6 +450,13 @@ bench = false
 [[bin]]
 name = "realaudio"
 path = "fuzz_targets/realaudio.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "imc"
+path = "fuzz_targets/imc.rs"
 test = false
 doc = false
 bench = false

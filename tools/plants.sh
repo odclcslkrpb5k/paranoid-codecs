@@ -3942,3 +3942,43 @@ plant_ppmd_rar_ends() {
   # Bytes that are not there are not counted.
   sed -i 's#^\( *\)self\.at = self\.at\.saturating_add(1);#\1self.at = self.at.saturating_add(usize::from(self.at < self.data.len()));#' crates/ppmd/src/decode.rs
 }
+plant_imc_up() {
+  # A band hides what is above it by a little less.
+  sed -i 's#^const UP: f64 = 1\.0;#const UP: f64 = 0.99;#' crates/imc/src/share.rs
+}
+plant_imc_near() {
+  # Bands hide each other as one from a little farther off.
+  sed -i 's#^const NEAR: f64 = 0\.5;#const NEAR: f64 = 0.52;#' crates/imc/src/share.rs
+}
+plant_imc_tries() {
+  # The level of the bits is sought less often.
+  sed -i 's#^const TRIES: u32 = 15;#const TRIES: u32 = 14;#' crates/imc/src/share.rs
+}
+plant_imc_low() {
+  # The first bands of the second set have bits by need.
+  sed -i 's#^const LOW: usize = 4;#const LOW: usize = 3;#' crates/imc/src/share.rs
+}
+plant_imc_most() {
+  # A line has no more than 5 bits.
+  sed -i 's#^const MOST: i32 = 6;#const MOST: i32 = 5;#' crates/imc/src/share.rs
+}
+plant_imc_fine() {
+  # Levels are a little off.
+  sed -i 's#^const FINE: f64 = 0\.057_031_251;#const FINE: f64 = 0.055;#' crates/imc/src/lib.rs
+}
+plant_imc_empty_level() {
+  # What a band with nothing in it leaves for the next block is its level.
+  sed -i 's#^        \*to = 0\.0;#        *to += 0.0;#' crates/imc/src/lib.rs
+}
+plant_imc_reset_keeps() {
+  # After a reset old sound goes on.
+  sed -i 's#self\.channels\.fill(Channel::NEW);#self.channels.truncate(2);#' crates/imc/src/lib.rs
+}
+plant_imc_any_first() {
+  # A block without levels of its own is a good start.
+  sed -i 's#head\.levels != Levels::Before)#head.levels == Levels::Before)#' crates/imc/src/lib.rs
+}
+plant_film_intel_half() {
+  # A block of Intel's sound is half as long.
+  sed -i 's#\.saturating_mul(4)#.saturating_mul(2)#' crates/film/src/plain.rs
+}

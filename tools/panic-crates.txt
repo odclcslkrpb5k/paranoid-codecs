@@ -33,6 +33,7 @@ paranoid-wma
 paranoid-gsm
 paranoid-dsd
 paranoid-musepack
+paranoid-imc
 paranoid-nellymoser
 paranoid-realaudio
 paranoid-amr
